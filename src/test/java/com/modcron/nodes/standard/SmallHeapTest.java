@@ -50,6 +50,12 @@ class SmallHeapTest {
     return lines;
   }
 
+  /** The one answer that matters: "read" if either of the two nodes read it. */
+  static List<String> runAlone(String kind, long bytes) throws Exception {
+    List<String> two = run(kind, bytes);
+    return List.of(two.stream().filter(l -> l.equals("read")).findFirst().orElse(two.getFirst()));
+  }
+
   static void check(String kind) throws Exception {
     long limit = (16L << 20);
     for (long bytes : new long[] {1 << 20, 4 << 20, limit}) {
@@ -66,5 +72,18 @@ class SmallHeapTest {
   @Test
   void csvTwoAtOnceAtTheSizeLimitAt128MbReadsOrRefusesInWords() throws Exception {
     check("csv");
+  }
+
+  @Test
+  void fileReadTextAtTheDefaultLimitIsReadByOneOfTwoAt128Mb() throws Exception {
+    // a 16 MiB file as text was read at 128 MB before the lease: one of the two still gets it
+    List<String> lines = runAlone("file-read-text", 16L << 20);
+    assertThat(lines).containsExactly("read");
+  }
+
+  @Test
+  void fileReadTwoAtOnceAtTheSizeLimitAt128MbReadsOrRefusesInWords() throws Exception {
+    check("file-read");
+    check("file-read-text");
   }
 }

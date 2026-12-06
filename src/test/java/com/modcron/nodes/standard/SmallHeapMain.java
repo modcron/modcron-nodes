@@ -21,6 +21,14 @@ public final class SmallHeapMain {
     String kind = args[0];
     long bytes = Long.parseLong(args[1]);
     long heapMib = args.length > 2 ? Long.parseLong(args[2]) : 128;
+    java.nio.file.Path area = null;
+    if (kind.startsWith("file-read")) { // a file of the size, made in a folder that is the file area
+      area = java.nio.file.Files.createTempDirectory("small-heap-area");
+      try (var out = java.nio.file.Files.newOutputStream(area.resolve("big.bin"))) {
+        byte[] block = new byte[1 << 20];
+        for (long n = 0; n < bytes; n += block.length) out.write(block, 0, (int) Math.min(block.length, bytes - n));
+      }
+    }
     String text = "{}";
     var json = JsonMapper.builder().build();
     Engine engine =
@@ -29,15 +37,17 @@ public final class SmallHeapMain {
             .nodeTypes(
                 FilePagesFlowTest.Start.class,
                 FilePagesFlowTest.Sink.class,
-                Csv.class)
+                Csv.class,
+                FileRead.class)
             // as a server at 128 MiB sets it: half the collector's headroom is working memory
+            .fileAreas(area == null ? null : new com.modcron.engine.spi.FileAreas(List.of(new com.modcron.engine.spi.FileAreas.Area("files", area, java.util.Set.of())), p -> 0))
             .workBytes(heapMib << 17, heapMib << 17) // 1/8 of the heap each: 16 MiB at 128
             .build();
     engine.start();
     List<Node> nodes = new ArrayList<>();
     nodes.add(FilePagesFlowTest.node("start", "pages-test-start", Map.of()));
-    nodes.add(FilePagesFlowTest.node("a", kind, config(kind)));
-    nodes.add(FilePagesFlowTest.node("b", kind, config(kind)));
+    nodes.add(FilePagesFlowTest.node("a", type(kind), config(kind)));
+    nodes.add(FilePagesFlowTest.node("b", type(kind), config(kind)));
     for (String k : List.of("out", "error"))
       nodes.add(FilePagesFlowTest.node("sink-" + k, "pages-test-sink", Map.of("key", k)));
     var wires =
@@ -83,8 +93,14 @@ public final class SmallHeapMain {
     engine.close();
   }
 
+  static String type(String kind) {
+    return kind.startsWith("file-read") ? "file-read" : kind;
+  }
+
   /** All rows in one message at the default limits: the CSV reader's own settings stay default. */
   static Map<String, Object> config(String kind) {
+    if (kind.equals("file-read-text")) return Map.of("file", "files:big.bin", "readAs", "text");
+    if (kind.startsWith("file-read")) return Map.of("file", "files:big.bin");
     return kind.equals("csv") ? Map.of("emit", "all-rows") : Map.of("direction", "parse");
   }
 

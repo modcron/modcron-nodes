@@ -4,6 +4,8 @@ package com.modcron.nodes.standard;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.MemoryEstimate;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.FileRef;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
@@ -228,24 +230,43 @@ public class FileRead implements ProcessNode<FileRead.Config> {
   private static Message attachment(
       Message in, FileRef f, long limit, Config c, NodeHost<Config> host)
       throws NodeError, IOException {
+    // the file's size is reserved before it is read, and the bytes go on the message without a
+    // copy; the lease is not closed here, the server takes it back with the handler
+    MemoryLease lease = host.memory().reserve(MemoryEstimate.bytes(Math.min(f.size(), limit + 1)));
     byte[] bytes = whole(f, limit, "read it as lines or chunks, or raise the limit (at most 256 MiB).");
     String type =
         c.contentType() == null || c.contentType().isBlank()
             ? FileNodes.contentType(f.path())
             : c.contentType().strip();
     return in.withPayload(about(f, bytes.length, host))
-        .withAttachment(FileNodes.name(f), type, bytes);
+        .withAttachment(lease.attachment(FileNodes.name(f), type, bytes));
   }
 
   private static Message text(Message in, FileRef f, long limit, Config c, NodeHost<Config> host)
       throws NodeError, IOException {
+    // the bytes, the builder (sized from the file, so it never grows twice over) and the string:
+    // three times the file for text that is Latin-1 in memory; asked for again, twice more, when a
+    // character beyond Latin-1 makes the builder and the string two bytes a character
+    long size = Math.min(f.size(), limit + 1);
+    MemoryLease lease = host.memory().reserve(MemoryEstimate.bytes(size) + 2 * size);
     byte[] bytes = whole(f, limit, "read it as lines, or raise the limit (at most 256 MiB).");
     Charset cs = TextDecoding.charset(c.encoding());
-    StringBuilder sb = new StringBuilder();
+    // a character is never more than a byte of the file, so this many characters are enough
+    StringBuilder sb = new StringBuilder(bytes.length);
     long replaced;
+    boolean wide = false;
     try (var r = new TextDecoding.CountingReader(new java.io.ByteArrayInputStream(bytes), cs)) {
       char[] b = new char[8192];
-      for (int n; (n = r.read(b, 0, b.length)) > 0; ) sb.append(b, 0, n);
+      for (int n; (n = r.read(b, 0, b.length)) > 0; ) {
+        if (!wide)
+          for (int i = 0; i < n; i++)
+            if (b[i] > 0xFF) {
+              wide = true;
+              lease.grow(2 * size);
+              break;
+            }
+        sb.append(b, 0, n);
+      }
       replaced = r.replaced();
     }
     if (!sb.isEmpty() && sb.charAt(0) == '\uFEFF') sb.deleteCharAt(0);
@@ -339,6 +360,8 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       head = s.readNBytes(3);
     }
     List<String> lines = new ArrayList<>();
+    // a page's lines are reserved for as they are read (the text twice over, and a part for each)
+    WorkBudget budget = new WorkBudget(host.memory().reserve(WorkBudget.STEP));
     long firstNumber;
     long replaced;
     long nextOffset;
@@ -392,6 +415,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
                     + " take more than this node's size limit of "
                     + Sizes.bytes(sizeLimit)
                     + " for one page: lower Limit, or raise the size limit (at most 256 MiB).");
+          budget.add(500 + 4L * line.length());
           lines.add(line);
         }
       } catch (LineSplitter.TooLong e) {
@@ -480,6 +504,12 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               + ", so there is no byte "
               + Sizes.count(from)
               + " to start from.");
+    // the chunks of a page, and a part for each; each chunk goes on its message without a copy
+    MemoryLease lease =
+        host.memory()
+            .reserve(
+                MemoryEstimate.bytes(Math.min((long) limit * chunk, end - from))
+                    + 800L * Math.min(limit, (end - from + chunk - 1) / chunk));
     List<Message> parts = new ArrayList<>();
     long at = from;
     String name = FileNodes.name(f);
@@ -496,7 +526,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
         at += b.length;
         p.put("last", at >= end);
         p.put("path", f.path());
-        parts.add(in.withPayload(p).withAttachment(name, type, b));
+        parts.add(in.withPayload(p).withAttachment(lease.attachment(name, type, b)));
       }
     }
     boolean finished = at >= end;
