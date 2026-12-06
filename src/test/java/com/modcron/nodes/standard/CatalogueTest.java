@@ -41,6 +41,9 @@ class CatalogueTest {
                 WebSocketIn.class,
                 WebSocketOut.class,
                 MqttBroker.class,
+                TcpOut.class,
+                TcpRequest.class,
+                UdpOut.class,
                 LlmEndpoint.class)
             .build();
     engine.start();
@@ -59,7 +62,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(24);
+    assertThat(types).hasSize(27);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();

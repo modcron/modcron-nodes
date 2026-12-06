@@ -28,8 +28,22 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | File Watch | `file-watch` | trigger | Sends a message for each new, changed or deleted file in a folder of a file area |
 | WebSocket In | `websocket-in` | trigger | Receives WebSocket messages, as a server on a path or as a client of a remote server |
 | WebSocket Out | `websocket-out` | processing node | Sends a WebSocket message to one connection, or to every open connection on a path |
+| TCP Out | `tcp-out` | processing node | Sends the message's data to a device over TCP (lines, delimiter, fixed length, length prefix or as it is), optionally with TLS |
+| TCP Request | `tcp-request` | processing node | Sends a question to a device over TCP and puts its one-frame answer in the message, as text or as an attachment |
+| UDP Out | `udp-out` | processing node | Sends the message's data to a device as one UDP datagram |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
+
+## TCP and UDP
+
+TCP Out, TCP Request and UDP Out use the server's network service (`host.network()`), never a socket of their own, so the server counts, bounds and closes every connection.
+
+- **Device.** Host and Port are fixed text: the deploy declares the connection (`ConnectionNeed.tcp`) from them. TLS checks the device's certificate against the system's trusted certificates and its name against Host; there is no option to skip that.
+- **Data.** *Send* is a path (default `payload`). A string goes as text in *Encoding*; an attachment (`attachments.name`) or `{bytes: <base64>}` goes as raw bytes; another JSON value goes as its JSON text.
+- **Framing (TCP).** Lines, Delimiter (text or hex), Fixed length, Length prefix (1, 2 or 4 bytes, big-endian, counting itself or not) or Whatever arrives (with a quiet time). On sending, Lines adds LF, Delimiter its bytes and Length prefix the length; the others add nothing. The largest frame is 1 MiB by default and at most 16 MiB.
+- **Connection.** One per node, kept open between messages and made again on the next message after it is lost; *Close after each message* is off by default. A request lost half-way is not tried again, because the device may have acted on it.
+- **Time limits.** Connect (10 s), Read (30 s) and Write (30 s).
+- **Test runs** connect to nothing and send nothing: they log the target, TLS, the framing and the first 200 bytes (TCP Request also writes them at its result path).
 
 ## How Split marks its parts (for Join)
 
