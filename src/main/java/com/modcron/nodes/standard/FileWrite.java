@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.node.Attachment;
+import com.modcron.node.DraftView;
+import com.modcron.node.Field;
+import com.modcron.node.FieldKind;
+import com.modcron.node.FileRef;
+import com.modcron.node.Message;
+import com.modcron.node.NodeError;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.NotWhenSimulating;
+import com.modcron.node.Outputs;
+import com.modcron.node.Path;
+import com.modcron.node.Problem;
+import com.modcron.node.ProcessNode;
+import com.modcron.node.WriteMode;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
+
+@NodeType(
+    id = "file-write",
+    name = "File Write",
+    category = "output",
+    icon = "file-export",
+    simulateSafe = true,
+    description =
+        "Writes a file in one of the server's file areas (area:path, such as files:out/a.csv),"
+            + " from an attachment of the message (the default) or from text in its payload."
+            + " 'replace' writes a new file and puts it in place in one step, so a reader never"
+            + " sees half of it, and a write that fails part-way leaves the old file as it was;"
+            + " 'append' adds to the end (for logs, or CSV rows one message at a time), making the"
+            + " file if needed, and a failed append may leave part of what it was adding at the"
+            + " end; 'create-new' refuses a file that exists. The"
+            + " message goes on by 'out' with payload.file = {area, path, size, written}: the"
+            + " file's size after the write and the bytes written (a payload that is not an"
+            + " object becomes {file}). Every failure goes to the error output in words, naming the"
+            + " file: a path leading out of the area, no attachment or text to write, a file that"
+            + " exists for create-new, a missing folder when 'Make folders' is off, a character the"
+            + " encoding cannot encode, and the area's disk below the free space the server keeps."
+            + " Simulate writes nothing: the message goes on with payload.file saying what would"
+            + " be written (simulated: true, the target, mode and size, and the start of the"
+            + " content in 'contentStart'), so it is safe to simulate.")
+public class FileWrite implements ProcessNode<FileWrite.Config> {
+  /** How much of the content simulate shows. */
+  static final int SHOWN_LINES = 10;
+
+  static final int SHOWN_CHARS = 1_000;
+  static final int SHOWN_BYTES = 64;
+
+  public record Config(
+      @Field(
+              label = "File",
+              kind = FieldKind.FILE,
+              required = true,
+              templates = true,
+              help =
+                  "The file, as area:path, such as files:out/report.csv. The path may contain"
+                      + " {{path}} templates, such as files:out/{{payload.date}}.csv; the area is"
+                      + " written as it is. A path from the message is checked when it is written:"
+                      + " one leading out of the area goes to the error output.")
+          String file,
+      @Field(
+              label = "Write",
+              kind = FieldKind.SELECT,
+              options = {"replace", "append", "create-new"},
+              defaultValue = "\"replace\"",
+              help =
+                  "replace: the file as a whole, put in place in one step (a reader never sees"
+                      + " half; a failed write leaves the old file as it was). append: added to the"
+                      + " end; the file is made if it does not exist; a failed append may leave"
+                      + " part of what it was adding at the end. create-new: a new file; one that"
+                      + " exists goes to the error output.")
+          String write,
+      @Field(
+              label = "Content from",
+              kind = FieldKind.SELECT,
+              options = {"attachment", "payload-text"},
+              defaultValue = "\"attachment\"",
+              help =
+                  "attachment: the bytes of an attachment of the message. payload-text: the value"
+                      + " at Text path: text as it is, any other value as JSON.")
+          String contentFrom,
+      @Field(
+              label = "Attachment name",
+              kind = FieldKind.TEXT,
+              showWhen = "contentFrom=attachment",
+              help =
+                  "Which attachment to write. Empty: the message's only attachment (a message with"
+                      + " several goes to the error output).")
+          String attachmentName,
+      @Field(
+              label = "Text path",
+              kind = FieldKind.PATH,
+              defaultValue = "\"payload\"",
+              showWhen = "contentFrom=payload-text",
+              help = "Where the text is, such as payload or payload.csv.")
+          String textPath,
+      @Field(
+              label = "Add a newline",
+              kind = FieldKind.BOOLEAN,
+              showWhen = "contentFrom=payload-text",
+              help =
+                  "Ends the text with a line end (LF) unless it ends with one already, for writing"
+                      + " a log or CSV rows one message at a time. Empty: on for append, off"
+                      + " otherwise.")
+          Boolean addNewline,
+      @Field(
+              label = "Encoding",
+              kind = FieldKind.SELECT,
+              options = {"UTF-8", "Windows-1252", "ISO-8859-1", "UTF-16"},
+              defaultValue = "\"UTF-8\"",
+              showWhen = "contentFrom=payload-text",
+              help =
+                  "The character encoding the text is written in. A character the encoding cannot"
+                      + " encode (€ in ISO-8859-1, say) sends the message to the error output and"
+                      + " nothing is written.")
+          String encoding,
+      @Field(
+              label = "Make folders",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "true",
+              help =
+                  "Makes the folders on the path that do not exist. Off: a missing folder sends the"
+                      + " message to the error output.")
+          Boolean makeFolders) {}
+
+  @Override
+  public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
+    Config c = host.config();
+    FileRef f = FileNodes.file(host, c.file(), in);
+    if (f.path().isEmpty())
+      throw new NodeError("File names the area " + f.area() + " itself: name a file in it.");
+    String mode = c.write() == null ? "replace" : c.write();
+    WriteMode wm =
+        switch (mode) {
+          case "append" -> WriteMode.APPEND;
+          case "create-new" -> WriteMode.CREATE_NEW;
+          default -> WriteMode.REPLACE;
+        };
+    Content content = content(in, c, mode);
+    if (Boolean.FALSE.equals(c.makeFolders())) {
+      int slash = f.path().lastIndexOf('/');
+      if (slash > 0) {
+        FileRef folder = host.files().file(f.area(), f.path().substring(0, slash));
+        if (!folder.isDirectory())
+          throw new NodeError(
+              "There is no folder "
+                  + folder.text()
+                  + " to write "
+                  + f.text()
+                  + " in, and Make folders is off.");
+      }
+    }
+    if (f.isDirectory()) throw new NodeError(f.text() + " is a folder, not a file.");
+    ObjectNode result = host.json().objectNode();
+    result.put("area", f.area());
+    result.put("path", f.path());
+    try {
+      // put in place only if the whole content was written
+      f.write(wm, out -> out.write(content.bytes()));
+    } catch (NotWhenSimulating e) {
+      result.put("simulated", true);
+      result.put("mode", mode);
+      result.put("size", content.bytes().length);
+      result.put("written", 0);
+      result.put("contentStart", contentStart(content));
+      host.log()
+          .info(
+              "Simulated: would "
+                  + mode
+                  + " "
+                  + f.text()
+                  + " with "
+                  + Sizes.bytes(content.bytes().length)
+                  + ".");
+      return Outputs.to("out", withFile(in, result, host));
+    }
+    result.put("size", f.size());
+    result.put("written", content.bytes().length);
+    return Outputs.to("out", withFile(in, result, host));
+  }
+
+  /** What is written, and whether it is text (for what simulate shows). */
+  record Content(byte[] bytes, String text) {}
+
+  private static Content content(Message in, Config c, String mode) throws NodeError {
+    if ("payload-text".equals(c.contentFrom())) {
+      String path = c.textPath() == null || c.textPath().isBlank() ? "payload" : c.textPath();
+      JsonNode v;
+      try {
+        v = Path.parse(path).read(in);
+      } catch (IllegalArgumentException e) {
+        throw new NodeError("Text path: " + e.getMessage(), e);
+      }
+      if (v == null || v.isMissingNode())
+        throw new NodeError("There is no text to write at " + path + ".");
+      String text = v.isString() ? v.asString() : v.toString();
+      boolean newline = c.addNewline() == null ? "append".equals(mode) : c.addNewline();
+      if (newline && !text.endsWith("\n") && !text.endsWith("\r")) text += "\n";
+      return new Content(encode(text, TextDecoding.charset(c.encoding()), c.encoding()), text);
+    }
+    Map<String, Attachment> all = in.attachments();
+    Attachment a;
+    if (c.attachmentName() == null || c.attachmentName().isBlank()) {
+      if (all.isEmpty())
+        throw new NodeError(
+            "The message has no attachment to write: Content from is attachment. Choose"
+                + " payload-text to write text from the payload.");
+      if (all.size() > 1)
+        throw new NodeError(
+            "The message has "
+                + all.size()
+                + " attachments ("
+                + String.join(", ", all.keySet())
+                + "): name the one to write in Attachment name.");
+      a = all.values().iterator().next();
+    } else {
+      a = all.get(c.attachmentName());
+      if (a == null)
+        throw new NodeError(
+            "The message has no attachment named '"
+                + c.attachmentName()
+                + "'"
+                + (all.isEmpty() ? "; it has none." : "; it has " + String.join(", ", all.keySet()) + "."));
+    }
+    return new Content(a.bytesDoNotModify(), null);
+  }
+
+  private static byte[] encode(String text, Charset cs, String name) throws NodeError {
+    CharsetEncoder enc = TextDecoding.strictEncoder(cs);
+    try {
+      ByteBuffer b = enc.encode(CharBuffer.wrap(text));
+      byte[] out = new byte[b.remaining()];
+      b.get(out);
+      return out;
+    } catch (CharacterCodingException e) {
+      int at = 0;
+      CharsetEncoder probe = TextDecoding.strictEncoder(cs);
+      while (at < text.length()) {
+        int cp = text.codePointAt(at);
+        if (!probe.canEncode(new String(Character.toChars(cp)))) break;
+        at += Character.charCount(cp);
+      }
+      String ch = at < text.length() ? new String(Character.toChars(text.codePointAt(at))) : "?";
+      throw new NodeError(
+          "The text has '"
+              + ch
+              + "' (character "
+              + Sizes.count(at + 1)
+              + "), which "
+              + (name == null || name.isBlank() ? "UTF-8" : name)
+              + " cannot encode: choose UTF-8 or UTF-16. Nothing was written.");
+    }
+  }
+
+  /** The start of the content: its first lines if it is text, else its first bytes in hex. */
+  static String contentStart(Content c) {
+    String text = c.text();
+    if (text == null) {
+      var dec =
+          StandardCharsets.UTF_8
+              .newDecoder()
+              .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+              .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+      byte[] b = c.bytes();
+      int n = Math.min(b.length, SHOWN_CHARS * 4);
+      try {
+        // a cut in the middle of a character at the end is not a reason to call it binary
+        text = dec.decode(ByteBuffer.wrap(b, 0, Math.max(0, n - (n < b.length ? 3 : 0)))).toString();
+        for (int i = 0; i < text.length(); i++) {
+          char ch = text.charAt(i);
+          if (ch < 32 && ch != '\n' && ch != '\r' && ch != '\t') {
+            text = null;
+            break;
+          }
+        }
+      } catch (CharacterCodingException e) {
+        text = null;
+      }
+      if (text == null) {
+        StringBuilder hex = new StringBuilder();
+        for (int i = 0; i < Math.min(b.length, SHOWN_BYTES); i++) {
+          if (i > 0) hex.append(' ');
+          hex.append(String.format("%02x", b[i]));
+        }
+        if (b.length > SHOWN_BYTES) hex.append(" …");
+        return hex.toString();
+      }
+    }
+    int end = 0;
+    int lines = 0;
+    while (end < text.length() && end < SHOWN_CHARS && lines < SHOWN_LINES) {
+      if (text.charAt(end) == '\n') lines++;
+      end++;
+    }
+    return end < text.length() ? text.substring(0, end) + "…" : text;
+  }
+
+  private static Message withFile(Message in, ObjectNode file, NodeHost<?> host) {
+    ObjectNode p =
+        in.payload() != null && in.payload().isObject()
+            ? (ObjectNode) in.payload().deepCopy()
+            : host.json().objectNode();
+    p.set("file", file);
+    return in.withPayload(p);
+  }
+
+  @Override
+  public List<Problem> validate(Config c, DraftView draft) {
+    List<Problem> problems = new ArrayList<>();
+    if (c.file() != null) Paths.checkTemplate("file", c.file(), problems);
+    if (c.write() != null && !List.of("replace", "append", "create-new").contains(c.write()))
+      problems.add(Problem.error("write", "Choose replace, append or create-new."));
+    if (c.contentFrom() != null && !List.of("attachment", "payload-text").contains(c.contentFrom()))
+      problems.add(Problem.error("contentFrom", "Choose attachment or payload-text."));
+    if ("payload-text".equals(c.contentFrom()) && c.textPath() != null && !c.textPath().isBlank())
+      Paths.checkPath("textPath", c.textPath(), problems);
+    String enc = TextDecoding.problem(c.encoding());
+    if (enc != null) problems.add(Problem.error("encoding", enc));
+    return problems;
+  }
+}

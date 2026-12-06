@@ -32,8 +32,10 @@ import tools.jackson.databind.node.ObjectNode;
             + " as set by 'Payload as'). A body that is not text, or when 'binary' is set, goes"
             + " into an attachment named payload, and the payload field is left out. The topic may"
             + " use the wildcards + and #. The connection is shared with every node that uses a"
-            + " service with the same settings, is always a clean session (messages sent while the"
-            + " server was disconnected are not kept), and is made again with a wait of 1 to 60"
+            + " service with the same settings, is a clean session unless the service has 'Keep"
+            + " messages while away' on (then the broker keeps QoS 1 and 2 messages while the node"
+            + " is disabled, redeploying, reconnecting or the server is down, and sends them"
+            + " afterwards, within its own limits), and is made again with a wait of 1 to 60"
             + " seconds between tries when it is lost, with the subscription renewed; this is"
             + " written to the node log. The wait starts again from 1 second only once a connection"
             + " has stayed up 30 seconds: a broker that accepts the connection and drops it again"
@@ -42,13 +44,23 @@ import tools.jackson.databind.node.ObjectNode;
             + " reports a failure to the engine (a crash of the listener) only when it cannot"
             + " recover: the broker refuses the sign-in or the subscription, or 'Give up after' has"
             + " passed. A trigger has no error output: a message that cannot be turned into a flow"
-            + " message is logged and dropped. A message the flow is too busy to take (an inbox"
-            + " closed for want of memory) is dropped too: the node log says so (one line per 10"
-            + " seconds at most) and the node's alarm says how many were dropped since when; it"
-            + " ends when a message is taken again, and the broker-connection alarm wins while"
-            + " that is up. While disabled it is disconnected from the broker; messages published"
-            + " meanwhile are not received, even at QoS 1 or 2 (a clean session); they are not"
-            + " delivered after enable.")
+            + " message is logged and dropped. At QoS 1 or 2 a message is acknowledged to the"
+            + " broker only once the flow has taken it. When the flow is too busy to take it (an"
+            + " inbox closed for want of memory) it is not dropped: it waits at the broker, and the"
+            + " node offers it again after 1, 2, 4 ... up to 30 seconds; the node's alarm says"
+            + " 'waiting for the flow to take messages: N held at the broker' and ends when it is"
+            + " taken, and messages then arrive in order. Every node on the same broker connection"
+            + " (the same service settings) waits too at QoS 1 or 2, with an alarm saying so (QoS 0"
+            + " messages are not held and may overtake them): give a node that"
+            + " must not wait its own service with its own client id. Delivery is at least once: a"
+            + " message taken just before a stop or a lost connection is sent again by the broker,"
+            + " so it may arrive twice; use the message id to drop a repeat if that matters. At QoS"
+            + " 0 a message the flow is too busy to take is dropped: the node log says so (one"
+            + " line per 10 seconds at most) and the node's alarm says how many were dropped since"
+            + " when; it ends when a message is taken again. The broker-connection alarm wins"
+            + " while that is up. While disabled it is disconnected from the broker; messages"
+            + " published meanwhile are delivered after enable only with 'Keep messages while"
+            + " away' on and QoS 1 or 2.")
 public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   public record Config(
@@ -72,7 +84,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               defaultValue = "0",
               help =
                   "The quality of service to ask for: 0 at most once, 1 at least once, 2 exactly"
-                      + " once. The broker may give less.")
+                      + " once between broker and server. The broker may give less. At 1 and 2 a"
+                      + " message is acknowledged only once the flow has taken it, so none is lost"
+                      + " when the flow is busy, and one may arrive twice after a stop (at least"
+                      + " once into the flow, also at 2). 0: a message the busy flow cannot take is"
+                      + " dropped.")
           Integer qos,
       @Field(
               label = "Payload as",
@@ -108,7 +124,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   // Messages the flow refused, and the alarm that says so.
   private final Object busyLock = new Object();
   private volatile boolean busyActive;
-  private boolean busyUp;
+  private volatile boolean busyUp;
   private int busyDropped;
   private java.time.Instant busySince;
   private java.time.Instant busyAlarmAt;
@@ -116,8 +132,53 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** Whether the connection alarm (a flapping broker) is up: it wins over the busy one. */
   private volatile boolean linkAlarmUp;
 
+  /**
+   * The alarm of a QoS 1/2 message waiting at the broker, this node's own refusal or another
+   * node's on the same connection, while it is up; null otherwise.
+   */
+  private volatile String holdAlarm;
+
+  /** Raises the waiting alarm with this text, unless the connection's is up or it says that. */
+  private void hold(TriggerHost<Config> host, String text) {
+    if (linkAlarmUp || busyUp) {
+      return; // the broker connection's alarm wins, and so does one saying messages were dropped
+    }
+    String t = text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
+    if (t.equals(holdAlarm)) {
+      return; // each raise writes an event: only when it says something new
+    }
+    holdAlarm = t;
+    try {
+      host.alarm(t);
+    } catch (TriggerDisabled ex) {
+      // A stale host refuses alarms; the node was replaced.
+    }
+  }
+
+  /** What the alarm says while this node's flow refuses a QoS 1/2 message. */
+  static String waitingAlarm(int held) {
+    return "waiting for the flow to take messages: " + held + " held at the broker";
+  }
+
+  /** What it says while another node on the same connection refuses one (head of line). */
+  static String heldBackAlarm(String refusingFilter, int held) {
+    return "held back: another node on this broker connection (topic "
+        + refusingFilter
+        + ") is not taking messages, "
+        + held
+        + " waiting here. Give this node its own MQTT broker service with its own client id.";
+  }
+
+  /** Messages refused and dropped, and lost when a clean connection dropped. */
+  final java.util.concurrent.atomic.AtomicInteger refusedTotal =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  final java.util.concurrent.atomic.AtomicInteger lostTotal =
+      new java.util.concurrent.atomic.AtomicInteger();
+
   /** One more message was refused: the full reason to the log, the count to the alarm. */
   private void refused(TriggerHost<Config> host, Overloaded e) {
+    refusedTotal.incrementAndGet();
     busy.note(host.log(), e);
     String text;
     synchronized (busyLock) {
@@ -133,6 +194,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       }
       busyUp = true;
       busyAlarmAt = now;
+      holdAlarm = null; // a drop is said over the waiting alarm; that one comes back after it
       text =
           "the flow is backed up: "
               + busyDropped
@@ -205,10 +267,12 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
               @Override
               public void retrying(MqttShared.Retry retry) {
-                if (retry.dropsInARow() > 0) {
-                  // The broker flaps: the alarm stays up until a connection stays up.
+                if (retry.dropsInARow() > 0 || retry.serverRefused()) {
+                  // The broker flaps, or this server has no room for the connection: the
+                  // alarm stays up until a connection stays up.
                   linkAlarmUp = true;
                   endBusy(); // one alarm: this one takes over
+                  holdAlarm = null; // raised again at the next refusal once the link stays up
                   host.alarm(MqttShared.retryAlarm(settings.address(), retry));
                 }
               }
@@ -216,8 +280,85 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               @Override
               public void stayedUp() {
                 linkAlarmUp = false;
-                if (!busyUp) { // a busy alarm is not the connection's to clear
+                if (!busyUp && holdAlarm == null) { // a busy alarm is not the connection's
                   host.clearAlarm();
+                }
+              }
+
+              @Override
+              public void note(String line) {
+                host.log().info(line);
+              }
+
+              @Override
+              public void overflow(String topic) {
+                refused(
+                    host,
+                    new Overloaded(
+                        "MQTT In: more messages are waiting for the flow than the broker"
+                            + " connection may hold (or the server's connections share has no"
+                            + " room); a message on "
+                            + topic
+                            + " was acknowledged and dropped"));
+              }
+
+              @Override
+              public void lostAtDrop(String topic, int count) {
+                lostTotal.addAndGet(count);
+                String text =
+                    count
+                        + (count == 1 ? " message on " : " messages on ")
+                        + topic
+                        + " lost when the broker connection dropped: read, not yet taken, and a"
+                        + " clean session does not get them again";
+                host.log().warn(text + ". 'Keep messages while away' on the service keeps them.");
+                if (!linkAlarmUp) {
+                  synchronized (busyLock) {
+                    // ends, as the busy one, when a message is taken again
+                    busyActive = true;
+                    busyUp = true;
+                    busyAlarmAt = host.now();
+                    if (busySince == null) busySince = busyAlarmAt;
+                  }
+                  try {
+                    host.alarm(text.length() > 200 ? text.substring(0, 199) + "\u2026" : text);
+                  } catch (TriggerDisabled ex) {
+                    // A stale host refuses alarms; the node was replaced.
+                  }
+                }
+              }
+
+              @Override
+              public void droppedOnStop(String topic) {
+                host.log()
+                    .warn(
+                        "A message on "
+                            + topic
+                            + " was acknowledged and dropped: this node stopped before the flow"
+                            + " took it, and other nodes keep the broker connection.");
+              }
+
+              @Override
+              public void waiting(int held) {
+                hold(host, waitingAlarm(held));
+              }
+
+              @Override
+              public void heldBack(String refusingFilter, int held) {
+                hold(host, heldBackAlarm(refusingFilter, held));
+              }
+
+              @Override
+              public void flowing() {
+                if (holdAlarm != null) {
+                  holdAlarm = null;
+                  if (!linkAlarmUp && !busyUp) {
+                    try {
+                      host.clearAlarm();
+                    } catch (TriggerDisabled ex) {
+                      // A stale host refuses alarms; the node was replaced.
+                    }
+                  }
                 }
               }
 
@@ -226,28 +367,53 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                 host.log().error(why, cause);
                 host.fail(new IllegalStateException(why, cause));
               }
+            },
+            new MqttShared.Leases() {
+              @Override
+              public com.modcron.node.ConnectionLease client() {
+                return host.connections().open(MqttShared.clientNeed(settings));
+              }
+
+              @Override
+              public com.modcron.node.ConnectionLease filter(String filter) {
+                return host.connections().open(MqttShared.filterNeed(settings, filter));
+              }
             });
-    link.subscribe(c.topic(), qos, incoming -> receive(host, c.payloadAs(), incoming));
+    link.receive(c.topic(), qos, incoming -> receive(host, c.payloadAs(), incoming));
   }
 
-  /** One message from the broker: into the flow, or dropped with the reason. */
-  void receive(TriggerHost<Config> host, String payloadAs, MqttShared.Incoming incoming) {
+  /**
+   * One message from the broker: into the flow; or at QoS 1/2 refused, to wait at the broker and be
+   * offered again; or at QoS 0 dropped with the reason.
+   */
+  MqttShared.Delivery receive(
+      TriggerHost<Config> host, String payloadAs, MqttShared.Incoming incoming) {
     Message m;
     try {
       m = build(host, incoming, payloadAs);
     } catch (RuntimeException e) {
       host.log().warn("A message on " + incoming.topic() + " was dropped: " + e.getMessage());
-      return;
+      return MqttShared.Delivery.DROPPED;
     }
+    Integer asked = host.config().qos();
+    boolean waits = incoming.qos() > 0 && asked != null && asked > 0;
     try {
       host.emit("out", m);
       if (busyActive) {
         recovered(host);
       }
+      return MqttShared.Delivery.TAKEN;
     } catch (Overloaded e) {
+      if (waits) {
+        busy.note(host.log(), e); // the alarm is the connection's: it knows how many wait
+        return MqttShared.Delivery.REFUSED;
+      }
       refused(host, e);
+      return MqttShared.Delivery.DROPPED;
     } catch (TriggerDisabled e) {
-      // A disabled trigger refuses; the message is dropped.
+      // Disabled or replaced: at QoS 1/2 it waits at the broker for the node that takes it over;
+      // at QoS 0 it is dropped.
+      return waits ? MqttShared.Delivery.REFUSED : MqttShared.Delivery.DROPPED;
     }
   }
 
@@ -319,6 +485,20 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     } catch (CharacterCodingException e) {
       return null;
     }
+  }
+
+  /**
+   * The MQTT client of its broker (one for all nodes on the same broker settings, keyed by them)
+   * and its topic filter: what it opens while connected.
+   */
+  @Override
+  public List<com.modcron.node.ConnectionNeed> connections(
+      Config c, com.modcron.node.ServiceView services) {
+    MqttShared.Settings s = MqttShared.settingsOf(services, c.broker());
+    if (s == null || c.topic() == null || c.topic().isBlank()) {
+      return List.of();
+    }
+    return List.of(MqttShared.clientNeed(s), MqttShared.filterNeed(s, c.topic()));
   }
 
   @Override

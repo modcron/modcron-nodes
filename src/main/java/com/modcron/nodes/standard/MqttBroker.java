@@ -20,7 +20,13 @@ import java.util.List;
     icon = "router",
     description =
         "An MQTT broker and how to sign in to it. MQTT In and MQTT Out nodes that use services with"
-            + " the same settings share one connection to the broker.")
+            + " the same settings share one connection to the broker. MQTT In acknowledges a QoS 1"
+            + " or 2 message to the broker only once the flow has taken it, so the nodes on one"
+            + " connection get its QoS 1 and 2 messages in one line: a node whose flow is busy holds"
+            + " back the others (their alarm says so). Give a node that must not wait for another its own"
+            + " service with its own client id. With 'Keep messages while away' on, the broker"
+            + " also keeps QoS 1 and 2 messages while the nodes are disabled, redeploying,"
+            + " reconnecting or the server is down, and sends them afterwards.")
 public record MqttBroker(
     @Field(
             label = "Broker address",
@@ -41,7 +47,8 @@ public record MqttBroker(
                     + " to one broker must not use the same client id: the broker closes the older"
                     + " one. Nodes that share this service share one connection, so they can use"
                     + " the same id. A duplicate of this service leaves it empty, so give the copy"
-                    + " its own id or leave it empty.")
+                    + " its own id or leave it empty. Required with 'Keep messages while away':"
+                    + " the broker keeps the messages for this id.")
         String clientId,
     @Field(
             label = "User name",
@@ -74,7 +81,46 @@ public record MqttBroker(
                     + " the traffic and the password. Use it only for a test broker with a"
                     + " self-signed certificate. Has an effect only when TLS is on. Off (the"
                     + " default): the certificate must be valid.")
-        Boolean skipTlsChecks) {
+        Boolean skipTlsChecks,
+    @Field(
+            label = "Keep messages while away",
+            kind = FieldKind.BOOLEAN,
+            defaultValue = "false",
+            help =
+                "On: the connection keeps its session at the broker (clean session off). The"
+                    + " broker keeps the subscriptions of MQTT In and queues their QoS 1 and 2"
+                    + " messages while the nodes are disabled, redeploying, reconnecting or the"
+                    + " server is down, and sends them when they are back. The broker decides how"
+                    + " long and how many (its session expiry and queue limits). Needs a fixed"
+                    + " Client id. A message may arrive twice (at least once): use its message id"
+                    + " to drop a repeat if that matters. A message for a topic no MQTT In on"
+                    + " this connection uses any more is acknowledged, dropped and its topic"
+                    + " unsubscribed (one info line): so a node disabled while others on the same"
+                    + " connection run does not get its messages kept. Off (the default): a clean"
+                    + " session; messages published while away are not kept.")
+        Boolean keepWhileAway) {
+
+  static final String KEEP_NEEDS_CLIENT_ID =
+      "'Keep messages while away' needs a fixed Client id: the broker keeps the messages for"
+          + " that id, and a generated one is new at every start. Set a Client id that no other"
+          + " connection to this broker uses, or turn the setting off.";
+
+  public MqttBroker {
+    if (Boolean.TRUE.equals(keepWhileAway) && (clientId == null || clientId.isBlank())) {
+      throw new IllegalArgumentException(KEEP_NEEDS_CLIENT_ID);
+    }
+  }
+
+  /** Without 'Keep messages while away' (off). */
+  public MqttBroker(
+      String url,
+      String clientId,
+      String username,
+      String password,
+      Boolean tls,
+      Boolean skipTlsChecks) {
+    this(url, clientId, username, password, tls, skipTlsChecks, false);
+  }
 
   static final String MOVED =
       "This node now takes its broker from a service: add an MQTT broker service and choose it"
@@ -93,7 +139,8 @@ public record MqttBroker(
         clientId == null ? "" : clientId.strip(),
         username,
         password,
-        Boolean.TRUE.equals(skipTlsChecks));
+        Boolean.TRUE.equals(skipTlsChecks),
+        Boolean.TRUE.equals(keepWhileAway));
   }
 
   /** The service a node names. */

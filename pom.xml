@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.modcron</groupId>
   <artifactId>modcron-nodes-standard</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0-SNAPSHOT</version>
   <name>Modcron standard nodes</name>
   <description>The standard nodes plugin jar shipped with Modcron.</description>
 
@@ -146,6 +146,16 @@
                 <filter>
                   <artifact>dnsjava:dnsjava</artifact>
                   <excludes><exclude>META-INF/LICENSE</exclude></excludes>
+                </filter>
+                <!-- Our patched copies of these Paho classes (src/main/java/org/eclipse/paho/...,
+                     Paho issue #850) are the only ones in the jar. -->
+                <filter>
+                  <artifact>org.eclipse.paho:org.eclipse.paho.client.mqttv3</artifact>
+                  <excludes>
+                    <exclude>org/eclipse/paho/client/mqttv3/internal/CommsReceiver*.class</exclude>
+                    <exclude>org/eclipse/paho/client/mqttv3/internal/CommsSender*.class</exclude>
+                    <exclude>org/eclipse/paho/client/mqttv3/internal/CommsCallback*.class</exclude>
+                  </excludes>
                 </filter>
                 <filter>
                   <artifact>*:*</artifact>

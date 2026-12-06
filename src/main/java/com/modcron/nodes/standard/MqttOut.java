@@ -118,8 +118,9 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
 
               @Override
               public void retrying(MqttShared.Retry retry) {
-                if (retry.dropsInARow() > 0) {
-                  // The broker flaps: the alarm stays up until a connection stays up.
+                if (retry.dropsInARow() > 0 || retry.serverRefused()) {
+                  // The broker flaps, or this server has no room for the connection: the
+                  // alarm stays up until a connection stays up.
                   host.alarm(MqttShared.retryAlarm(settings.address(), retry));
                 }
               }
@@ -132,6 +133,17 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               @Override
               public void failed(String why, Throwable cause) {
                 host.log().error(why, cause);
+              }
+            },
+            new MqttShared.Leases() {
+              @Override
+              public com.modcron.node.ConnectionLease client() {
+                return host.connections().open(MqttShared.clientNeed(settings));
+              }
+
+              @Override
+              public com.modcron.node.ConnectionLease filter(String filter) {
+                return host.connections().open(MqttShared.filterNeed(settings, filter));
               }
             });
   }
@@ -205,6 +217,17 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
     }
     return (value.isString() ? value.asString() : value.toString())
         .getBytes(StandardCharsets.UTF_8);
+  }
+
+  /**
+   * The MQTT client of its broker (one for all nodes on the same broker settings, keyed by them)
+   * and nothing more: what it opens while connected.
+   */
+  @Override
+  public List<com.modcron.node.ConnectionNeed> connections(
+      Config c, com.modcron.node.ServiceView services) {
+    MqttShared.Settings s = MqttShared.settingsOf(services, c.broker());
+    return s == null ? List.of() : List.of(MqttShared.clientNeed(s));
   }
 
   @Override

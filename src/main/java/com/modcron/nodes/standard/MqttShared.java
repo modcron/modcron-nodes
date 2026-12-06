@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.ConnectionLease;
+import com.modcron.node.ConnectionsFull;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -32,8 +34,16 @@ import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
  * seconds, each 20 % earlier or later at random. The wait starts again from 1 second only once a
  * connection has stayed up {@link #STABLE_SECONDS} seconds: a broker that accepts a connection and
  * drops it at once (a client id used twice is one cause) gets a growing wait, not one second every
- * time. Subscriptions are made again after each reconnect, because sessions are always
- * clean. Nothing here throws to the engine: events go to the links.
+ * time. Subscriptions are made again after each reconnect. Nothing here throws to the
+ * engine: events go to the links.
+ *
+ * <p>Messages are acknowledged to the broker only once every node they are for has taken them
+ * (manual acks): one in-order stream per connection, handed to the nodes on a thread of the
+ * connection's own. A node that refuses a message at QoS 1 or 2 ({@link Delivery#REFUSED}) is
+ * offered it again at the busy back-off (1, 2 ... 30 seconds, 20 % either way), and every message
+ * after it on that connection waits: the broker holds them, unacknowledged. With {@link
+ * Settings#keepWhileAway} the session is not clean, so the broker also keeps the subscriptions and
+ * the QoS 1/2 messages while the client is away, and sends again what was not acknowledged.
  */
 final class MqttShared {
   private MqttShared() {}
@@ -56,9 +66,19 @@ final class MqttShared {
 
   /** What a node tells the broker and how it signs in. */
   record Settings(
-      String uri, String clientId, String username, String password, boolean insecureTls) {
+      String uri,
+      String clientId,
+      String username,
+      String password,
+      boolean insecureTls,
+      boolean keepWhileAway) {
     Settings(String uri, String clientId, String username, String password) {
-      this(uri, clientId, username, password, false);
+      this(uri, clientId, username, password, false, false);
+    }
+
+    Settings(
+        String uri, String clientId, String username, String password, boolean insecureTls) {
+      this(uri, clientId, username, password, insecureTls, false);
     }
 
     /** The address for logs and messages: never with user info, whatever {@link #uri} holds. */
@@ -69,15 +89,129 @@ final class MqttShared {
     /** What makes two nodes share a connection. The password is only kept as a hash. */
     Key key() {
       return new Key(
-          uri, clientId, username == null ? "" : username, sha256(password), insecureTls);
+          uri,
+          clientId,
+          username == null ? "" : username,
+          sha256(password),
+          insecureTls,
+          keepWhileAway);
     }
   }
 
   record Key(
-      String uri, String clientId, String username, String passwordHash, boolean insecureTls) {}
+      String uri,
+      String clientId,
+      String username,
+      String passwordHash,
+      boolean insecureTls,
+      boolean keepWhileAway) {}
 
   /** One incoming message, as the broker sent it. */
   record Incoming(String topic, byte[] payload, int qos, boolean retained, boolean duplicate) {}
+
+  /** What a node did with a message it was handed. */
+  enum Delivery {
+    /** Taken into the flow. */
+    TAKEN,
+    /** Not taken, for good (it cannot become a flow message, or it is QoS 0): not offered again. */
+    DROPPED,
+    /** Not taken now (the flow is busy, the node disabled or replaced): offer it again later. */
+    REFUSED
+  }
+
+  /** A node's handling of the messages of one subscription. */
+  @FunctionalInterface
+  interface Receiver {
+    Delivery receive(Incoming in);
+  }
+
+  /** The most seconds between two offers of a refused message (the busy back-off). */
+  static final int MAX_REFUSED_BACKOFF_SECONDS = 30;
+
+  /**
+   * The most bytes of QoS 1/2 messages a connection holds that the nodes have not all taken, each
+   * also taken from its place in the server's connections share . Paho's
+   * reading never waits for the flow: a message past this, or one the share has no room for, is
+   * acknowledged and dropped with the node's "backed up" alarm, as before. Below it, the
+   * broker's own in-flight window (10 to 32 on common brokers) is what stops the sending.
+   */
+  static volatile long maxHeldBytes = 1024 * 1024;
+
+  /**
+   * And the most such messages: Paho's in-flight window (a bound of the design). Past it a QoS
+   * 1/2 message is acknowledged and dropped with the node's alarm, counted as refused.
+   */
+  static final int MAX_HELD = MqttConnectOptions.MAX_INFLIGHT_DEFAULT;
+
+  /** {@link #MAX_HELD}; tests set it below the broker's window (Moquette's is 10, others 32). */
+  static volatile int maxHeld = MAX_HELD;
+
+  /** The keepalive, in seconds: tests make it shorter to run a busy flow past it. */
+  static volatile int keepAliveSeconds = 30;
+
+  /**
+   * The QoS 1/2 messages Paho had read but not yet handed to us when the connection was lost: its
+   * callback queue, which Paho clears at the next connect. Read through reflection (Paho 1.2.5
+   * keeps it private); an empty list if that is not possible.
+   */
+  static List<org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish> pahoInbound(
+      MqttAsyncClient client) {
+    List<org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish> out = new java.util.ArrayList<>();
+    try {
+      java.lang.reflect.Field comms = MqttAsyncClient.class.getDeclaredField("comms");
+      comms.setAccessible(true);
+      Object cc = comms.get(client);
+      java.lang.reflect.Field cb = cc.getClass().getDeclaredField("callback");
+      cb.setAccessible(true);
+      Object callback = cb.get(cc);
+      java.lang.reflect.Field q = callback.getClass().getDeclaredField("messageQueue");
+      q.setAccessible(true);
+      java.util.Vector<?> queue = (java.util.Vector<?>) q.get(callback);
+      synchronized (queue) {
+        for (Object o : queue) {
+          if (o instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish p
+              && p.getMessage().getQos() > 0) {
+            out.add(p);
+          }
+        }
+      }
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      // another Paho: nothing to count; said once in the server log (pahoInboundReadable)
+      return null;
+    }
+    return out;
+  }
+
+  private static final java.util.concurrent.atomic.AtomicBoolean PAHO_INBOUND_CHECKED =
+      new java.util.concurrent.atomic.AtomicBoolean();
+
+  /**
+   * Once per server run, at the first client: whether Paho's callback queue can be read, and a
+   * warning in the server log if not, so a Paho that renamed its fields is never silent.
+   */
+  static void checkPahoInbound(MqttAsyncClient client) {
+    if (PAHO_INBOUND_CHECKED.compareAndSet(false, true) && pahoInbound(client) == null) {
+      LOG.log(
+          System.Logger.Level.WARNING,
+          "MQTT In cannot read the MQTT client's inbound queue (a Paho other than 1.2.5?): QoS 1"
+              + " and 2 messages lost when a clean-session connection drops are not counted or"
+              + " alarmed.");
+    }
+  }
+
+  /** What a held message counts for: its payload, topic and the frame around them. */
+  static long frameBytes(Incoming in) {
+    return in.payload().length + 2L * in.topic().length() + 16;
+  }
+
+  /** Tests: runs after a message was taken and before it is acknowledged to the broker. */
+  static volatile Runnable beforeAck = null;
+
+  /** 1, 2, 4 ... 30 seconds, each 20 % earlier or later at random: when to offer it again. */
+  static long refusedBackoffMillis(int attempt) {
+    long base = Math.min(MAX_REFUSED_BACKOFF_SECONDS, 1L << Math.min(attempt, 20)) * unitMillis;
+    return Math.max(1, Math.round(base * jitter.getAsDouble()));
+  }
 
   /**
    * The connection will be tried again after {@code waitMillis}. {@code dropsInARow} is how many
@@ -86,7 +220,74 @@ final class MqttShared {
    * many attempts in a row since then could not connect at all (0 if the last attempt was a
    * connection that was made and dropped), and {@code since} when the first of them failed.
    */
-  record Retry(int dropsInARow, long waitMillis, String why, int tries, java.time.Instant since) {}
+  record Retry(
+      int dropsInARow,
+      long waitMillis,
+      String why,
+      int tries,
+      java.time.Instant since,
+      boolean serverRefused) {
+    Retry(int dropsInARow, long waitMillis, String why, int tries, java.time.Instant since) {
+      this(dropsInARow, waitMillis, why, tries, since, false);
+    }
+  }
+
+  /** What a client holds while connected, charged to the server's connections share. */
+  static final long CLIENT_BYTES = 64 * 1024;
+
+  /** And per topic filter it is subscribed to. */
+  static final long SUBSCRIPTION_BYTES = 8 * 1024;
+
+  /** The platform threads a Paho client runs while connected. */
+  static final int CLIENT_THREADS = 4;
+
+  /**
+   * Where a connection takes its place in the server's connections share: a node's {@code
+   * host.connections().open(need)} with the needs it declares (the connection rule). Each
+   * throws {@link ConnectionsFull} when the server has no room.
+   */
+  interface Leases {
+    /** The client's place: {@link #clientNeed}. */
+    ConnectionLease client();
+
+    /** A topic filter's place: {@link #filterNeed}. */
+    ConnectionLease filter(String filter);
+  }
+
+  /**
+   * What a client to the broker of this service holds while connected: the node's declared
+   * need. Nodes on one service share one client, and one place; the key is a hash, never a secret.
+   */
+  static com.modcron.node.ConnectionNeed clientNeed(Settings settings) {
+    return new com.modcron.node.ConnectionNeed(
+        sha256("mqtt-client\n" + settings.key()), "mqtt", CLIENT_BYTES, CLIENT_THREADS);
+  }
+
+  /** What one topic filter on that client holds. */
+  static com.modcron.node.ConnectionNeed filterNeed(Settings settings, String filter) {
+    return new com.modcron.node.ConnectionNeed(
+        sha256("mqtt-filter\n" + settings.key() + "\n" + filter), "mqtt", SUBSCRIPTION_BYTES, 0);
+  }
+
+  /**
+   * The broker settings of a service the config names, read at deploy (core's ServiceView), or null
+   * when it is missing or not usable: then the node declares no need (the draft check reports the
+   * config).
+   */
+  static Settings settingsOf(com.modcron.node.ServiceView services, String brokerService) {
+    if (brokerService == null || brokerService.isBlank()) {
+      return null;
+    }
+    MqttBroker b = services.service(brokerService, MqttBroker.class);
+    if (b == null) {
+      return null;
+    }
+    try {
+      return b.settings();
+    } catch (com.modcron.node.NodeError | RuntimeException e) {
+      return null;
+    }
+  }
 
   /** What happens to a connection, told to every link on it. Called on threads of the client. */
   interface Events {
@@ -107,16 +308,73 @@ final class MqttShared {
      * link's give-up time has passed.
      */
     default void failed(String why, Throwable cause) {}
+
+    /**
+     * This node refused a QoS 1/2 message and is offered it again at the busy back-off; {@code held}
+     * messages for it are not yet taken (none of them acknowledged to the broker). Told at every
+     * refusal.
+     */
+    default void waiting(int held) {}
+
+    /**
+     * Another node on this connection (subscribed to {@code refusingFilter}) refuses a message, and
+     * {@code held} messages for this node wait behind it (head of line). Told at every refusal.
+     */
+    default void heldBack(String refusingFilter, int held) {}
+
+    /** The message this node waited on ({@link #waiting} or {@link #heldBack}) has been taken. */
+    default void flowing() {}
+
+    /**
+     * A QoS 1/2 message for this node was acknowledged and dropped: the connection holds as many
+     * waiting messages as it may ({@link #maxHeldBytes}, or the server's share has no room).
+     */
+    default void overflow(String topic) {}
+
+    /**
+     * A QoS 1/2 message was offered to this node, which stopped before taking it, while other
+     * nodes keep the connection: acknowledged and dropped, so it does not hold the broker's window
+     * .
+     */
+    default void droppedOnStop(String topic) {}
+
+    /**
+     * The connection was lost with {@code count} QoS 1/2 messages for this node read by Paho and
+     * not yet handed over; with a clean session the broker does not send them again
+     * (rule: counted and alarmed, never silently gone).
+     */
+    default void lostAtDrop(String topic, int count) {}
+
+    /** Something worth one info line in the node log (told to one node of the connection). */
+    default void note(String line) {}
   }
+
+  /**
+   * The topic filters each kept session ({@link Settings#keepWhileAway}) has subscribed to in this
+   * server run, by key: what a message no node wants any more can be unsubscribed by.
+   */
+  /** The info line of {@link #unsubscribeUnwanted} at most this often per topic: tests shorten it. */
+  static volatile long noteEveryMillis = 10 * 60_000;
+
+  private static final Map<Key, java.util.Set<String>> SUBSCRIBED =
+      new java.util.concurrent.ConcurrentHashMap<>();
 
   private static final Map<Key, Connection> CONNECTIONS = new HashMap<>();
 
   /** Opens a link to the connection for these settings, starting it if it is the first. */
   static Link open(Settings settings, long giveUpMillis, Events events) {
+    return open(settings, giveUpMillis, events, null);
+  }
+
+  /**
+   * As {@link #open(Settings, long, Events)}, the connection taking its place in the server's
+   * connections share through {@code leases} (one place per shared connection, not per node).
+   */
+  static Link open(Settings settings, long giveUpMillis, Events events, Leases leases) {
     synchronized (CONNECTIONS) {
       Connection c =
           CONNECTIONS.computeIfAbsent(settings.key(), k -> new Connection(settings, ENDING.get(k)));
-      Link link = new Link(c, giveUpMillis, events);
+      Link link = new Link(c, giveUpMillis, events, leases);
       c.links.add(link);
       c.start();
       if (c.connected) {
@@ -170,18 +428,40 @@ final class MqttShared {
     final long giveUpMillis;
     final Events events;
     final List<Sub> subs = new CopyOnWriteArrayList<>();
+    final Leases leases;
     volatile boolean givenUp;
     private volatile boolean closed;
 
-    private Link(Connection connection, long giveUpMillis, Events events) {
+    /**
+     * Set once the link has left its connection, after the connection itself was closed if it was
+     * the last: whoever sees it set also sees the connection's {@code closed} (the stop rule).
+     */
+    private volatile boolean gone;
+
+    private Link(Connection connection, long giveUpMillis, Events events, Leases leases) {
       this.connection = connection;
       this.giveUpMillis = giveUpMillis;
       this.events = events;
+      this.leases = leases;
     }
 
     /** Receives messages whose topic matches the filter. May be called while connecting. */
     void subscribe(String filter, int qos, Consumer<Incoming> consumer) {
-      Sub sub = new Sub(filter, qos, consumer);
+      receive(
+          filter,
+          qos,
+          in -> {
+            consumer.accept(in);
+            return Delivery.TAKEN;
+          });
+    }
+
+    /**
+     * Receives messages whose topic matches the filter, saying for each whether it was taken: a
+     * QoS 1/2 message is acknowledged to the broker only once taken or dropped.
+     */
+    void receive(String filter, int qos, Receiver receiver) {
+      Sub sub = new Sub(filter, qos, receiver);
       subs.add(sub);
       connection.subscribeLater(this, sub);
     }
@@ -227,7 +507,9 @@ final class MqttShared {
           ENDING.put(connection.settings.key(), connection);
           connection.close();
         }
+        gone = true;
       }
+      connection.wakeDeliverer();
       if (last && wasConnected) {
         // the node's stop returns once its connected client has left the broker, bounded:
         // a stopped instance has let go (the disable rule). A client still connecting is let
@@ -238,7 +520,45 @@ final class MqttShared {
     }
   }
 
-  private record Sub(String filter, int qos, Consumer<Incoming> consumer) {}
+  private record Sub(String filter, int qos, Receiver receiver) {}
+
+  /** A message for one node's subscription. */
+  private record Target(Link link, Sub sub) {}
+
+  /**
+   * A message as it arrived, waiting until every node it is for has taken it ({@code next} is the
+   * first target not done), then acknowledged if its connection is still the one it came on.
+   */
+  private static final class Arrival {
+    final Incoming in;
+    final int id;
+    final int qos;
+    final long generation;
+    final List<Target> targets;
+    volatile int next;
+
+    /** The bytes it holds, and the lease they were taken from (null: none). */
+    long bytes;
+    ConnectionLease charged;
+
+    Arrival(Incoming in, int id, int qos, long generation, List<Target> targets) {
+      this.in = in;
+      this.id = id;
+      this.qos = qos;
+      this.generation = generation;
+      this.targets = targets;
+    }
+
+    /** Whether a target from {@code next} on is this link's. */
+    boolean pendingFor(Link link) {
+      for (int i = next; i < targets.size(); i++) {
+        if (targets.get(i).link() == link) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
 
   private static final class Connection implements MqttCallback {
     final Settings settings;
@@ -253,11 +573,24 @@ final class MqttShared {
     volatile boolean closed;
     volatile boolean refused;
     private volatile Thread thread;
+
+    /** Its places in the server's connections share while connected (client, filters), or null. */
+    private volatile List<ConnectionLease> lease;
+
     private volatile long downSince = System.nanoTime();
     private volatile String lostWhy;
 
     /** The connection of the same key that was closed just before this one, still ending. */
     private final Connection predecessor;
+
+    /** Messages not yet taken by every node they are for, in arrival order; the lock for them. */
+    private final java.util.ArrayDeque<Arrival> arrivals = new java.util.ArrayDeque<>();
+
+    /** Counts the connections made: an acknowledgement goes only on the one the message came on. */
+    private volatile long generation;
+
+    /** Hands the arrivals to the nodes, in order. */
+    private volatile Thread deliverer;
 
     Connection(Settings settings, Connection predecessor) {
       this.settings = settings;
@@ -278,12 +611,19 @@ final class MqttShared {
     }
 
     void close() {
-      closed = true;
+      synchronized (arrivals) {
+        // under the arrivals' lock: an acknowledgement is decided before the client is shut down
+        // (on the connection's thread, after this), never during it
+        closed = true;
+      }
       // wake the loop wherever it waits, not only by interrupt: Paho turns an interrupt during a
       // subscribe's wait into an MqttException and clears it, and the loop then waited on lost
       // for ever, its client kept connected
       lost.release();
       retry.release();
+      synchronized (arrivals) {
+        arrivals.notifyAll(); // the deliverer ends; nothing more is acknowledged
+      }
       Thread t = thread;
       if (t != null) {
         t.interrupt();
@@ -437,7 +777,66 @@ final class MqttShared {
         loop();
       } finally {
         shutdownClient();
+        giveBackLease();
         ENDING.remove(settings.key(), this);
+      }
+    }
+
+    /**
+     * Takes this connection's place in the server's connections share before it connects: the
+     * client and each topic filter it subscribes to. Null if no node of it gives a way to (an older
+     * server): it connects without.
+     *
+     * @throws ConnectionsFull when the server has no room for it now
+     */
+    private void takeLease() {
+      if (lease != null) {
+        return;
+      }
+      List<ConnectionLease> taken = new java.util.ArrayList<>();
+      try {
+        boolean client = false;
+        java.util.Set<String> filters = new java.util.HashSet<>();
+        for (Link l : links) {
+          if (l.leases == null) {
+            continue;
+          }
+          if (!client) {
+            taken.add(l.leases.client());
+            client = true;
+          }
+          for (Sub s : l.subs) {
+            if (filters.add(s.filter())) {
+              taken.add(l.leases.filter(s.filter()));
+            }
+          }
+        }
+        lease = taken;
+      } catch (UnsupportedOperationException e) {
+        // A server without the connections share (before 0.3): nothing to take.
+        closeAll(taken);
+      } catch (RuntimeException e) {
+        closeAll(taken); // all or nothing: a refused filter gives back the client's place too
+        throw e;
+      }
+    }
+
+    private static void closeAll(List<ConnectionLease> leases) {
+      for (ConnectionLease l : leases) {
+        try {
+          l.close();
+        } catch (RuntimeException e) {
+          // Closing a lease does not fail; nothing to do if it did.
+        }
+      }
+    }
+
+    /** Gives back the place in the share: whenever the client is not connected. */
+    private void giveBackLease() {
+      List<ConnectionLease> l = lease;
+      lease = null;
+      if (l != null) {
+        closeAll(l);
       }
     }
 
@@ -461,9 +860,14 @@ final class MqttShared {
       java.time.Instant since = null;
       String lastWhy = null;
       boolean again = false;
+      boolean serverRefused = false; // the last attempt was refused by this server
       try {
         client = new MqttAsyncClient(settings.uri(), clientId, new MemoryPersistence());
         client.setCallback(this);
+        // acknowledged once the nodes have taken it; QoS 0 has nothing to acknowledge
+        client.setManualAcks(true);
+        checkPahoInbound(client);
+        deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverAll);
       } catch (MqttException e) {
         refuse("Cannot set up the MQTT client: " + e.getMessage(), e);
         return;
@@ -471,6 +875,32 @@ final class MqttShared {
       while (!closed) {
         try {
           lost.drainPermits();
+          try {
+            takeLease();
+          } catch (ConnectionsFull e) {
+            // This server, not the broker: never a failure of the node, nor towards "Give up
+            // after"; it tries again at the growing wait, with the alarm saying why.
+            serverRefused = true;
+            lastWhy = "this server refused it: " + e.getMessage();
+            String why = lastWhy;
+            for (Link l : links) {
+              safely(() -> l.events.lost(why));
+            }
+            if (closed) {
+              return;
+            }
+            long wait = backoffMillis(attempt++);
+            var refusedNow = new Retry(drops, wait, why, tries, since, true);
+            for (Link l : links) {
+              safely(() -> l.events.retrying(refusedNow));
+            }
+            if (!sleepUntil(System.nanoTime() + wait * 1_000_000, false)) {
+              return;
+            }
+            continue;
+          }
+          // before the connect: a kept session's messages may come before connectOnce returns
+          generation++;
           connectOnce();
           long upSince = System.nanoTime();
           synchronized (stateLock) {
@@ -498,8 +928,9 @@ final class MqttShared {
             for (Link l : links) {
               l.givenUp = false;
             }
-            if (drops > 0) {
+            if (drops > 0 || serverRefused) {
               drops = 0;
+              serverRefused = false;
               for (Link l : links) {
                 safely(l.events::stayedUp);
               }
@@ -508,7 +939,9 @@ final class MqttShared {
           }
           // Lost: connectionLost has set connected to false and told the links.
           lastWhy = lostWhy;
+          giveBackLease();
         } catch (MqttException e) {
+          giveBackLease();
           if (closed) {
             return;
           }
@@ -552,25 +985,36 @@ final class MqttShared {
         for (Link l : links) {
           safely(() -> l.events.retrying(retryNow));
         }
-        long slice = Math.max(1, unitMillis);
-        long until = System.nanoTime() + wait * 1_000_000;
-        while (!closed && System.nanoTime() < until) {
-          checkGiveUp();
-          try {
-            Thread.sleep(Math.min(slice, Math.max(1, (until - System.nanoTime()) / 1_000_000)));
-          } catch (InterruptedException e) {
-            return;
-          }
+        if (!sleepUntil(System.nanoTime() + wait * 1_000_000, true)) {
+          return;
         }
       }
     }
 
+    /** Waits until then, or until closed; false if interrupted. */
+    private boolean sleepUntil(long until, boolean giveUpCounts) {
+      long slice = Math.max(1, unitMillis);
+      while (!closed && System.nanoTime() < until) {
+        if (giveUpCounts) {
+          checkGiveUp();
+        }
+        try {
+          Thread.sleep(Math.min(slice, Math.max(1, (until - System.nanoTime()) / 1_000_000)));
+        } catch (InterruptedException e) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     private void connectOnce() throws MqttException {
       MqttConnectOptions o = new MqttConnectOptions();
-      o.setCleanSession(true);
+      // a kept session: the broker keeps the subscriptions and the QoS 1/2 messages while
+      // the client is away, and sends again what was not acknowledged
+      o.setCleanSession(!settings.keepWhileAway());
       o.setAutomaticReconnect(false);
       o.setConnectionTimeout(10);
-      o.setKeepAliveInterval(30);
+      o.setKeepAliveInterval(keepAliveSeconds);
       if (settings.insecureTls() && settings.uri().startsWith("ssl")) {
         o.setSocketFactory(insecureSocketFactory());
         o.setHttpsHostnameVerificationEnabled(false);
@@ -604,6 +1048,11 @@ final class MqttShared {
 
     private boolean subscribeNow(String filter, int qos) {
       try {
+        if (settings.keepWhileAway()) {
+          SUBSCRIBED
+              .computeIfAbsent(settings.key(), k -> java.util.concurrent.ConcurrentHashMap.newKeySet())
+              .add(filter);
+        }
         IMqttToken token = client.subscribe(filter, qos);
         token.waitForCompletion(15_000);
         int[] granted = token.getGrantedQos();
@@ -637,6 +1086,13 @@ final class MqttShared {
 
     void dropSubscriptions(Link link) {
       if (!connected || closed) {
+        return;
+      }
+      if (settings.keepWhileAway()) {
+        // a node stopped to be disabled or redeployed keeps its subscription at the broker, so the
+        // messages meanwhile are kept for it; a stop cannot tell a disable from a removal,
+        // so a filter no node wants any more is unsubscribed when a message comes for it
+        // (unsubscribeUnwanted), that message acknowledged and dropped
         return;
       }
       for (Sub s : link.subs) {
@@ -714,6 +1170,44 @@ final class MqttShared {
       if (downSince == Long.MAX_VALUE) {
         downSince = System.nanoTime(); // not while it is flapping: the clock runs on
       }
+      if (settings.keepWhileAway()) {
+        // the broker sends again what was not acknowledged: not handed over twice from here
+        synchronized (arrivals) {
+          arrivals.removeIf(
+              a -> {
+                if (a.next == 0 && a != delivering) {
+                  release(a);
+                  return true;
+                }
+                return false;
+              });
+          arrivals.notifyAll();
+        }
+      }
+      if (!settings.keepWhileAway()) {
+        // Paho has stopped its callback thread and clears what it still holds at the next
+        // connect; a clean session means the broker never sends those again: say so per node.
+        // (A kept session: the broker sends them again, unacknowledged as they are.)
+        MqttAsyncClient c = client;
+        if (c != null) {
+          Map<Link, Map<String, Integer>> stranded = new java.util.LinkedHashMap<>();
+          var inbound = pahoInbound(c);
+          for (var p : inbound == null ? List.<org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish>of() : inbound) {
+            for (Link l : links) {
+              for (Sub s : l.subs) {
+                if (matches(s.filter(), p.getTopicName())) {
+                  stranded
+                      .computeIfAbsent(l, k -> new java.util.LinkedHashMap<>())
+                      .merge(p.getTopicName(), 1, Integer::sum);
+                }
+              }
+            }
+          }
+          stranded.forEach(
+              (l, byTopic) ->
+                  byTopic.forEach((t, n) -> safely(() -> l.events.lostAtDrop(t, n))));
+        }
+      }
       String why = cause == null ? "unknown reason" : String.valueOf(cause.getMessage());
       lostWhy = why;
       for (Link l : links) {
@@ -731,12 +1225,341 @@ final class MqttShared {
               message.getQos(),
               message.isRetained(),
               message.isDuplicate());
+      List<Target> targets = new java.util.ArrayList<>();
       for (Link l : links) {
         for (Sub s : l.subs) {
           if (matches(s.filter(), topic)) {
-            // An exception here would make the client drop the connection.
-            safely(() -> s.consumer().accept(in));
+            targets.add(new Target(l, s));
           }
+        }
+      }
+      // Paho's callback thread never waits here : it also reads PINGRESPs'
+      // turn and completes MQTT Out's tokens, so a wait for the flow cost the connection.
+      if (message.getQos() == 0) {
+        // nothing to acknowledge, nothing to hold: handed over at once, out of the line, a refused
+        // one dropped with the node's alarm, as before
+        for (Target t : targets) {
+          safely(() -> t.sub().receiver().receive(in));
+        }
+        if (targets.isEmpty() && settings.keepWhileAway()) {
+          unsubscribeUnwanted(topic);
+        }
+        return;
+      }
+      Arrival a = new Arrival(in, message.getId(), message.getQos(), generation, targets);
+      boolean full;
+      synchronized (arrivals) {
+        if (closed) {
+          return; // not acknowledged: the broker has it (sent again with a kept session)
+        }
+        for (Arrival h : arrivals) {
+          if (h.id == a.id && h.generation == a.generation) {
+            // the broker sent it again while we hold it unacknowledged (some brokers resend on a
+            // timer, Moquette among them): the held one is acknowledged when taken
+            return;
+          }
+        }
+        full = !hold(a);
+        if (!full) {
+          arrivals.add(a);
+          arrivals.notifyAll();
+        }
+      }
+      if (full) {
+        // acknowledged out of the line's order (brokers match acknowledgements by packet id) and
+        // dropped, said on each node it was for
+        acknowledge(a);
+        for (Target t : targets) {
+          safely(() -> t.link().events.overflow(topic));
+        }
+      }
+    }
+
+    /** Takes the arrival's bytes, under the bounds and from the share; false if it may not. */
+    private boolean hold(Arrival a) {
+      long bytes = frameBytes(a.in);
+      long held = 0;
+      for (Arrival h : arrivals) {
+        held += h.bytes;
+      }
+      if (!arrivals.isEmpty() && (arrivals.size() >= maxHeld || held + bytes > maxHeldBytes)) {
+        return false;
+      }
+      List<ConnectionLease> l = lease;
+      ConnectionLease share = l == null || l.isEmpty() ? null : l.get(0);
+      if (share != null) {
+        try {
+          if (!share.take(bytes)) {
+            return false;
+          }
+        } catch (RuntimeException e) {
+          share = null; // a lease that cannot count bytes (an older server): the bounds only
+        }
+      }
+      a.bytes = bytes;
+      a.charged = share;
+      return true;
+    }
+
+    /** Gives back what a held arrival took from the share. Under the arrivals' lock. */
+    private static void release(Arrival a) {
+      ConnectionLease c = a.charged;
+      a.charged = null;
+      if (c != null) {
+        try {
+          c.give(a.bytes);
+        } catch (RuntimeException e) {
+          // a closed lease has given everything back already
+        }
+      }
+      a.bytes = 0;
+    }
+
+    /** Wakes the deliverer, waiting out a back-off for a node that has just left. */
+    void wakeDeliverer() {
+      synchronized (arrivals) {
+        arrivals.notifyAll();
+      }
+    }
+
+    /** The arrival being handed over now (kept when a lost connection drops the others). */
+    private volatile Arrival delivering;
+
+    /** The deliverer's loop: each arrival in turn, to every node it is for, then acknowledged. */
+    private void deliverAll() {
+      while (true) {
+        Arrival a;
+        synchronized (arrivals) {
+          while (arrivals.isEmpty() && !closed) {
+            try {
+              arrivals.wait();
+            } catch (InterruptedException e) {
+              return;
+            }
+          }
+          if (closed) {
+            for (Arrival left : arrivals) {
+              release(left);
+            }
+            return;
+          }
+          a = arrivals.peek();
+          delivering = a;
+        }
+        boolean done = deliver(a);
+        if (done) {
+          acknowledge(a); // while still held: a resend of it meanwhile is recognised, not queued
+        }
+        synchronized (arrivals) {
+          delivering = null;
+          arrivals.remove(a);
+          release(a);
+          arrivals.notifyAll();
+        }
+        if (done && a.targets.isEmpty() && settings.keepWhileAway()) {
+          unsubscribeUnwanted(a.in.topic());
+        }
+      }
+    }
+
+    /**
+     * Hands one arrival to each node it is for, offering it again to a node that refuses it.
+     * True if every node took or dropped it, or stopped before taking it while others keep the
+     * connection (dropped); false if it must stay unacknowledged (the connection closed, or,
+     * with a kept session, the connection was lost: the broker sends it again).
+     */
+    private boolean deliver(Arrival a) {
+      for (int i = 0; i < a.targets.size(); i++) {
+        a.next = i;
+        Target t = a.targets.get(i);
+        int attempt = 0;
+        java.util.Set<Link> told = new java.util.LinkedHashSet<>();
+        while (true) {
+          if (closed || stale(a)) {
+            tellFlowing(told);
+            return false;
+          }
+          if (t.link().gone) {
+            if (closed) {
+              tellFlowing(told);
+              return false; // it was the last: the connection's end decides, as above
+            }
+            // its node stopped and the others keep the connection: not acknowledging would hold
+            // a slot of the broker's window until the next reconnect, and a clean session never
+            // sends it again; acknowledged and dropped, said in its node log
+            safely(() -> t.link().events.droppedOnStop(a.in.topic()));
+            break;
+          }
+          Delivery d;
+          try {
+            d = t.sub().receiver().receive(a.in);
+          } catch (RuntimeException e) {
+            d = Delivery.DROPPED; // a node's own handler failed; it must not stop the others
+          }
+          if (d != Delivery.REFUSED || a.qos == 0) {
+            break; // a QoS 0 message is never offered again: nothing holds it at the broker
+          }
+          told.add(t.link());
+          safely(() -> t.link().events.waiting(heldFor(t.link())));
+          for (Link other : links) {
+            if (other != t.link()) {
+              int held = heldFor(other);
+              if (held > 0) {
+                told.add(other);
+                safely(() -> other.events.heldBack(t.sub().filter(), held));
+              }
+            }
+          }
+          long until = System.nanoTime() + refusedBackoffMillis(attempt++) * 1_000_000;
+          synchronized (arrivals) {
+            long left;
+            while (!closed && !t.link().gone && (left = until - System.nanoTime()) > 0) {
+              try {
+                arrivals.wait(Math.max(1, left / 1_000_000));
+              } catch (InterruptedException e) {
+                return false;
+              }
+            }
+          }
+        }
+        tellFlowing(told);
+      }
+      a.next = a.targets.size();
+      return true;
+    }
+
+    /** With a kept session, an arrival from a lost connection: the broker sends it again. */
+    private boolean stale(Arrival a) {
+      return settings.keepWhileAway() && a.generation != generation;
+    }
+
+    private static void tellFlowing(java.util.Set<Link> told) {
+      for (Link l : told) {
+        if (!l.closed) {
+          safely(l.events::flowing);
+        }
+      }
+      told.clear();
+    }
+
+    /** How many arrivals still wait to be handed to this link. */
+    private int heldFor(Link link) {
+      synchronized (arrivals) {
+        int n = 0;
+        for (Arrival a : arrivals) {
+          if (a.pendingFor(link)) {
+            n++;
+          }
+        }
+        return n;
+      }
+    }
+
+    /**
+     * A kept session got a message no node wants (its node was removed or its topic changed by a
+     * deploy; a stop cannot tell that from a disable): acknowledged already, so it never blocks
+     * the line; now the filters that brought it are unsubscribed, with one info line. The
+     * filters are the ones this server run subscribed to that match the topic and no node wants;
+     * if none is known (subscribed in an earlier run), the topic itself.
+     */
+    private void unsubscribeUnwanted(String topic) {
+      if (closed) {
+        return;
+      }
+      java.util.Set<String> known = SUBSCRIBED.getOrDefault(settings.key(), java.util.Set.of());
+      List<String> unwanted = new java.util.ArrayList<>();
+      for (String f : known) {
+        if (matches(f, topic) && !wanted(f)) {
+          unwanted.add(f);
+        }
+      }
+      boolean guessed = false;
+      if (unwanted.isEmpty() && !wanted(topic)) {
+        // from an earlier run: its filter is unknown, and if it was a wildcard (a/#) unsubscribing
+        // the topic does not end it; such messages keep coming, each acknowledged and dropped
+        unwanted.add(topic);
+        guessed = true;
+      }
+      if (unwanted.isEmpty()) {
+        return; // a node wants it again (it subscribed meanwhile)
+      }
+      for (String f : unwanted) {
+        known.remove(f);
+        try {
+          client.unsubscribe(f); // not waited for: the deliverer goes on with the line
+        } catch (MqttException | RuntimeException e) {
+          // the connection is going; the next message for it tries again
+        }
+      }
+      // one line per filter (or topic) per noteEveryMillis, with a count: a busy stale topic must
+      // not flood the node log
+      String what = String.join(", ", unwanted);
+      int unsaid;
+      synchronized (notes) {
+        long now = System.nanoTime();
+        long[] n = notes.computeIfAbsent(what, k -> new long[] {Long.MIN_VALUE, 0});
+        if (n[0] != Long.MIN_VALUE && now - n[0] < noteEveryMillis * 1_000_000) {
+          n[1]++;
+          return;
+        }
+        unsaid = (int) n[1];
+        n[0] = now;
+        n[1] = 0;
+      }
+      String line =
+          "A message on "
+              + topic
+              + " came for no node and was acknowledged and dropped; unsubscribed "
+              + what
+              + " for client id "
+              + clientId
+              + " (kept from a node that was removed, changed or is disabled)"
+              + (unsaid == 0 ? "" : "; " + unsaid + " more such since the last line")
+              + (guessed
+                  ? ". If an earlier filter of this session was a wildcard, its messages keep"
+                      + " coming: clear the session at the broker."
+                  : ".");
+      for (Link l : links) {
+        if (!l.closed) {
+          safely(() -> l.events.note(line));
+          break;
+        }
+      }
+    }
+
+    /** Per filter (or topic) unsubscribed: when its line was written, and how many since. */
+    private final Map<String, long[]> notes = new HashMap<>();
+
+    /** Whether a node on this connection is subscribed to exactly this filter. */
+    private boolean wanted(String filter) {
+      for (Link l : links) {
+        for (Sub s : l.subs) {
+          if (s.filter().equals(filter)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    /** Tells the broker the message is taken: only on the connection it came on. */
+    private void acknowledge(Arrival a) {
+      if (a.qos == 0) {
+        return;
+      }
+      Runnable hook = beforeAck;
+      if (hook != null) {
+        hook.run();
+      }
+      synchronized (arrivals) {
+        MqttAsyncClient c = client;
+        if (closed || c == null || a.generation != generation) {
+          return; // the broker sends it again with the session, or it is gone with a clean one
+        }
+        try {
+          c.messageArrivedComplete(a.id, a.qos); // queues the PUBACK/PUBREC; does not wait
+        } catch (MqttException | RuntimeException e) {
+          // the connection is going: the broker has it unacknowledged, as above
         }
       }
     }
@@ -819,7 +1642,20 @@ final class MqttShared {
     long seconds = Math.max(1, Math.round(r.waitMillis() / 1000.0));
     String why = r.why() == null || r.why().isBlank() ? "" : r.why().strip();
     String text;
-    if (r.tries() > 0) {
+    if (r.serverRefused()) {
+      // the setting goes first, so the 200 characters always keep it
+      boolean threads = why.contains("modcron.connections.threads");
+      text =
+          "This server has no room for the connection to "
+              + address
+              + (threads
+                  ? ": its connections hold all the threads it allows"
+                      + " (modcron.connections.threads)"
+                  : ": too many connections for its memory (modcron.connections.memory)")
+              + ". Trying again in "
+              + seconds
+              + " s.";
+    } else if (r.tries() > 0) {
       String at =
           r.since() == null
               ? ""

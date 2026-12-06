@@ -842,6 +842,20 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
     return JSON.getNodeFactory().stringNode(text);
   }
 
+  /**
+   * In connect mode, the WebSocket it makes out: declared so the deploy counts it; the
+   * engine opens and charges it when the node connects (100 KB, 140 over wss).
+   */
+  @Override
+  public List<com.modcron.node.ConnectionNeed> connections(
+      Config c, com.modcron.node.ServiceView services) {
+    if (!"connect".equals(c.mode()) || c.url() == null || c.url().isBlank()) {
+      return List.of();
+    }
+    boolean tls = c.url().strip().toLowerCase(java.util.Locale.ROOT).startsWith("wss:");
+    return List.of(com.modcron.node.ConnectionNeed.outboundWebSocket(tls));
+  }
+
   @Override
   public List<Problem> validate(Config c, DraftView draft) {
     List<Problem> problems = new ArrayList<>();

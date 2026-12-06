@@ -1,6 +1,6 @@
 # GraalVM JavaScript check (2026-12-02)
 
-Checked by modcron-nodes-dev for the JS Function node. Code: a throwaway Maven project, not kept.
+Checked for the JS Function node. Code: a throwaway Maven project, not kept.
 
 **Setup:** Temurin 27.0.1.1 (a standard Java runtime, not GraalVM), `org.graalvm.polyglot:polyglot` and `js-community` 25.0.1 from Maven Central, compiled with release 26.
 

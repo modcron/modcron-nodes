@@ -55,4 +55,39 @@ class MqttBrokerDuplicateTest {
       engine.shutdown(Duration.ZERO);
     }
   }
+
+  /**
+   * A service with 'Keep messages while away' on is duplicated all the
+   * same; the copy, its client id cleared, shows the draft problem saying why it needs one.
+   */
+  @Test
+  void aDuplicateOfAServiceThatKeepsMessagesIsMadeAndTheDraftSaysItNeedsAClientId() {
+    Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(MqttBroker.class).build();
+    engine.start();
+    try {
+      engine
+          .configure()
+          .putService(
+              "server",
+              "plant",
+              "mqtt-broker",
+              new JsonMapper()
+                  .readTree(
+                      "{\"url\":\"broker.example:1883\",\"clientId\":\"modcron-plant\","
+                          + "\"keepWhileAway\":true}"));
+      assertThat(engine.configure().check().problems()).isEmpty();
+      var copy = engine.configure().duplicateService("server", "plant", "server", "plant-2", null);
+      assertThat(copy.cleared()).containsExactly("clientId");
+      assertThat(copy.service().settings().get("keepWhileAway").asBoolean()).isTrue();
+      var problems = engine.configure().check().problems();
+      assertThat(problems)
+          .singleElement()
+          .satisfies(
+              p -> {
+                assertThat(p.message()).contains("plant-2").contains("needs a fixed Client id");
+              });
+    } finally {
+      engine.shutdown(Duration.ZERO);
+    }
+  }
 }

@@ -177,9 +177,6 @@ class MqttStopTimingTest {
   }
 
   @Test
-  @org.junit.jupiter.api.Disabled(
-      "flaky (1 in 6 to 10): a node stopped the instant it opens can leave Paho's connect"
-          + " thread polling; cause not yet known")
   void nodesStoppedTheMomentTheyOpenLeaveNoThreadsOrSocketsRoundAfterRound() throws Exception {
     // stopped at once after open(), while Paho's connect thread (MQTT Con)
     // may still be starting the receiver, and with the stop's interrupt on the closing thread
@@ -194,14 +191,16 @@ class MqttStopTimingTest {
                   new MqttFlappingTest.Log()));
         stopAllMillis(links); // no wait at all
         int r = round;
+        // the connection threads first: until they end, one may still be making its Paho client,
+        // so a count of Paho threads taken before that can be zero and then grow
+        MqttFlappingTest.await(
+            "round " + r + ": every connection ended",
+            () -> links.stream().allMatch(MqttShared.Link::ended));
         long end = System.nanoTime() + 8_000_000_000L;
         while (pahoThreads("now-") > 0 && System.nanoTime() < end) Thread.sleep(20);
         assertThat(pahoThreads("now-"))
             .as("round %d: no MQTT Con, Call, Rec or Snd thread left", r)
             .isZero();
-        MqttFlappingTest.await(
-            "round " + r + ": every connection ended",
-            () -> links.stream().allMatch(MqttShared.Link::ended));
       }
       long open = broker.held.stream().filter(s -> !letGo(s)).count();
       assertThat(open).as("every socket the broker took was let go").isZero();

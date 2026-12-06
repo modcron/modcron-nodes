@@ -26,5 +26,27 @@ Third-party software bundled in the plugin jar (shaded in; each is under its own
   Eclipse Paho MQTT client 1.2.5 (org.eclipse.paho:org.eclipse.paho.client.mqttv3)
     Dual-licensed under the Eclipse Public License 2.0 and the
     Eclipse Distribution License 1.0 (BSD-3-Clause style); this jar uses it under the EDL-1.0, and the EPL-2.0 text
-    is included too. Texts from Paho's repository at tag v1.2.5 (edl-v10, epl-v20): LICENSES/EDL-1.0.txt and LICENSES/EPL-2.0.txt; the jar also holds Paho's own about.html. The classes are unmodified in this release.
+    is included too. Texts from Paho's repository at tag v1.2.5 (edl-v10, epl-v20): LICENSES/EDL-1.0.txt and LICENSES/EPL-2.0.txt; the jar also holds Paho's own about.html. Three of its classes are modified copies (see below): the jar holds those in place of Paho's own, and the rest of Paho unmodified.
     Source: https://github.com/eclipse-paho/paho.mqtt.java (tag v1.2.5).
+
+Third-party code included in this repository's source
+-----------------------------------------------------
+
+Eclipse Paho Java MQTT client 1.2.5
+  https://github.com/eclipse-paho/paho.mqtt.java (tag v1.2.5)
+  Copyright (c) 2009, 2018 IBM Corp. and others.
+  Licensed under the Eclipse Public License v2.0 (LICENSES/EPL-2.0.txt) or the Eclipse
+  Distribution License v1.0 (LICENSES/EDL-1.0.txt). These files are not under this repository's
+  own licence.
+
+  Modified by Modcron, under the same licence (each file says what changed and when):
+  - src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
+    original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
+  - src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsSender.java
+    original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsSender.java
+  - src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
+    original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
+  The change: start() no longer waits for ever when the thread it started has already ended
+  (upstream issue https://github.com/eclipse-paho/paho.mqtt.java/issues/850). The built plugin jar
+  holds these three modified classes in place of Paho's own and the rest of Paho unmodified; the
+  licence texts are in the jar under META-INF/LICENSES/.

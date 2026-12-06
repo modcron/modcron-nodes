@@ -29,9 +29,9 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * With 1,800 refused nodes, no connection is seen for minutes: are they waiting for a place, or parked? Against the real engine and its outbound share: with the
  * share full and twenty nodes waiting, ten connections go; within a refused node's longest wait ten
- * of the waiting take their places and the "outbound" alarm's count drops by ten. Nobody stampedes:
- * the waiting never reach the endpoint while refused (the share refuses before the handshake), and
- * the ten come in spread over the wait, not at once.
+ * of the waiting take their places and the "connections" alarm's count ("outbound"
+ * before) drops by ten. Nobody stampedes: the waiting never reach the endpoint while refused (the
+ * share refuses before the handshake), and the ten come in spread over the wait, not at once.
  */
 class RefusedGetInTest {
   static final JsonMapper JSON = JsonMapper.builder().build();
@@ -150,7 +150,7 @@ class RefusedGetInTest {
 
   int waitingCount() {
     for (Alarm a : engine.monitor().alarms())
-      if (a.kind().equals("outbound")) {
+      if (a.kind().equals("connections")) {
         Matcher m = Pattern.compile("^(\\d+) nodes? (is|are) refused").matcher(a.text());
         if (m.find()) return Integer.parseInt(m.group(1));
       }

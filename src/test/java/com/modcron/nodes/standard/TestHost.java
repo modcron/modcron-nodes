@@ -38,10 +38,10 @@ class TestHost<C extends Record> implements TriggerHost<C> {
   final Map<String, String> secrets = new LinkedHashMap<>();
   final Map<Context.Level, Map<String, JsonNode>> contexts =
       new java.util.EnumMap<>(Context.Level.class);
-  boolean disabled;
+  volatile boolean disabled;
 
   /** When set, {@code emit} throws it, as the engine does for a refused emit. */
-  RuntimeException emitRefusal;
+  volatile RuntimeException emitRefusal;
 
   /**
    * What {@code now()} reads, as the engine's clock would: real time unless a test sets it (for

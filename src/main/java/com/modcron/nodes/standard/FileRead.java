@@ -1,0 +1,541 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.node.DraftView;
+import com.modcron.node.Field;
+import com.modcron.node.FieldKind;
+import com.modcron.node.FileRef;
+import com.modcron.node.Message;
+import com.modcron.node.NodeError;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.Outputs;
+import com.modcron.node.Problem;
+import com.modcron.node.ProcessNode;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.Charset;
+import java.util.ArrayList;
+import java.util.List;
+import tools.jackson.databind.node.ObjectNode;
+
+@NodeType(
+    id = "file-read",
+    name = "File Read",
+    category = "general",
+    icon = "file-import",
+    outputs = {"out", "more", "done"},
+    simulateSafe = true,
+    description =
+        "Reads a file from one of the server's file areas (area:path, such as files:in/a.csv). Read"
+            + " as 'attachment' (the default) sends the whole file on as an attachment named after"
+            + " the file, with {area, path, size, modified} as the payload; 'text' sends it as text"
+            + " in payload.text. Both refuse a file larger than the size limit. 'lines' and"
+            + " 'chunks' read a file of any size in pages: one message per line ({line, number,"
+            + " path}) or per chunk of bytes (an attachment, with {index, offset, size, last,"
+            + " path}), at most Limit of them per message this node handles, each marked as Split"
+            + " marks its parts (tags split:<depth>:<index>:<count>:<kind>:<group>, count being the"
+            + " parts of this page), so Join puts a page back together."
+            + Paging.OUTPUTS_HELP
+            + Paging.LOOP_FILE_READ
+            + " A file that grows while it is read (a log being written) is read up to the size it"
+            + " had when the page started; one that shrank or was replaced between pages is an"
+            + " error. Every failure goes to the error output in words, naming the file: a missing"
+            + " file (unless 'If missing' is skip), a path leading out of the area, a file over the"
+            + " size limit, a line over the line length limit, a page over the size limit. It only"
+            + " reads, so it is safe to simulate.")
+public class FileRead implements ProcessNode<FileRead.Config> {
+  static final int DEFAULT_SIZE_MIB = 16;
+  static final int MAX_SIZE_MIB = 256;
+  static final int DEFAULT_LINE_LIMIT = (int) Sizes.MIB;
+  static final int DEFAULT_CHUNK = (int) Sizes.MIB;
+  static final int MIN_CHUNK = (int) (64 * Sizes.KIB);
+  static final int MAX_CHUNK = (int) (16 * Sizes.MIB);
+  static final int DEFAULT_LIMIT_LINES = 1_000;
+  static final int MAX_LIMIT = 100_000;
+  /** Bytes of the file's start compared between pages, to see that it is the same file. */
+  static final int CHECK_BYTES = 64 * 1024;
+
+  public record Config(
+      @Field(
+              label = "File",
+              kind = FieldKind.FILE,
+              required = true,
+              templates = true,
+              help =
+                  "The file, as area:path, such as files:in/orders.csv. The path may contain"
+                      + " {{path}} templates, such as files:in/{{payload.name}}; the area is"
+                      + " written as it is. A path from the message is checked when it is read:"
+                      + " one leading out of the area goes to the error output.")
+          String file,
+      @Field(
+              label = "Read as",
+              kind = FieldKind.SELECT,
+              options = {"attachment", "text", "lines", "chunks"},
+              defaultValue = "\"attachment\"",
+              help =
+                  "attachment: the whole file as an attachment (for CSV, Mail, HTTP Request)."
+                      + " text: the whole file as text in payload.text. lines: one message per"
+                      + " line, in pages. chunks: one message per chunk of bytes, in pages.")
+          String readAs,
+      @Field(
+              label = "Size limit (MiB)",
+              kind = FieldKind.NUMBER,
+              defaultValue = "16",
+              help =
+                  "attachment and text: the largest file read, in MiB (1 to 256): a larger one"
+                      + " goes to the error output; read it as lines or chunks instead. lines and"
+                      + " chunks: the most one page may have together.")
+          Integer sizeLimitMib,
+      @Field(
+              label = "From",
+              kind = FieldKind.TEXT,
+              templates = true,
+              defaultValue = Paging.FROM_DEFAULT,
+              showWhen = "readAs=lines|chunks",
+              help =
+                  "Where the page starts: a line number (lines, from 1) or a byte (chunks, from"
+                      + " 0). The default, {{payload.next}}, takes it from a 'more' message of this"
+                      + " node wired back into it, and is empty (the start of the file) otherwise.")
+          String from,
+      @Field(
+              label = "Limit",
+              kind = FieldKind.NUMBER,
+              showWhen = "readAs=lines|chunks",
+              help =
+                  "The most lines or chunks one page sends (1 to 100,000). Empty: 1,000 lines, or"
+                      + " as many chunks as fit in the size limit.")
+          Integer limit,
+      @Field(
+              label = "Line length limit (bytes)",
+              kind = FieldKind.NUMBER,
+              defaultValue = "1048576",
+              showWhen = "readAs=lines",
+              help =
+                  "The longest line, in bytes (default 1 MiB). A longer line goes to the error"
+                      + " output with its line number; read the file as chunks instead.")
+          Integer lineLimit,
+      @Field(
+              label = "Chunk size (bytes)",
+              kind = FieldKind.NUMBER,
+              defaultValue = "1048576",
+              showWhen = "readAs=chunks",
+              help = "The bytes in each chunk: 65,536 (64 KiB) to 16,777,216 (16 MiB). Default 1 MiB.")
+          Integer chunkSize,
+      @Field(
+              label = "Encoding",
+              kind = FieldKind.SELECT,
+              options = {"UTF-8", "Windows-1252", "ISO-8859-1", "UTF-16"},
+              defaultValue = "\"UTF-8\"",
+              showWhen = "readAs=text|lines",
+              help = TextDecoding.HELP)
+          String encoding,
+      @Field(
+              label = "Content type",
+              kind = FieldKind.TEXT,
+              showWhen = "readAs=attachment",
+              help =
+                  "The attachment's content type, such as text/csv. Empty: from the file's"
+                      + " extension (application/octet-stream when it is not known).")
+          String contentType,
+      @Field(
+              label = "If missing",
+              kind = FieldKind.SELECT,
+              options = {"error", "skip"},
+              defaultValue = "\"error\"",
+              help =
+                  "error: a missing file goes to the error output. skip: nothing is sent, and"
+                      + " the node log says so.")
+          String ifMissing) {}
+
+  @Override
+  public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
+    Config c = host.config();
+    FileRef f = FileNodes.file(host, c.file(), in);
+    if (!f.exists()) {
+      if ("skip".equals(c.ifMissing())) {
+        host.log().info("There is no file " + f.text() + "; nothing sent (If missing: skip).");
+        return Outputs.none();
+      }
+      throw new NodeError("There is no file " + f.text() + ".");
+    }
+    if (f.isDirectory()) throw new NodeError(f.text() + " is a folder, not a file.");
+    long sizeLimit = sizeLimit(c);
+    String mode = c.readAs() == null ? "attachment" : c.readAs();
+    try {
+      return switch (mode) {
+        case "text" -> Outputs.to("out", text(in, f, sizeLimit, c, host));
+        case "lines" -> lines(in, f, sizeLimit, c, host);
+        case "chunks" -> chunks(in, f, sizeLimit, c, host);
+        default -> Outputs.to("out", attachment(in, f, sizeLimit, c, host));
+      };
+    } catch (IOException e) {
+      throw new NodeError(f.text() + " could not be read: " + FileNodes.words(e), e);
+    }
+  }
+
+  static long sizeLimit(Config c) {
+    int mib = c.sizeLimitMib() == null ? DEFAULT_SIZE_MIB : c.sizeLimitMib();
+    return mib * Sizes.MIB;
+  }
+
+  private static ObjectNode about(FileRef f, long size, NodeHost<?> host) throws NodeError {
+    ObjectNode p = host.json().objectNode();
+    p.put("area", f.area());
+    p.put("path", f.path());
+    p.put("size", size);
+    var m = f.modified();
+    if (m != null) p.put("modified", m.toString());
+    return p;
+  }
+
+  /** The whole file, at most {@code limit} bytes; refused in words beyond it. */
+  private static byte[] whole(FileRef f, long limit, String instead) throws NodeError, IOException {
+    long size = f.size();
+    if (size > limit) throw tooLarge(f, size, limit, instead);
+    try (InputStream s = f.read()) {
+      byte[] b = s.readNBytes((int) limit + 1);
+      if (b.length > limit) throw tooLarge(f, Math.max(b.length, f.size()), limit, instead);
+      return b;
+    }
+  }
+
+  private static NodeError tooLarge(FileRef f, long size, long limit, String instead) {
+    return new NodeError(
+        "File "
+            + f.text()
+            + " is "
+            + Sizes.bytes(size)
+            + ", over this node's size limit of "
+            + Sizes.bytes(limit)
+            + ": "
+            + instead);
+  }
+
+  private static Message attachment(
+      Message in, FileRef f, long limit, Config c, NodeHost<Config> host)
+      throws NodeError, IOException {
+    byte[] bytes = whole(f, limit, "read it as lines or chunks, or raise the limit (at most 256 MiB).");
+    String type =
+        c.contentType() == null || c.contentType().isBlank()
+            ? FileNodes.contentType(f.path())
+            : c.contentType().strip();
+    return in.withPayload(about(f, bytes.length, host))
+        .withAttachment(FileNodes.name(f), type, bytes);
+  }
+
+  private static Message text(Message in, FileRef f, long limit, Config c, NodeHost<Config> host)
+      throws NodeError, IOException {
+    byte[] bytes = whole(f, limit, "read it as lines, or raise the limit (at most 256 MiB).");
+    Charset cs = TextDecoding.charset(c.encoding());
+    StringBuilder sb = new StringBuilder();
+    long replaced;
+    try (var r = new TextDecoding.CountingReader(new java.io.ByteArrayInputStream(bytes), cs)) {
+      char[] b = new char[8192];
+      for (int n; (n = r.read(b, 0, b.length)) > 0; ) sb.append(b, 0, n);
+      replaced = r.replaced();
+    }
+    if (!sb.isEmpty() && sb.charAt(0) == '\uFEFF') sb.deleteCharAt(0);
+    ObjectNode p = about(f, bytes.length, host);
+    p.put("text", sb.toString());
+    p.put("replaced", replaced);
+    return in.withPayload(p);
+  }
+
+  // ---------------------------------------------------------------- pages
+
+  /** The size at the page's start, after checking the file is the one the previous page read. */
+  private static long pageStart(FileRef f, Paging.Start start, long resumeAt)
+      throws NodeError, IOException {
+    long size = f.size();
+    if (start.check() != null) {
+      if (size < resumeAt)
+        throw new NodeError(
+            "File "
+                + f.text()
+                + " is now "
+                + Sizes.bytes(size)
+                + ", shorter than where this page starts (byte "
+                + Sizes.count(resumeAt)
+                + "): it shrank or was replaced since the last page. Read it again from the start"
+                + " (From empty).");
+      if (!start.check().equals(check(f, start.check())))
+        throw new NodeError(
+            "File "
+                + f.text()
+                + " was replaced since the last page: its first bytes are not the ones the last"
+                + " page read. Read it again from the start (From empty).");
+    }
+    return size;
+  }
+
+  /**
+   * The file's start as {@code crc32:length} in hex and bytes, over at most {@link #CHECK_BYTES}
+   * bytes, or over the length a previous check names.
+   */
+  static String check(FileRef f, String previous) throws NodeError, IOException {
+    long want = CHECK_BYTES;
+    if (previous != null) {
+      int colon = previous.indexOf(':');
+      try {
+        want = Long.parseLong(previous.substring(colon + 1));
+      } catch (RuntimeException e) {
+        throw new NodeError(
+            "From's check '" + previous + "' was not made by this node: give From empty or a"
+                + " number.");
+      }
+    }
+    var crc = new java.util.zip.CRC32();
+    long n = 0;
+    try (InputStream s = f.read()) {
+      byte[] b = new byte[8192];
+      while (n < want) {
+        int r = s.read(b, 0, (int) Math.min(b.length, want - n));
+        if (r < 0) break;
+        crc.update(b, 0, r);
+        n += r;
+      }
+    }
+    return Long.toHexString(crc.getValue()) + ":" + n;
+  }
+
+  private static ObjectNode next(long from, long offset, String check, long total, NodeHost<?> h) {
+    ObjectNode n = h.json().objectNode();
+    n.put("from", from);
+    if (offset >= 0) n.put("offset", offset);
+    n.put("check", check);
+    n.put("total", total);
+    return n;
+  }
+
+  private static int limit(Config c, int dflt) {
+    return c.limit() == null || c.limit() <= 0 ? dflt : c.limit();
+  }
+
+  private Outputs lines(Message in, FileRef f, long sizeLimit, Config c, NodeHost<Config> host)
+      throws NodeError, IOException {
+    Paging.Start start = Paging.start(c.from(), in, 1, "line number");
+    Charset cs = TextDecoding.charset(c.encoding());
+    int lineLimit = c.lineLimit() == null ? DEFAULT_LINE_LIMIT : c.lineLimit();
+    int limit = limit(c, DEFAULT_LIMIT_LINES);
+    long resumeAt = start.offset() >= 0 ? start.offset() : 0;
+    long end = pageStart(f, start, resumeAt);
+    String check = start.check() != null ? start.check() : check(f, null);
+    byte[] head;
+    try (InputStream s = f.read()) {
+      head = s.readNBytes(3);
+    }
+    List<String> lines = new ArrayList<>();
+    long firstNumber;
+    long replaced;
+    long nextOffset;
+    boolean finished;
+    try (InputStream s = f.read()) {
+      LineSplitter sp;
+      long number;
+      if (start.offset() >= 0) {
+        s.skipNBytes(start.offset());
+        sp = new LineSplitter(s, start.offset(), end, cs, head, lineLimit);
+        number = start.from();
+      } else {
+        sp = new LineSplitter(s, 0, end, cs, head, lineLimit);
+        sp.skip(LineSplitter.bomLength(cs, head));
+        number = 1;
+        try {
+          while (number < start.from() && sp.next() != null) number++;
+        } catch (LineSplitter.TooLong e) {
+          throw lineTooLong(f, number, lineLimit);
+        }
+        if (number < start.from())
+          throw new NodeError(
+              "File "
+                  + f.text()
+                  + " has "
+                  + Sizes.count(number - 1)
+                  + " lines, so there is no line "
+                  + Sizes.count(start.from())
+                  + " to start from.");
+      }
+      firstNumber = number;
+      long bytes = 0;
+      String line = null;
+      try {
+        while (lines.size() < limit) {
+          long before = sp.offset();
+          line = sp.next();
+          if (line == null) {
+            if (sp.offset() < end) throw shrank(f);
+            break;
+          }
+          bytes += sp.offset() - before;
+          if (bytes > sizeLimit)
+            throw new NodeError(
+                "Lines "
+                    + Sizes.count(firstNumber)
+                    + " to "
+                    + Sizes.count(firstNumber + lines.size())
+                    + " of "
+                    + f.text()
+                    + " take more than this node's size limit of "
+                    + Sizes.bytes(sizeLimit)
+                    + " for one page: lower Limit, or raise the size limit (at most 256 MiB).");
+          lines.add(line);
+        }
+      } catch (LineSplitter.TooLong e) {
+        throw lineTooLong(f, firstNumber + lines.size(), lineLimit);
+      }
+      nextOffset = sp.offset();
+      finished = nextOffset >= end;
+      replaced = sp.replaced();
+    }
+    long total = start.total() + lines.size();
+    var nextAt = finished ? null : next(firstNumber + lines.size(), nextOffset, check, total, host);
+    List<Message> parts = new ArrayList<>(lines.size());
+    for (int i = 0; i < lines.size(); i++) {
+      ObjectNode p = host.json().objectNode();
+      p.put("line", lines.get(i));
+      p.put("number", firstNumber + i);
+      p.put("path", f.path());
+      if (i == lines.size() - 1) last(p, finished, nextAt);
+      parts.add(SplitParts.mark(in.withPayload(p), in.id(), i, lines.size(), "string", "\n"));
+    }
+    ObjectNode page = Paging.pagePayload(finished, nextAt, "lines", lines.size());
+    page.put("area", f.area());
+    page.put("path", f.path());
+    page.put("total", total);
+    page.put("replaced", replaced);
+    return pageOutputs(in, parts, page, finished);
+  }
+
+  private static NodeError shrank(FileRef f) {
+    return new NodeError(
+        "File "
+            + f.text()
+            + " shrank while it was read, so this page was not sent: read it again from the"
+            + " start (From empty).");
+  }
+
+  private static NodeError lineTooLong(FileRef f, long number, int limit) {
+    return new NodeError(
+        "Line "
+            + Sizes.count(number)
+            + " of "
+            + f.text()
+            + " is longer than this node's line length limit of "
+            + Sizes.bytes(limit)
+            + ": read the file as chunks, or raise the limit. Lines before it in this page were"
+            + " not sent; From "
+            + number
+            + " starts at that line.");
+  }
+
+  private static void last(ObjectNode p, boolean finished, ObjectNode nextAt) {
+    p.put("done", finished);
+    p.set("next", nextAt == null ? p.nullNode() : nextAt);
+  }
+
+  private static Outputs pageOutputs(
+      Message in, List<Message> parts, ObjectNode page, boolean finished) {
+    Message pageMessage = in.withPayload(page);
+    Outputs o = parts.isEmpty() ? Outputs.none() : Outputs.toAll("out", parts);
+    return o.and(finished ? "done" : "more", pageMessage);
+  }
+
+  private Outputs chunks(Message in, FileRef f, long sizeLimit, Config c, NodeHost<Config> host)
+      throws NodeError, IOException {
+    Paging.Start start = Paging.start(c.from(), in, 0, "byte");
+    int chunk = c.chunkSize() == null ? DEFAULT_CHUNK : c.chunkSize();
+    int limit = limit(c, (int) Math.max(1, sizeLimit / chunk));
+    if ((long) limit * chunk > sizeLimit)
+      throw new NodeError(
+          "A page of "
+              + Sizes.count(limit)
+              + " chunks of "
+              + Sizes.bytes(chunk)
+              + " is over this node's size limit of "
+              + Sizes.bytes(sizeLimit)
+              + ": lower Limit or Chunk size, or raise the size limit.");
+    long from = start.from();
+    long end = pageStart(f, start, from);
+    String check = start.check() != null ? start.check() : check(f, null);
+    if (start.check() == null && from > end)
+      throw new NodeError(
+          "File "
+              + f.text()
+              + " is "
+              + Sizes.bytes(end)
+              + ", so there is no byte "
+              + Sizes.count(from)
+              + " to start from.");
+    List<Message> parts = new ArrayList<>();
+    long at = from;
+    String name = FileNodes.name(f);
+    String type = FileNodes.contentType(f.path());
+    try (InputStream s = f.read()) {
+      s.skipNBytes(from);
+      while (parts.size() < limit && at < end) {
+        byte[] b = s.readNBytes((int) Math.min(chunk, end - at));
+        if (b.length < Math.min(chunk, end - at)) throw shrank(f);
+        ObjectNode p = host.json().objectNode();
+        p.put("index", parts.size());
+        p.put("offset", at);
+        p.put("size", b.length);
+        at += b.length;
+        p.put("last", at >= end);
+        p.put("path", f.path());
+        parts.add(in.withPayload(p).withAttachment(name, type, b));
+      }
+    }
+    boolean finished = at >= end;
+    long total = start.total() + parts.size();
+    ObjectNode nextAt = finished ? null : next(at, -1, check, total, host);
+    List<Message> marked = new ArrayList<>(parts.size());
+    for (int i = 0; i < parts.size(); i++) {
+      Message m = parts.get(i);
+      if (i == parts.size() - 1) {
+        ObjectNode p = (ObjectNode) m.payload().deepCopy();
+        last(p, finished, nextAt);
+        m = m.withPayload(p);
+      }
+      marked.add(SplitParts.mark(m, in.id(), i, parts.size(), "array", null));
+    }
+    ObjectNode page = Paging.pagePayload(finished, nextAt, "chunks", parts.size());
+    page.put("area", f.area());
+    page.put("path", f.path());
+    page.put("total", total);
+    return pageOutputs(in, marked, page, finished);
+  }
+
+  @Override
+  public List<Problem> validate(Config c, DraftView draft) {
+    List<Problem> problems = new ArrayList<>();
+    if (c.file() != null) Paths.checkTemplate("file", c.file(), problems);
+    if (c.readAs() != null && !List.of("attachment", "text", "lines", "chunks").contains(c.readAs()))
+      problems.add(Problem.error("readAs", "Choose attachment, text, lines or chunks."));
+    if (c.sizeLimitMib() != null && (c.sizeLimitMib() < 1 || c.sizeLimitMib() > MAX_SIZE_MIB))
+      problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MiB."));
+    if (c.limit() != null && (c.limit() < 1 || c.limit() > MAX_LIMIT))
+      problems.add(Problem.error("limit", "Limit is 1 to 100,000, or empty."));
+    if (c.lineLimit() != null && (c.lineLimit() < 1 || c.lineLimit() > MAX_CHUNK))
+      problems.add(
+          Problem.error("lineLimit", "The line length limit is 1 to 16,777,216 bytes (16 MiB)."));
+    if (c.chunkSize() != null && (c.chunkSize() < MIN_CHUNK || c.chunkSize() > MAX_CHUNK))
+      problems.add(
+          Problem.error("chunkSize", "The chunk size is 65,536 (64 KiB) to 16,777,216 (16 MiB)."));
+    if ("chunks".equals(c.readAs())
+        && c.limit() != null
+        && (long) c.limit() * (c.chunkSize() == null ? DEFAULT_CHUNK : c.chunkSize())
+            > sizeLimit(c))
+      problems.add(
+          Problem.error(
+              "limit",
+              "Limit chunks of the chunk size are over the size limit: lower Limit or Chunk size,"
+                  + " or raise the size limit."));
+    String enc = TextDecoding.problem(c.encoding());
+    if (enc != null) problems.add(Problem.error("encoding", enc));
+    if (c.ifMissing() != null && !List.of("error", "skip").contains(c.ifMissing()))
+      problems.add(Problem.error("ifMissing", "Choose error or skip."));
+    Paging.check("from", c.from(), problems);
+    return problems;
+  }
+}
