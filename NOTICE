@@ -21,6 +21,10 @@ Third-party software bundled in the plugin jar (shaded in; each is under its own
   dnsjava 3.7.1 (dnsjava:dnsjava)
     Copyright (c) 1998-2019 Brian Wellington; 2005 VeriSign; 2019-2023 dnsjava authors. BSD-3-Clause.
     See LICENSES/dnsjava-BSD-3-Clause.txt. https://github.com/dnsjava/dnsjava
+  SnakeYAML Engine 3.0.1 (org.snakeyaml:snakeyaml-engine)
+    Copyright (c) 2018, SnakeYAML; its org.snakeyaml.engine.external package holds code Copyright (c) 2008 Google
+    Inc. Apache License 2.0. Used by the YAML node, shaded in and relocated to com.modcron.nodes.shaded.snakeyaml.engine.
+    See LICENSES/SnakeYAML-Engine-Apache-2.0.txt. https://bitbucket.org/snakeyaml/snakeyaml-engine
   SLF4J API 1.7.36 (org.slf4j:slf4j-api, a dependency of dnsjava)
     Copyright (c) 2004-2022 QOS.ch Sarl. MIT licence. See LICENSES/slf4j-MIT.txt. https://www.slf4j.org
   Eclipse Paho MQTT client 1.2.5 (org.eclipse.paho:org.eclipse.paho.client.mqttv3)

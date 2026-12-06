@@ -26,6 +26,8 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | File Read | `file-read` | processing node | Reads a file from one of the server's file areas, whole or in pages |
 | File Write | `file-write` | processing node | Writes a file in one of the server's file areas, from an attachment or text |
 | CSV | `csv` | processing node | Reads CSV into rows, or writes rows as CSV (RFC 4180) |
+| XML | `xml` | processing node | Reads XML into a value, or writes a value as XML |
+| YAML | `yaml` | processing node | Reads YAML (1.2) into a value, or writes a value as YAML |
 | File Watch | `file-watch` | trigger | Sends a message for each new, changed or deleted file in a folder of a file area |
 | WebSocket In | `websocket-in` | trigger | Receives WebSocket messages, as a server on a path or as a client of a remote server |
 | WebSocket Out | `websocket-out` | processing node | Sends a WebSocket message to one connection, or to every open connection on a path |
@@ -50,6 +52,27 @@ TCP Out, TCP Request and UDP Out use the server's network service (`host.network
 
 Each part carries two kinds of tag, never payload fields: `split:<depth>:<index>:<count>:<kind>:<group>` and, for text and objects, `split-info:<depth>:<delimiter or key>` (percent-encoded). Depth is 1, or one more when a part is split again; Join works on the deepest level and removes only that level's tags. The code is `SplitParts`.
 
+
+## XML and YAML
+
+Both nodes have a *Direction* (`parse`, `build` or `auto`: text is parsed, any other value is built), read text at *Property* (default `payload`) or an attachment, and write the result at *Result path* (empty: back at *Property*). File Read → XML and File Read → YAML work with *Direction* `parse` and nothing else: the file arrives as the message's only attachment, which is read and then removed from the message. A value that is not text, with no attachment, goes to the error output in words.
+
+**XML** uses the JDK's own parser, nothing else. An element is a key, a repeated element is a list, an attribute is a key that starts with *Attribute prefix* (default `@`), and the text of an element that also has attributes or children is under *Text key* (default `#text`). An element with only text is that text; values are never turned into numbers. Names are kept as written (`ns:tag`, `@xmlns:ns`); *Strip namespaces* drops the prefixes. *Always as list* names elements that are a list even when there is one. Comments and processing instructions are left out. Build writes the same shape: an object with one key uses it as the root element, anything else goes under *Root element*; *XML declaration* and *Pretty print* are options. A document with a DOCTYPE is refused (no entities are defined, nothing is loaded from a file or an address).
+
+**YAML** uses SnakeYAML Engine (YAML 1.2, core schema: `yes`, `no`, `on` and `off` are text), shaded and relocated. The text is only composed into nodes and then copied by this plugin into objects, lists, text, numbers, booleans and null, so no tag can build anything else: `!!binary`, `!!timestamp`, `!!set` and every class or custom tag are refused with their line and column. Anchors and aliases are expanded (and `<<` merge keys); keys that are not text become text; `.inf` and `.nan` stay text; a key twice in one map is refused. *Multiple documents* reads `---` separated documents as a list (off: more than one is refused) and, on build, writes each item of a list as a document. Build writes block style with *Indent*.
+
+**Limits** (both nodes; a document past one goes to the error output, naming it and where it is):
+
+| Limit | Value |
+|---|---|
+| Size | 16 MiB (bytes of the text or attachment) |
+| Depth | 200 levels (the most a message's payload may nest): elements, lists or maps in the document, and the finished result, where lists and attribute maps add levels |
+| Elements (XML) or nodes (YAML, after aliases are expanded) | 1,000,000 |
+| Aliases of lists or maps (YAML) | 50 |
+| One unbroken value, no space or line end (YAML) | 1 MiB |
+| DOCTYPE (XML) | refused |
+
+`XmlLimitTest` and `YamlLimitTest` are the limit tests: each is a small, plain document just past one limit, refused in words, next to the document just inside it, which is read. SnakeYAML takes time quadratic in the length of one unbroken value (1 MiB: about a third of a second; 16 MiB: about a minute), which is why that is limited.
 
 ## File Watch
 
@@ -129,7 +152,7 @@ Copy the jar into the server's plugins folder, `<dataDir>/plugins`, and start th
 
 ## Licence
 
-The jar bundles the GraalVM JavaScript engine (UPL-1.0, with the third-party parts listed in its licence file, and ICU under the ICU licence), dnsjava (BSD-3-Clause), SLF4J API (MIT) and the Eclipse Paho MQTT client (EPL-2.0 / EDL-1.0). Their licence texts are in [LICENSES](LICENSES) and in the jar's `META-INF/LICENSES/`; [NOTICE](NOTICE) lists them. The Node API and Jackson are not bundled: the server provides them.
+The jar bundles the GraalVM JavaScript engine (UPL-1.0, with the third-party parts listed in its licence file, and ICU under the ICU licence), dnsjava (BSD-3-Clause), SnakeYAML Engine (Apache-2.0, relocated), SLF4J API (MIT) and the Eclipse Paho MQTT client (EPL-2.0 / EDL-1.0). Their licence texts are in [LICENSES](LICENSES) and in the jar's `META-INF/LICENSES/`; [NOTICE](NOTICE) lists them. The Node API and Jackson are not bundled: the server provides them.
 
 This plugin itself is licensed as follows.
 
