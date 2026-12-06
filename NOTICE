@@ -1,0 +1,30 @@
+Modcron standard nodes
+Copyright 2026 Luumo Factory Limited
+
+This product is a plugin for Modcron and is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party software bundled in the plugin jar (shaded in; each is under its own licence, texts in META-INF/LICENSES/):
+
+  GraalVM JavaScript and Truffle 25.0.1 (org.graalvm.js:js-language, org.graalvm.polyglot:polyglot,
+  org.graalvm.truffle:*, org.graalvm.regex:regex, org.graalvm.sdk:*)
+    Copyright (c) Oracle and/or its affiliates. Universal Permissive License 1.0 (UPL-1.0), as declared in the artifacts'
+    poms (js-language also lists MIT). Texts: LICENSES/UPL-1.0-GraalVM.txt (Graal.js LICENSE at tag vm-25.0.1) and
+    LICENSES/GraalJS-third-party-licenses.txt (Graal.js 3rd_party_licenses.txt at tag vm-25.0.1, which names its
+    third-party parts and their licences). https://github.com/oracle/graaljs
+  ICU4J as shadowed by GraalVM (org.graalvm.shadowed:icu4j 25.0.1)
+    GraalVM's own third-party list names ICU4J 69.1 under the ICU licence (Unicode, Inc. and others). Text:
+    LICENSES/ICU4J-69.1-licence-from-GraalVM-THIRD_PARTY_LICENSE.txt, the entry of oracle/graal THIRD_PARTY_LICENSE.txt
+    at tag vm-25.0.1. https://github.com/unicode-org/icu
+  XZ for Java as shadowed by GraalVM (org.graalvm.shadowed:xz 25.0.1)
+    GraalVM's pom declares it under UPL-1.0. The upstream project (https://tukaani.org/xz/java.html) is in the public
+    domain (0BSD in newer releases). GraalVM's third-party list at vm-25.0.1 has no separate entry for it.
+  dnsjava 3.7.1 (dnsjava:dnsjava)
+    Copyright (c) 1998-2019 Brian Wellington; 2005 VeriSign; 2019-2023 dnsjava authors. BSD-3-Clause.
+    See LICENSES/dnsjava-BSD-3-Clause.txt. https://github.com/dnsjava/dnsjava
+  SLF4J API 1.7.36 (org.slf4j:slf4j-api, a dependency of dnsjava)
+    Copyright (c) 2004-2022 QOS.ch Sarl. MIT licence. See LICENSES/slf4j-MIT.txt. https://www.slf4j.org
+  Eclipse Paho MQTT client 1.2.5 (org.eclipse.paho:org.eclipse.paho.client.mqttv3)
+    Dual-licensed under the Eclipse Public License 2.0 and the
+    Eclipse Distribution License 1.0 (BSD-3-Clause style); this jar uses it under the EDL-1.0, and the EPL-2.0 text
+    is included too. Texts from Paho's repository at tag v1.2.5 (edl-v10, epl-v20): LICENSES/EDL-1.0.txt and LICENSES/EPL-2.0.txt; the jar also holds Paho's own about.html. The classes are unmodified in this release.
+    Source: https://github.com/eclipse-paho/paho.mqtt.java (tag v1.2.5).

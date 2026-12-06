@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.node.DraftView;
+import com.modcron.node.Field;
+import com.modcron.node.FieldKind;
+import com.modcron.node.Message;
+import com.modcron.node.NodeType;
+import com.modcron.node.Overloaded;
+import com.modcron.node.Problem;
+import com.modcron.node.TriggerDisabled;
+import com.modcron.node.TriggerHost;
+import com.modcron.node.TriggerNode;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+@NodeType(
+    id = "mqtt-in",
+    name = "MQTT In",
+    category = "triggers",
+    icon = "antenna-bars-5",
+    description =
+        "Subscribes to a topic on an MQTT broker and sends each message it receives into the flow."
+            + " The payload holds topic, qos, retain, duplicate and payload (the message body, read"
+            + " as set by 'Payload as'). A body that is not text, or when 'binary' is set, goes"
+            + " into an attachment named payload, and the payload field is left out. The topic may"
+            + " use the wildcards + and #. The connection is shared with every node that uses a"
+            + " service with the same settings, is always a clean session (messages sent while the"
+            + " server was disconnected are not kept), and is made again with a wait of 1 to 60"
+            + " seconds between tries when it is lost, with the subscription renewed; this is"
+            + " written to the node log. The wait starts again from 1 second only once a connection"
+            + " has stayed up 30 seconds: a broker that accepts the connection and drops it again"
+            + " (for example because two clients use one client id) gets a growing wait, and the"
+            + " node's alarm says how many drops in a row and when the next try is. The node"
+            + " reports a failure to the engine (a crash of the listener) only when it cannot"
+            + " recover: the broker refuses the sign-in or the subscription, or 'Give up after' has"
+            + " passed. A trigger has no error output: a message that cannot be turned into a flow"
+            + " message is logged and dropped. A message the flow is too busy to take (an inbox"
+            + " closed for want of memory) is dropped too: the node log says so (one line per 10"
+            + " seconds at most) and the node's alarm says how many were dropped since when; it"
+            + " ends when a message is taken again, and the broker-connection alarm wins while"
+            + " that is up. While disabled it is disconnected from the broker; messages published"
+            + " meanwhile are not received, even at QoS 1 or 2 (a clean session); they are not"
+            + " delivered after enable.")
+public class MqttIn implements TriggerNode<MqttIn.Config> {
+
+  public record Config(
+      @Field(
+              label = "Broker",
+              kind = FieldKind.SERVICE,
+              serviceType = "mqtt-broker",
+              help = MqttHelp.BROKER)
+          String broker,
+      @Field(
+              label = "Topic",
+              kind = FieldKind.TEXT,
+              required = true,
+              help =
+                  "The topic filter to subscribe to. + stands for one level, # for all the rest,"
+                      + " for example sensors/+/temperature or home/#.")
+          String topic,
+      @Field(
+              label = "QoS",
+              kind = FieldKind.NUMBER,
+              defaultValue = "0",
+              help =
+                  "The quality of service to ask for: 0 at most once, 1 at least once, 2 exactly"
+                      + " once. The broker may give less.")
+          Integer qos,
+      @Field(
+              label = "Payload as",
+              kind = FieldKind.SELECT,
+              options = {"auto", "text", "json", "binary"},
+              defaultValue = "\"auto\"",
+              help =
+                  "auto: a JSON object or array if the body is one, otherwise text, and an"
+                      + " attachment if it is not text. text: always text (UTF-8). json: any JSON"
+                      + " value, or text if the body is not JSON (a warning is logged). binary:"
+                      + " always an attachment.")
+          String payloadAs,
+      @Field(
+              label = "Give up after (minutes)",
+              kind = FieldKind.NUMBER,
+              defaultValue = "0",
+              help =
+                  "If the broker cannot be reached for this long, report the trigger as failed."
+                      + " 0 never gives up: the node keeps trying and only logs. A broker that"
+                      + " accepts the connection and drops it again counts as not reached until a"
+                      + " connection has stayed up 30 seconds.")
+          Integer giveUpMinutes) {}
+
+  private static final JsonMapper JSON = Json.MAPPER;
+
+  private MqttShared.Link link;
+
+  private final FlowBusy busy = new FlowBusy();
+
+  /** The busy alarm's text is renewed at most this often (each raise writes an event). */
+  static final java.time.Duration BUSY_ALARM_EVERY = java.time.Duration.ofSeconds(10);
+
+  // Messages the flow refused, and the alarm that says so.
+  private final Object busyLock = new Object();
+  private volatile boolean busyActive;
+  private boolean busyUp;
+  private int busyDropped;
+  private java.time.Instant busySince;
+  private java.time.Instant busyAlarmAt;
+
+  /** Whether the connection alarm (a flapping broker) is up: it wins over the busy one. */
+  private volatile boolean linkAlarmUp;
+
+  /** One more message was refused: the full reason to the log, the count to the alarm. */
+  private void refused(TriggerHost<Config> host, Overloaded e) {
+    busy.note(host.log(), e);
+    String text;
+    synchronized (busyLock) {
+      java.time.Instant now = host.now();
+      busyActive = true;
+      busyDropped++;
+      if (busySince == null) busySince = now;
+      if (linkAlarmUp) {
+        return; // the broker connection's alarm wins while the link is down
+      }
+      if (busyUp && java.time.Duration.between(busyAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0) {
+        return;
+      }
+      busyUp = true;
+      busyAlarmAt = now;
+      text =
+          "the flow is backed up: "
+              + busyDropped
+              + (busyDropped == 1 ? " message on " : " messages on ")
+              + host.config().topic()
+              + " dropped since "
+              + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                  .withZone(java.time.ZoneOffset.UTC)
+                  .format(busySince)
+              + " UTC";
+    }
+    try {
+      host.alarm(text.length() > 200 ? text.substring(0, 199) + "\u2026" : text);
+    } catch (TriggerDisabled ex) {
+      // A stale host refuses alarms; the node was replaced.
+    }
+  }
+
+  /** A message was taken again: ends the busy alarm (never the connection's). */
+  private void recovered(TriggerHost<Config> host) {
+    if (endBusy()) {
+      try {
+        host.clearAlarm();
+      } catch (TriggerDisabled ex) {
+        // A stale host refuses alarms; the node was replaced.
+      }
+    }
+  }
+
+  /** Forgets the busy count; true if the busy alarm was up. */
+  private boolean endBusy() {
+    synchronized (busyLock) {
+      boolean was = busyUp;
+      busyActive = false;
+      busyUp = false;
+      busyDropped = 0;
+      busySince = null;
+      busyAlarmAt = null;
+      return was;
+    }
+  }
+
+  @Override
+  public void start(TriggerHost<Config> host) throws Exception {
+    Config c = host.config();
+    MqttShared.Settings settings = MqttBroker.of(host, c.broker()).settings();
+    int qos = c.qos() == null ? 0 : c.qos();
+    long giveUp = c.giveUpMinutes() == null ? 0 : Math.max(0, c.giveUpMinutes()) * 60_000L;
+    link =
+        MqttShared.open(
+            settings,
+            giveUp,
+            new MqttShared.Events() {
+              @Override
+              public void connected(boolean again) {
+                host.log()
+                    .info(
+                        (again ? "Connected again to " : "Connected to ")
+                            + settings.address()
+                            + ", subscribed to "
+                            + c.topic());
+              }
+
+              @Override
+              public void lost(String why) {
+                host.log()
+                    .warn(
+                        "No connection to " + settings.address() + ": " + why + ". Trying again.");
+              }
+
+              @Override
+              public void retrying(MqttShared.Retry retry) {
+                if (retry.dropsInARow() > 0) {
+                  // The broker flaps: the alarm stays up until a connection stays up.
+                  linkAlarmUp = true;
+                  endBusy(); // one alarm: this one takes over
+                  host.alarm(MqttShared.retryAlarm(settings.address(), retry));
+                }
+              }
+
+              @Override
+              public void stayedUp() {
+                linkAlarmUp = false;
+                if (!busyUp) { // a busy alarm is not the connection's to clear
+                  host.clearAlarm();
+                }
+              }
+
+              @Override
+              public void failed(String why, Throwable cause) {
+                host.log().error(why, cause);
+                host.fail(new IllegalStateException(why, cause));
+              }
+            });
+    link.subscribe(c.topic(), qos, incoming -> receive(host, c.payloadAs(), incoming));
+  }
+
+  /** One message from the broker: into the flow, or dropped with the reason. */
+  void receive(TriggerHost<Config> host, String payloadAs, MqttShared.Incoming incoming) {
+    Message m;
+    try {
+      m = build(host, incoming, payloadAs);
+    } catch (RuntimeException e) {
+      host.log().warn("A message on " + incoming.topic() + " was dropped: " + e.getMessage());
+      return;
+    }
+    try {
+      host.emit("out", m);
+      if (busyActive) {
+        recovered(host);
+      }
+    } catch (Overloaded e) {
+      refused(host, e);
+    } catch (TriggerDisabled e) {
+      // A disabled trigger refuses; the message is dropped.
+    }
+  }
+
+  @Override
+  public void stop(TriggerHost<Config> host) {
+    if (link != null) {
+      link.close();
+      link = null;
+    }
+  }
+
+  static Message build(TriggerHost<Config> host, MqttShared.Incoming in, String payloadAs) {
+    String mode = payloadAs == null || payloadAs.isBlank() ? "auto" : payloadAs;
+    ObjectNode payload = JSON.createObjectNode();
+    payload.put("topic", in.topic());
+    payload.put("qos", in.qos());
+    payload.put("retain", in.retained());
+    payload.put("duplicate", in.duplicate());
+    String text = mode.equals("binary") ? null : utf8(in.payload());
+    JsonNode body = null;
+    if (text != null) {
+      switch (mode) {
+        case "text" -> body = JSON.getNodeFactory().stringNode(text);
+        case "json" -> {
+          try {
+            body = JSON.readTree(text);
+          } catch (RuntimeException e) {
+            if (Json.isTooDeep(e)) {
+              throw new Json.TooDeepException(e);
+            }
+            host.log().warn("The body on " + in.topic() + " is not JSON; passed as text");
+            body = JSON.getNodeFactory().stringNode(text);
+          }
+        }
+        default -> {
+          String t = text.strip();
+          body = JSON.getNodeFactory().stringNode(text);
+          if (t.startsWith("{") || t.startsWith("[")) {
+            try {
+              body = JSON.readTree(t);
+            } catch (RuntimeException e) {
+              if (Json.isTooDeep(e)) {
+                throw new Json.TooDeepException(e);
+              }
+              // Not JSON after all: stays text.
+            }
+          }
+        }
+      }
+      payload.set("payload", body);
+    }
+    Message m = host.newMessage(payload);
+    if (text == null) {
+      payload.put("size", in.payload().length);
+      m = m.withAttachment("payload", "application/octet-stream", in.payload());
+    }
+    return m;
+  }
+
+  /** The bytes as text, or null if they are not valid UTF-8. */
+  static String utf8(byte[] bytes) {
+    try {
+      return StandardCharsets.UTF_8
+          .newDecoder()
+          .onMalformedInput(CodingErrorAction.REPORT)
+          .onUnmappableCharacter(CodingErrorAction.REPORT)
+          .decode(ByteBuffer.wrap(bytes))
+          .toString();
+    } catch (CharacterCodingException e) {
+      return null;
+    }
+  }
+
+  @Override
+  public List<Problem> validate(Config c, DraftView draft) {
+    List<Problem> problems = new ArrayList<>();
+    MqttBroker.check(c.broker(), draft, problems);
+    if (c.topic() == null || c.topic().isBlank()) {
+      problems.add(Problem.error("topic", "A topic is required."));
+    } else {
+      try {
+        org.eclipse.paho.client.mqttv3.MqttTopic.validate(c.topic(), true);
+      } catch (IllegalArgumentException e) {
+        problems.add(Problem.error("topic", "Not a valid topic filter: " + e.getMessage()));
+      }
+    }
+    if (c.qos() != null && (c.qos() < 0 || c.qos() > 2)) {
+      problems.add(Problem.error("qos", "QoS is 0, 1 or 2."));
+    }
+    if (c.payloadAs() != null
+        && !List.of("auto", "text", "json", "binary").contains(c.payloadAs())) {
+      problems.add(Problem.error("payloadAs", "Choose auto, text, json or binary."));
+    }
+    if (c.giveUpMinutes() != null && c.giveUpMinutes() < 0) {
+      problems.add(Problem.error("giveUpMinutes", "0 or more minutes."));
+    }
+    return problems;
+  }
+}

@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import com.modcron.engine.NodeTester;
+import com.modcron.engine.SimulationResult;
+import com.modcron.node.NodeError;
+import com.modcron.node.Outputs;
+import java.net.InetAddress;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+
+class PingTest {
+  static final String LINUX_OUTPUT =
+      """
+      PING 192.0.2.1 (192.0.2.1) 56(84) bytes of data.
+      64 bytes from 192.0.2.1: icmp_seq=1 ttl=64 time=0.037 ms
+      64 bytes from 192.0.2.1: icmp_seq=2 ttl=64 time=0.052 ms
+      64 bytes from 192.0.2.1: icmp_seq=4 ttl=64 time=12.5 ms
+
+      --- 192.0.2.1 ping statistics ---
+      4 packets transmitted, 3 received, 25% packet loss, time 3056ms
+      rtt min/avg/max/mdev = 0.037/4.196/12.500/5.857 ms
+      """;
+
+  static final String MAC_OUTPUT =
+      """
+      PING 192.0.2.1 (192.0.2.1): 56 data bytes
+      64 bytes from 192.0.2.1: icmp_seq=0 ttl=64 time=1.234 ms
+
+      --- 192.0.2.1 ping statistics ---
+      1 packets transmitted, 1 packets received, 0.0% packet loss
+      round-trip min/avg/max/stddev = 1.234/1.234/1.234/0.000 ms
+      """;
+
+  static final String LOST_OUTPUT =
+      """
+      PING 192.0.2.9 (192.0.2.9) 56(84) bytes of data.
+
+      --- 192.0.2.9 ping statistics ---
+      2 packets transmitted, 0 received, 100% packet loss, time 1024ms
+      """;
+
+  static final String WINDOWS_OUTPUT =
+      """
+      Pinging 192.0.2.1 with 32 bytes of data:
+      Reply from 192.0.2.1: bytes=32 time<1ms TTL=128
+      Reply from 192.0.2.1: bytes=32 time=3ms TTL=128
+      Request timed out.
+      """;
+
+  @Test
+  void readsLinuxOutput() {
+    var r = Ping.parse(LINUX_OUTPUT, 4);
+    assertThat(r.transmitted()).isEqualTo(4);
+    assertThat(r.received()).isEqualTo(3);
+    assertThat(r.replies()).containsExactly(0.037, 0.052, 12.5);
+    assertThat(r.min()).isEqualTo(0.037);
+    assertThat(r.avg()).isEqualTo(4.196);
+    assertThat(r.max()).isEqualTo(12.5);
+    assertThat(r.mdev()).isEqualTo(5.857);
+  }
+
+  @Test
+  void readsMacLostAndWindowsOutput() {
+    var mac = Ping.parse(MAC_OUTPUT, 1);
+    assertThat(mac.received()).isEqualTo(1);
+    assertThat(mac.mdev()).isEqualTo(0.0);
+
+    var lost = Ping.parse(LOST_OUTPUT, 2);
+    assertThat(lost.transmitted()).isEqualTo(2);
+    assertThat(lost.received()).isZero();
+    assertThat(lost.replies()).isEmpty();
+    assertThat(lost.min()).isNull();
+
+    var win = Ping.parse(WINDOWS_OUTPUT, 3);
+    assertThat(win.transmitted()).isEqualTo(3);
+    assertThat(win.received()).isEqualTo(2);
+    assertThat(win.max()).isEqualTo(3.0);
+  }
+
+  @Test
+  void aUsageOrPermissionErrorIsNotAReport() {
+    assertThat(Ping.parse("ping: socket: Operation not permitted\n", 4)).isNull();
+    assertThat(Ping.parse("", 4)).isNull();
+  }
+
+  @Test
+  void theCommandLineHoldsOnlyNumbersAndTheResolvedAddress() throws Exception {
+    var args = new Ping().command(InetAddress.getByName("127.0.0.1"), 3, 2, 0.5);
+    assumeTrue(args != null, "ping is not known on this system");
+    assertThat(args.getFirst()).isEqualTo("ping");
+    assertThat(args.getLast()).isEqualTo("127.0.0.1");
+    assertThat(args).doesNotContain("sh", "bash");
+  }
+
+  @Test
+  void aHostThatLooksLikeAnOptionOrIsUnknownIsAnError() {
+    var node = new Ping();
+    for (String bad : new String[] {"-c 1000000 localhost", "no-such-host.invalid", "a b", ""}) {
+      var c = new Ping.Config(bad, 1, 1, 1.0, null, null);
+      assertThatThrownBy(() -> node.onMessage(TestMessage.of("{}"), new TestHost<>(c)))
+          .isInstanceOf(NodeError.class);
+    }
+    assertThatThrownBy(() ->
+            node.onMessage(
+                TestMessage.of("{}"),
+                new TestHost<>(new Ping.Config("localhost", 0, 1, 1.0, null, null))))
+        .hasMessageContaining("count");
+  }
+
+  @Test
+  void usesTheSystemPingForTheLoopbackAddress() throws Exception {
+    var c = new Ping.Config("127.0.0.1", 2, 2, 0.2, null, null);
+    Outputs o = new Ping().onMessage(TestMessage.of("{\"keep\":1}"), new TestHost<>(c));
+    var p = o.emissions().getFirst().message().payload();
+    assumeTrue(
+        p.get("method").asString().equals("system-ping"),
+        "this machine has no ping that can be used; the fallback test covers it");
+    assertThat(p.get("reachable").asBoolean()).isTrue();
+    assertThat(p.get("transmitted").asInt()).isEqualTo(2);
+    assertThat(p.get("received").asInt()).isEqualTo(2);
+    assertThat(p.get("lossPercent").asDouble()).isEqualTo(0.0);
+    assertThat(p.get("replies")).hasSize(2);
+    assertThat(p.get("rttAvg").asDouble()).isGreaterThanOrEqualTo(0.0);
+    assertThat(p.get("address").asString()).isEqualTo("127.0.0.1");
+  }
+
+  /** A stand-in for the ping command that prints a fixed report, to test the plumbing. */
+  java.nio.file.Path fakePing(String body, int exitCode) throws Exception {
+    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("modcron-ping");
+    java.nio.file.Path script = dir.resolve("ping");
+    java.nio.file.Files.writeString(
+        script,
+        "#!/bin/sh\nprintf '%s ' \"$@\" > \""
+            + dir
+            + "/args\"\ncat <<'EOF'\n"
+            + body
+            + "EOF\nexit "
+            + exitCode
+            + "\n");
+    script.toFile().setExecutable(true);
+    return script;
+  }
+
+  @Test
+  void runsTheCommandWithoutAShellAndReadsItsReport() throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    java.nio.file.Path script = fakePing(LINUX_OUTPUT, 1);
+    var c = new Ping.Config("127.0.0.1", 4, 2, 1.0, null, null);
+    Outputs o = new Ping(script.toString()).onMessage(TestMessage.of("{}"), new TestHost<>(c));
+    var p = o.emissions().getFirst().message().payload();
+    assertThat(p.get("method").asString()).isEqualTo("system-ping");
+    assertThat(p.get("transmitted").asInt()).isEqualTo(4);
+    assertThat(p.get("received").asInt()).isEqualTo(3);
+    assertThat(p.get("lossPercent").asDouble()).isEqualTo(25.0);
+    assertThat(p.get("rttMdev").asDouble()).isEqualTo(5.857);
+    assertThat(p.get("reachable").asBoolean()).isTrue();
+    assertThat(java.nio.file.Files.readString(script.resolveSibling("args")).strip())
+        .isEqualTo("-n -c 4 -W 2 -i 1.0 127.0.0.1");
+  }
+
+  @Test
+  void aResetEndsTheCommandAtOnceInsteadOfWaitingOutCountTimesInterval() throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("modcron-ping");
+    java.nio.file.Path script = dir.resolve("ping");
+    java.nio.file.Files.writeString(
+        script, "#!/bin/sh\necho $$ > \"" + dir + "/pid\"\nexec sleep 60\n");
+    script.toFile().setExecutable(true);
+    var c = new Ping.Config("127.0.0.1", 10, 2, 5.0, null, null);
+    var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    var host =
+        new TestHost<>(c) {
+          @Override
+          public void sleep(java.time.Duration time) {
+            // the engine ends the wait: reset, deploy or stop
+            if (java.nio.file.Files.exists(dir.resolve("pid"))) {
+              cancelled.set(true);
+              throw new com.modcron.node.WaitCancelled("reset");
+            }
+          }
+        };
+    long start = System.nanoTime();
+    assertThatThrownBy(() -> new Ping(script.toString()).onMessage(TestMessage.of("{}"), host))
+        .isInstanceOf(com.modcron.node.WaitCancelled.class);
+    assertThat(cancelled).isTrue();
+    assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
+        .isLessThan(java.time.Duration.ofSeconds(5));
+    long pid = Long.parseLong(java.nio.file.Files.readString(dir.resolve("pid")).strip());
+    for (int i = 0;
+        i < 50 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+        i++) {
+      Thread.sleep(100);
+    }
+    assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+  }
+
+  @Test
+  void aCommandThatGivesNoReportFallsBack() throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    java.nio.file.Path script = fakePing("ping: socket: Operation not permitted\n", 2);
+    var c = new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null);
+    Outputs o = new Ping(script.toString()).onMessage(TestMessage.of("{}"), new TestHost<>(c));
+    assertThat(o.emissions().getFirst().message().payload().get("method").asString())
+        .isEqualTo("java-isreachable");
+  }
+
+  @Test
+  void fallsBackToIsReachableWhenThereIsNoPingCommand() throws Exception {
+    var c = new Ping.Config("127.0.0.1", 2, 1, 0.2, null, "payload.ping");
+    Outputs o =
+        new Ping("modcron-no-such-ping-command")
+            .onMessage(TestMessage.of("{\"keep\":1}"), new TestHost<>(c));
+    var p = o.emissions().getFirst().message().payload();
+    assertThat(p.get("keep").asInt()).isEqualTo(1);
+    var ping = p.get("ping");
+    assertThat(ping.get("method").asString()).isEqualTo("java-isreachable");
+    assertThat(ping.get("transmitted").asInt()).isEqualTo(2);
+    assertThat(ping.get("reachable").asBoolean()).isTrue();
+  }
+
+  @Test
+  void anUnreachableHostIsANormalResultUnlessChosenAsAnError() throws Exception {
+    // 192.0.2.0/24 is reserved for documentation, so nothing answers; no real traffic is expected
+    // to succeed. With no route the lookup of reachability simply fails.
+    var quiet = new Ping.Config("192.0.2.1", 1, 1, 0.2, null, null);
+    Outputs o =
+        new Ping("modcron-no-such-ping-command")
+            .onMessage(TestMessage.of("{}"), new TestHost<>(quiet));
+    var p = o.emissions().getFirst().message().payload();
+    assertThat(p.get("reachable").asBoolean()).isFalse();
+    assertThat(p.get("lossPercent").asDouble()).isEqualTo(100.0);
+    assertThat(p.has("rttAvg")).isFalse();
+
+    var strict = new Ping.Config("192.0.2.1", 1, 1, 0.2, true, null);
+    Outputs e =
+        new Ping("modcron-no-such-ping-command")
+            .onMessage(TestMessage.of("{}"), new TestHost<>(strict));
+    assertThat(e.isError()).isTrue();
+    assertThat(e.errorWhat()).contains("No reply");
+    assertThat(e.errorMessage().payload().get("received").asInt()).isZero();
+  }
+
+  @Test
+  void validates() {
+    var draft = TestHost.draft(false, false, Set.of());
+    var node = new Ping();
+    assertThat(node.validate(new Ping.Config("localhost", 4, 2, 1.0, null, null), draft)).isEmpty();
+    assertThat(node.validate(new Ping.Config("", 0, 0, -1.0, null, "tags"), draft)).hasSize(5);
+    assertThat(node.validate(new Ping.Config("h", 1, 1, 0.1, null, null), draft)).hasSize(1);
+    assertThat(Ping.class.getAnnotation(com.modcron.node.NodeType.class).simulateSafe()).isFalse();
+  }
+
+  @Test
+  void throughTheEngine() {
+    SimulationResult r =
+        NodeTester.run(
+            Ping.class, "{\"host\":\"127.0.0.1\",\"count\":1,\"timeoutSeconds\":1}", "{}");
+    assertThat(r.error()).isNull();
+    assertThat(r.toString()).contains("reachable");
+  }
+}

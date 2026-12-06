@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.modcron.node.NodeError;
+import com.modcron.node.Outputs;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class HttpRequestNodeTest {
+  HttpServer server;
+  String base;
+  final AtomicReference<String> seenAuth = new AtomicReference<>();
+  final AtomicReference<String> seenBody = new AtomicReference<>();
+  final AtomicReference<String> seenType = new AtomicReference<>();
+  final AtomicReference<String> seenUri = new AtomicReference<>();
+  final HttpRequestNode node = new HttpRequestNode();
+
+  @BeforeEach
+  void start() throws Exception {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext(
+        "/json",
+        ex -> {
+          seenAuth.set(ex.getRequestHeaders().getFirst("Authorization"));
+          seenType.set(ex.getRequestHeaders().getFirst("Content-Type"));
+          seenBody.set(new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+          byte[] b = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+          ex.getResponseHeaders().add("Content-Type", "application/json");
+          ex.sendResponseHeaders(200, b.length);
+          ex.getResponseBody().write(b);
+          ex.close();
+        });
+    server.createContext(
+        "/echo",
+        ex -> {
+          seenUri.set(ex.getRequestURI().getRawPath() + "|" + ex.getRequestURI().getRawQuery());
+          ex.sendResponseHeaders(200, -1);
+          ex.close();
+        });
+    server.createContext(
+        "/missing",
+        ex -> {
+          byte[] b = "nope".getBytes(StandardCharsets.UTF_8);
+          ex.sendResponseHeaders(404, b.length);
+          ex.getResponseBody().write(b);
+          ex.close();
+        });
+    server.createContext(
+        "/slow",
+        ex -> {
+          try {
+            Thread.sleep(3000);
+          } catch (InterruptedException ignored) {
+          }
+          ex.sendResponseHeaders(200, -1);
+          ex.close();
+        });
+    server.createContext(
+        "/huge",
+        ex -> {
+          ex.sendResponseHeaders(200, 0);
+          byte[] chunk = new byte[1024 * 1024];
+          try {
+            for (int i = 0; i < 12; i++) ex.getResponseBody().write(chunk);
+          } catch (java.io.IOException ignored) {
+          }
+          ex.close();
+        });
+    server.start();
+    base = "http://127.0.0.1:" + server.getAddress().getPort();
+  }
+
+  @AfterEach
+  void stop() {
+    server.stop(0);
+  }
+
+  HttpRequestNode.Config config(
+      String method,
+      String url,
+      String body,
+      String secret,
+      Boolean any,
+      Integer t,
+      String resultPath) {
+    return new HttpRequestNode.Config(
+        method, url, Map.of("X-Id", "{{payload.id}}"), body, secret, t, any, resultPath, null);
+  }
+
+  @Test
+  void callsAndWritesTheAnswerIntoThePayload() throws Exception {
+    var host =
+        new TestHost<>(
+            config(
+                "POST",
+                base + "/json?i={{payload.id}}",
+                "{\"id\":{{payload.id}}}",
+                "tok",
+                null,
+                5,
+                null));
+    host.secrets.put("tok", "s3cret");
+    Outputs o = node.onMessage(TestMessage.of("{\"id\":42}"), host);
+    var out = o.emissions().getFirst();
+    assertThat(out.output()).isEqualTo("out");
+    assertThat(out.message().payload().get("status").asInt()).isEqualTo(200);
+    assertThat(out.message().payload().get("body").get("ok").asBoolean()).isTrue();
+    assertThat(seenAuth.get()).isEqualTo("Bearer s3cret");
+    assertThat(seenBody.get()).isEqualTo("{\"id\":42}");
+    assertThat(seenType.get()).isEqualTo("application/json");
+  }
+
+  @Test
+  void resultPathKeepsTheRestOfThePayload() throws Exception {
+    var host = new TestHost<>(config("GET", base + "/json", null, null, null, 5, "payload.answer"));
+    Outputs o = node.onMessage(TestMessage.of("{\"id\":1}"), host);
+    var p = o.emissions().getFirst().message().payload();
+    assertThat(p.get("id").asInt()).isEqualTo(1);
+    assertThat(p.get("answer").get("status").asInt()).isEqualTo(200);
+  }
+
+  @Test
+  void non2xxGoesToTheErrorOutputUnlessAllowed() throws Exception {
+    Outputs o =
+        node.onMessage(
+            TestMessage.of("{\"id\":1}"),
+            new TestHost<>(config("GET", base + "/missing", null, null, null, 5, null)));
+    assertThat(o.isError()).isTrue();
+    assertThat(o.errorWhat()).contains("404");
+    assertThat(o.errorMessage().payload().get("body").asString()).isEqualTo("nope");
+    Outputs ok =
+        node.onMessage(
+            TestMessage.of("{\"id\":1}"),
+            new TestHost<>(config("GET", base + "/missing", null, null, true, 5, null)));
+    assertThat(ok.isError()).isFalse();
+    assertThat(ok.emissions().getFirst().message().payload().get("status").asInt()).isEqualTo(404);
+  }
+
+  @Test
+  void failuresAreNodeErrors() {
+    assertThatThrownBy(() ->
+            node.onMessage(
+                TestMessage.of("{\"id\":1}"),
+                new TestHost<>(config("GET", base + "/slow", null, null, null, 1, null))))
+        .isInstanceOf(NodeError.class)
+        .hasMessageContaining("longer than 1 seconds");
+    assertThatThrownBy(() ->
+            node.onMessage(
+                TestMessage.of("{\"id\":1}"),
+                new TestHost<>(config("GET", "ftp://x", null, null, null, 1, null))))
+        .isInstanceOf(NodeError.class);
+    assertThatThrownBy(() ->
+            node.onMessage(
+                TestMessage.of("{\"id\":1}"),
+                new TestHost<>(config("GET", base + "/json", null, "missing", null, 1, null))))
+        .isInstanceOf(NodeError.class)
+        .hasMessageContaining("Secret not found");
+    assertThatThrownBy(() ->
+            node.onMessage(
+                TestMessage.of("{\"id\":1}"),
+                new TestHost<>(config("GET", "http://127.0.0.1:1/", null, null, null, 2, null))))
+        .isInstanceOf(NodeError.class);
+  }
+
+  @Test
+  void aRequestThatIsNotSafeToRepeatIsSentOnceAndSaysItMayHaveHappened() throws Exception {
+    var hits = new java.util.concurrent.atomic.AtomicInteger();
+    server.createContext(
+        "/counted",
+        ex -> {
+          hits.incrementAndGet();
+          try {
+            Thread.sleep(1500);
+          } catch (InterruptedException ignored) {
+          }
+          ex.sendResponseHeaders(200, -1);
+          ex.close();
+        });
+    for (String method : new String[] {"POST", "PATCH"}) {
+      assertThatThrownBy(() ->
+              node.onMessage(
+                  TestMessage.of("{\"id\":1}"),
+                  new TestHost<>(config(method, base + "/counted", null, null, null, 1, null))))
+          .isInstanceOf(NodeError.class)
+          .hasMessageContaining("may or may not have been carried out")
+          .hasMessageContaining("not repeated");
+    }
+    // The server handles one request at a time: wait for both, then check no repeat came.
+    long end = System.currentTimeMillis() + 5000;
+    while (hits.get() < 2 && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    Thread.sleep(500);
+    assertThat(hits.get()).isEqualTo(2);
+    // A GET is safe to repeat: no such words. A refused connection never reached a server.
+    assertThatThrownBy(() ->
+            node.onMessage(
+                TestMessage.of("{}"),
+                new TestHost<>(config("GET", base + "/slow", null, null, null, 1, null))))
+        .hasMessageNotContaining("may or may not");
+    assertThatThrownBy(() ->
+            node.onMessage(
+                TestMessage.of("{}"),
+                new TestHost<>(config("POST", "http://127.0.0.1:1/", null, null, null, 2, null))))
+        .hasMessageNotContaining("may or may not");
+  }
+
+  @Test
+  void anAnswerOverTheSizeLimitIsAnError() {
+    assertThatThrownBy(() ->
+            node.onMessage(
+                TestMessage.of("{\"id\":1}"),
+                new TestHost<>(config("GET", base + "/huge", null, null, null, 10, null))))
+        .isInstanceOf(NodeError.class)
+        .hasMessageContaining("larger than the limit");
+  }
+
+  @Test
+  void validates() {
+    var draft = TestHost.draft(false, false, Set.of());
+    assertThat(node.validate(config("GET", "", null, null, null, 5, null), draft)).hasSize(1);
+    assertThat(
+            node.validate(
+                config("GET", "example.com", null, "nosecret", null, 0, "history[-1]"), draft))
+        .hasSize(4);
+    assertThat(
+            node.validate(
+                config("GET", "https://example.com/{{payload.id}}", null, null, null, 5, null),
+                draft))
+        .isEmpty();
+    assertThat(HttpRequestNode.class.getAnnotation(com.modcron.node.NodeType.class).simulateSafe())
+        .isFalse();
+  }
+
+  private String called(String urlTemplate, String json) throws Exception {
+    seenUri.set(null);
+    node.onMessage(
+        TestMessage.of(json),
+        new TestHost<>(config("GET", urlTemplate, null, null, null, 5, null)));
+    return seenUri.get();
+  }
+
+  @Test
+  void valuesInThePathAndQueryAreUrlEncoded() throws Exception {
+    assertThat(called(base + "/echo/{{payload.v}}", "{\"v\":\"New York\"}"))
+        .isEqualTo("/echo/New%20York|null");
+    assertThat(called(base + "/echo?q={{payload.v}}&n=1", "{\"v\":\"a&b=c\"}"))
+        .isEqualTo("/echo|q=a%26b%3Dc&n=1");
+    assertThat(called(base + "/echo/{{payload.v}}", "{\"v\":\"a/b\"}"))
+        .isEqualTo("/echo/a%2Fb|null");
+    assertThat(called(base + "/echo/{{payload.v}}", "{\"v\":\"café\"}"))
+        .isEqualTo("/echo/caf%C3%A9|null");
+  }
+
+  @Test
+  void aFieldThatIsOnlyAPlaceholderIsInsertedAsItIs() throws Exception {
+    assertThat(called("{{payload.url}}", "{\"url\":\"" + base + "/echo?a=1&b=2\"}"))
+        .isEqualTo("/echo|a=1&b=2");
+  }
+
+  @Test
+  void triplePlaceholdersInsertRaw() throws Exception {
+    assertThat(
+            called(
+                "{{{payload.base}}}/echo/{{{payload.v}}}",
+                "{\"base\":\"" + base + "\",\"v\":\"a/b\"}"))
+        .isEqualTo("/echo/a/b|null");
+  }
+
+  @Test
+  void aDoublePlaceholderInTheHostGoesToTheErrorOutput() {
+    var host = new TestHost<>(config("GET", "http://{{payload.h}}/x", null, null, null, 5, null));
+    assertThatThrownBy(() -> node.onMessage(TestMessage.of("{\"h\":\"127.0.0.1\"}"), host))
+        .isInstanceOf(NodeError.class)
+        .hasMessageContaining("{{payload.h}}")
+        .hasMessageContaining("{{{payload.h}}}");
+  }
+
+  @Test
+  void validateReportsAPlaceholderInTheHost() {
+    var draft = TestHost.draft(false, false, Set.of());
+    var problems =
+        node.validate(config("GET", "https://{{payload.h}}/x", null, null, null, 5, null), draft);
+    assertThat(problems).hasSize(1);
+    assertThat(problems.getFirst().field()).isEqualTo("url");
+    assertThat(problems.getFirst().message()).contains("{{{payload.h}}}");
+    assertThat(
+            node.validate(
+                config("GET", "https://{{{payload.h}}}/x", null, null, null, 5, null), draft))
+        .isEmpty();
+  }
+
+  /** An https server with a self-signed certificate, made with keytool. */
+  com.sun.net.httpserver.HttpsServer selfSignedServer() throws Exception {
+    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("modcron-tls");
+    java.nio.file.Path store = dir.resolve("keys.p12");
+    Process p =
+        new ProcessBuilder(
+                System.getProperty("java.home") + "/bin/keytool",
+                "-genkeypair",
+                "-alias",
+                "t",
+                "-keyalg",
+                "RSA",
+                "-keysize",
+                "2048",
+                "-dname",
+                "CN=not-localhost.invalid",
+                "-validity",
+                "2",
+                "-storetype",
+                "PKCS12",
+                "-keystore",
+                store.toString(),
+                "-storepass",
+                "changeit")
+            .redirectErrorStream(true)
+            .start();
+    p.getInputStream().readAllBytes();
+    assertThat(p.waitFor()).isZero();
+    java.security.KeyStore ks = java.security.KeyStore.getInstance("PKCS12");
+    try (var in = java.nio.file.Files.newInputStream(store)) {
+      ks.load(in, "changeit".toCharArray());
+    }
+    var kmf = javax.net.ssl.KeyManagerFactory.getInstance("SunX509");
+    kmf.init(ks, "changeit".toCharArray());
+    var ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+    ctx.init(kmf.getKeyManagers(), null, null);
+    var https = com.sun.net.httpserver.HttpsServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    https.setHttpsConfigurator(new com.sun.net.httpserver.HttpsConfigurator(ctx));
+    https.createContext(
+        "/",
+        ex -> {
+          byte[] b = "{\"secure\":true}".getBytes(StandardCharsets.UTF_8);
+          ex.getResponseHeaders().add("Content-Type", "application/json");
+          ex.sendResponseHeaders(200, b.length);
+          ex.getResponseBody().write(b);
+          ex.close();
+        });
+    https.start();
+    return https;
+  }
+
+  @Test
+  void certificateChecksAreOnByDefaultAndCanBeTurnedOff() throws Exception {
+    var https = selfSignedServer();
+    try {
+      String url = "https://127.0.0.1:" + https.getAddress().getPort() + "/";
+      var strict = new HttpRequestNode.Config("GET", url, null, null, null, 5, null, null, null);
+      assertThatThrownBy(() -> node.onMessage(TestMessage.of("{}"), new TestHost<>(strict)))
+          .isInstanceOf(NodeError.class)
+          .hasMessageContaining("The call failed");
+
+      var loose = new HttpRequestNode.Config("GET", url, null, null, null, 5, null, null, true);
+      Outputs ok = node.onMessage(TestMessage.of("{}"), new TestHost<>(loose));
+      assertThat(ok.isError()).isFalse();
+      assertThat(
+              ok.emissions().getFirst().message().payload().get("body").get("secure").asBoolean())
+          .isTrue();
+      assertThat(node.validate(loose, TestHost.draft(false, false, Set.of())))
+          .anyMatch(p -> p.field().equals("skipTlsChecks"));
+    } finally {
+      https.stop(0);
+    }
+  }
+
+  @Test
+  void theTlsOptionHelpSaysItIsUnsafe() throws Exception {
+    var f = HttpRequestNode.Config.class.getRecordComponents();
+    String help = null;
+    for (var c : f) {
+      if (c.getName().equals("skipTlsChecks")) {
+        help = c.getAnnotation(com.modcron.node.Field.class).help();
+      }
+    }
+    assertThat(help).contains("UNSAFE");
+  }
+
+  static long httpClientWorkers() {
+    return Thread.getAllStackTraces().keySet().stream()
+        .filter(t -> t.getName().matches("HttpClient-.*-Worker.*"))
+        .count();
+  }
+
+  @Test
+  void aBurstOfParallelRequestsDoesNotGrowThePlatformThreads() throws Exception {
+    long before = httpClientWorkers();
+    var https = selfSignedServer();
+    try {
+      String secure = "https://127.0.0.1:" + https.getAddress().getPort() + "/";
+      var pool = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+      var calls = new java.util.ArrayList<java.util.concurrent.Future<Boolean>>();
+      for (int i = 0; i < 200; i++) {
+        var config =
+            i % 4 == 0
+                ? new HttpRequestNode.Config("GET", secure, null, null, null, 10, null, null, true)
+                : config("GET", base + "/json", null, null, null, 10, null);
+        calls.add(
+            pool.submit(() ->
+                !node.onMessage(TestMessage.of("{\"id\":1}"), new TestHost<>(config)).isError()));
+      }
+      for (var call : calls) {
+        assertThat(call.get()).isTrue();
+      }
+      pool.shutdown();
+    } finally {
+      https.stop(0);
+    }
+    assertThat(httpClientWorkers()).isLessThanOrEqualTo(before);
+  }
+}

@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.node.Attachment;
+import com.modcron.node.DraftView;
+import com.modcron.node.Field;
+import com.modcron.node.FieldKind;
+import com.modcron.node.Message;
+import com.modcron.node.NodeError;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.Outputs;
+import com.modcron.node.Path;
+import com.modcron.node.Problem;
+import com.modcron.node.ProcessNode;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import org.eclipse.paho.client.mqttv3.MqttException;
+import tools.jackson.databind.JsonNode;
+
+@NodeType(
+    id = "mqtt-out",
+    name = "MQTT Out",
+    category = "output",
+    icon = "antenna-bars-5",
+    description =
+        "Publishes a value from the message to a topic on an MQTT broker, then passes the message"
+            + " on by 'out' unchanged. The topic may use {{path}}. The body is the value at the"
+            + " payload path: text as it is, anything else as JSON text; or, if an attachment name"
+            + " is set, that attachment's bytes. The connection is shared with every node that has"
+            + " the same broker settings and is made again, with a wait of 1 to 60 seconds, when it"
+            + " is lost; the wait starts again from 1 second only once a connection has stayed up"
+            + " 30 seconds, and while the broker accepts and drops connections the node's alarm"
+            + " says how many drops in a row and when the next try is. If the connection is not"
+            + " there the node waits for it up to the time limit. These go to the error output with"
+            + " the message unchanged: no connection within the time limit, the broker refusing the"
+            + " sign-in, a publish that the broker does not acknowledge within the time limit (QoS"
+            + " 1 and 2), a topic that is empty or holds wildcards, a missing value or attachment,"
+            + " and a missing service. The message is really published even in a preview, so this"
+            + " node is not safe to simulate.")
+public class MqttOut implements ProcessNode<MqttOut.Config> {
+
+  public record Config(
+      @Field(
+              label = "Broker",
+              kind = FieldKind.SERVICE,
+              serviceType = "mqtt-broker",
+              help = MqttHelp.BROKER)
+          String broker,
+      @Field(
+              label = "Topic",
+              kind = FieldKind.TEXT,
+              required = true,
+              templates = true,
+              help =
+                  "The topic to publish to, for example home/kitchen/light. May use {{path}}. No"
+                      + " wildcards.")
+          String topic,
+      @Field(
+              label = "QoS",
+              kind = FieldKind.NUMBER,
+              defaultValue = "0",
+              help =
+                  "0 at most once, 1 at least once, 2 exactly once. With 1 and 2 the node waits for"
+                      + " the broker to acknowledge.")
+          Integer qos,
+      @Field(
+              label = "Retain",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              help =
+                  "Ask the broker to keep the message and give it to future subscribers. An empty"
+                      + " text with retain on clears the kept message.")
+          Boolean retain,
+      @Field(
+              label = "Payload path",
+              kind = FieldKind.PATH,
+              defaultValue = "\"payload\"",
+              help = "Where the value to publish is. Not used when an attachment name is set.")
+          String payloadPath,
+      @Field(
+              label = "Attachment name",
+              kind = FieldKind.TEXT,
+              help =
+                  "Publish the bytes of this attachment instead of a value. Leave empty for none.")
+          String attachmentName,
+      @Field(
+              label = "Time limit (seconds)",
+              kind = FieldKind.NUMBER,
+              defaultValue = "10",
+              help = "How long to wait for the connection and for the broker's acknowledgement.")
+          Integer timeoutSeconds) {}
+
+  private MqttShared.Link link;
+
+  @Override
+  public void start(NodeHost<Config> host) throws Exception {
+    Config c = host.config();
+    MqttShared.Settings settings = MqttBroker.of(host, c.broker()).settings();
+    link =
+        MqttShared.open(
+            settings,
+            0,
+            new MqttShared.Events() {
+              @Override
+              public void connected(boolean again) {
+                host.log()
+                    .info((again ? "Connected again to " : "Connected to ") + settings.address());
+              }
+
+              @Override
+              public void lost(String why) {
+                host.log()
+                    .warn(
+                        "No connection to " + settings.address() + ": " + why + ". Trying again.");
+              }
+
+              @Override
+              public void retrying(MqttShared.Retry retry) {
+                if (retry.dropsInARow() > 0) {
+                  // The broker flaps: the alarm stays up until a connection stays up.
+                  host.alarm(MqttShared.retryAlarm(settings.address(), retry));
+                }
+              }
+
+              @Override
+              public void stayedUp() {
+                host.clearAlarm();
+              }
+
+              @Override
+              public void failed(String why, Throwable cause) {
+                host.log().error(why, cause);
+              }
+            });
+  }
+
+  @Override
+  public void stop(NodeHost<Config> host) {
+    if (link != null) {
+      link.close();
+      link = null;
+    }
+  }
+
+  @Override
+  public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
+    Config c = host.config();
+    MqttShared.Link l = link;
+    if (l == null) {
+      throw new NodeError("The node is not connected to a broker");
+    }
+    String topic;
+    try {
+      topic = Path.render(c.topic() == null ? "" : c.topic(), in).strip();
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("Bad topic: " + e.getMessage(), e);
+    }
+    if (topic.isEmpty()) {
+      throw new NodeError("There is no topic to publish to");
+    }
+    if (topic.contains("#") || topic.contains("+")) {
+      throw new NodeError("A topic to publish to cannot hold wildcards: " + topic);
+    }
+    int qos = c.qos() == null ? 0 : c.qos();
+    if (qos < 0 || qos > 2) {
+      throw new NodeError("QoS is 0, 1 or 2");
+    }
+    byte[] body = body(in, c);
+    long timeoutMillis =
+        1000L * (c.timeoutSeconds() == null ? 10 : Math.max(1, c.timeoutSeconds()));
+    try {
+      l.publish(topic, body, qos, Boolean.TRUE.equals(c.retain()), timeoutMillis);
+    } catch (java.util.concurrent.TimeoutException e) {
+      throw new NodeError(
+          "Not published within " + timeoutMillis / 1000 + " seconds: " + e.getMessage(), e);
+    } catch (MqttException e) {
+      throw new NodeError("Not published: " + e.getMessage(), e);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new NodeError("The publish was interrupted", e);
+    }
+    return Outputs.to("out", in);
+  }
+
+  static byte[] body(Message in, Config c) throws NodeError {
+    if (c.attachmentName() != null && !c.attachmentName().isBlank()) {
+      Attachment a = in.attachments().get(c.attachmentName());
+      if (a == null) {
+        throw new NodeError("The message has no attachment named " + c.attachmentName());
+      }
+      return a.copyBytes();
+    }
+    String path =
+        c.payloadPath() == null || c.payloadPath().isBlank() ? "payload" : c.payloadPath();
+    JsonNode value;
+    try {
+      value = Path.parse(path).read(in);
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("Bad payload path: " + e.getMessage(), e);
+    }
+    if (value == null || value.isNull()) {
+      throw new NodeError("There is no value at " + path);
+    }
+    return (value.isString() ? value.asString() : value.toString())
+        .getBytes(StandardCharsets.UTF_8);
+  }
+
+  @Override
+  public List<Problem> validate(Config c, DraftView draft) {
+    List<Problem> problems = new ArrayList<>();
+    MqttBroker.check(c.broker(), draft, problems);
+    if (c.topic() == null || c.topic().isBlank()) {
+      problems.add(Problem.error("topic", "A topic is required."));
+    } else {
+      Paths.checkTemplate("topic", c.topic(), problems);
+      if (c.topic().contains("#") || c.topic().contains("+")) {
+        problems.add(Problem.error("topic", "A topic to publish to cannot hold wildcards."));
+      }
+    }
+    if (c.qos() != null && (c.qos() < 0 || c.qos() > 2)) {
+      problems.add(Problem.error("qos", "QoS is 0, 1 or 2."));
+    }
+    if (c.payloadPath() != null && !c.payloadPath().isBlank()) {
+      Paths.checkPath("payloadPath", c.payloadPath(), problems);
+    }
+    if (c.timeoutSeconds() != null && c.timeoutSeconds() < 1) {
+      problems.add(Problem.error("timeoutSeconds", "The time limit is at least 1 second."));
+    }
+    return problems;
+  }
+}
