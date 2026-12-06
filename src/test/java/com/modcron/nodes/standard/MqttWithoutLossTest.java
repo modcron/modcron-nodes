@@ -506,14 +506,18 @@ class MqttWithoutLossTest {
         .startsWith("info: ")
         .contains("unsubscribed a/#");
 
+    // The broker's own record, not subscriptions(): that one forgets a client's filters when its
+    // connection ends (the first node's, taken over), which can be before the kept a/# is
+    // really unsubscribed, and a/2 then still reached the node.
     MqttNodesTest.awaitTrue(
-        "unsubscribed at the broker", () -> !broker.subscriptions().contains("keep-moved: a/#"));
+        "unsubscribed at the broker", () -> broker.unsubscribes().contains("keep-moved: a/#"));
     publish("a/2", "for nobody again", 1); // unsubscribed: the broker no longer sends it
     for (int i = 2; i <= 12; i++) {
       publish("b/1", "b" + i, 1); // more than MAX_HELD: nothing is stuck in the line
     }
+    // a/2 was published before b2..b12 on the same publisher, so a delivered a/2 would already be
+    // in the node log by the time all b are taken: no sleep needed to see it
     MqttNodesTest.awaitTrue("all b taken", () -> h.emitted.size() == 12);
-    Thread.sleep(300);
     assertThat(bodies(h)).first().isEqualTo("one");
     assertThat(bodies(h)).last().isEqualTo("b12");
     assertThat(h.logLines.stream().filter(l -> l.contains("came for no node")))

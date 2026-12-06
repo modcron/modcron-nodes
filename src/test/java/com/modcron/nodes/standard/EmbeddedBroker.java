@@ -105,6 +105,7 @@ final class EmbeddedBroker implements AutoCloseable {
       p.setProperty(BrokerConstants.KEY_MANAGER_PASSWORD_PROPERTY_NAME, "changeit");
     }
     subscribed.clear();
+    unsubscribed.clear();
     server = new Server();
     server.startServer(new MemoryConfig(p), java.util.List.of(tracker), null, authenticator, null);
   }
@@ -122,6 +123,14 @@ final class EmbeddedBroker implements AutoCloseable {
   private final java.util.Set<String> subscribed =
       java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+  /**
+   * The unsubscribes the broker has handled, as "client id: filter". Unlike {@link #subscribed}
+   * it is not emptied when the client disconnects, so a kept session's unsubscribe can be waited
+   * for after the node's connection has been taken over.
+   */
+  private final java.util.Set<String> unsubscribed =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
+
   private final AbstractInterceptHandler tracker =
       new AbstractInterceptHandler() {
         @Override
@@ -137,6 +146,7 @@ final class EmbeddedBroker implements AutoCloseable {
         @Override
         public void onUnsubscribe(InterceptUnsubscribeMessage m) {
           subscribed.remove(m.getClientID() + ": " + m.getTopicFilter());
+          unsubscribed.add(m.getClientID() + ": " + m.getTopicFilter());
         }
 
         @Override
@@ -182,6 +192,14 @@ final class EmbeddedBroker implements AutoCloseable {
   /** The subscriptions the broker holds now, as "client id: filter" (clean sessions only). */
   java.util.Set<String> subscriptions() {
     return new java.util.TreeSet<>(subscribed);
+  }
+
+  /**
+   * The unsubscribes the broker has handled since it started, as "client id: filter", whatever
+   * became of the client since. The broker has dropped the subscription before it is listed here.
+   */
+  java.util.Set<String> unsubscribes() {
+    return new java.util.TreeSet<>(unsubscribed);
   }
 
   /** Stops the broker; every client loses its connection. */
