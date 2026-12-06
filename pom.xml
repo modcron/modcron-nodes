@@ -24,10 +24,8 @@
     <graalvm.version>25.0.1</graalvm.version>
     <jackson.version>3.3.0</jackson.version>
     <dnsjava.version>3.7.1</dnsjava.version>
-    <snakeyaml-engine.version>3.0.1</snakeyaml-engine.version>
     <paho.version>1.2.5</paho.version>
     <moquette.version>0.17</moquette.version>
-    <asm.version>9.11.1</asm.version>
   </properties>
 
   <dependencies>
@@ -64,11 +62,6 @@
       <groupId>org.eclipse.paho</groupId>
       <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
       <version>${paho.version}</version>
-    </dependency>
-    <dependency>
-      <groupId>org.snakeyaml</groupId>
-      <artifactId>snakeyaml-engine</artifactId>
-      <version>${snakeyaml-engine.version}</version>
     </dependency>
     <dependency>
       <groupId>io.moquette</groupId>
@@ -133,11 +126,6 @@
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>
         <version>3.6.0</version>
-        <dependencies>
-          <!-- Relocating rewrites class files: the plugin's own ASM is too old for Java 26 class files. -->
-          <dependency><groupId>org.ow2.asm</groupId><artifactId>asm</artifactId><version>${asm.version}</version></dependency>
-          <dependency><groupId>org.ow2.asm</groupId><artifactId>asm-commons</artifactId><version>${asm.version}</version></dependency>
-        </dependencies>
         <executions>
           <execution>
             <phase>package</phase>
@@ -153,20 +141,7 @@
                   </manifestEntries>
                 </transformer>
               </transformers>
-              <relocations>
-                <!-- SnakeYAML Engine moves under this plugin's own package, so a server or another plugin
-                     that has its own copy never meets ours. -->
-                <relocation>
-                  <pattern>org.snakeyaml.engine</pattern>
-                  <shadedPattern>com.modcron.nodes.shaded.snakeyaml.engine</shadedPattern>
-                </relocation>
-              </relocations>
               <filters>
-                <!-- the module descriptor names the unrelocated package -->
-                <filter>
-                  <artifact>org.snakeyaml:snakeyaml-engine</artifact>
-                  <excludes><exclude>module-info.class</exclude></excludes>
-                </filter>
                 <!-- keep this plugin's own LICENSE and NOTICE: the bundled libraries' texts are in META-INF/LICENSES/ -->
                 <filter>
                   <artifact>dnsjava:dnsjava</artifact>

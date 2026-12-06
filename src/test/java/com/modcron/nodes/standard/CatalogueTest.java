@@ -39,8 +39,6 @@ class CatalogueTest {
                 FileWrite.class,
                 FileWatch.class,
                 Csv.class,
-                Xml.class,
-                Yaml.class,
                 WebSocketIn.class,
                 WebSocketOut.class,
                 MqttBroker.class,
@@ -66,7 +64,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(30);
+    assertThat(types).hasSize(28);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
