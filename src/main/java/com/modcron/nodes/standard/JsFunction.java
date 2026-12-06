@@ -47,7 +47,8 @@ import tools.jackson.databind.node.ObjectNode;
     outputs = {"out"},
     description =
         "Runs your JavaScript on each message, in a sandbox with no access to Java, files or the"
-            + " network, and a time limit. The code is the body of a function with three arguments:"
+            + " network, and a time limit. In a JS Function, local-time methods of Date follow the"
+            + " server's time zone setting (modcron.time-zone), and so does Intl. The code is the body of a function with three arguments:"
             + " 'message' (payload, tags, priority, id, traceId, parentId, error (the error record,"
             + " read-only, null unless the message left a node by its error output), and the"
             + " methods valueAt(path), previous(n), previousByType(typeId) and previousByName(name)"
@@ -526,9 +527,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   }
 
   private static org.graalvm.polyglot.Context newContext(
-      Engine engine, OutputStream out, OutputStream err) {
+      Engine engine, OutputStream out, OutputStream err, java.time.ZoneId zone) {
     return org.graalvm.polyglot.Context.newBuilder("js")
         .engine(engine)
+        // a script's local Date and Intl follow the server's time zone, not the JVM's
+        .timeZone(zone)
         .allowHostAccess(HostAccess.NONE)
         .allowHostClassLookup(c -> false)
         .allowIO(false)
@@ -611,7 +614,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
     String json;
     org.graalvm.polyglot.Context js =
-        newContext(scripting.engine(), output.stream("info"), output.stream("warn"));
+        newContext(scripting.engine(), output.stream("info"), output.stream("warn"), host.timeZone());
     ScheduledFuture<?> cut =
         scripting.watchdog().schedule(() -> js.close(true), limit, TimeUnit.MILLISECONDS);
     try {
@@ -1015,7 +1018,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       // A draft check only parses the code; it has no node log, so its streams go nowhere.
       org.graalvm.polyglot.Context js =
           newContext(
-              scripting.engine(), OutputStream.nullOutputStream(), OutputStream.nullOutputStream());
+              scripting.engine(),
+              OutputStream.nullOutputStream(),
+              OutputStream.nullOutputStream(),
+              java.time.ZoneOffset.UTC);
       ScheduledFuture<?> cut =
           scripting.watchdog().schedule(() -> js.close(true), 2000, TimeUnit.MILLISECONDS);
       try {
