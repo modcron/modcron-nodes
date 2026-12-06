@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
- * The CSV node at the smallest heap a server is supported with (128 MB): two nodes of
+ * The CSV, File Read, XML and YAML nodes at the smallest heap a server is supported with (128 MB): two nodes of
  * the type at once, with their default settings, each given a valid document at (and below) the
  * size limit of 16 MiB. Each is read or refused in words; the JVM never runs out of memory.
  */
@@ -85,5 +85,25 @@ class SmallHeapTest {
   void fileReadTwoAtOnceAtTheSizeLimitAt128MbReadsOrRefusesInWords() throws Exception {
     check("file-read");
     check("file-read-text");
+  }
+
+  @Test
+  void xmlTwoAtOnceAtTheSizeLimitAt128MbReadsOrRefusesInWords() throws Exception {
+    check("xml");
+  }
+
+  @Test
+  void yamlTwoAtOnceAtTheSizeLimitAt128MbReadsOrRefusesInWords() throws Exception {
+    check("yaml");
+  }
+
+  /** At 1 GB the same two nodes read 6 MiB: one of them, the other waits for the share and is refused. */
+  @Test
+  void aSixMiBDocumentIsReadAt1GbByOneOfTwo() throws Exception {
+    for (String kind : new String[] {"xml", "yaml"}) {
+      List<String> lines = run(kind, 6L << 20, 1024);
+      assertThat(lines).as(kind).contains("read");
+      assertThat(lines.stream().filter(l -> !l.equals("read"))).allSatisfy(l -> assertThat(l).startsWith("refused: ").contains("working memory"));
+    }
   }
 }

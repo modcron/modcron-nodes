@@ -38,7 +38,9 @@ public final class SmallHeapMain {
                 FilePagesFlowTest.Start.class,
                 FilePagesFlowTest.Sink.class,
                 Csv.class,
-                FileRead.class)
+                FileRead.class,
+                Xml.class,
+                Yaml.class)
             // as a server at 128 MiB sets it: half the collector's headroom is working memory
             .fileAreas(area == null ? null : new com.modcron.engine.spi.FileAreas(List.of(new com.modcron.engine.spi.FileAreas.Area("files", area, java.util.Set.of())), p -> 0))
             .workBytes(heapMib << 17, heapMib << 17) // 1/8 of the heap each: 16 MiB at 128
@@ -65,6 +67,8 @@ public final class SmallHeapMain {
     var host = FilePagesFlowTest.Start.HOST.get();
     var message = host.newMessage(json.valueToTree(text));
     if (kind.equals("csv")) message = message.withAttachment("rows.csv", "text/csv", csv(bytes));
+    if (kind.equals("xml")) message = host.newMessage(json.valueToTree(xml(bytes)));
+    if (kind.equals("yaml")) message = host.newMessage(json.valueToTree(yaml(bytes)));
     try {
       host.emit("out", message);
     } catch (com.modcron.node.Overloaded refused) {
@@ -101,7 +105,8 @@ public final class SmallHeapMain {
   static Map<String, Object> config(String kind) {
     if (kind.equals("file-read-text")) return Map.of("file", "files:big.bin", "readAs", "text");
     if (kind.startsWith("file-read")) return Map.of("file", "files:big.bin");
-    return kind.equals("csv") ? Map.of("emit", "all-rows") : Map.of("direction", "parse");
+    if (kind.equals("xml") || kind.equals("yaml")) return Map.of("direction", "parse");
+    return Map.of("emit", "all-rows");
   }
 
   /** A CSV of just under this many bytes with 9,000 rows (under the default limit of 10,000). */
@@ -115,5 +120,27 @@ public final class SmallHeapMain {
     System.arraycopy(head, 0, all, 0, head.length);
     for (int i = 0; i < rows; i++) System.arraycopy(row, 0, all, head.length + i * row.length, row.length);
     return all;
+  }
+
+  /** A valid XML document of just under this many bytes. */
+  static String xml(long bytes) {
+    StringBuilder sb = new StringBuilder("<r>");
+    int i = 0;
+    while (sb.length() < bytes - 100) {
+      sb.append("<i a='").append(i % 10).append("'><n>name ").append(i).append("</n><v>value ").append(i).append("</v></i>");
+      i++;
+    }
+    return sb.append("</r>").toString();
+  }
+
+  /** A valid YAML document of just under this many bytes. */
+  static String yaml(long bytes) {
+    StringBuilder sb = new StringBuilder();
+    int i = 0;
+    while (sb.length() < bytes - 100) {
+      sb.append("- name: name ").append(i).append("\n  value: value ").append(i).append("\n");
+      i++;
+    }
+    return sb.toString();
   }
 }

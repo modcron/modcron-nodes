@@ -128,6 +128,28 @@ class PluginUnloadTest {
     closeIdle.setAccessible(true);
     closeIdle.invoke(null);
 
+    // XML and YAML: a parse, a build, and a refusal each (the shaded YAML library's classes must
+    // not keep the loader: no static cache of its own may outlive the plugin).
+    for (String type : new String[] {"Xml", "Yaml"}) {
+      boolean xml = type.equals("Xml");
+      ProcessNode node =
+          (ProcessNode) cl.loadClass(pkg + type).getDeclaredConstructor().newInstance();
+      Record parse = config(cl, pkg + type + "$Config", Map.of("direction", "parse"));
+      Record build = config(cl, pkg + type + "$Config", Map.of("direction", "build"));
+      String good = xml ? "\"<a id=\\\"1\\\"><b>t</b></a>\"" : "\"a: [1, 2]\\nb: &x {c: d}\\ne: *x\\n\"";
+      String refused = xml ? "\"<!DOCTYPE a><a/>\"" : "\"a: !!java.lang.Runtime x\"";
+      var parsed = ((com.modcron.node.Outputs) node.onMessage(TestMessage.of(good), new TestHost<>(parse)));
+      if (parsed.emissions().size() != 1) throw new AssertionError(type + " parse gave nothing");
+      var value = ((com.modcron.node.Message) parsed.emissions().getFirst().message()).payload();
+      node.onMessage(TestMessage.of(value.toString()), new TestHost<>(build));
+      try {
+        node.onMessage(TestMessage.of(refused), new TestHost<>(parse));
+        throw new AssertionError(type + " did not refuse a document it must refuse");
+      } catch (com.modcron.node.NodeError expected) {
+        // refused in words
+      }
+    }
+
     // HTTP Request, normal and with the certificate checks off.
     for (boolean skipTls : new boolean[] {false, true}) {
       ProcessNode http =
