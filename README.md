@@ -34,6 +34,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | TCP Out | `tcp-out` | processing node | Sends the message's data to a device over TCP (lines, delimiter, fixed length, length prefix or as it is), optionally with TLS |
 | TCP Request | `tcp-request` | processing node | Sends a question to a device over TCP and puts its one-frame answer in the message, as text or as an attachment |
 | UDP Out | `udp-out` | processing node | Sends the message's data to a device as one UDP datagram |
+| Date/Time | `date-time` | processing node | Reads, writes, adds to, compares and converts dates and times (ISO-8601, patterns, epoch), by the calendar of a time zone |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
 
@@ -47,6 +48,20 @@ TCP Out, TCP Request and UDP Out use the server's network service (`host.network
 - **Connection.** One per node, kept open between messages and made again on the next message after it is lost; *Close after each message* is off by default. A request lost half-way is not tried again, because the device may have acted on it.
 - **Time limits.** Connect (10 s), Read (30 s) and Write (30 s).
 - **Test runs** connect to nothing and send nothing: they log the target, TLS, the framing and the first 200 bytes (TCP Request also writes them at its result path).
+
+## Date/Time
+
+One node on `java.time` alone, with an *Operation*: `now`, `parse`, `format`, `add`, `difference`, `convert zone` and `start of`. *Value* is the path of the value (default `payload`): an ISO-8601 text, a text in the *Format* pattern, or a number of epoch milliseconds or seconds (*Epoch unit*). The result goes to *Result at* (default `payload.date`; `payload` replaces the whole payload) as ISO text with its offset, or as epoch (*Output*); `format` gives text, `difference` a number or an ISO duration.
+
+- **Time zone.** Empty (the default) is the server's time zone (the setting `modcron.time-zone`, the one Schedule's cron uses when it names none, read through `host.timeZone()`; never the JVM's own default); the node says which it was: the result carries it beside the value, `{name, source}` such as `{name: "Europe/London", source: "the server's time zone"}`, at *Result at* followed by `Zone` (`payload.date` gives `payload.dateZone`; *Zone at* names another place, *Say the time zone* switches it off), so a test run shows it. Nothing is written beside a result that is the whole payload. A time with no zone of its own is read in it; a value that carries an offset keeps it, unless a zone is named, when the same moment is written there. Name a zone (`Europe/London`, `America/New_York` or an offset such as `+02:00`) to have its clock changes apply.
+- **Parse.** *Format* is `iso` (the default: `2026-06-15T14:30:00+01:00`, `2026-06-15T14:30`, `2026-06-15`, a space for the `T`), `epoch` (text holding a number), an ISO name such as `ISO_LOCAL_DATE_TIME`, or a pattern such as `dd/MM/yyyy HH:mm` read in *Locale* (default `en`). A pattern is read strictly: `31/02/2026` is refused, not moved to a day that exists.
+- **Format.** A pattern, or a style (`short`, `medium`, `long`, `full`), in a *Locale* and the time zone.
+- **Add.** *Amount* (a whole number, or a `{{path}}` holding one; negative subtracts) of years, months, weeks, days, hours, minutes or seconds. Years, months, weeks and days follow the zone's calendar, so one day across a clock change is 23 or 25 hours, and 31 January + 1 month is 28 February (29 in a leap year); hours, minutes and seconds are exact time.
+- **Difference.** *Other value* minus *Value*, as whole units cut towards zero, or as an ISO duration (`PT36H`, exact time). Years, months, weeks and days follow the calendar of the value's zone.
+- **Convert zone** writes the same moment in the time zone; **start of** gives the start of the day, week, month or year in it. A week starts on the day the *Locale* says (`en`: Sunday; `en-GB`, `de-DE`, `fr-FR`: Monday), or on Monday by setting.
+- **Clock changes.** A local time that does not exist (the clock goes forward) moves to the later valid time: 01:30 on 29 March 2026 in `Europe/London` becomes 02:30 +01:00. A local time that happens twice (the clock goes back) takes the earlier offset: 01:30 on 25 October 2026 in `Europe/London` is +01:00, or +00:00 when *Local time that happens twice* is `later`.
+- **Errors.** A value that cannot be read goes to the error output with the value and the format expected, with an example.
+- **Tests** (`DateTimeTest`) run on a fixed clock, with the server's zone set, and cover leap years, month ends, both clock changes of 2026 in `Europe/London` and `America/New_York`, and every unit.
 
 ## How Split marks its parts (for Join)
 
