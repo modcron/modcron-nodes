@@ -6,6 +6,8 @@ import com.modcron.node.Context;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.MemoryEstimate;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
@@ -311,6 +313,9 @@ public class Csv implements ProcessNode<Csv.Config> {
 
     boolean keepOnPage();
 
+    /** Its size in characters at most (bytes for an attachment). */
+    long size();
+
     /** What this input is, to tell a later page that it is the same one. */
     String check();
   }
@@ -349,6 +354,10 @@ public class Csv implements ProcessNode<Csv.Config> {
 
         public boolean keepOnPage() {
           return false;
+        }
+
+        public long size() {
+          return text.length();
         }
 
         public String check() {
@@ -399,10 +408,25 @@ public class Csv implements ProcessNode<Csv.Config> {
         return true;
       }
 
+      public long size() {
+        return att.size();
+      }
+
       public String check() {
         return "attachment:" + att.size() + ":" + att.checksum();
       }
     };
+  }
+
+  /** What a row held as JSON, and then as a part and its copy by the engine, takes: measured, high. */
+  static final long ROW_BYTES = 800;
+
+  static final long FIELD_BYTES = 200;
+
+  private static long rowChars(CsvReader.Row row) {
+    long n = 0;
+    for (String f : row.fields()) n += f.length();
+    return n;
   }
 
   /** What one page found, besides its rows. */
@@ -414,6 +438,15 @@ public class Csv implements ProcessNode<Csv.Config> {
   private Outputs parse(Message in, Config c, NodeHost<Config> host)
       throws NodeError, IOException {
     Source src = source(in, c);
+    // The rows are reserved for as they are built, one step at a time, and the reservation is not
+    // closed here: the server takes it back once the rows have gone on (it covers the engine's own
+    // copy of each part). A refusal is in the server's words.
+    long pageLimit = (c.pageLimitMib() == null ? DEFAULT_PAGE_MIB : c.pageLimitMib()) * Sizes.MIB;
+    // what the page is likely to take, from the text it may read: 24 bytes for each (rows of many
+    // short fields take more, and the reservation grows as they are built)
+    WorkBudget budget =
+        new WorkBudget(
+            host.memory().reserve(Math.max(WorkBudget.STEP, 24 * Math.min(pageLimit, src.size()))));
     boolean header = c.header() == null || c.header();
     boolean allRows = "all-rows".equals(c.emit());
     boolean numbers = "numbers-and-booleans".equals(c.types());
@@ -421,7 +454,6 @@ public class Csv implements ProcessNode<Csv.Config> {
     boolean raggedError = "error".equals(c.raggedRows());
     int limit = c.limit() == null || c.limit() <= 0 ? DEFAULT_LIMIT : c.limit();
     int fieldLimit = c.fieldLimit() == null || c.fieldLimit() <= 0 ? DEFAULT_FIELD_LIMIT : c.fieldLimit();
-    long pageLimit = (c.pageLimitMib() == null ? DEFAULT_PAGE_MIB : c.pageLimitMib()) * Sizes.MIB;
     Paging.Start start = Paging.start(c.from(), in, 1, "row number");
 
     List<JsonNode> rows = new ArrayList<>();
@@ -492,6 +524,7 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + names.size()
                   + " of the header: fix the file, or choose Ragged rows: keep.");
         for (String f : row.fields()) chars += f.length();
+        budget.add(ROW_BYTES + row.fields().size() * FIELD_BYTES + 4L * rowChars(row));
         if (chars > pageLimit)
           throw new NodeError(
               "Rows "
@@ -660,6 +693,9 @@ public class Csv implements ProcessNode<Csv.Config> {
           "The payload is "
               + (payload == null || payload.isNull() ? "empty" : "not an array or an object")
               + ": CSV writes an array of rows (objects or arrays), or one row.");
+    // The text is built beside the rows (a builder, then a string, then the bytes of an attachment):
+    // about three times the text the rows hold, reserved first; given back with the result.
+    MemoryLease lease = host.memory().reserve(3 * MemoryEstimate.text(rowsChars(payload)));
     boolean header = c.header() == null || c.header();
     boolean append = Boolean.TRUE.equals(c.appendRows());
     Context ctx = append ? host.context(Context.Level.NODE) : null;
@@ -734,7 +770,8 @@ public class Csv implements ProcessNode<Csv.Config> {
       p.put("attachment", name);
       p.put("size", bytes.length);
       String type = "text/csv; charset=" + TextDecoding.charset(enc).name();
-      return Outputs.to("out", in.withPayload(p).withAttachment(name, type, bytes));
+      return Outputs.to(
+          "out", in.withPayload(p).withAttachment(lease.attachment(name, type, bytes)));
     }
     String path = c.textPath() == null || c.textPath().isBlank() ? "payload" : c.textPath();
     try {
@@ -742,6 +779,22 @@ public class Csv implements ProcessNode<Csv.Config> {
     } catch (IllegalArgumentException e) {
       throw new NodeError("Text path: " + e.getMessage(), e);
     }
+  }
+
+  /** The characters the rows of a payload hold, and a few for each value (the text written is that). */
+  static long rowsChars(JsonNode payload) {
+    long n = 0;
+    java.util.ArrayDeque<JsonNode> todo = new java.util.ArrayDeque<>();
+    todo.push(payload);
+    while (!todo.isEmpty()) {
+      JsonNode v = todo.pop();
+      if (v == null) continue;
+      if (v.isContainer()) {
+        for (JsonNode x : v.values()) todo.push(x);
+        if (v.isObject()) for (var e : v.properties()) n += e.getKey().length();
+      } else n += v.isString() ? v.asString().length() + 3 : 12;
+    }
+    return n;
   }
 
   private static String text(JsonNode v) {

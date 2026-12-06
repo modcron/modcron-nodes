@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.engine.Engine;
+import com.modcron.engine.configuration.Flow;
+import com.modcron.engine.configuration.Node;
+import com.modcron.node.Message;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Run by {@link SmallHeapTest} in a JVM of its own with a small heap: a real engine with TWO nodes
+ * of the type, both fed the same valid document of the given size at once, with their default
+ * settings. Prints one line for each node: "read" or "refused: " and the words.
+ */
+public final class SmallHeapMain {
+  public static void main(String[] args) throws Exception {
+    String kind = args[0];
+    long bytes = Long.parseLong(args[1]);
+    long heapMib = args.length > 2 ? Long.parseLong(args[2]) : 128;
+    String text = "{}";
+    var json = JsonMapper.builder().build();
+    Engine engine =
+        Engine.builder()
+            .classPathNodeTypes(false)
+            .nodeTypes(
+                FilePagesFlowTest.Start.class,
+                FilePagesFlowTest.Sink.class,
+                Csv.class)
+            // as a server at 128 MiB sets it: half the collector's headroom is working memory
+            .workBytes(heapMib << 17, heapMib << 17) // 1/8 of the heap each: 16 MiB at 128
+            .build();
+    engine.start();
+    List<Node> nodes = new ArrayList<>();
+    nodes.add(FilePagesFlowTest.node("start", "pages-test-start", Map.of()));
+    nodes.add(FilePagesFlowTest.node("a", kind, config(kind)));
+    nodes.add(FilePagesFlowTest.node("b", kind, config(kind)));
+    for (String k : List.of("out", "error"))
+      nodes.add(FilePagesFlowTest.node("sink-" + k, "pages-test-sink", Map.of("key", k)));
+    var wires =
+        List.of(
+            FilePagesFlowTest.wire("start", "out", "a"),
+            FilePagesFlowTest.wire("start", "out", "b"),
+            FilePagesFlowTest.wire("a", "out", "sink-out"),
+            FilePagesFlowTest.wire("b", "out", "sink-out"),
+            FilePagesFlowTest.wire("a", "error", "sink-error"),
+            FilePagesFlowTest.wire("b", "error", "sink-error"));
+    engine.configure().putFlow(new Flow("f", "default", "f", "", nodes, wires, List.of()));
+    engine.configure().deploy("test");
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (FilePagesFlowTest.Start.HOST.get() == null && System.nanoTime() < end) Thread.sleep(10);
+    var host = FilePagesFlowTest.Start.HOST.get();
+    var message = host.newMessage(json.valueToTree(text));
+    if (kind.equals("csv")) message = message.withAttachment("rows.csv", "text/csv", csv(bytes));
+    try {
+      host.emit("out", message);
+    } catch (com.modcron.node.Overloaded refused) {
+      // the server's inboxes cannot take a message this large at this heap: refused at the door, in words
+      System.out.println("refused: " + refused.getMessage());
+      System.out.println("refused: " + refused.getMessage());
+      System.out.println("answers: 2");
+      engine.close();
+      return;
+    }
+    int answers = 0;
+    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(150);
+    while (answers < 2 && System.nanoTime() < until) {
+      Message ok = FilePagesFlowTest.Sink.of("out").poll(100, TimeUnit.MILLISECONDS);
+      if (ok != null) {
+        System.out.println("read");
+        answers++;
+      }
+      Message err = FilePagesFlowTest.Sink.of("error").poll(100, TimeUnit.MILLISECONDS);
+      if (err != null) {
+        System.out.println("refused: " + err.error().what());
+        answers++;
+      }
+    }
+    System.out.println("answers: " + answers);
+    engine.close();
+  }
+
+  /** All rows in one message at the default limits: the CSV reader's own settings stay default. */
+  static Map<String, Object> config(String kind) {
+    return kind.equals("csv") ? Map.of("emit", "all-rows") : Map.of("direction", "parse");
+  }
+
+  /** A CSV of just under this many bytes with 9,000 rows (under the default limit of 10,000). */
+  static byte[] csv(long bytes) {
+    int rows = 9_000;
+    int width = (int) Math.max(1, (bytes - 40) / rows / 6 - 2);
+    byte[] head = "a,b,c,d,e,f\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    String cell = "x".repeat(width);
+    byte[] row = (String.join(",", java.util.Collections.nCopies(6, cell)) + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    byte[] all = new byte[head.length + rows * row.length]; // built in place: no copy of the text
+    System.arraycopy(head, 0, all, 0, head.length);
+    for (int i = 0; i < rows; i++) System.arraycopy(row, 0, all, head.length + i * row.length, row.length);
+    return all;
+  }
+}

@@ -71,6 +71,8 @@ Between pages File Read checks that the file is the same one:
 
 Simulate never writes. File Write's message then says what it would have written: `payload.file` has `simulated: true`, the target, mode and size, and the start of the content in `contentStart`.
 
+**CSV and working memory.** A CSV parse reserves working memory from the server (`host.memory()`) before it reads: about 24 times what its page may read (the page text limit, or the file if smaller), growing as rows are built; a write reserves about three times the text it makes and gives the attachment it makes to the message without a copy. A server that cannot give it refuses the message in words, naming what holds the memory, never a crash. `SmallHeapTest` runs two CSV nodes at once with default settings in a JVM with 128 MB, on files of 1 MiB, 4 MiB and 16 MiB.
+
 The CSV reader and writer are hand-written (RFC 4180, no library). Encodings: UTF-8, Windows-1252, ISO-8859-1 and UTF-16, from the JDK.
 
 ## Services
