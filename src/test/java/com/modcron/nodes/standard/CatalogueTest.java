@@ -24,6 +24,7 @@ class CatalogueTest {
                 Router.class,
                 JsFunction.class,
                 Transform.class,
+                Hash.class,
                 Filter.class,
                 Split.class,
                 Dns.class,
@@ -44,14 +45,15 @@ class CatalogueTest {
                 TcpOut.class,
                 TcpRequest.class,
                 UdpOut.class,
-                LlmEndpoint.class)
+                LlmEndpoint.class,
+                SecretKey.class)
             .build();
     engine.start();
     List<NodeTypeInfo> types;
     try {
       var services = engine.monitor().serviceTypes();
       assertThat(services.stream().map(t -> t.id()).toList())
-          .containsExactlyInAnyOrder("mqtt-broker", "llm-endpoint");
+          .containsExactlyInAnyOrder("mqtt-broker", "llm-endpoint", "secret-key");
       for (var st : services) {
         assertThat(st.fields())
             .as(st.id())
@@ -62,7 +64,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(27);
+    assertThat(types).hasSize(28);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();

@@ -12,6 +12,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
 | JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit |
 | Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on) |
+| Hash | `hash` | processing node | Hashes text or an attachment, computes or checks an HMAC, signs and verifies JSON Web Tokens (HS256/384/512, RS256, ES256), with the key from a Secret key service |
 | Filter | `filter` | processing node | Passes a message only when the value at a path has changed |
 | Split | `split` | processing node | Turns one message into several: one per array element, line or key |
 | DNS | `dns` | processing node | Looks up a name in the DNS, like dig |
@@ -133,3 +134,33 @@ The jar bundles the GraalVM JavaScript engine (UPL-1.0, with the third-party par
 This plugin itself is licensed as follows.
 
 Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). Copyright 2026 Luumo Factory Limited.
+
+## Hash, HMAC and JSON Web Tokens
+
+The Hash node has four operations, set by *Operation*. It uses the JDK only (`MessageDigest`, `Mac`, `Signature`, and PEM keys read by hand), and it is safe to simulate.
+
+- **hash**: a digest of the text at *Property* (written in *Encoding*, UTF-8 by default) or of an attachment, as hex (default) or base64, at *Result path*. SHA-256 is the default; SHA-384 and SHA-512 are there too, and SHA-1 and MD5 for checksums only.
+- **hmac**: the same digests, keyed by a **Secret key** service. With *Compare with* set to a path, it does not give the digest but checks the value there (in the form of *Output*) in constant time (`MessageDigest.isEqual`) and gives `{valid: true|false}`.
+- **jwt-sign**: a signed JSON Web Token (compact form) from the claims object at *Property*: HS256, HS384, HS512 (shared secret of at least 32, 48 and 64 bytes, RFC 7518), RS256 (RSA, at least 2048 bits) or ES256 (ECDSA on P-256, signature as the 64-byte R‖S of RFC 7518). *Valid for*, *Add issued-at*, *Issuer* and *Audience* are optional and set `exp`, `iat`, `iss` and `aud`.
+- **jwt-verify**: checks the token at *Property* and gives its claims at *Result path*.
+  - A token larger than *Max token size* (default 8192 bytes) is refused before it is read.
+  - The algorithm is **the node's setting**, never the token's: a header that names another algorithm, or `none` in any case, is refused. So is a header with `crit`. The signature is checked before the claims are read.
+  - `exp` and `nbf` are checked with *Leeway* (default 60 s), and `iss` and `aud` if set.
+
+An input that cannot be used, or a token that does not pass, leaves by the error output with the message unchanged and the reason in words. A failed HMAC comparison is not an error. No secret and no token is ever put in an error, a log or a preview.
+
+### Secret key service
+
+The service type `secret-key` holds one secret for the Hash node, in the secrets store. Its **Secret** field is never shown again after saving and is never in the configuration, an error, a log or a preview; to change it, enter a new one. *Kind* says what it is:
+
+| Kind | Secret | For |
+|---|---|---|
+| `text` | a shared secret as text (its UTF-8 bytes) | hmac, HS256/384/512 |
+| `base64` | a shared secret as base64 (also base64url, padding optional) | hmac, HS256/384/512 |
+| `pem` | a PEM key: `PRIVATE KEY` (PKCS#8, RSA or EC) or `RSA PRIVATE KEY` (PKCS#1) to sign; `PUBLIC KEY` or `RSA PUBLIC KEY` to check | RS256, ES256 |
+
+Encrypted keys and `EC PRIVATE KEY` (SEC1) are refused in words (convert with `openssl pkcs8 -topk8 -nocrypt`). A PEM key pasted into a one-line field, with its line breaks written as `\n` or lost, is read all the same.
+
+### Tests
+
+`HashKnownAnswerTest` and `JwtKnownAnswerTest` use published vectors: the FIPS 180 / NIST digests, the RFC 1321 MD5 suite, the RFC 4231 HMAC vectors and the JWS examples of RFC 7515 appendix A (`RfcVectors` holds the RFC data). `JwtLimitTest` holds the **limit tests**: each is a small, plain token just past one limit, refused in words: a header that names another algorithm than the node's, a header that says `none`, a token one byte over *Max token size*, and tokens just past `exp` and `nbf` with the leeway.
