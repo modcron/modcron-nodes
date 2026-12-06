@@ -66,7 +66,7 @@ public class Csv implements ProcessNode<Csv.Config> {
   static final int DEFAULT_LIMIT = 10_000;
   static final int MAX_LIMIT = 100_000;
   static final int DEFAULT_FIELD_LIMIT = (int) Sizes.MIB;
-  static final int DEFAULT_PAGE_MIB = 16;
+  static final int DEFAULT_PAGE_MIB = 4;
   static final String EXTRA = "_extra";
 
   public record Config(
@@ -226,11 +226,12 @@ public class Csv implements ProcessNode<Csv.Config> {
       @Field(
               label = "Page text limit (MiB)",
               kind = FieldKind.NUMBER,
-              defaultValue = "16",
+              defaultValue = "4",
               showWhen = "direction=parse",
               help =
                   "The most text the rows of one page (or the all-rows array) may have together,"
-                      + " in MiB (1 to 256). Past it the message goes to the error output: lower"
+                      + " in MiB (1 to 256, default 4, which two CSV nodes at once fit in the smallest"
+                      + " supported memory). Past it the message goes to the error output: lower"
                       + " Limit.")
           Integer pageLimitMib,
       @Field(
