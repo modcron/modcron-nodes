@@ -324,17 +324,38 @@ final class Jws {
     boolean fits =
         switch (alg) {
           case RS256 -> k instanceof RSAKey rsa && rsa.getModulus().bitLength() >= 2048;
-          case ES256 ->
-              k instanceof ECKey ec && ec.getParams().getCurve().getField().getFieldSize() == 256;
+          case ES256 -> k instanceof ECKey ec && isP256(ec);
           default -> true;
         };
     if (!fits) {
       throw new NodeError(
           alg == Alg.RS256
-              ? "RS256 needs an RSA key of at least 2048 bits, and the Secret key holds another"
-                    + " kind"
-              : "ES256 needs an EC key on the P-256 curve, and the Secret key holds another kind");
+              ? "RS256 needs an RSA key of at least 2048 bits, and the Secret key holds "
+                  + describe(k)
+              : "ES256 needs an EC key on the P-256 curve, and the Secret key holds "
+                  + describe(k));
     }
+  }
+
+  private static final java.math.BigInteger P256_ORDER =
+      new java.math.BigInteger(
+          "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551", 16);
+
+  /** True for the curve P-256 itself, not just any curve of that size. */
+  private static boolean isP256(ECKey ec) {
+    return ec.getParams().getOrder().equals(P256_ORDER)
+        && ec.getParams().getCurve().getField().getFieldSize() == 256;
+  }
+
+  /** What a key is, for a refusal: its kind and size, never its value. */
+  private static String describe(java.security.Key k) {
+    if (k instanceof RSAKey rsa) {
+      return "a " + rsa.getModulus().bitLength() + "-bit RSA key";
+    }
+    if (k instanceof ECKey ec) {
+      return isP256(ec) ? "an EC key" : "an EC key on another curve than P-256";
+    }
+    return "a key of another kind";
   }
 
   /** The token algorithms, as the form lists them. */

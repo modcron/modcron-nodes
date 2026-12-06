@@ -299,6 +299,7 @@ class JwtLimitTest {
                 "{\"c\":{}}",
                 small,
                 NOW))
-        .contains("at least 2048 bits");
+        .contains("at least 2048 bits")
+        .contains("holds a 1024-bit RSA key");
   }
 }

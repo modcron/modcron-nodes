@@ -158,14 +158,29 @@ class SecretKeyTest {
                 "{\"v\":{}}",
                 HashSupport.pem(HashSupport.rfcRsaPrivate()),
                 NOW))
-        .contains("ES256 needs an EC key");
+        .contains("ES256 needs an EC key")
+        .contains("holds a 2048-bit RSA key");
     assertThat(
             refusal(
                 Map.of("operation", "jwt-sign", "jwtAlgorithm", "RS256", "property", "payload.v"),
                 "{\"v\":{}}",
                 HashSupport.pem(HashSupport.rfcEcPrivate()),
                 NOW))
-        .contains("RS256 needs an RSA key");
+        .contains("RS256 needs an RSA key")
+        .contains("holds an EC key");
+  }
+
+  @Test
+  void anEcKeyOnAnotherCurveIsNamedAsSuch() throws Exception {
+    var gen = KeyPairGenerator.getInstance("EC");
+    gen.initialize(new java.security.spec.ECGenParameterSpec("secp384r1"));
+    assertThat(
+            refusal(
+                Map.of("operation", "jwt-sign", "jwtAlgorithm", "ES256", "property", "payload.v"),
+                "{\"v\":{}}",
+                HashSupport.pem(gen.generateKeyPair().getPrivate()),
+                NOW))
+        .contains("holds an EC key on another curve than P-256");
   }
 
   // ---- PEM forms
