@@ -52,8 +52,22 @@ class FileWatchFlowTest {
     }
   }
 
+  /** Starts a flow when the test says. */
+  @NodeType(id = "watch-test-start", name = "Start", category = "triggers")
+  public static class Start implements com.modcron.node.TriggerNode<com.modcron.node.NoConfig> {
+    static final java.util.concurrent.atomic.AtomicReference<
+            com.modcron.node.TriggerHost<com.modcron.node.NoConfig>>
+        HOST = new java.util.concurrent.atomic.AtomicReference<>();
+
+    @Override
+    public void start(com.modcron.node.TriggerHost<com.modcron.node.NoConfig> host) {
+      HOST.set(host);
+    }
+  }
+
   @AfterEach
   void stop() {
+    Start.HOST.set(null);
     if (engine != null) engine.close();
     Sink.GOT.clear();
   }
@@ -103,13 +117,9 @@ class FileWatchFlowTest {
     Thread.sleep(500); // the watch is open
   }
 
-  /**
-   * File Read has no default File, and the draft check refuses a File that does not begin with an
-   * area name, so {{payload.file}} alone is refused; the area written out and {{payload.path}} work.
-   */
   @Test
-  void fileReadWithItsFileAsTheAreaAndThePathReadsTheChangesFile() throws Exception {
-    run(Map.of("file", "files:{{payload.path}}"));
+  void fileReadWithNoSettingsReadsTheChangesFile() throws Exception {
+    run(Map.of());
     Files.writeString(area.resolve("in/orders.csv"), "a,b\n1,2\n");
     Message m = Sink.of("read").poll(10, TimeUnit.SECONDS);
     assertThat(m).as("File Read's message; error: " + Sink.of("error")).isNotNull();
@@ -117,5 +127,146 @@ class FileWatchFlowTest {
     var a = m.attachments().get("orders.csv");
     assertThat(new String(a.copyBytes(), StandardCharsets.UTF_8)).isEqualTo("a,b\n1,2\n");
     assertThat(Sink.of("error")).isEmpty();
+  }
+
+  @Test
+  void onlyInAreaRefusesAFileInAnotherAreaInWords() throws Exception {
+    Files.createDirectories(area.resolve("in"));
+    Path other = Files.createDirectories(area.resolveSibling(area.getFileName() + "-other"));
+    Files.writeString(other.resolve("secret.txt"), "no");
+    engine =
+        Engine.builder()
+            .classPathNodeTypes(false)
+            .nodeTypes(FileRead.class, Sink.class, Start.class)
+            .fileAreas(
+                new FileAreas(
+                    List.of(
+                        new FileAreas.Area("files", area, Set.of()),
+                        new FileAreas.Area("other", other, Set.of())),
+                    p -> 0))
+            .build();
+    engine.start();
+    engine
+        .configure()
+        .putFlow(
+            new Flow(
+                "f",
+                "default",
+                "f",
+                "",
+                List.of(
+                    node("start", "watch-test-start", Map.of()),
+                    node("read", "file-read", Map.of("onlyInArea", "files")),
+                    node("sink-read", "watch-test-sink", Map.of("key", "read")),
+                    node("sink-error", "watch-test-sink", Map.of("key", "error"))),
+                List.of(
+                    wire("start", "out", "read"),
+                    wire("read", "out", "sink-read"),
+                    wire("read", "error", "sink-error")),
+                List.of()));
+    assertThat(
+            engine.configure().check().problems().stream()
+                .filter(p -> p.severity().name().equals("ERROR")))
+        .isEmpty();
+    engine.configure().deploy("test");
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (Start.HOST.get() == null && System.nanoTime() < end) Thread.sleep(10);
+    Files.writeString(area.resolve("in/ok.txt"), "fine");
+    for (String f : List.of("files:in/ok.txt", "other:secret.txt"))
+      Start.HOST
+          .get()
+          .emit("out", Start.HOST.get().newMessage(JSON.readTree("{\"file\": \"" + f + "\"}")));
+    Message ok = Sink.of("read").poll(10, TimeUnit.SECONDS);
+    assertThat(ok).isNotNull();
+    assertThat(ok.attachments().get("ok.txt").copyBytes()).isEqualTo("fine".getBytes());
+    Message refused = Sink.of("error").poll(10, TimeUnit.SECONDS);
+    assertThat(refused).isNotNull();
+    assertThat(refused.error().what())
+        .isEqualTo(
+            "The file 'other:secret.txt' is not in the area 'files': this node reads only in that"
+                + " area (its Only in area setting).");
+    assertThat(Sink.of("read")).isEmpty();
+  }
+
+  @Test
+  void fileWriteStillRequiresItsFile() throws Exception {
+    engine =
+        Engine.builder()
+            .classPathNodeTypes(false)
+            .nodeTypes(FileWrite.class)
+            .fileAreas(new FileAreas(List.of(new FileAreas.Area("files", area, Set.of())), p -> 0))
+            .build();
+    engine.start();
+    engine
+        .configure()
+        .putFlow(
+            new Flow(
+                "f",
+                "default",
+                "f",
+                "",
+                List.of(node("write", "file-write", Map.of())),
+                List.of(),
+                List.of()));
+    assertThat(engine.configure().check().problems())
+        .anyMatch(p -> p.nodeId().equals("write") && p.message().equals("File is required"));
+  }
+
+  /** The warnings on the File Read of a flow that starts with the given trigger. */
+  List<String> readWarnings(String triggerType, Object triggerConfig, Map<String, Object> read) {
+    engine =
+        Engine.builder()
+            .classPathNodeTypes(false)
+            .nodeTypes(HttpIn.class, FileWatch.class, FileRead.class)
+            .fileAreas(new FileAreas(List.of(new FileAreas.Area("files", area, Set.of())), p -> 0))
+            .build();
+    engine.start();
+    engine
+        .configure()
+        .putFlow(
+            new Flow(
+                "f",
+                "default",
+                "f",
+                "",
+                List.of(
+                    new Node(
+                        "trigger",
+                        null,
+                        "Orders hook",
+                        triggerType,
+                        JSON.valueToTree(triggerConfig),
+                        null,
+                        null), node("read", "file-read", read)),
+                List.of(wire("trigger", "out", "read")),
+                List.of()));
+    return engine.configure().check().problems().stream()
+        .filter(p -> p.nodeId().equals("read") && p.severity().name().equals("WARNING"))
+        .map(p -> p.message())
+        .filter(m -> m.contains("choose which file"))
+        .toList();
+  }
+
+  @Test
+  void aFileReadTakingItsFileFromAMessageWarnsOnlyBehindATriggerThatTakesOutsideInput()
+      throws Exception {
+    Files.createDirectories(area.resolve("in"));
+    Map<String, Object> hook = Map.of("path", "/orders");
+    String words =
+        "A caller of Orders hook can choose which file this node reads, in any area this namespace may"
+            + " use: set Only in area, or give the File a fixed folder.";
+    assertThat(readWarnings("http-in", hook, Map.of())).containsExactly(words);
+    stop();
+    assertThat(readWarnings("http-in", hook, Map.of("file", "{{payload.body.file}}")))
+        .containsExactly(words);
+    stop();
+    // limited to an area, or a fixed folder with the message only filling in a name: no warning
+    assertThat(readWarnings("http-in", hook, Map.of("onlyInArea", "files"))).isEmpty();
+    stop();
+    assertThat(readWarnings("http-in", hook, Map.of("file", "files:in/{{payload.body.name}}")))
+        .isEmpty();
+    stop();
+    // File Watch shapes its own payload: no warning at the defaults
+    assertThat(readWarnings("file-watch", Map.of("folder", "files:in"), Map.of())).isEmpty();
   }
 }

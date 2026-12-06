@@ -27,6 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 @NodeType(
     id = "http-in",
+    takesOutsideInput = true,
     name = "HTTP In",
     category = "triggers",
     icon = "world-download",

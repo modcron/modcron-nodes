@@ -27,6 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 @NodeType(
     id = "websocket-in",
+    takesOutsideInput = true,
     outputsNote =
         "'out' for each message received, plus 'connected' when Connect events is on and"
             + " 'disconnected' when Disconnect events is on.",

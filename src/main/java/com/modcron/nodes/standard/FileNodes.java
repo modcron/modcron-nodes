@@ -16,6 +16,15 @@ final class FileNodes {
 
   /** The file the field names for this message, its {{path}} templates filled in and checked. */
   static FileRef file(NodeHost<?> host, String template, Message in) throws NodeError {
+    return file(host, template, in, null);
+  }
+
+  /**
+   * As {@link #file(NodeHost, String, Message)}, but when {@code onlyArea} is set, a file in any
+   * other area is refused in words, before the area is looked up.
+   */
+  static FileRef file(NodeHost<?> host, String template, Message in, String onlyArea)
+      throws NodeError {
     if (template == null || template.isBlank())
       throw new NodeError("No file given: write it as area:path, such as files:in/a.csv.");
     String text;
@@ -23,6 +32,17 @@ final class FileNodes {
       text = Path.render(template, in);
     } catch (IllegalArgumentException e) {
       throw new NodeError("File: " + e.getMessage(), e);
+    }
+    if (onlyArea != null && !onlyArea.isBlank()) {
+      int colon = text.indexOf(':');
+      String area = colon < 0 ? text : text.substring(0, colon);
+      if (!area.equals(onlyArea.strip()))
+        throw new NodeError(
+            "The file '"
+                + text
+                + "' is not in the area '"
+                + onlyArea.strip()
+                + "': this node reads only in that area (its Only in area setting).");
     }
     return host.files().file(text);
   }

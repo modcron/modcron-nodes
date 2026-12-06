@@ -62,12 +62,25 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               kind = FieldKind.FILE,
               required = true,
               templates = true,
+              defaultValue = "\"{{payload.file}}\"",
               help =
-                  "The file, as area:path, such as files:in/orders.csv. The path may contain"
-                      + " {{path}} templates, such as files:in/{{payload.name}}; the area is"
-                      + " written as it is. A path from the message is checked when it is read:"
-                      + " one leading out of the area goes to the error output.")
+                  "The file, as area:path, such as files:in/orders.csv. The default,"
+                      + " {{payload.file}}, is the file the message names (File Watch sends it as"
+                      + " payload.file): the message chooses the file, in any area this namespace"
+                      + " may use; to allow only one area, set Only in area. Otherwise the path may"
+                      + " contain {{path}} templates, such as files:in/{{payload.name}}. A path"
+                      + " from the message is checked when it is read: one leading out of the area,"
+                      + " or in an area this namespace may not use, goes to the error output.")
           String file,
+      @Field(
+              label = "Only in area",
+              kind = FieldKind.TEXT,
+              help =
+                  "Optional: the name of one file area, such as files. A message that names a file"
+                      + " in another area goes to the error output, in words. Empty (the default):"
+                      + " any area this namespace may use. Set it when File is taken from a message"
+                      + " you do not control, such as an HTTP In request.")
+          String onlyInArea,
       @Field(
               label = "Read as",
               kind = FieldKind.SELECT,
@@ -151,7 +164,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config c = host.config();
-    FileRef f = FileNodes.file(host, c.file(), in);
+    FileRef f = FileNodes.file(host, c.file(), in, c.onlyInArea());
     if (!f.exists()) {
       if ("skip".equals(c.ifMissing())) {
         host.log().info("There is no file " + f.text() + "; nothing sent (If missing: skip).");
@@ -510,6 +523,24 @@ public class FileRead implements ProcessNode<FileRead.Config> {
   public List<Problem> validate(Config c, DraftView draft) {
     List<Problem> problems = new ArrayList<>();
     if (c.file() != null) Paths.checkTemplate("file", c.file(), problems);
+    boolean fromMessage =
+        c.file() == null
+            || c.file().isBlank()
+            || c.file().strip().matches("\\{\\{[^{}]+}}");
+    if (fromMessage && (c.onlyInArea() == null || c.onlyInArea().isBlank()) && draft != null) {
+      List<String> callers = draft.outsideInputTriggersUpstream();
+      if (!callers.isEmpty())
+        problems.add(
+            Problem.warning(
+                "onlyInArea",
+                "A caller of "
+                    + String.join(" or ", callers)
+                    + " can choose which file this node reads, in any area this namespace may use:"
+                    + " set Only in area, or give the File a fixed folder."));
+    }
+    if (c.onlyInArea() != null && !c.onlyInArea().isBlank() && !c.onlyInArea().strip().matches("[^:/\\s]+"))
+      problems.add(
+          Problem.error("onlyInArea", "Only in area is the name of one file area, such as files."));
     if (c.readAs() != null && !List.of("attachment", "text", "lines", "chunks").contains(c.readAs()))
       problems.add(Problem.error("readAs", "Choose attachment, text, lines or chunks."));
     if (c.sizeLimitMib() != null && (c.sizeLimitMib() < 1 || c.sizeLimitMib() > MAX_SIZE_MIB))

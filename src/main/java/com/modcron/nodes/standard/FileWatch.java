@@ -35,11 +35,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " modified, at}, where file is area:path, kind is new, changed or deleted (also the"
             + " message's tag), size and modified are the file's when the change was seen (empty"
             + " for a deleted file) and at is when the change was seen. To read the file, wire this"
-            + " node to File Read and write its File as the area followed by {{payload.path}}, such"
-            + " as files:{{payload.path}}; File Read has no default File, and its File must begin"
-            + " with a literal area name, so {{payload.file}} alone is refused by the draft check."
-            + " File Read's other settings can stay at their defaults. A deleted file has nothing to"
-            + " read, so a flow that reports deleted files tells them apart by the tag (Router)."
+            + " node to File Read: its File defaults to {{payload.file}}, so with no settings it"
+            + " reads the file of each change. A deleted file has nothing to read, so a flow that"
+            + " reports deleted files tells them apart by the tag (Router)."
             + " A new or changed file is reported once it has"
             + " stopped changing for the settle time, so a big copy or an upload is not reported"
             + " half-written; a deleted file is reported at once. Name pattern (a glob such as"
@@ -122,8 +120,8 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
               label = "Name pattern",
               kind = FieldKind.TEXT,
               help =
-                  "Optional. A glob matched on the file's name (not its folder): *.csv, report-?.txt,"
-                      + " *.{csv,tsv}. Upper and lower case are different. Empty: every file.")
+                  "Optional. A glob matched on the file's name (not its folder): *.csv,"
+                      + " report-?.txt, *.{csv,tsv}. Upper and lower case are different. Empty: every file.")
           String pattern,
       @Field(
               label = "Settle (s)",
@@ -182,7 +180,8 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     return null;
   }
 
-  private void on(TriggerHost<Config> host, FileChange change, Set<String> kinds, PathMatcher glob) {
+  private void on(
+      TriggerHost<Config> host, FileChange change, Set<String> kinds, PathMatcher glob) {
     String kind = kindOf(change.kind());
     if (!kinds.contains(kind)) return;
     if (glob != null && !glob.matches(java.nio.file.Path.of(FileNodes.name(change.file())))) return;

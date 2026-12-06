@@ -213,7 +213,8 @@ class FileWatchTest {
     try (var h = harness("recursive", true)) {
       Files.writeString(area.resolve("in/sub/deep.txt"), "x");
       Files.writeString(area.resolve("in/top.txt"), "x");
-      assertThat(within(h, QUIET)).containsExactlyInAnyOrder("new in/sub/deep.txt", "new in/top.txt");
+      assertThat(within(h, QUIET))
+          .containsExactlyInAnyOrder("new in/sub/deep.txt", "new in/top.txt");
     }
   }
 
