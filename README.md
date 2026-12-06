@@ -35,6 +35,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | TCP Request | `tcp-request` | processing node | Sends a question to a device over TCP and puts its one-frame answer in the message, as text or as an attachment |
 | UDP Out | `udp-out` | processing node | Sends the message's data to a device as one UDP datagram |
 | Date/Time | `date-time` | processing node | Reads, writes, adds to, compares and converts dates and times (ISO-8601, patterns, epoch), by the calendar of a time zone |
+| Zip | `zip` | processing node | Packs attachments or text into a zip or gzip, or unpacks a zip or gzip into attachments, in memory, within limits |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
 
@@ -48,6 +49,18 @@ TCP Out, TCP Request and UDP Out use the server's network service (`host.network
 - **Connection.** One per node, kept open between messages and made again on the next message after it is lost; *Close after each message* is off by default. A request lost half-way is not tried again, because the device may have acted on it.
 - **Time limits.** Connect (10 s), Read (30 s) and Write (30 s).
 - **Test runs** connect to nothing and send nothing: they log the target, TLS, the framing and the first 200 bytes (TCP Request also writes them at its result path).
+
+## Zip
+
+One node, four operations (*Operation*): `zip`, `unzip`, `gzip` and `gunzip`, on `java.util.zip` alone. Everything happens in memory on the message's attachments; the node writes no files (File Write does that), so a test run works as a real one.
+
+- **zip** packs the attachments named in *Files* (all of them when empty), or the text at *Property*, into one zip attachment called *Archive name* (default `archive.zip`). *Compression* is 0 (stored) to 9 (default 6). The packed attachments leave the message; others stay.
+- **unzip** turns a zip attachment into one attachment per entry (named by the entry's full name, so `reports/a.csv` is one attachment of that name) and sets `payload.entries` to `[{name, size, modified}]`. The zip itself leaves the message. A folder in the zip shows only in the names of what it holds. *Only entries matching* is a glob (`*.csv` matches the file name in any folder; with a `/`, such as `in/*.csv` or `**/*.txt`, it matches the whole name).
+- **gzip** and **gunzip** take one attachment (or text at *Property*) and give one: `a.csv` becomes `a.csv.gz`, and back. A gzip of several members is read as one stream. With *Property*, gunzip puts the result at that path as text (it must be valid UTF-8).
+- **Limits** (unpacking): at most 10,000 entries; 64 MiB for one entry (and for one gzip); 32 MiB unpacked in all, which *Max unpacked size* raises to 256 MiB; and an entry may unpack to at most 100 times its packed size. An entry name with `..`, an absolute path or a drive letter is refused. A zip with an encrypted entry is refused (there is no password setting). Anything past a limit goes to the error output in words, naming the entry and the limit, and nothing is emitted. Entries the glob leaves out still count against the limits.
+- **Working memory.** Everything built is asked for first from the server's working memory (`host.memory()`): each entry's bytes from its declared size (growing as they unpack), the packed bytes of `zip` and `gzip` before they are made. What cannot be had now goes to the error output in the server's words, naming who holds the memory; the unpacked entries leave as attachments without a copy. The defaults are proven at the smallest heap (`ZipSmallHeapTest`: 128 MiB, `-XX:+ExitOnOutOfMemoryError`, one unzip, two at once, packing, gunzip: a result or words, never an exit).
+- **Memory.** Unpacked content is an attachment like any other and counts against the server's memory for messages. A result the inboxes have no room for goes to the error output with the engine's words (`ZipMemoryTest` runs it with the inboxes' share at its smallest, 1 MiB).
+- **Limit tests.** `ZipLimitTest` holds the limit tests: each is a small, plain archive just past one limit, refused in words; the same archive just inside the limit is read.
 
 ## Date/Time
 

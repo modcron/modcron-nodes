@@ -48,6 +48,7 @@ class CatalogueTest {
                 TcpRequest.class,
                 UdpOut.class,
                 DateTime.class,
+                Zip.class,
                 LlmEndpoint.class,
                 SecretKey.class)
             .build();
@@ -67,7 +68,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(31);
+    assertThat(types).hasSize(32);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
