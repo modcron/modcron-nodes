@@ -32,7 +32,11 @@ import tools.jackson.databind.JsonNode;
             + " the same broker settings and is made again, with a wait of 1 to 60 seconds, when it"
             + " is lost; the wait starts again from 1 second only once a connection has stayed up"
             + " 30 seconds, and while the broker accepts and drops connections the node's alarm"
-            + " says how many drops in a row and when the next try is. If the connection is not"
+            + " says how many drops in a row and when the next try is. A broker that cannot be"
+            + " reached at all (a wrong address, no answer, a refused connection, a certificate"
+            + " this server does not trust), or that refuses the sign-in, raises one alarm from the"
+            + " first failed try, naming the cause in short (the node log has it whole); it ends at"
+            + " the next connection. If the connection is not"
             + " there the node waits for it up to the time limit. These go to the error output with"
             + " the message unchanged: no connection within the time limit, the broker refusing the"
             + " sign-in, a publish that the broker does not acknowledge within the time limit (QoS"
@@ -94,6 +98,9 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
 
   private MqttShared.Link link;
 
+  /** Whether the not-connected alarm (the broker not reached, or the sign-in refused) is up. */
+  private volatile boolean notConnectedUp;
+
   @Override
   public void start(NodeHost<Config> host) throws Exception {
     Config c = host.config();
@@ -107,6 +114,10 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               public void connected(boolean again) {
                 host.log()
                     .info((again ? "Connected again to " : "Connected to ") + settings.address());
+                if (notConnectedUp) {
+                  notConnectedUp = false; // a flapping broker's alarm is not this one
+                  host.clearAlarm();
+                }
               }
 
               @Override
@@ -121,7 +132,12 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
                 if (retry.dropsInARow() > 0 || retry.serverRefused()) {
                   // The broker flaps, or this server has no room for the connection: the
                   // alarm stays up until a connection stays up.
+                  notConnectedUp = false;
                   host.alarm(MqttShared.retryAlarm(settings.address(), retry));
+                } else if (retry.notReached()) {
+                  // one alarm while not connected, raised at the first failed try; its text moves
+                  notConnectedUp = true;
+                  host.alarm(MqttShared.notConnectedAlarm(retry));
                 }
               }
 
@@ -133,6 +149,13 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               @Override
               public void failed(String why, Throwable cause) {
                 host.log().error(why, cause);
+                // the broker refused the sign-in (or the client): it is not tried again until
+                // the node starts again
+                notConnectedUp = true;
+                host.alarm(
+                    "Not connected to the broker: "
+                        + MqttShared.shortCause(cause, settings.uri())
+                        + ".");
               }
             },
             new MqttShared.Leases() {

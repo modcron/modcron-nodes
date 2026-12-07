@@ -240,10 +240,100 @@ final class MqttShared {
       String why,
       int tries,
       java.time.Instant since,
-      boolean serverRefused) {
+      boolean serverRefused,
+      String cause) {
     Retry(int dropsInARow, long waitMillis, String why, int tries, java.time.Instant since) {
-      this(dropsInARow, waitMillis, why, tries, since, false);
+      this(dropsInARow, waitMillis, why, tries, since, false, null);
     }
+
+    Retry(
+        int dropsInARow,
+        long waitMillis,
+        String why,
+        int tries,
+        java.time.Instant since,
+        boolean serverRefused) {
+      this(dropsInARow, waitMillis, why, tries, since, serverRefused, null);
+    }
+
+    /**
+     * Whether the broker was not reached at all on the last attempt (and is not flapping, nor
+     * refused by this server): what the nodes' not-connected alarm is for.
+     */
+    boolean notReached() {
+      return tries > 0 && dropsInARow == 0 && !serverRefused;
+    }
+  }
+
+  /** Why the broker was not reached, in short, for an alarm: {@link #shortCause}. */
+  static final String CAUSE_UNKNOWN_HOST =
+      "the broker's address is not known: check it in the service";
+
+  static final String CAUSE_NO_ANSWER =
+      "no answer from the broker: check the address and port, and the network";
+
+  static final String CAUSE_REFUSED =
+      "the connection was refused: check the address and port, and that the broker is running";
+
+  static final String CAUSE_SIGN_IN =
+      "the broker refused the sign-in: check the service's user name and password";
+
+  static final String CAUSE_OTHER = "see the node log";
+
+  /** The short cause of a failed connect, for an alarm; the node log has the whole words. */
+  static String shortCause(Throwable failure, String uri) {
+    if (untrustedWords(failure, uri) != null) {
+      return "the broker's certificate isn't trusted: see the node log";
+    }
+    if (failure instanceof MqttException m
+        && (m.getReasonCode() == MqttException.REASON_CODE_FAILED_AUTHENTICATION
+            || m.getReasonCode() == MqttException.REASON_CODE_NOT_AUTHORIZED)) {
+      return CAUSE_SIGN_IN;
+    }
+    for (Throwable t = failure; t != null; t = t.getCause()) {
+      if (t instanceof java.net.UnknownHostException) return CAUSE_UNKNOWN_HOST;
+      if (t instanceof java.net.ConnectException) {
+        String m = t.getMessage() == null ? "" : t.getMessage().toLowerCase(Locale.ROOT);
+        return m.contains("refused") ? CAUSE_REFUSED : CAUSE_NO_ANSWER;
+      }
+      if (t instanceof java.net.SocketTimeoutException
+          || t instanceof java.net.NoRouteToHostException) {
+        return CAUSE_NO_ANSWER;
+      }
+    }
+    if (failure instanceof MqttException m
+        && m.getReasonCode() == MqttException.REASON_CODE_CLIENT_TIMEOUT) {
+      return CAUSE_NO_ANSWER;
+    }
+    return CAUSE_OTHER;
+  }
+
+  /**
+   * The nodes' one alarm while the broker is not reached: since when, how many tries, the short
+   * cause and the next try. No address (it may carry a user name): the node log has it.
+   */
+  static String notConnectedAlarm(Retry r) {
+    long seconds = Math.max(1, Math.round(r.waitMillis() / 1000.0));
+    String since =
+        r.since() == null
+            ? ""
+            : " since "
+                + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                    .withZone(java.time.ZoneOffset.UTC)
+                    .format(r.since())
+                + " UTC";
+    String text =
+        "Not connected to the broker"
+            + since
+            + " ("
+            + r.tries()
+            + (r.tries() == 1 ? " try" : " tries")
+            + "): "
+            + (r.cause() == null ? CAUSE_OTHER : r.cause())
+            + ". Trying again in "
+            + seconds
+            + " s.";
+    return text.length() <= 200 ? text : text.substring(0, 199) + "\u2026";
   }
 
   /** What a client holds while connected, charged to the server's connections share. */
@@ -985,6 +1075,7 @@ final class MqttShared {
       int tries = 0;
       java.time.Instant since = null;
       String lastWhy = null;
+      String lastCause = null; // the short cause of the last attempt that did not connect
       boolean again = false;
       boolean serverRefused = false; // the last attempt was refused by this server
       try {
@@ -1066,6 +1157,7 @@ final class MqttShared {
           }
           // Lost: connectionLost has set connected to false and told the links.
           lastWhy = lostWhy;
+          lastCause = null;
           giveBackLease();
         } catch (MqttException e) {
           giveBackLease();
@@ -1098,6 +1190,7 @@ final class MqttShared {
           }
           untrusted = untrustedWords(e, settings.uri());
           lastWhy = untrusted != null ? untrusted : describe(e);
+          lastCause = shortCause(e, settings.uri());
           String why = lastWhy;
           for (Link l : links) {
             safely(() -> l.events.lost(why));
@@ -1109,7 +1202,7 @@ final class MqttShared {
           return;
         }
         long wait = backoffMillis(attempt++);
-        var retryNow = new Retry(drops, wait, lastWhy, tries, since);
+        var retryNow = new Retry(drops, wait, lastWhy, tries, since, false, lastCause);
         for (Link l : links) {
           safely(() -> l.events.retrying(retryNow));
         }

@@ -41,7 +41,11 @@ import tools.jackson.databind.node.ObjectNode;
             + " written to the node log. The wait starts again from 1 second only once a connection"
             + " has stayed up 30 seconds: a broker that accepts the connection and drops it again"
             + " (for example because two clients use one client id) gets a growing wait, and the"
-            + " node's alarm says how many drops in a row and when the next try is. The node"
+            + " node's alarm says how many drops in a row and when the next try is. A broker that"
+            + " cannot be reached at all (a wrong address, no answer, a refused connection, a"
+            + " certificate this server does not trust) raises one alarm from the first failed try,"
+            + " naming the cause in short (the node log has it whole), and it ends at the next"
+            + " connection. The node"
             + " reports a failure to the engine (a crash of the listener) only when it cannot"
             + " recover: the broker refuses the sign-in or the subscription, or 'Give up after' has"
             + " passed. A trigger has no error output: a message that cannot be turned into a flow"
@@ -130,8 +134,14 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private java.time.Instant busySince;
   private java.time.Instant busyAlarmAt;
 
-  /** Whether the connection alarm (a flapping broker) is up: it wins over the busy one. */
+  /**
+   * Whether the connection alarm (a flapping broker, or one not reached) is up: it wins over the
+   * busy one.
+   */
   private volatile boolean linkAlarmUp;
+
+  /** Whether that alarm is the not-connected one, which a connect ends (a flap's waits). */
+  private volatile boolean notConnectedUp;
 
   /**
    * The alarm of a QoS 1/2 message waiting at the broker, this node's own refusal or another
@@ -257,6 +267,18 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                             + settings.address()
                             + ", subscribed to "
                             + c.topic());
+                if (notConnectedUp) {
+                  // a flapping broker's alarm is not this one: it ends once a connection stays
+                  notConnectedUp = false;
+                  linkAlarmUp = false;
+                  if (!busyUp && holdAlarm == null) {
+                    try {
+                      host.clearAlarm();
+                    } catch (TriggerDisabled ex) {
+                      // A stale host refuses alarms; the node was replaced.
+                    }
+                  }
+                }
               }
 
               @Override
@@ -274,7 +296,15 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   linkAlarmUp = true;
                   endBusy(); // one alarm: this one takes over
                   holdAlarm = null; // raised again at the next refusal once the link stays up
+                  notConnectedUp = false;
                   host.alarm(MqttShared.retryAlarm(settings.address(), retry));
+                } else if (retry.notReached()) {
+                  // one alarm while not connected, raised at the first failed try; its text moves
+                  linkAlarmUp = true;
+                  notConnectedUp = true;
+                  endBusy();
+                  holdAlarm = null;
+                  host.alarm(MqttShared.notConnectedAlarm(retry));
                 }
               }
 
