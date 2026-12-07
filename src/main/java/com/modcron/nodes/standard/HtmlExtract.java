@@ -61,7 +61,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " no HTML at Property; HTML over the size limit (8 MiB, at most 64 MiB); HTML nested"
             + " deeper than 500 levels; a selector matching more than 100,000 elements; Split on"
             + " matching more than Most messages (1,000 by default), when nothing is sent; a row marked"
-            + " Required that matches nothing, naming its selector; no working memory for the page"
+            + " Required that matches nothing, naming its selector; values that would come to more than 32 MiB,"
+            + " counted before each is built, naming the selector; no working memory for the page"
             + " (the server reserves for its tags first, about 2 to 15 times its size, and says who is using the"
             + " memory). It is safe to simulate.")
 public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
@@ -88,6 +89,18 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
    * twice, once for the text of its nodes and once for slack, and this much for each '<'.
    */
   static final long BYTES_PER_TAG = 112;
+
+  /**
+   * The most the values of one message may come to, counted before each is built: 4 bytes for each
+   * character of the element's own span (text, html and outer html are each at most about the
+   * span; Java strings may take 2 bytes a character, and building one makes copies), plus what the
+   * values already taken came to. Past it the message is refused in words, whatever the server's
+   * memory.
+   */
+  static final long MAX_VALUES_BYTES = 32 * Sizes.MIB;
+
+  /** The bytes counted for each character of the span an element's value is built from. */
+  static final long BYTES_PER_SPAN_CHAR = 4;
 
   /** The least working memory a result is reserved. */
   static final long RESULT_BASE = 64 * Sizes.KIB;
@@ -258,27 +271,16 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
     long size = src.isAttachment() ? src.attachment().size() : Documents.utf8Size(src.text());
 
     // The page's tree needs the most, so it is asked for first and alone: the server gives one
-    // reservation larger than its share to a node when nothing else is in use. Its working memory
-    // is given back as soon as the values are out of the tree, and the result's is asked for then,
-    // from what the values came to (the tree's reservation covers them while they are made).
-    List<ObjectNode> values = new ArrayList<>();
+    // reservation larger than its share to a node when nothing else is in use. Each value is
+    // charged to it before it is built (see Extractor), and all of it is given back as soon as the
+    // values are out of the tree; the result's is asked for then, separately, from what the values
+    // came to.
     Tally tally = new Tally();
+    List<ObjectNode> values;
     try (MemoryLease tree = host.memory().reserve(treeEstimate(src, size))) {
       tally.lease = tree;
       tally.covered = 2 * size; // the part of the reservation meant for the values
-      Document doc = parse(src, c.encoding(), baseUri);
-      checkDepth(doc, src.words());
-      Extractor ex = new Extractor(compiled, keep, tally);
-      if (splitOn == null) {
-        values.add(ex.run(doc, src.words()));
-      } else {
-        List<Element> parts = parts(doc, splitOn, most);
-        int n = 0;
-        for (Element part : parts) {
-          n++;
-          values.add(ex.run(part, "match " + n + " of Split on in " + src.words()));
-        }
-      }
+      values = extract(src, c.encoding(), baseUri, compiled, keep, tally, splitOn, most);
     }
     // Left open on purpose: the engine gives it back once it has sent the messages. Closed here
     // when nothing is sent.
@@ -307,6 +309,37 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
       result.close();
       throw e;
     }
+  }
+
+  /**
+   * Parses the page and takes the values out. The document and the elements found are out of reach
+   * when this returns, so that only the values are left to the garbage collector's keeping.
+   */
+  private static List<ObjectNode> extract(
+      Documents.Source src,
+      String encoding,
+      String baseUri,
+      List<Compiled> compiled,
+      boolean keep,
+      Tally tally,
+      String splitOn,
+      int most)
+      throws NodeError {
+    List<ObjectNode> values = new ArrayList<>();
+    Document doc = parse(src, encoding, baseUri);
+    checkDepth(doc, src.words());
+    Extractor ex = new Extractor(compiled, keep, tally);
+    if (splitOn == null) {
+      values.add(ex.run(doc, src.words()));
+    } else {
+      List<Element> parts = parts(doc, splitOn, most);
+      int n = 0;
+      for (Element part : parts) {
+        n++;
+        values.add(ex.run(part, "match " + n + " of Split on in " + src.words()));
+      }
+    }
+    return values;
   }
 
   /** The elements Split on matches, refused when there are more than the most messages. */
@@ -452,16 +485,33 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
 
   /** What the values taken out come to, to reserve for the result. */
   private static final class Tally {
+    /** What the values built so far come to. */
     long bytes;
-    /** The tree's reservation: grown as values are made, so values that copy a lot (all matches of nested elements) are counted as they come, not after. */
+
+    /** The tree's reservation: grown as values are counted, before they are built. */
     MemoryLease lease;
 
     long covered;
 
+    /** Counts a small thing already made. */
     void add(long more) throws com.modcron.node.Overloaded {
       bytes += more;
-      if (lease != null && bytes > covered) {
-        long grow = Math.max(bytes - covered, WorkBudget.STEP);
+      cover(bytes);
+    }
+
+    /** Asks for what a value will take, before it is built: false when the values limit is passed. */
+    boolean within(long estimate) {
+      return bytes + estimate <= MAX_VALUES_BYTES;
+    }
+
+    /** Reserves the room for a value, to be built next, besides the values taken so far. */
+    void reserve(long estimate) throws com.modcron.node.Overloaded {
+      cover(bytes + estimate);
+    }
+
+    private void cover(long needed) throws com.modcron.node.Overloaded {
+      if (lease != null && needed > covered) {
+        long grow = Math.max(needed - covered, WorkBudget.STEP);
         lease.grow(grow);
         covered += grow;
       }
@@ -521,7 +571,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
       }
       if (r.many()) {
         ArrayNode list = f.arrayNode();
-        for (Element e : matches) list.add(valueOf(e, r.what()));
+        for (Element e : matches) list.add(valueOf(e, r, sel, where));
         if (r.required() && matches.isEmpty()) throw missing(r, sel, where, false);
         return list;
       }
@@ -529,25 +579,104 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
         if (r.required()) throw missing(r, sel, where, false);
         return f.nullNode();
       }
-      value = valueOf(matches.getFirst(), r.what());
+      value = valueOf(matches.getFirst(), r, sel, where);
       if (r.required() && value.isNull()) throw missing(r, sel, where, true);
       return value;
     }
 
-    private JsonNode valueOf(Element e, What what) throws NodeError {
+    private JsonNode valueOf(Element e, Compiled r, String sel, String where) throws NodeError {
+      What what = r.what();
       String s;
-      switch (what.kind()) {
-        case "html" -> s = e.html();
-        case "outer-html" -> s = e.outerHtml();
-        case "attribute" -> {
-          if (!e.hasAttr(what.attribute())) return f.nullNode();
-          s = e.attr(what.attribute());
+      if (what.kind().equals("attribute")) {
+        if (!e.hasAttr(what.attribute())) return f.nullNode();
+        s = e.attr(what.attribute());
+        reserve(BYTES_PER_SPAN_CHAR * s.length() + 64, r, sel, where);
+      } else {
+        // Charged before it is built: the value, and the copies made while building it, are each
+        // up to the element's own span.
+        long room = (MAX_VALUES_BYTES - budget.bytes) / BYTES_PER_SPAN_CHAR + 1;
+        long span = span(e, !what.kind().equals("text"), room);
+        reserve(BYTES_PER_SPAN_CHAR * span + 64, r, sel, where);
+        switch (what.kind()) {
+          case "html" -> s = e.html();
+          case "outer-html" -> s = e.outerHtml();
+          default -> s = keep ? e.wholeText() : e.text();
         }
-        default -> s = keep ? e.wholeText() : e.text();
       }
       if (!keep) s = normalise(s);
-      budget.add(2L * s.length() + 64); // the text, and the engine's copy of it as it is sent
+      try {
+        budget.add(2L * s.length() + 64); // the text, and the engine's copy of it as it is sent
+      } catch (com.modcron.node.Overloaded o) {
+        throw refused(o, r, sel, where);
+      }
       return f.stringNode(s);
+    }
+
+    /** Counts what a value will take before it is built, refusing in words when it cannot be had. */
+    private void reserve(long estimate, Compiled r, String sel, String where) throws NodeError {
+      if (!budget.within(estimate))
+        throw new NodeError(
+            "The values of the selector '"
+                + sel
+                + "' of '"
+                + r.row().name()
+                + "' would come to more than "
+                + Sizes.bytes(MAX_VALUES_BYTES)
+                + " (the values limit, counted before they are built) in "
+                + where
+                + ": nothing was taken. Narrow the selector, take a smaller part (an attribute, or count),"
+                + " or split the page with Split on.");
+      try {
+        budget.reserve(estimate);
+      } catch (com.modcron.node.Overloaded o) {
+        throw refused(o, r, sel, where);
+      }
+    }
+
+    private static NodeError refused(
+        com.modcron.node.Overloaded o, Compiled r, String sel, String where) {
+      return new NodeError(
+          "The values of the selector '"
+              + sel
+              + "' of '"
+              + r.row().name()
+              + "' in "
+              + where
+              + " need more working memory than the server can give now (the values taken so far, and room to build the next): "
+              + o.getMessage(),
+          o);
+    }
+
+    /**
+     * About how many characters the value of this element is made from, counted without building
+     * anything: the text of the nodes inside it, and for html the tags and attributes as well.
+     * Stops counting past {@code stopAfter}, when the value is refused anyway.
+     */
+    static long span(Element e, boolean markup, long stopAfter) {
+      long[] n = {0};
+      e.filter(
+          new org.jsoup.select.NodeFilter() {
+            @Override
+            public FilterResult head(Node node, int depth) {
+              if (node instanceof org.jsoup.nodes.TextNode t) n[0] += t.getWholeText().length();
+              else if (node instanceof org.jsoup.nodes.DataNode d) n[0] += d.getWholeData().length();
+              else if (node instanceof Element el) {
+                n[0] += 1;
+                if (markup) {
+                  n[0] += 2L * el.tagName().length() + 5;
+                  for (org.jsoup.nodes.Attribute a : el.attributes())
+                    n[0] += a.getKey().length() + a.getValue().length() + 4;
+                }
+              } else if (markup) n[0] += node.nodeName().length() + 7;
+              return n[0] > stopAfter ? FilterResult.STOP : FilterResult.CONTINUE;
+            }
+
+            @Override
+            public FilterResult tail(Node node, int depth) {
+              return FilterResult.CONTINUE;
+            }
+          });
+      return n[0];
     }
 
     private static NodeError missing(Compiled r, String sel, String where, boolean noAttribute) {

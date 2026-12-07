@@ -59,6 +59,19 @@ class SmallHeapTest {
     assertThat(run("html-alone-nested", 8L << 20).getFirst()).startsWith("refused: ");
   }
 
+  /**
+   * Valid input, and values that would each be a copy of nearly all of it (20 wrapper divs, text of
+   * every div): the values are counted before they are built, so each is refused in words, never an
+   * exit (two at once, one may be refused for the page's tree first). Alone, two at once, and as an attachment (File Read's way). What the server's memory is
+   * (the core installed) does not change that.
+   */
+  @Test
+  void htmlExtractNestedValuesAreRefusedInWordsAndNeverAnExitAt128Mb() throws Exception {
+    for (String kind : new String[] {"html-alone-nested-text", "html-alone-nested-text-attach", "html-nested-text", "html-nested-text-attach"})
+      for (String line : run(kind, 8L << 20))
+        assertThat(line).as(kind).startsWith("refused: ").containsAnyOf("working memory", "values limit");
+  }
+
   /** The one answer that matters: "read" if either of the two nodes read it. */
   static List<String> runAlone(String kind, long bytes) throws Exception {
     List<String> two = run(kind, bytes);
@@ -116,7 +129,7 @@ class SmallHeapTest {
             .as(kind + " " + bytes)
             .satisfiesAnyOf(
                 l -> assertThat(l).isEqualTo("read"),
-                l -> assertThat(l).startsWith("refused: ").contains("working memory"));
+                l -> assertThat(l).startsWith("refused: ").containsAnyOf("working memory", "values limit"));
       }
     }
   }

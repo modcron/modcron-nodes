@@ -99,6 +99,26 @@ class HtmlExtractLimitTest {
     }
   }
 
+  // ---------------------------------------------------------------- values
+
+  /** A text of 1 MiB inside this many nested divs: each div's text is a copy of all of it. */
+  static String nestedText(int divs) {
+    return "<div>".repeat(divs) + "x".repeat((int) Sizes.MIB) + "</div>".repeat(divs);
+  }
+
+  @Test
+  void limitTestValuesPastTheValuesLimitAreRefusedBeforeTheyAreBuiltAndFewerAreRead() {
+    // Each value is counted at 4 bytes for each character of its span, before it is built, and what
+    // was taken before stays counted at 2 bytes a character: 12 copies of 1 MiB come to 26 MiB at
+    // most, 16 past the 32 MiB.
+    assertThat(HtmlExtractTest.extract(nestedText(12), rows(row("all", "div", "text", true, false))).get("all").size()).isEqualTo(12);
+    assertThat(refusal(nestedText(16), rows(row("all", "div", "text", true, false))))
+        .isEqualTo(
+            "The values of the selector 'div' of 'all' would come to more than 32 MiB (the values limit, counted"
+                + " before they are built) in the text at payload: nothing was taken. Narrow the selector, take a"
+                + " smaller part (an attribute, or count), or split the page with Split on.");
+  }
+
   // ---------------------------------------------------------------- most messages
 
   static String items(int n) {

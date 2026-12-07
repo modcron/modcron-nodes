@@ -6,6 +6,7 @@ import com.modcron.engine.configuration.Flow;
 import com.modcron.engine.configuration.Connection;
 import com.modcron.engine.configuration.Node;
 import com.modcron.node.Message;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -79,8 +80,10 @@ public final class SmallHeapMain {
     if (kind.equals("xml")) message = host.newMessage(json.valueToTree(xml(bytes)));
     if (kind.equals("yaml")) message = host.newMessage(json.valueToTree(yaml(bytes)));
     if (kind.equals("html")) message = host.newMessage(json.valueToTree(html(bytes)));
-    if (kind.startsWith("html-alone") && !kind.endsWith("nested")) message = host.newMessage(json.valueToTree(html(bytes)));
-    if (kind.endsWith("nested")) message = host.newMessage(json.valueToTree(htmlNested(bytes)));
+    if (kind.startsWith("html-alone") && !kind.contains("nested")) message = host.newMessage(json.valueToTree(html(bytes)));
+    if (kind.contains("nested") && !kind.endsWith("-attach")) message = host.newMessage(json.valueToTree(htmlNested(bytes)));
+    if (kind.endsWith("-attach")) // File Read's way: the page is an attachment, nothing at payload
+      message = host.newMessage(tools.jackson.databind.node.NullNode.getInstance()).withAttachment("page.html", "text/html", htmlNested(bytes).getBytes(StandardCharsets.UTF_8));
     if (kind.equals("html-dense")) message = host.newMessage(json.valueToTree(htmlDense(bytes)));
     try {
       host.emit("out", message);
@@ -120,8 +123,19 @@ public final class SmallHeapMain {
     if (kind.startsWith("file-read")) return Map.of("file", "files:big.bin");
     if (kind.equals("xml") || kind.equals("yaml")) return Map.of("direction", "parse");
     // the default settings (8 MiB at most) and the usual rows: every name and every link, and a count
-    if (kind.endsWith("nested")) // every element's own copy of everything inside it
-      return Map.of("extractions", List.of(Map.of("name", "all", "selector", "div", "what", "outer-html", "many", true)));
+    if (kind.contains("nested")) // every element's own copy of everything inside it
+      return Map.of(
+          "extractions",
+          List.of(
+              Map.of(
+                  "name",
+                  "all",
+                  "selector",
+                  "div",
+                  "what",
+                  kind.contains("-text") ? "text" : "outer-html",
+                  "many",
+                  true)));
     if (kind.equals("html-alone-body")) return Map.of("extractions", List.of(Map.of("name", "all", "selector", "body")));
     if (kind.startsWith("html"))
       return Map.of(
