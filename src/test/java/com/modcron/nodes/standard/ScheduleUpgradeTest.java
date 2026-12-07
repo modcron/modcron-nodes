@@ -90,4 +90,25 @@ class ScheduleUpgradeTest {
     assertThat(Schedule.scheduleOf(c)).isEqualTo("every 30s");
     assertThat(new Schedule().validate(c, null)).isEmpty();
   }
+
+  /**
+   * A sun schedule saved by the first sun release (explicit place) keeps its saved state: the
+   * identity string is the same, so the last run is kept and nothing is repeated or missed.
+   */
+  @Test
+  void aSunScheduleSavedWithAnExplicitPlaceKeepsItsLastRun() throws Exception {
+    String saved = "sun sunrise,sunset offset 0 at 51.5074,-0.1278"; // as 4348cc9 wrote it
+    String lastRun = "2027-06-21T03:43:12Z";
+    var config = Configs.build(Schedule.Config.class, Map.of("mode", "sun", "latitude", 51.5074, "longitude", -0.1278, "runMissed", true));
+    assertThat(Schedule.scheduleOf(config, java.util.Optional.of(new com.modcron.node.GeoPoint(51.5074, -0.1278)))).isEqualTo(saved);
+    assertThat(Schedule.scheduleOf(config)).isEqualTo(saved);
+    var host = new TestHost<>(config);
+    host.clock = java.time.Clock.fixed(Instant.parse("2027-06-21T22:00:00Z"), java.time.ZoneOffset.UTC); // the sunset has fallen due meanwhile
+    host.context(Context.Level.NODE).set(Schedule.LAST_RUN, host.json().stringNode(lastRun));
+    host.context(Context.Level.NODE).set(Schedule.LAST_RUN_SCHEDULE, host.json().stringNode(saved));
+    new Schedule().start(host);
+    assertThat(host.contexts.get(Context.Level.NODE).get(Schedule.LAST_RUN).asString()).isEqualTo(lastRun);
+    assertThat(host.runMissed).isTrue();
+    assertThat(host.lastRun).as("the missed sunset is run, counting from the saved last run").isNotNull();
+  }
 }

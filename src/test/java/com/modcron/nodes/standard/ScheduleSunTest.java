@@ -302,6 +302,8 @@ class ScheduleSunTest {
     assertThat(problems(LONDON)).isEmpty();
     assertThat(problems(Map.of("mode", "sun", "longitude", 1.0))).singleElement().asString().contains("Latitude is empty");
     assertThat(problems(Map.of("mode", "sun", "latitude", 1.0))).singleElement().asString().contains("Longitude is empty");
+    assertThat(problems(Map.of("mode", "sun")))
+        .containsExactly("Sun mode needs a place: set Latitude and Longitude, or the server's modcron.location.");
     assertThat(problems(Map.of("mode", "sun", "latitude", 91.0, "longitude", 0.0))).singleElement().asString().contains("-90");
     assertThat(problems(Map.of("mode", "sun", "latitude", 0.0, "longitude", 181.0))).singleElement().asString().contains("-180");
     assertThat(problems(Map.of("mode", "sun", "latitude", 78.2, "longitude", 15.6))).singleElement().asString().contains("72°");
@@ -313,6 +315,74 @@ class ScheduleSunTest {
         .singleElement().asString().contains("-1440");
     assertThat(problems(Map.of("mode", "sun", "latitude", 0.0, "longitude", 0.0, "timeZone", "Mars/Base")))
         .singleElement().asString().contains("Unknown time zone");
+  }
+
+  static com.modcron.node.DraftView draftWithPlace(com.modcron.node.GeoPoint place) {
+    return new com.modcron.node.DraftView() {
+      public boolean reachableDownstream(String t) { return false; }
+      public boolean reachableUpstream(String t) { return false; }
+      public boolean secretExists(String n) { return false; }
+      public boolean variableExists(String n) { return false; }
+      public boolean outputWired(String o) { return false; }
+      @Override
+      public java.util.Optional<com.modcron.node.GeoPoint> location() {
+        return java.util.Optional.ofNullable(place);
+      }
+    };
+  }
+
+  @Test
+  void emptyFieldsMeanTheServersPlaceAndNeitherIsRefusedInWords() {
+    var config = configOf(Map.of("mode", "sun"));
+    var node = new Schedule();
+    assertThat(node.validate(config, draftWithPlace(new com.modcron.node.GeoPoint(51.5072, -0.1276)))).isEmpty();
+    assertThat(node.validate(config, draftWithPlace(null)))
+        .extracting(Problem::message)
+        .singleElement().asString().startsWith("Sun mode needs a place");
+    // explicit fields need no server place
+    assertThat(node.validate(configOf(LONDON), draftWithPlace(null))).isEmpty();
+  }
+
+  @Test
+  void theServersPlaceIsUsedWhenTheFieldsAreEmptyAndExplicitFieldsWin() {
+    try (NodeHarness h =
+        NodeHarness.of(Schedule.class)
+            .config(Map.of("mode", "sun", "events", List.of("sunset")))
+            .location(51.5072, -0.1276)
+            .timeZone("Europe/London")
+            .startingAt(Instant.parse("2027-06-21T12:00:00Z"))
+            .start()) {
+      h.advance(Duration.ofHours(12));
+      Message m = got(h, 1).getFirst();
+      assertThat(m.payload().get("latitude").asDouble()).isEqualTo(51.5072);
+      assertThat(m.payload().get("longitude").asDouble()).isEqualTo(-0.1276);
+      assertThat(at(m)).startsWith("2027-06-21T21:2");
+    }
+    try (NodeHarness h =
+        NodeHarness.of(Schedule.class)
+            .config(Map.of("mode", "sun", "events", List.of("sunset"), "latitude", -33.8688, "longitude", 151.2093))
+            .location(51.5072, -0.1276)
+            .timeZone("Europe/London")
+            .startingAt(Instant.parse("2027-06-21T12:00:00Z"))
+            .start()) {
+      h.advance(Duration.ofHours(24)); // Sydney's sunset of the 21st has gone
+      assertThat(got(h, 1).getFirst().payload().get("latitude").asDouble()).isEqualTo(-33.8688);
+    }
+  }
+
+  @Test
+  void withNoPlaceAtStartItSaysSoInWordsAndRunsNothing() {
+    var host = new TestHost<>(configOf(Map.of("mode", "sun")));
+    new Schedule().start(host);
+    assertThat(host.logLines).anyMatch(l -> l.contains("Sun mode needs a place"));
+    assertThat(host.cronExpression).isNull();
+  }
+
+  @Test
+  void aChangedServerPlaceStartsTheScheduleAfresh() {
+    var c = configOf(Map.of("mode", "sun"));
+    assertThat(Schedule.scheduleOf(c, java.util.Optional.of(new com.modcron.node.GeoPoint(1, 2))))
+        .isNotEqualTo(Schedule.scheduleOf(c, java.util.Optional.of(new com.modcron.node.GeoPoint(1, 3))));
   }
 
   @Test

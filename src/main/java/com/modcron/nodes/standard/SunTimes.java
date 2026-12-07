@@ -13,7 +13,8 @@ import java.time.ZoneOffset;
  * after Jean Meeus, "Astronomical Algorithms". NOAA's work is in the public domain. The
  * formulas, the order of the steps (one estimate at the start of the UTC day, one at the estimated
  * time) and the constants are NOAA's own, so the answers agree with NOAA's tables; only the
- * longitude is east-positive here, as everywhere in Modcron. Accurate to about a minute between
+ * longitude is east-positive here, as everywhere in Modcron. Accurate to about a minute (at worst
+ * about two) between
  * 72° north and 72° south; beyond that the refraction near the horizon is less certain.
  *
  * <p>Days are solar days: the day of an event is the one whose solar noon at that longitude falls

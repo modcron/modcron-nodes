@@ -6,6 +6,7 @@ import com.modcron.node.ContextFull;
 import com.modcron.node.Cron;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
+import com.modcron.node.GeoPoint;
 import com.modcron.node.FieldKind;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
@@ -27,6 +28,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -66,7 +68,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " astronomical), solar noon, and the golden hour (the sun 6°"
             + " above the horizon), as seen from a Latitude and Longitude, each shifted by an"
             + " offset in minutes (negative: before). The times come from NOAA's solar position"
-            + " formulas and are right to within a minute between 72° north and 72° south. They"
+            + " formulas and are right to within about two minutes between 72° north and 72° south. They"
             + " are the same instants whatever the time zone; the node's time zone, or the"
             + " server's, only decides how the times in the message and the node log are written."
             + " Each run's payload is 'event', 'at' (the exact time of the run, offset included),"
@@ -181,8 +183,9 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               showWhen = "mode=sun",
               help =
                   "Where the sun is watched from, in decimal degrees: north is positive, south"
-                      + " negative, from -90 to 90. Four decimals is about 10 m and plenty. The"
-                      + " times are right to within a minute between 72° north and 72° south.")
+                      + " negative, from -90 to 90. Empty (with Longitude empty too): the server's"
+                      + " place, its setting modcron.location. Four decimals is about 10 m and plenty. The"
+                      + " times are right to within about two minutes between 72° north and 72° south.")
           Double latitude,
       @Field(
               label = "Longitude",
@@ -190,7 +193,8 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               showWhen = "mode=sun",
               help =
                   "Where the sun is watched from, in decimal degrees: east is positive, west"
-                      + " negative, from -180 to 180. Four decimals is about 10 m and plenty.")
+                      + " negative, from -180 to 180. Empty (with Latitude empty too): the server's"
+                      + " place, its setting modcron.location. Four decimals is about 10 m and plenty.")
           Double longitude,
       @Field(
               label = "Events",
@@ -238,7 +242,14 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     Config config = host.config();
     Instant lastRun = lastRunOfThisSchedule(host, config);
     if ("sun".equals(config.mode())) {
-      startSun(host, config, lastRun);
+      try {
+        startSun(host, config, lastRun);
+      } catch (NodeError e) {
+        // The place went away (the server's setting was removed): say so in words; the
+        // schedule runs nothing until a deploy or restart finds a place.
+        host.log().error(e.getMessage());
+        host.alarm(e.getMessage());
+      }
     } else if ("cron".equals(config.mode())) {
       ZoneId zone = blank(config.timeZone()) ? null : ZoneId.of(config.timeZone().strip());
       registration =
@@ -265,7 +276,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
    */
   private static Instant lastRunOfThisSchedule(TriggerHost<Config> host, Config config) {
     Context context = host.context(Context.Level.NODE);
-    String schedule = scheduleOf(config);
+    String schedule = scheduleOf(config, placeOf(host, config));
     JsonNode was = context.get(LAST_RUN_SCHEDULE);
     if (was != null && was.isString() && was.asString().equals(schedule)) {
       return lastRun(host);
@@ -300,6 +311,11 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
    * "sun sunrise,sunset offset 0 at 51.5074,-0.1278".
    */
   static String scheduleOf(Config config) {
+    return scheduleOf(config, explicitPlace(config));
+  }
+
+  /** As {@link #scheduleOf(Config)}, with the place a sun schedule has (explicit or the server's). */
+  static String scheduleOf(Config config, Optional<GeoPoint> place) {
     if ("sun".equals(config.mode())) {
       // The time zone is not part of it: it changes how times are written, not when they are.
       return "sun "
@@ -307,9 +323,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
           + " offset "
           + offsetMinutes(config)
           + " at "
-          + config.latitude()
-          + ","
-          + config.longitude();
+          + place.map(p -> p.latitude() + "," + p.longitude()).orElse("nowhere");
     }
     if ("cron".equals(config.mode())) {
       String zone = blank(config.timeZone()) ? "the server's time zone" : config.timeZone().strip();
@@ -361,7 +375,11 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
       throw new NodeError("This trigger takes no payload");
     }
     if ("sun".equals(host.config().mode())) {
-      SunSchedule sun = sunOf(host.config());
+      GeoPoint here = placeOf(host, host.config()).orElse(null);
+      if (here == null) {
+        throw new NodeError(NO_PLACE);
+      }
+      SunSchedule sun = sunOf(host.config(), here);
       List<SunSchedule.Occurrence> next = sun.next(host.now());
       if (next.isEmpty()) {
         throw new NodeError(
@@ -370,7 +388,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
                 + " days from this place, so there is no run to trigger.");
       }
       for (SunSchedule.Occurrence o : next) {
-        Message m = sunMessage(host, host.config(), o, host.now());
+        Message m = sunMessage(host, host.config(), here, o, host.now());
         ((ObjectNode) m.payload()).put("manual", true); // so flows can tell it from a run
         host.emit("out", m);
       }
@@ -428,17 +446,40 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
    * hour, day and month, in UTC), and each run arms the one after. So the wall clock is read as
    * for any cron schedule: a clock step cannot make a run happen twice or more than a minute late.
    */
+  static final String NO_PLACE =
+      "Sun mode needs a place: set Latitude and Longitude, or the server's modcron.location";
+
   private Registration dailyLog;
 
   private boolean stopped;
   private LocalDate lastLoggedDay;
   private SunSchedule sun;
+  private GeoPoint place;
   private ZoneId sunZone;
 
-  private static SunSchedule sunOf(Config config) {
+  /** The place of a sun schedule: both fields if given, else the server's place (read now). */
+  private static Optional<GeoPoint> placeOf(TriggerHost<Config> host, Config config) {
+    Optional<GeoPoint> explicit = explicitPlace(config);
+    return explicit.isPresent() || !"sun".equals(config.mode()) ? explicit : host.location();
+  }
+
+  private static Optional<GeoPoint> explicitPlace(Config config) {
+    Double lat = config.latitude();
+    Double lon = config.longitude();
+    if (lat == null || lon == null || lat.isNaN() || lon.isNaN()) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(new GeoPoint(lat, lon));
+    } catch (IllegalArgumentException e) {
+      return Optional.empty();
+    }
+  }
+
+  private static SunSchedule sunOf(Config config, GeoPoint place) {
     return new SunSchedule(
-        config.latitude(),
-        config.longitude(),
+        place.latitude(),
+        place.longitude(),
         eventIds(config).stream().map(id -> SunEvent.byId(id).orElseThrow()).toList(),
         offsetMinutes(config));
   }
@@ -467,13 +508,19 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     return blank(config.timeZone()) ? host.timeZone() : ZoneId.of(config.timeZone().strip());
   }
 
-  private void startSun(TriggerHost<Config> host, Config config, Instant lastRun) {
-    SunSchedule schedule = sunOf(config);
+  private void startSun(TriggerHost<Config> host, Config config, Instant lastRun)
+      throws NodeError {
+    GeoPoint here = placeOf(host, config).orElse(null);
+    if (here == null) {
+      throw new NodeError(NO_PLACE + ".");
+    }
+    SunSchedule schedule = sunOf(config, here);
     ZoneId zone = zoneOf(host, config);
     Instant now = host.now();
     synchronized (this) {
       stopped = false;
       sun = schedule;
+      place = here;
       sunZone = zone;
     }
     List<String> preview = schedule.preview(now, zone);
@@ -582,7 +629,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     // stopped, which makes arm do nothing.
     for (SunSchedule.Occurrence o : due) {
       try {
-        host.emit("out", sunMessage(host, host.config(), o, o.at()));
+        host.emit("out", sunMessage(host, host.config(), place, o, o.at()));
       } catch (TriggerDisabled e) {
         host.log()
             .warn(
@@ -600,15 +647,19 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
   }
 
   private Message sunMessage(
-      TriggerHost<Config> host, Config config, SunSchedule.Occurrence o, Instant at) {
+      TriggerHost<Config> host,
+      Config config,
+      GeoPoint where,
+      SunSchedule.Occurrence o,
+      Instant at) {
     ZoneId zone = sunZone != null ? sunZone : zoneOf(host, config);
     ObjectNode payload = JSON.createObjectNode();
     payload.put("event", o.event().id());
     payload.put("at", written(at, zone));
     payload.put("scheduledFor", written(o.scheduledFor(), zone));
     payload.put("offsetMinutes", offsetMinutes(config));
-    payload.put("latitude", config.latitude());
-    payload.put("longitude", config.longitude());
+    payload.put("latitude", where.latitude());
+    payload.put("longitude", where.longitude());
     return host.newMessage(payload).withTags(Set.of(o.event().id()));
   }
 
@@ -635,7 +686,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
       problems.add(Problem.error("mode", "Choose interval, cron or sun."));
     }
     if ("sun".equals(config.mode())) {
-      validateSun(config, problems);
+      validateSun(config, draft, problems);
     }
     if ("cron".equals(config.mode())) {
       if (blank(config.cron())) {
@@ -693,22 +744,32 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     return row[b.length()];
   }
 
-  private static void validateSun(Config config, List<Problem> problems) {
+  private static void validateSun(Config config, DraftView draft, List<Problem> problems) {
     Double latitude = config.latitude();
     Double longitude = config.longitude();
-    if (latitude == null || latitude.isNaN()) {
-      problems.add(Problem.error("latitude", "Latitude is empty: give the place the sun is watched from."));
-    } else if (latitude < -90 || latitude > 90 || latitude.isInfinite()) {
+    boolean noLatitude = latitude == null || latitude.isNaN();
+    boolean noLongitude = longitude == null || longitude.isNaN();
+    Double effective = latitude;
+    if (noLatitude && noLongitude) {
+      Optional<GeoPoint> server = draft == null ? Optional.empty() : draft.location();
+      if (server.isEmpty()) {
+        problems.add(Problem.error("latitude", NO_PLACE + "."));
+      }
+      effective = server.map(GeoPoint::latitude).orElse(null);
+    } else if (noLatitude) {
+      problems.add(Problem.error("latitude", "Latitude is empty: give both Latitude and Longitude, or neither for the server's place."));
+    } else if (noLongitude) {
+      problems.add(Problem.error("longitude", "Longitude is empty: give both Latitude and Longitude, or neither for the server's place."));
+    }
+    if (!noLatitude && (latitude < -90 || latitude > 90 || latitude.isInfinite())) {
       problems.add(Problem.error("latitude", "Latitude is from -90 (south) to 90 (north) degrees."));
-    } else if (Math.abs(latitude) > 72) {
+    } else if (effective != null && Math.abs(effective) > 72) {
       problems.add(
           Problem.warning(
               "latitude",
-              "Beyond 72° north or south the times can be off by more than a minute."));
+              "Beyond 72° north or south the times can be off by more than about two minutes."));
     }
-    if (longitude == null || longitude.isNaN()) {
-      problems.add(Problem.error("longitude", "Longitude is empty: give the place the sun is watched from."));
-    } else if (longitude < -180 || longitude > 180 || longitude.isInfinite()) {
+    if (!noLongitude && (longitude < -180 || longitude > 180 || longitude.isInfinite())) {
       problems.add(Problem.error("longitude", "Longitude is from -180 (west) to 180 (east) degrees."));
     }
     Set<String> ids = eventIds(config);
