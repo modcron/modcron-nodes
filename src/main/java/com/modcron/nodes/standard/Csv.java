@@ -172,7 +172,10 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "10000",
               showWhen = "direction=parse",
               help =
-                  "one-message-per-row: the most rows one page sends (1 to 100,000)."
+                  "one-message-per-row: the most rows one page sends (1 to 100,000). The page is also"
+                      + " cut at about 4 MiB as the inboxes count it, which usually comes first:"
+                      + " about 3,700 rows of four short fields, fewer of wide rows, so do not"
+                      + " plan on the 10,000; a CSV with more is refused, in words."
                       + " all-rows: the most rows the array may have; a CSV with more goes to"
                       + " the error output.")
           Integer limit,
