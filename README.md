@@ -28,6 +28,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | CSV | `csv` | processing node | Reads CSV into rows, or writes rows as CSV (RFC 4180) |
 | XML | `xml` | processing node | Reads XML into a value, or writes a value as XML |
 | YAML | `yaml` | processing node | Reads YAML (1.2) into a value, or writes a value as YAML |
+| HTML Extract | `html-extract` | processing node | Parses HTML it is given (it never fetches) and takes values out with CSS selectors: text, html, attributes, counts; optionally one message for each match |
 | File Watch | `file-watch` | trigger | Sends a message for each new, changed or deleted file in a folder (an area and a path, or a whole path where the server allows any path) |
 | WebSocket In | `websocket-in` | trigger | Receives WebSocket messages, as a server on a path or as a client of a remote server |
 | WebSocket Out | `websocket-out` | processing node | Sends a WebSocket message to one connection, or to every open connection on a path |
@@ -102,6 +103,29 @@ Both nodes have a *Direction* (`parse`, `build` or `auto`: text is parsed, any o
 | Working memory | about 24 times the document's size is reserved from the server's working memory before it is read (the value built is 10 to 11 times the text, and the engine copies it once when the result moves on). In practice about 1 MiB of XML or YAML per 128 MB of server memory (around 8 MiB of XML at 1 GB when nothing else holds working memory); a larger document is refused in words, naming what holds the memory, never a crash |
 
 `XmlLimitTest` and `YamlLimitTest` are the limit tests: each is a small, plain document just past one limit, refused in words, next to the document just inside it, which is read. `SmallHeapTest` runs two nodes of each at once, with their default settings, in a JVM with 128 MB, fed a valid document of 1 MiB, 4 MiB and the 16 MiB size limit: each is read or refused in words, and the JVM must not run out of memory. SnakeYAML takes time quadratic in the length of one unbroken value (1 MiB: about a third of a second; 16 MiB: about a minute), which is why that is limited.
+
+## HTML Extract
+
+HTML Extract parses HTML it is given and takes values out of it with CSS selectors. **It never fetches**: HTTP Request does that (its answer's HTML is at `payload.body`, so set *Property* to `payload.body`), and File Read sends a file as an attachment, which is read when *Property* has no text. It uses jsoup (MIT), shaded and relocated to `com.modcron.nodes.shaded.jsoup`, for parsing only: it reads text, runs no script and loads nothing. Pages that are not well formed are read the way a browser reads them.
+
+- **Extractions** are rows of *Name*, *Selector* (CSS, jsoup's syntax), *What* and *All matches*, and optionally *Required*. *What* is `text` (default), `html` (inside the element), `outer-html`, `attribute <name>` (for example `attribute href`; `attribute abs:href` gives an absolute address) or `count` (a number, always). The result is an object with a key for each name, written at *Result path* (default `payload`). *All matches* off takes the first match; on, a list of all in page order.
+- **Nothing matches:** the value is `null` (`[]` for all matches, `0` for a count; an attribute the element does not have is `null`). A row marked *Required* sends the message to the error output instead, naming its selector.
+- **Absolute addresses:** *Base URL* (it may use `{{path}}`) is the address the page came from. Empty: the page's own `<base href>`, if it has one.
+- **Text** is whitespace-normalised (runs of whitespace become one space, the ends are trimmed) unless *Keep whitespace* is on.
+- **Encoding** of an attachment: *Encoding* `auto` takes it from the attachment's content type, else the page's meta charset or byte order mark, else UTF-8; or name one. Text is already text.
+- **Split on** is one selector: each element it matches becomes its own message, carrying the extractions run inside that element (a selector in a row also matches the element itself). The parts carry Split's marks (see above), so Join in `split` mode puts them back as a list, in page order; set Join's *Part path* to the *Result path*. The attachment the page was read from is not copied onto the parts. A page where *Split on* matches nothing sends nothing, as Split does with nothing to split.
+
+**Limits** (a page past one goes to the error output, naming it; nothing is cut):
+
+| Limit | Value |
+|---|---|
+| Size | 8 MiB by default (*Largest HTML (MiB)*, at most 64), bytes of the text or attachment |
+| Depth | 500 levels of elements, `html` being level 1 (jsoup itself closes elements past its own limit without saying so, so it is let build a few levels more and the tree is measured) |
+| Matches of one selector | 100,000 |
+| Messages from *Split on* | 1,000 by default (*Most messages*, 1 to 100,000); more matches are refused and nothing is sent |
+| Working memory | the page's tree is reserved from the server's working memory before it is built, and given back as soon as the values are out of it; the result's reservation stays until the engine has sent the messages. The tree measured, on pages of 8 MiB: 14.7 times the page for the smallest elements over and over, 7.7 times for a list of items with links, 2.2 times for prose. It follows the number of tags more than the size, so the node counts the `<` of the page (a pass over the text) and reserves 4 times the page (2 for the tree's slack, 2 for the values taken out, which are counted as they are made and grow the reservation when they pass that) and 112 bytes for each tag. In `SmallHeapTest` at 128 MB, one alone reads a page of 8 MiB, with all its text in one value or with its lists. Two at once: a page of 1 MiB, 4 MiB or 8 MiB of ordinary markup is read by one of the two and refused in words for the other, and 4 MiB or 8 MiB of the smallest elements is refused for both, because the server has no room for it. Either way it says who is using the memory, never a crash |
+
+`HtmlExtractLimitTest` has the limit tests: each is a small, plain page just past one limit, refused in words, next to the one just inside it, which is read. `SmallHeapTest` runs two HTML Extract nodes at once, with their default settings, in a JVM with 128 MB and `-XX:+ExitOnOutOfMemoryError`, in `SmallHeapMain`'s real engine with a server-sized working memory, fed a page of 1 MiB, 4 MiB and the 8 MiB limit, of ordinary markup and of the smallest elements: each is read or refused in words, and the JVM must not run out of memory. `HtmlExtractTest` reads small pages saved under `src/test/resources/.../html` (a news article, a table-heavy page, a product list, malformed HTML), and `HtmlExtractFlowTest` runs HTTP Request → HTML Extract against a stand-in server on this machine, File Read → HTML Extract, and Split's marks into Join. The node is safe to simulate: it changes nothing outside.
 
 ## File Watch
 
@@ -182,7 +206,7 @@ Copy the jar into the server's plugins folder, `<dataDir>/plugins`, and start th
 
 ## Licence
 
-The jar bundles the GraalVM JavaScript engine (UPL-1.0, with the third-party parts listed in its licence file, and ICU under the ICU licence), dnsjava (BSD-3-Clause), SnakeYAML Engine (Apache-2.0, relocated), SLF4J API (MIT) and the Eclipse Paho MQTT client (EPL-2.0 / EDL-1.0). Their licence texts are in [LICENSES](LICENSES) and in the jar's `META-INF/LICENSES/`; [NOTICE](NOTICE) lists them. The Node API and Jackson are not bundled: the server provides them.
+The jar bundles the GraalVM JavaScript engine (UPL-1.0, with the third-party parts listed in its licence file, and ICU under the ICU licence), dnsjava (BSD-3-Clause), SnakeYAML Engine (Apache-2.0, relocated), jsoup (MIT, relocated), SLF4J API (MIT) and the Eclipse Paho MQTT client (EPL-2.0 / EDL-1.0). Their licence texts are in [LICENSES](LICENSES) and in the jar's `META-INF/LICENSES/`; [NOTICE](NOTICE) lists them. The Node API and Jackson are not bundled: the server provides them.
 
 This plugin itself is licensed as follows.
 

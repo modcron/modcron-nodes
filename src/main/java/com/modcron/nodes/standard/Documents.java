@@ -74,6 +74,13 @@ final class Documents {
    */
   static Source source(Message in, String property, String attachmentName, String kind)
       throws NodeError {
+    return source(in, property, attachmentName, kind, MAX_BYTES);
+  }
+
+  /** As {@link #source(Message, String, String, String)}, with the size limit of the node asking. */
+  static Source source(
+      Message in, String property, String attachmentName, String kind, long maxBytes)
+      throws NodeError {
     Source s;
     if (!blank(attachmentName)) {
       Attachment a = in.attachments().get(attachmentName);
@@ -122,11 +129,15 @@ final class Documents {
       }
     }
     long size = s.isAttachment() ? s.attachment().size() : utf8Size(s.text());
-    if (size > MAX_BYTES) throw overSize(kind, s.words(), size);
+    if (size > maxBytes) throw overSize(kind, s.words(), size, maxBytes);
     return s;
   }
 
   static NodeError overSize(String kind, String words, long size) {
+    return overSize(kind, words, size, MAX_BYTES);
+  }
+
+  static NodeError overSize(String kind, String words, long size, long limit) {
     return new NodeError(
         "The "
             + kind
@@ -135,9 +146,9 @@ final class Documents {
             + " is "
             + Sizes.count(size)
             + " bytes, over the size limit of "
-            + Sizes.bytes(MAX_BYTES)
+            + Sizes.bytes(limit)
             + " ("
-            + Sizes.count(MAX_BYTES)
+            + Sizes.count(limit)
             + " bytes).");
   }
 

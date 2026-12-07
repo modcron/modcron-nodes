@@ -25,6 +25,10 @@ Third-party software bundled in the plugin jar (shaded in; each is under its own
     Copyright (c) 2018, SnakeYAML; its org.snakeyaml.engine.external package holds code Copyright (c) 2008 Google
     Inc. Apache License 2.0. Used by the YAML node, shaded in and relocated to com.modcron.nodes.shaded.snakeyaml.engine.
     See LICENSES/SnakeYAML-Engine-Apache-2.0.txt. https://bitbucket.org/snakeyaml/snakeyaml-engine
+  jsoup 1.24.1 (org.jsoup:jsoup)
+    Copyright (c) 2009-2026 Jonathan Hedley. MIT licence. Used by the HTML Extract node to parse HTML (parse only: it
+    fetches nothing), shaded in and relocated to com.modcron.nodes.shaded.jsoup. See LICENSES/jsoup-MIT.txt.
+    https://jsoup.org
   SLF4J API 1.7.36 (org.slf4j:slf4j-api, a dependency of dnsjava)
     Copyright (c) 2004-2022 QOS.ch Sarl. MIT licence. See LICENSES/slf4j-MIT.txt. https://www.slf4j.org
   Eclipse Paho MQTT client 1.2.5 (org.eclipse.paho:org.eclipse.paho.client.mqttv3)

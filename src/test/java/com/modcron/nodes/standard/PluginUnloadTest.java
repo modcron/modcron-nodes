@@ -150,6 +150,46 @@ class PluginUnloadTest {
       }
     }
 
+    // HTML Extract: a parse of text, a parse split into messages, and a refusal (the shaded jsoup's
+    // classes must not keep the loader either).
+    ProcessNode html =
+        (ProcessNode) cl.loadClass(pkg + "HtmlExtract").getDeclaredConstructor().newInstance();
+    Record row =
+        config(
+            cl,
+            pkg + "HtmlExtract$Extraction",
+            Map.of("name", "t", "selector", "li a", "what", "attribute abs:href", "many", true));
+    Record mustMatch =
+        config(
+            cl,
+            pkg + "HtmlExtract$Extraction",
+            Map.of("name", "m", "selector", "h9", "required", true));
+    String page = "\"<html><body><ul><li><a href='/a'>A</a></li><li><a href='/b'>B</a></li></ul></body></html>\"";
+    Record htmlConfig =
+        config(
+            cl,
+            pkg + "HtmlExtract$Config",
+            Map.of("extractions", List.of(row), "baseUrl", "https://example.org/"));
+    var extracted = (com.modcron.node.Outputs) html.onMessage(TestMessage.of(page), new TestHost<>(htmlConfig));
+    var found = ((com.modcron.node.Message) extracted.emissions().getFirst().message()).payload();
+    if (!found.toString().equals("{\"t\":[\"https://example.org/a\",\"https://example.org/b\"]}"))
+      throw new AssertionError("HTML Extract read " + found);
+    Record splitConfig =
+        config(
+            cl,
+            pkg + "HtmlExtract$Config",
+            Map.of("extractions", List.of(row), "splitOn", "li"));
+    var split = (com.modcron.node.Outputs) html.onMessage(TestMessage.of(page), new TestHost<>(splitConfig));
+    if (split.emissions().size() != 2) throw new AssertionError("HTML Extract split gave " + split.emissions().size());
+    Record missConfig =
+        config(cl, pkg + "HtmlExtract$Config", Map.of("extractions", List.of(mustMatch)));
+    try {
+      html.onMessage(TestMessage.of(page), new TestHost<>(missConfig));
+      throw new AssertionError("HTML Extract did not refuse a page that misses a required row");
+    } catch (com.modcron.node.NodeError expected) {
+      // refused in words
+    }
+
     // HTTP Request, normal and with the certificate checks off.
     for (boolean skipTls : new boolean[] {false, true}) {
       ProcessNode http =

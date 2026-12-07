@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
- * The CSV, File Read, XML and YAML nodes at the smallest heap a server is supported with (128 MB): two nodes of
+ * The CSV, File Read, XML, YAML and HTML Extract nodes at the smallest heap a server is supported with (128 MB): two nodes of
  * the type at once, with their default settings, each given a valid document at (and below) the
  * size limit of 16 MiB. Each is read or refused in words; the JVM never runs out of memory.
  */
@@ -42,12 +42,21 @@ class SmallHeapTest {
     assertThat(p.exitValue())
         .as(kind + " " + bytes + " bytes, two at once, at " + heapMib + " MB: exit code; output:\n" + out)
         .isZero();
-    assertThat(out).contains("answers: 2");
+    assertThat(out).contains(kind.contains("alone") ? "answers: 1" : "answers: 2");
     List<String> lines =
         out.lines().filter(l -> l.equals("read") || l.startsWith("refused: ")).toList();
-    assertThat(lines).as(out).hasSize(2);
+    assertThat(lines).as(out).hasSize(kind.contains("alone") ? 1 : 2);
     System.out.println("SMALLHEAP " + kind + " " + bytes + ": " + lines);
     return lines;
+  }
+
+  /** One HTML Extract alone at 128 MB: an 8 MiB page is read, with all its text in one value and with its lists. */
+  @Test
+  void htmlExtractAloneAtTheDefaultLimitAt128MbReadsAPage() throws Exception {
+    assertThat(run("html-alone-body", 8L << 20)).containsExactly("read");
+    assertThat(run("html-alone", 8L << 20)).containsExactly("read");
+    // 20 wrapper divs, each match of div a copy of nearly all of it: refused in words, never an exit
+    assertThat(run("html-alone-nested", 8L << 20).getFirst()).startsWith("refused: ");
   }
 
   /** The one answer that matters: "read" if either of the two nodes read it. */
@@ -95,6 +104,21 @@ class SmallHeapTest {
   @Test
   void yamlTwoAtOnceAtTheSizeLimitAt128MbReadsOrRefusesInWords() throws Exception {
     check("yaml");
+  }
+
+  /** At the default size limit of 8 MiB (and below it): read, or refused in words naming the working memory. */
+  @Test
+  void htmlExtractTwoAtOnceAtTheDefaultsAt128MbReadsOrRefusesInWords() throws Exception {
+    for (String kind : new String[] {"html", "html-dense", "html-nested"})
+    for (long bytes : new long[] {1 << 20, 4 << 20, 8 << 20}) {
+      for (String line : run(kind, bytes)) {
+        assertThat(line)
+            .as(kind + " " + bytes)
+            .satisfiesAnyOf(
+                l -> assertThat(l).isEqualTo("read"),
+                l -> assertThat(l).startsWith("refused: ").contains("working memory"));
+      }
+    }
   }
 
   /** At 1 GB the same two nodes read 6 MiB: one of them, the other waits for the share and is refused. */

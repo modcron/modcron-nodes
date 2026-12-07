@@ -3,6 +3,7 @@ package com.modcron.nodes.standard;
 
 import com.modcron.engine.Engine;
 import com.modcron.engine.configuration.Flow;
+import com.modcron.engine.configuration.Connection;
 import com.modcron.engine.configuration.Node;
 import com.modcron.node.Message;
 import java.util.ArrayList;
@@ -40,7 +41,8 @@ public final class SmallHeapMain {
                 Csv.class,
                 FileRead.class,
                 Xml.class,
-                Yaml.class)
+                Yaml.class,
+                HtmlExtract.class)
             // as a server at 128 MiB sets it: half the collector's headroom is working memory
             .fileAreas(area == null ? null : new com.modcron.engine.spi.FileAreas(List.of(new com.modcron.engine.spi.FileAreas.Area("files", area, java.util.Set.of())), p -> 0))
             .workBytes(heapMib << 17, heapMib << 17) // 1/8 of the heap each: 16 MiB at 128
@@ -49,17 +51,24 @@ public final class SmallHeapMain {
     List<Node> nodes = new ArrayList<>();
     nodes.add(FilePagesFlowTest.node("start", "pages-test-start", Map.of()));
     nodes.add(FilePagesFlowTest.node("a", type(kind), config(kind)));
-    nodes.add(FilePagesFlowTest.node("b", type(kind), config(kind)));
+    boolean alone = kind.contains("alone"); // one node, nothing else using the working memory
+    int expected = alone ? 1 : 2;
+    if (!alone) nodes.add(FilePagesFlowTest.node("b", type(kind), config(kind)));
     for (String k : List.of("out", "error"))
       nodes.add(FilePagesFlowTest.node("sink-" + k, "pages-test-sink", Map.of("key", k)));
-    var wires =
+    List<Connection> wires =
         List.of(
             FilePagesFlowTest.wire("start", "out", "a"),
-            FilePagesFlowTest.wire("start", "out", "b"),
             FilePagesFlowTest.wire("a", "out", "sink-out"),
-            FilePagesFlowTest.wire("b", "out", "sink-out"),
-            FilePagesFlowTest.wire("a", "error", "sink-error"),
-            FilePagesFlowTest.wire("b", "error", "sink-error"));
+            FilePagesFlowTest.wire("a", "error", "sink-error"));
+    if (!alone) {
+      wires = new ArrayList<>(wires);
+      wires.addAll(
+          List.of(
+              FilePagesFlowTest.wire("start", "out", "b"),
+              FilePagesFlowTest.wire("b", "out", "sink-out"),
+              FilePagesFlowTest.wire("b", "error", "sink-error")));
+    }
     engine.configure().putFlow(new Flow("f", "default", "f", "", nodes, wires, List.of()));
     engine.configure().deploy("test");
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
@@ -69,19 +78,23 @@ public final class SmallHeapMain {
     if (kind.equals("csv")) message = message.withAttachment("rows.csv", "text/csv", csv(bytes));
     if (kind.equals("xml")) message = host.newMessage(json.valueToTree(xml(bytes)));
     if (kind.equals("yaml")) message = host.newMessage(json.valueToTree(yaml(bytes)));
+    if (kind.equals("html")) message = host.newMessage(json.valueToTree(html(bytes)));
+    if (kind.startsWith("html-alone") && !kind.endsWith("nested")) message = host.newMessage(json.valueToTree(html(bytes)));
+    if (kind.endsWith("nested")) message = host.newMessage(json.valueToTree(htmlNested(bytes)));
+    if (kind.equals("html-dense")) message = host.newMessage(json.valueToTree(htmlDense(bytes)));
     try {
       host.emit("out", message);
     } catch (com.modcron.node.Overloaded refused) {
       // the server's inboxes cannot take a message this large at this heap: refused at the door, in words
       System.out.println("refused: " + refused.getMessage());
-      System.out.println("refused: " + refused.getMessage());
-      System.out.println("answers: 2");
+      if (!alone) System.out.println("refused: " + refused.getMessage());
+      System.out.println("answers: " + expected);
       engine.close();
       return;
     }
     int answers = 0;
     long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(150);
-    while (answers < 2 && System.nanoTime() < until) {
+    while (answers < expected && System.nanoTime() < until) {
       Message ok = FilePagesFlowTest.Sink.of("out").poll(100, TimeUnit.MILLISECONDS);
       if (ok != null) {
         System.out.println("read");
@@ -98,7 +111,7 @@ public final class SmallHeapMain {
   }
 
   static String type(String kind) {
-    return kind.startsWith("file-read") ? "file-read" : kind;
+    return kind.startsWith("file-read") ? "file-read" : kind.startsWith("html") ? "html-extract" : kind;
   }
 
   /** All rows in one message at the default limits: the CSV reader's own settings stay default. */
@@ -106,6 +119,17 @@ public final class SmallHeapMain {
     if (kind.equals("file-read-text")) return Map.of("file", "files:big.bin", "readAs", "text");
     if (kind.startsWith("file-read")) return Map.of("file", "files:big.bin");
     if (kind.equals("xml") || kind.equals("yaml")) return Map.of("direction", "parse");
+    // the default settings (8 MiB at most) and the usual rows: every name and every link, and a count
+    if (kind.endsWith("nested")) // every element's own copy of everything inside it
+      return Map.of("extractions", List.of(Map.of("name", "all", "selector", "div", "what", "outer-html", "many", true)));
+    if (kind.equals("html-alone-body")) return Map.of("extractions", List.of(Map.of("name", "all", "selector", "body")));
+    if (kind.startsWith("html"))
+      return Map.of(
+          "extractions",
+          List.of(
+              Map.of("name", "names", "selector", "div.item span", "many", true),
+              Map.of("name", "links", "selector", "div.item a", "what", "attribute href", "many", true),
+              Map.of("name", "n", "selector", "div.item", "what", "count")));
     return Map.of("emit", "all-rows");
   }
 
@@ -131,6 +155,29 @@ public final class SmallHeapMain {
       i++;
     }
     return sb.append("</r>").toString();
+  }
+
+  /** A valid HTML page of just under this many bytes, made of many small elements. */
+  static String html(long bytes) {
+    StringBuilder sb = new StringBuilder("<!doctype html><html><head><title>t</title></head><body>");
+    int i = 0;
+    while (sb.length() < bytes - 100) {
+      sb.append("<div class=\"item\"><span>name ").append(i).append("</span> <a href=\"/item/").append(i).append("\">value ").append(i).append("</a></div>\n");
+      i++;
+    }
+    return sb.append("</body></html>").toString();
+  }
+
+  /** A valid HTML page of just under this many bytes: its content inside 20 wrapper divs, so that each match of div holds a copy of nearly all of it. */
+  static String htmlNested(long bytes) {
+    return "<div>".repeat(20) + html(bytes - 20 * 11).replace("<!doctype html><html><head><title>t</title></head><body>", "").replace("</body></html>", "") + "</div>".repeat(20);
+  }
+
+  /** A valid HTML page of just under this many bytes of the smallest elements there are: the most elements for its size. */
+  static String htmlDense(long bytes) {
+    StringBuilder sb = new StringBuilder("<!doctype html><html><body>");
+    while (sb.length() < bytes - 100) sb.append("<i>x</i>");
+    return sb.append("</body></html>").toString();
   }
 
   /** A valid YAML document of just under this many bytes. */
