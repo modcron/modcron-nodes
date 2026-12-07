@@ -11,11 +11,10 @@ import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * How File Read and CSV read a large file in pages (a handler's result is all or
- * nothing, so a node sends one bounded page per message it handles). A page is the parts, at most
- * Limit of them, then one message on 'more' saying where the next page starts ({@code next}), or
- * one on 'done' when the file is finished. Wiring 'more' back into the node reads the next page:
- * the From field's default, {@code {{payload.next}}}, takes {@code next} from it.
+ * How File Read and CSV read a file as one bounded page (a handler's result is all or nothing): at
+ * most Limit parts, and no more than about a fixed cost as the inboxes count it, then one message
+ * on 'done'. A file with more is refused in words unless From names a slice on purpose, and the
+ * slice's 'done' message says where the next one starts ({@code next}).
  */
 final class Paging {
   private Paging() {}
@@ -23,22 +22,33 @@ final class Paging {
   /** The From field's default: the previous page's {@code next}, or nothing (the start). */
   static final String FROM_DEFAULT = "\"{{payload.next}}\"";
 
-  /** Help for the outputs, shared. */
-  static final String OUTPUTS_HELP =
-      " After the page's parts, one more message leaves: by 'more' when the file goes on, with"
-          + " 'next' in its payload (where the next page starts), or by 'done' when it is finished."
-          + " Wire 'more' back into this node to read the whole file page by page: From reads"
-          + " payload.next by default. The last part of a page carries 'next' and 'done' too.";
+  /**
+   * About what a page may cost as the inboxes count it (twice its JSON, a few dozen bytes for each
+   * value, its history): CSV rows up to this many bytes, File Read lines up to the second figure,
+   * measured safe with two nodes at once on a server of 128 MB. More is refused in words.
+   */
+  static final long CSV_PAGE_COST = 4 * Sizes.MIB;
 
-  /** The paging loop as three nodes, for File Read's help. */
-  static final String LOOP_FILE_READ =
-      " Example: Manual → File Read (lines) → your node, with File Read's 'more' wired back to"
-          + " File Read: it reads on from 'next' until 'done'.";
+  static final long LINES_PAGE_COST = Sizes.MIB;
 
-  /** The paging loop as three nodes, for CSV's help. */
-  static final String LOOP_CSV =
-      " Example: Manual → File Read → CSV → your node, with CSV's 'more' wired back to CSV: it"
-          + " reads on from 'next' until 'done'.";
+  /** What one part of a page costs in an inbox: its values and its characters. */
+  static long partCost(long values, long chars) {
+    return 600 + 60 * values + 2 * chars;
+  }
+
+  /** Whether this start is the whole file's (From empty), not a slice a flow asked for. */
+  static boolean wholeFile(Start s) {
+    return !s.given();
+  }
+
+  /** What both nodes say of the outputs and of a file bigger than one page. */
+  static final String ONE_PAGE_HELP =
+      " A file is read as one page: a file with more than one page (more than Limit, or more than"
+          + " the page's size as the inboxes count it) is refused, in words, with nothing sent, never"
+          + " cut short; set From to read a slice on purpose, and the 'done' message then says where"
+          + " the next slice starts (its payload.next). The page is sent whole or not at all: when"
+          + " the flow behind cannot take all of it, one error leaves by the error output instead."
+          + " Reading large files in pages comes in a later build.";
 
   /**
    * Where a page starts, as the From field gives it.
@@ -48,9 +58,14 @@ final class Paging {
    * @param check what the file's start looked like when the previous page read it (else null)
    * @param total parts sent by the pages before this one
    */
-  record Start(long from, long offset, String check, long total, long line, long read) {
+  record Start(
+      long from, long offset, String check, long total, long line, long read, boolean given) {
     Start(long from, long offset, String check, long total) {
-      this(from, offset, check, total, -1, -1);
+      this(from, offset, check, total, -1, -1, false);
+    }
+
+    Start(long from, long offset, String check, long total, long line, long read) {
+      this(from, offset, check, total, line, read, true);
     }
   }
 
@@ -118,7 +133,7 @@ final class Paging {
     }
     if (n < first)
       throw new NodeError("From is " + n + "; the first " + what + " is " + first + ".");
-    return new Start(n, -1, null, 0);
+    return new Start(n, -1, null, 0, -1, -1, true);
   }
 
   private static String cut(String s) {
@@ -130,7 +145,7 @@ final class Paging {
     if (template != null && !template.isBlank()) Paths.checkTemplate(field, template, problems);
   }
 
-  /** The page's own words: the payload of the 'more' or 'done' message. */
+  /** The page's own words: the payload of the 'done' message. */
   static ObjectNode pagePayload(boolean done, JsonNode next, String countName, long count) {
     ObjectNode p = JsonNodeFactory.instance.objectNode();
     p.put("done", done);

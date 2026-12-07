@@ -23,7 +23,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | Delay | `delay` | processing node | Delays each message by a fixed or message-given time |
 | Batch | `batch` | processing node | Groups messages and sends each group on as one message |
 | Join | `join` | processing node | Puts several messages back together as one (reverses Split, or every n messages, or by key) |
-| File Read | `file-read` | processing node | Reads a file from one of the server's file areas, whole or in pages |
+| File Read | `file-read` | processing node | Reads a file from one of the server's file areas, whole or as one page of lines or chunks |
 | File Write | `file-write` | processing node | Writes a file in one of the server's file areas, from an attachment or text |
 | CSV | `csv` | processing node | Reads CSV into rows, or writes rows as CSV (RFC 4180) |
 | File Watch | `file-watch` | trigger | Sends a message for each new, changed or deleted file in a folder of a file area |
@@ -55,21 +55,17 @@ Each part carries two kinds of tag, never payload fields: `split:<depth>:<index>
 
 File Watch sends one message per new, changed or deleted file in a folder of a file area (core's `host.fileWatch()`; the engine runs the watch, one system watch per disk, and ends it with the trigger). Payload `{area, path, file: "area:path", kind: new|changed|deleted, size, modified, at}`, tagged with the kind; size and modified are null for a deleted file. New and changed files are reported once they have not changed for *Settle (s)* (default 2); where the system cannot tell of changes (watch limit, NFS/SMB) the folder is looked at every *Poll every (s)* (default 10) and the node's **log** says so once. What is in the folder at start, and anything that happens while the node is disabled or the server is down, is **not** reported. A missing folder, or a file where a folder is meant, is the node's alarm at start. To read the file, wire it to File Read: its *File* defaults to `{{payload.file}}` (a message that names a file; core's draft check lets a *File* that is wholly one placeholder through, and the path still goes through `host.files().file()` at run time), so it needs no settings. File Read's optional *Only in area* refuses a message naming a file in another area, in words: set it where the message is not yours (HTTP In → File Read); a File Read whose *File* is wholly a placeholder and has no *Only in area* gets a draft-check warning when a trigger that takes outside input (HTTP In, WebSocket In, MQTT In: core's `takesOutsideInput`) reaches it; behind File Watch there is none. File Write has no default *File*; it stays required. `FileWatchTest` and `FileWatchFlowTest` check it (their folder watch runs on real files; the test harness clock is moved on while they wait).
 
-## Files and CSV: reading in pages
+## Files and CSV: reading a file as one page
 
 File Read and File Write use the server's **file areas** (`area:path`, such as `files:in/orders.csv`; core's `host.files()`), never an absolute path. File Read's `attachment` (the default) and `text` read a whole file up to its size limit (16 MiB by default, at most 256 MiB). CSV reads an attachment by default, so File Read → CSV works as it is.
 
-A handler's result is all or nothing (one bounded set of messages per message handled), so a large file is read in **pages**. File Read's `lines` and `chunks`, and CSV's `one-message-per-row`, send at most *Limit* parts per page. Each part is marked as Split marks its parts, with the count of that page, so Join (split mode) puts a page back together. After a page's parts, one more message leaves:
-- by **`more`** when the file goes on: its payload's `next` says where the next page starts;
-- by **`done`** when the file is finished, with the totals.
+A handler's result is all or nothing (one bounded set of messages per message handled), so this build reads a file as **one bounded page**: File Read's `lines` and `chunks`, and CSV's `one-message-per-row`, send at most *Limit* parts (CSV 10,000 rows, File Read lines 1,000, chunks as many as fit the size limit), and no more than about **4 MiB (CSV) or 1 MiB (lines) as the inboxes count it**, the figures measured safe with two such nodes at once on a server of 128 MB. Each part is marked as Split marks its parts, with the count of the page, so Join (split mode) puts the page back together, and one more message leaves by **`done`** with the totals.
 
-Wire `more` back into the node to read the whole file: *From* reads `{{payload.next}}` by default. The last part of a page carries `next` and `done` too. CSV's `more` keeps the attachment, so the loop needs nothing else.
+**A file with more than one page is refused**, in words, to the error output, with nothing sent, never cut short: "This file has more than one page of lines: this build reads up to N lines (Limit …), and the file has about M. Raise Limit (at most 100,000), or split the file." The page is sent whole or not at all (`Outputs.allOrNothing()`): when the flow behind cannot take every part, one error leaves instead, in the server's words.
 
-Between pages File Read checks that the file is the same one:
-- A file that **grew** (a log being written) is read on. Each page reads up to the size the file had when the page started.
-- One that **shrank** or **was replaced** (its first bytes differ) goes to the error output in words.
+**A slice on purpose:** when *From* is set (a number, or a message's `payload.next`), the node reads that slice and is never refused for having more: its `done` message says where the next slice starts (`payload.next`, `done: false`), and a flow can feed that back. A shrunk or replaced file is an error, a grown one is read to the size it had when the slice started.
 
-Simulate never writes. File Write's message then says what it would have written: `payload.file` has `simulated: true`, the target, mode and size, and the start of the content in `contentStart`.
+**Reading large files in pages comes in a later build** (a loop with `more` ran into the message hop limit and a full flow behind it; see the branches `review/paging-63` and `review/csv-file-source` of this repository for the work so far).
 
 **File Read and working memory.** File Read reserves the file's size from the server's working memory (`host.memory()`) before it reads (`attachment`; `text` about seven times that, for the characters and the string; `chunks` the page's chunks; `lines` as the lines are read), and puts the bytes of an attachment or chunk on the message without a copy. A server that cannot give it refuses the message in words, naming what holds the memory.
 

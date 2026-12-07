@@ -124,14 +124,13 @@ class FileReadTest {
   static Page collect(NodeHarness h) {
     long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
     while (System.nanoTime() < end) {
-      Message more = h.poll("more", Duration.ofMillis(5));
-      Message done = more == null ? h.poll("done", Duration.ofMillis(5)) : null;
-      Message err = more == null && done == null ? h.poll("error", Duration.ofMillis(5)) : null;
+      Message done = h.poll("done", Duration.ofMillis(5));
+      Message err = done == null ? h.poll("error", Duration.ofMillis(5)) : null;
       if (err != null) throw new AssertionError("error output: " + err.error().what());
-      if (more != null || done != null) {
+      if (done != null) {
         List<Message> lines = new ArrayList<>();
         for (Message m; (m = h.poll("out", Duration.ofMillis(1))) != null; ) lines.add(m);
-        return new Page(lines, more != null ? more : done, more != null ? "more" : "done");
+        return new Page(lines, done, "done");
       }
     }
     throw new AssertionError("no page within 10 s");
@@ -174,7 +173,7 @@ class FileReadTest {
     try (var h =
         harness(
             config("file", "files:u16.txt", "readAs", "lines", "encoding", "UTF-16", "limit", 2))) {
-      Page p1 = page(h, "{}");
+      Page p1 = page(h, "{\"next\":1}");
       assertThat(texts(p1)).containsExactly("ä", "b€");
       Page p2 = page(h, p1.page());
       assertThat(texts(p2)).containsExactly("c");
@@ -189,25 +188,64 @@ class FileReadTest {
   }
 
   @Test
-  void linesInPagesWiredBackThroughMore() throws Exception {
+  void aFileWithMoreLinesThanOnePageIsRefusedInWordsAndNothingIsSent() throws Exception {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 1; i <= 11; i++) sb.append("line ").append(i).append('\n');
+    Files.writeString(area.resolve("p.log"), sb);
+    try (var h = harness(config("file", "files:p.log", "readAs", "lines", "limit", 10))) {
+      h.send("{}");
+      assertThat(h.nextError().error().what())
+          .startsWith("File files:p.log has more than one page of lines: this node reads up to its Limit of 10 lines, and the file has about 1")
+          .contains("Raise Limit (at most 100,000; a page is also cut at about 1 MiB as the inboxes count it)")
+          .endsWith("Nothing was sent.");
+      assertThat(h.poll("out", Duration.ofMillis(100))).isNull();
+      assertThat(h.poll("done", Duration.ofMillis(100))).isNull();
+    }
+  }
+
+  @Test
+  void aFileWithMoreChunksThanOnePageIsRefusedInWords() throws Exception {
+    Files.write(area.resolve("d.bin"), new byte[5 * 65536]);
+    try (var h = harness(config("file", "files:d.bin", "readAs", "chunks", "chunkSize", 65536, "limit", 4))) {
+      h.send("{}");
+      assertThat(h.nextError().error().what())
+          .isEqualTo(
+              "File files:d.bin has more than one page of chunks: this build reads up to 4 chunks of 64 KiB, and the file has 5. Raise Limit (and the Size limit, which a page of that many chunks must fit), or Chunk size, or split the file. Nothing was sent.");
+      assertThat(h.poll("out", Duration.ofMillis(100))).isNull();
+    }
+  }
+
+  @Test
+  void aFileAtTheLimitIsReadWholeEachLineOnce() throws Exception {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 1; i <= 10; i++) sb.append("line ").append(i).append('\n');
+    Files.writeString(area.resolve("p.log"), sb);
+    try (var h = harness(config("file", "files:p.log", "readAs", "lines", "limit", 10))) {
+      Page p = page(h, "{}");
+      assertThat(texts(p)).hasSize(10).startsWith("line 1").endsWith("line 10");
+      assertThat(p.output()).isEqualTo("done");
+      assertThat(p.page().payload().get("total").asLong()).isEqualTo(10);
+    }
+  }
+
+  @Test
+  void aSliceFromANumberIsReadOnPurposeAndSaysWhereTheNextStarts() throws Exception {
     StringBuilder sb = new StringBuilder();
     for (int i = 1; i <= 25; i++) sb.append("line ").append(i).append('\n');
     Files.writeString(area.resolve("p.log"), sb);
     try (var h = harness(config("file", "files:p.log", "readAs", "lines", "limit", 10))) {
       List<String> all = new ArrayList<>();
-      Page p = page(h, "{}");
+      Page p = page(h, "{\"next\":1}");
       int pages = 1;
-      while (p.output().equals("more")) {
+      while (!p.page().payload().get("done").asBoolean()) {
         all.addAll(texts(p));
-        assertThat(p.lines().getLast().payload().get("next").get("from").asLong())
-            .isEqualTo(p.page().payload().get("next").get("from").asLong());
+        // a flow that wants the next slice feeds the page message back in itself
         p = page(h, p.page());
         pages++;
       }
       all.addAll(texts(p));
       assertThat(pages).isEqualTo(3);
       assertThat(all).hasSize(25).startsWith("line 1").endsWith("line 25");
-      assertThat(p.page().payload().get("total").asLong()).isEqualTo(25);
     }
   }
 
@@ -243,10 +281,11 @@ class FileReadTest {
     try (var h =
         harness(config("file", "files:s.log", "readAs", "lines", "sizeLimitMib", 1, "limit", 2000))) {
       h.send("{}");
+      // the page is cut at what the inboxes count (about 1 MiB), and a file with more is refused
       assertThat(h.nextError().error().what())
-          .isEqualTo(
-              "Lines 1 to 1,048 of files:s.log take more than this node's size limit of 1 MiB for"
-                  + " one page: lower Limit, or raise the size limit (at most 256 MiB).");
+          .startsWith("File files:s.log has more lines than this node reads at once: a page is at most about 1 MiB as the inboxes count it, which is about")
+          .contains("lines of this file (it has about 1,1")
+          .endsWith("and this build cannot raise that. Split the file, or read it as chunks. Nothing was sent.");
     }
   }
 
@@ -256,7 +295,7 @@ class FileReadTest {
     Path log = area.resolve("grow.log");
     Files.writeString(log, "a\nb\nc\n");
     try (var h = harness(config("file", "files:grow.log", "readAs", "lines", "limit", 2))) {
-      Page p1 = page(h, "{}");
+      Page p1 = page(h, "{\"next\":1}");
       assertThat(texts(p1)).containsExactly("a", "b");
       Files.writeString(log, "d\n", java.nio.file.StandardOpenOption.APPEND);
       Page p2 = page(h, p1.page());
@@ -264,7 +303,7 @@ class FileReadTest {
       assertThat(p2.output()).isEqualTo("done");
 
       Files.writeString(log, "a\nb\nc\nd\ne\n");
-      Page q1 = page(h, "{}");
+      Page q1 = page(h, "{\"next\":1}");
       Files.writeString(log, "a\n"); // shrank
       h.send(q1.page());
       assertThat(h.nextError().error().what())
@@ -272,7 +311,7 @@ class FileReadTest {
           .contains("it shrank or was replaced since the last page");
 
       Files.writeString(log, "a\nb\nc\nd\ne\n");
-      Page r1 = page(h, "{}");
+      Page r1 = page(h, "{\"next\":1}");
       Files.writeString(log, "A\nB\nC\nD\nE\nF\n"); // replaced, and longer
       h.send(r1.page());
       assertThat(h.nextError().error().what())
@@ -292,7 +331,7 @@ class FileReadTest {
     Path log = area.resolve("w.log");
     Files.writeString(log, "x\na\r");
     try (var h = harness(config("file", "files:w.log", "readAs", "lines", "limit", 1))) {
-      Page p1 = page(h, "{}");
+      Page p1 = page(h, "{\"next\":1}");
       assertThat(texts(p1)).containsExactly("x");
       Files.writeString(log, "\nb\n", java.nio.file.StandardOpenOption.APPEND);
       Page p2 = page(h, p1.page());
@@ -317,14 +356,14 @@ class FileReadTest {
     try (var h =
         harness(config("file", "files:d.bin", "readAs", "chunks", "chunkSize", 65536, "limit", 2))) {
       var out = new java.io.ByteArrayOutputStream();
-      Page p = page(h, "{}");
+      Page p = page(h, "{\"next\":0}");
       List<Long> offsets = new ArrayList<>();
       while (true) {
         for (Message m : p.lines()) {
           offsets.add(m.payload().get("offset").asLong());
           out.write(m.attachments().get("d.bin").copyBytes());
         }
-        if (p.output().equals("done")) break;
+        if (p.page().payload().get("done").asBoolean()) break;
         p = page(h, p.page());
       }
       assertThat(offsets).containsExactly(0L, 65536L, 131072L, 196608L);

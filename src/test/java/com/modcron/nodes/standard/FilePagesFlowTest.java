@@ -118,9 +118,9 @@ class FilePagesFlowTest {
   }
 
   @Test
-  void a100kRowCsvPagedThroughALoopAndEachPageJoined() throws Exception {
+  void aCsvOfOnePageFlowsThroughFileReadCsvAndJoinEachRowOnce() throws Exception {
     StringBuilder csv = new StringBuilder("id,name,amount\r\n");
-    for (int i = 1; i <= 100_000; i++)
+    for (int i = 1; i <= 4_000; i++)
       csv.append(i).append(",\"Name ").append(i).append("\",").append(i % 97).append(".5\r\n");
     Files.writeString(area.resolve("big.csv"), csv);
     run(
@@ -131,39 +131,54 @@ class FilePagesFlowTest {
         List.of(
             wire("start", "out", "read"),
             wire("read", "out", "csv"),
-            wire("csv", "more", "csv"),
             wire("csv", "out", "join"),
             wire("join", "out", "sink-joined"),
             wire("csv", "done", "sink-done"),
             wire("read", "error", "sink-error"),
             wire("csv", "error", "sink-error"),
             wire("join", "error", "sink-error")));
-    Message done = await("done", Duration.ofSeconds(120));
-    assertThat(done).as("the last page within 2 minutes").isNotNull();
-    assertThat(done.payload().get("total").asLong()).isEqualTo(100_000);
+    Message done = await("done", Duration.ofSeconds(60));
+    assertThat(done).as("the page's done message").isNotNull();
+    assertThat(done.payload().get("total").asLong()).isEqualTo(4_000);
     assertThat(done.payload().get("done").asBoolean()).isTrue();
-    // 10 pages of 10,000 rows (the default Limit), each joined back into one array of its rows in order
-    List<Message> pages = new ArrayList<>();
-    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-    while (pages.size() < 10 && System.nanoTime() < end) {
-      Message m = await("joined", Duration.ofMillis(200));
-      if (m != null) pages.add(m);
-    }
-    assertThat(pages).hasSize(10);
-    pages.sort(
-        java.util.Comparator.comparingLong(m -> m.payload().get(0).get("number").asLong()));
+    Message joined = await("joined", Duration.ofSeconds(60));
+    assertThat(joined).as("the rows joined back").isNotNull();
+    assertThat(joined.payload().size()).isEqualTo(4_000);
     long expect = 1;
-    for (Message page : pages) {
-      assertThat(page.payload().size()).isEqualTo(10_000);
-      for (JsonNode part : page.payload()) {
-        assertThat(part.get("number").asLong()).isEqualTo(expect);
-        assertThat(part.get("row").get("id").asLong()).isEqualTo(expect);
-        expect++;
-      }
-      assertThat(page.tags()).noneMatch(t -> t.startsWith("split:"));
+    for (JsonNode part : joined.payload()) {
+      assertThat(part.get("number").asLong()).isEqualTo(expect);
+      assertThat(part.get("row").get("id").asLong()).isEqualTo(expect);
+      expect++;
     }
-    JsonNode last = pages.getLast().payload().get(9_999).get("row");
-    assertThat(last.toString()).isEqualTo("{\"id\":100000,\"name\":\"Name 100000\",\"amount\":90.5}");
+    assertThat(joined.tags()).noneMatch(t -> t.startsWith("split:"));
+    JsonNode last = joined.payload().get(3_999).get("row");
+    assertThat(last.toString()).isEqualTo("{\"id\":4000,\"name\":\"Name 4000\",\"amount\":" + (4_000 % 97) + ".5}");
+  }
+
+  @Test
+  void aCsvOneRowOverThePageIsRefusedInWordsAndNothingIsSent() throws Exception {
+    StringBuilder csv = new StringBuilder("id,name\r\n");
+    for (int i = 1; i <= 2_001; i++) csv.append(i).append(",Name ").append(i).append("\r\n");
+    Files.writeString(area.resolve("over.csv"), csv);
+    run(
+        List.of(
+            node("read", "file-read", Map.of("file", "files:over.csv")),
+            node("csv", "csv", Map.of("limit", 2_000))),
+        List.of(
+            wire("start", "out", "read"),
+            wire("read", "out", "csv"),
+            wire("csv", "out", "sink-joined"),
+            wire("csv", "done", "sink-done"),
+            wire("read", "error", "sink-error"),
+            wire("csv", "error", "sink-error")));
+    Message err = Sink.of("error").poll(30, TimeUnit.SECONDS);
+    assertThat(err).as("an error").isNotNull();
+    assertThat(err.error().what())
+        .startsWith("The CSV in the attachment over.csv has more than one page of rows: this node reads up to its Limit of 2,000 rows,")
+        .endsWith("or split the file. Nothing was sent.");
+    Thread.sleep(300);
+    assertThat(Sink.of("joined")).isEmpty();
+    assertThat(Sink.of("done")).isEmpty();
   }
 
   /**
@@ -223,9 +238,9 @@ class FilePagesFlowTest {
   }
 
   @Test
-  void linesPagedAndJoinedBackIntoTheirText() throws Exception {
+  void aFileOfLinesAtTheLimitIsJoinedBackIntoItsText() throws Exception {
     StringBuilder text = new StringBuilder();
-    for (int i = 1; i <= 2_500; i++) text.append("line ").append(i).append('\n');
+    for (int i = 1; i <= 1_000; i++) text.append("line ").append(i).append('\n');
     Files.writeString(area.resolve("a.log"), text);
     run(
         List.of(
@@ -233,21 +248,15 @@ class FilePagesFlowTest {
             node("join", "join", Map.of("partPath", "payload.line"))),
         List.of(
             wire("start", "out", "read"),
-            wire("read", "more", "read"),
             wire("read", "out", "join"),
             wire("join", "out", "sink-joined"),
             wire("read", "done", "sink-done"),
             wire("read", "error", "sink-error"),
             wire("join", "error", "sink-error")));
     Message done = await("done", Duration.ofSeconds(30));
-    assertThat(done.payload().get("total").asLong()).isEqualTo(2_500);
-    List<String> texts = new ArrayList<>();
-    while (texts.size() < 3) {
-      Message m = await("joined", Duration.ofSeconds(10));
-      assertThat(m).isNotNull();
-      texts.add(m.payload().asString());
-    }
-    texts.sort(java.util.Comparator.comparingInt(t -> Integer.parseInt(t.substring(5, t.indexOf('\n')))));
-    assertThat(String.join("\n", texts) + "\n").isEqualTo(text.toString());
+    assertThat(done.payload().get("total").asLong()).isEqualTo(1_000);
+    Message m = await("joined", Duration.ofSeconds(10));
+    assertThat(m).isNotNull();
+    assertThat(m.payload().asString() + "\n").isEqualTo(text.toString());
   }
 }

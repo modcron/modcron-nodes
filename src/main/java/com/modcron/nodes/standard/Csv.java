@@ -41,7 +41,7 @@ import tools.jackson.databind.node.ObjectNode;
     name = "CSV",
     category = "general",
     icon = "table",
-    outputs = {"out", "more", "done"},
+    outputs = {"out", "done"},
     simulateSafe = true,
     description =
         "Reads CSV into rows, or writes rows as CSV, as RFC 4180 says: quoted fields may contain the"
@@ -49,20 +49,18 @@ import tools.jackson.databind.node.ObjectNode;
             + " reads the CSV from an attachment (the default, so File Read → CSV works as it is)"
             + " or from text in the payload. With a header row each row becomes an object named by"
             + " it, otherwise an array. 'one-message-per-row' (the default) sends {row, number,"
-            + " line} per row, at most Limit rows per message this node handles, each marked as"
+            + " line} per row, at most Limit rows, each marked as"
             + " Split marks its parts (tags split:<depth>:<index>:<count>:<kind>:<group>, count"
-            + " being the rows of this page), so Join or Batch put them back together."
-            + Paging.OUTPUTS_HELP
-            + Paging.LOOP_CSV
-            + " The 'more' message keeps the attachment, so wiring it back reads the next page; the"
-            + " 'done' message says how many rows there were and how many empty lines were"
+            + " being the rows sent), so Join or Batch put them back together."
+            + Paging.ONE_PAGE_HELP
+            + " The 'done' message says how many rows there were and how many empty lines were"
             + " skipped, ragged rows kept and invalid bytes replaced. 'all-rows' sends one message"
             + " with every row in an array. 'write' turns payload (an array of objects or arrays,"
             + " or one row) into CSV text at Text path or into an attachment; quotes are written"
             + " only where needed. Goes to the error output in words: a quote that is never"
             + " closed, a field over the field length limit (naming the row and line), a ragged"
             + " row when Ragged rows is error, more rows than Limit for all-rows, a page over the"
-            + " page text limit, no attachment or text to read, rows that cannot be written. It is"
+            + " page text limit, a file with more rows than one page, no attachment or text to read, rows that cannot be written. It is"
             + " safe to simulate.")
 public class Csv implements ProcessNode<Csv.Config> {
   static final int DEFAULT_LIMIT = 10_000;
@@ -163,9 +161,10 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = Paging.FROM_DEFAULT,
               showWhen = "direction=parse",
               help =
-                  "The row to start at, from 1 (the first row after the header). The default,"
-                      + " {{payload.next}}, takes it from a 'more' message of this node wired"
-                      + " back into it, and is empty (the first row) otherwise.")
+                  "Empty: the whole file is read as one page, and refused if it has more rows than"
+                      + " one page. A number from 1 (the first row after the header), or the 'next'"
+                      + " of a 'done' message ({{payload.next}}, the default): a slice on purpose,"
+                      + " which is never refused for having more rows.")
           String from,
       @Field(
               label = "Limit",
@@ -442,13 +441,15 @@ public class Csv implements ProcessNode<Csv.Config> {
     // closed here: the server takes it back once the rows have gone on (it covers the engine's own
     // copy of each part). A refusal is in the server's words.
     long pageLimit = (c.pageLimitMib() == null ? DEFAULT_PAGE_MIB : c.pageLimitMib()) * Sizes.MIB;
-    // what the page is likely to take, from the text it may read: 24 bytes for each (rows of many
-    // short fields take more, and the reservation grows as they are built)
-    WorkBudget budget =
-        new WorkBudget(
-            host.memory().reserve(Math.max(WorkBudget.STEP, 24 * Math.min(pageLimit, src.size()))));
-    boolean header = c.header() == null || c.header();
     boolean allRows = "all-rows".equals(c.emit());
+    // what the rows are likely to take, from the text it may read: 24 bytes for each (rows of many
+    // short fields take more, and the reservation grows as they are built); a page of one message
+    // per row ends at about 4 MiB as the inboxes count it, so it never asks for more than four
+    // times that at the start
+    long first = 24 * Math.min(pageLimit, src.size());
+    if (!allRows) first = Math.min(first, 4 * Paging.CSV_PAGE_COST);
+    WorkBudget budget = new WorkBudget(host.memory().reserve(Math.max(WorkBudget.STEP, first)));
+    boolean header = c.header() == null || c.header();
     boolean numbers = "numbers-and-booleans".equals(c.types());
     boolean keepEmpty = "keep".equals(c.emptyLines());
     boolean raggedError = "error".equals(c.raggedRows());
@@ -461,8 +462,10 @@ public class Csv implements ProcessNode<Csv.Config> {
     Counts counts = new Counts();
     long number = 0; // data rows seen
     boolean more = false;
+    boolean byCost = false; // the page ended at its cost, not at Limit
     long replaced;
     long chars = 0;
+    long pageCost = 0; // what the rows cost in an inbox, about
     long[] resumeAt = null; // where the first row not sent starts: position, line, rows read
     String check = null;
     try (Reader r = src.open()) {
@@ -505,8 +508,9 @@ public class Csv implements ProcessNode<Csv.Config> {
         }
         number++;
         if (number < start.from()) continue;
-        if (rows.size() >= limit) {
+        if (rows.size() >= limit || (!allRows && !rows.isEmpty() && pageCost >= Paging.CSV_PAGE_COST)) {
           more = true;
+          byCost = rows.size() < limit;
           resumeAt = new long[] {rowAt, rowLine, readBefore};
           break;
         }
@@ -524,6 +528,7 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + names.size()
                   + " of the header: fix the file, or choose Ragged rows: keep.");
         for (String f : row.fields()) chars += f.length();
+        pageCost += Paging.partCost(row.fields().size() + 3, rowChars(row));
         budget.add(ROW_BYTES + row.fields().size() * FIELD_BYTES + 4L * rowChars(row));
         if (chars > pageLimit)
           throw new NodeError(
@@ -570,7 +575,34 @@ public class Csv implements ProcessNode<Csv.Config> {
       if (src.keepOnPage()) out = withoutAttachments(out);
       ObjectNode page = pagePayload(true, null, rows.size(), start.total(), counts, replaced);
       Message done = (src.keepOnPage() ? withoutAttachments(in) : in).withPayload(page);
-      return Outputs.to("out", out).and("done", done);
+      return Outputs.to("out", out).and("done", done).allOrNothing();
+    }
+    if (more && Paging.wholeFile(start)) {
+      long seen = resumeAt[2];
+      long where = Math.max(1, resumeAt[0]);
+      String about = Sizes.count(Math.max(rows.size() + 1, seen * src.size() / where));
+      throw new NodeError(
+          byCost
+              ? "The CSV in "
+                  + src.words()
+                  + " has more rows than this node reads at once: a page is at most about "
+                  + Sizes.bytes(Paging.CSV_PAGE_COST)
+                  + " as the inboxes count it, which is about "
+                  + Sizes.count(rows.size())
+                  + " rows of this file (it has about "
+                  + about
+                  + "), and this build cannot raise that. Split the file. Nothing was sent."
+              : "The CSV in "
+                  + src.words()
+                  + " has more than one page of rows: this node reads up to its Limit of "
+                  + Sizes.count(limit)
+                  + " rows, and the CSV has about "
+                  + about
+                  + ". Raise Limit (at most "
+                  + Sizes.count(MAX_LIMIT)
+                  + "; a page is also cut at about "
+                  + Sizes.bytes(Paging.CSV_PAGE_COST)
+                  + " as the inboxes count it), or split the file. Nothing was sent.");
     }
     long total = start.total() + rows.size();
     ObjectNode nextAt = null;
@@ -597,10 +629,9 @@ public class Csv implements ProcessNode<Csv.Config> {
       parts.add(SplitParts.mark(base.withPayload(p), in.id(), i, rows.size(), "array", null));
     }
     ObjectNode page = pagePayload(!more, nextAt, rows.size(), total, counts, replaced);
-    // the 'more' message keeps the attachment, so it can come back for the next page
-    Message pageMessage = more ? in.withPayload(page) : base.withPayload(page);
+    Message pageMessage = base.withPayload(page);
     Outputs o = parts.isEmpty() ? Outputs.none() : Outputs.toAll("out", parts);
-    return o.and(more ? "more" : "done", pageMessage);
+    return o.and("done", pageMessage).allOrNothing();
   }
 
   private static ObjectNode pagePayload(
@@ -821,6 +852,12 @@ public class Csv implements ProcessNode<Csv.Config> {
   @Override
   public List<Problem> validate(Config c, DraftView draft) {
     List<Problem> problems = new ArrayList<>();
+    if (draft != null && draft.outputWired("more"))
+      problems.add(
+          Problem.error(
+              null,
+              "CSV has no output 'more' in this build: reading large files in pages comes in a later"
+                  + " build, and a file is read as one page. Remove the connection from 'more'."));
     if (c.direction() != null && !List.of("parse", "write").contains(c.direction()))
       problems.add(Problem.error("direction", "Choose parse or write."));
     if (c.delimiter() != null && !List.of(",", ";", "tab", "|", "other").contains(c.delimiter()))

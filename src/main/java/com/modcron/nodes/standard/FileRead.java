@@ -26,23 +26,21 @@ import tools.jackson.databind.node.ObjectNode;
     name = "File Read",
     category = "general",
     icon = "file-import",
-    outputs = {"out", "more", "done"},
+    outputs = {"out", "done"},
     simulateSafe = true,
     description =
         "Reads a file from one of the server's file areas (area:path, such as files:in/a.csv). Read"
             + " as 'attachment' (the default) sends the whole file on as an attachment named after"
             + " the file, with {area, path, size, modified} as the payload; 'text' sends it as text"
             + " in payload.text. Both refuse a file larger than the size limit. 'lines' and"
-            + " 'chunks' read a file of any size in pages: one message per line ({line, number,"
-            + " path}) or per chunk of bytes (an attachment, with {index, offset, size, last,"
-            + " path}), at most Limit of them per message this node handles, each marked as Split"
-            + " marks its parts (tags split:<depth>:<index>:<count>:<kind>:<group>, count being the"
-            + " parts of this page), so Join puts a page back together."
-            + Paging.OUTPUTS_HELP
-            + Paging.LOOP_FILE_READ
+            + " 'chunks' read the file as one page: one message per line ({line, number, path}) or"
+            + " per chunk of bytes (an attachment, with {index, offset, size, last, path}), at most"
+            + " Limit of them, each marked as Split marks its parts"
+            + " (tags split:<depth>:<index>:<count>:<kind>:<group>), so Join puts them back"
+            + " together. After the parts one message leaves by 'done' with the totals."
+            + Paging.ONE_PAGE_HELP
             + " A file that grows while it is read (a log being written) is read up to the size it"
-            + " had when the page started; one that shrank or was replaced between pages is an"
-            + " error. Every failure goes to the error output in words, naming the file: a missing"
+            + " had when it started. Every failure goes to the error output in words, naming the file: a missing"
             + " file (unless 'If missing' is skip), a path leading out of the area, a file over the"
             + " size limit, a line over the line length limit, a page over the size limit. It only"
             + " reads, so it is safe to simulate.")
@@ -109,9 +107,10 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               defaultValue = Paging.FROM_DEFAULT,
               showWhen = "readAs=lines|chunks",
               help =
-                  "Where the page starts: a line number (lines, from 1) or a byte (chunks, from"
-                      + " 0). The default, {{payload.next}}, takes it from a 'more' message of this"
-                      + " node wired back into it, and is empty (the start of the file) otherwise.")
+                  "Empty: the whole file is read as one page, and refused if it has more lines or"
+                      + " chunks than one page. A line number (lines, from 1) or a byte (chunks, from"
+                      + " 0), or the 'next' of a 'done' message ({{payload.next}}, the default): a"
+                      + " slice on purpose, which is never refused for having more.")
           String from,
       @Field(
               label = "Limit",
@@ -352,6 +351,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     Charset cs = TextDecoding.charset(c.encoding());
     int lineLimit = c.lineLimit() == null ? DEFAULT_LINE_LIMIT : c.lineLimit();
     int limit = limit(c, DEFAULT_LIMIT_LINES);
+    boolean whole = Paging.wholeFile(start);
     long resumeAt = start.offset() >= 0 ? start.offset() : 0;
     long end = pageStart(f, start, resumeAt);
     String check = start.check() != null ? start.check() : check(f, null);
@@ -394,9 +394,10 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       }
       firstNumber = number;
       long bytes = 0;
+      long pageCost = 0;
       String line = null;
       try {
-        while (lines.size() < limit) {
+        while (lines.size() < limit && (lines.isEmpty() || pageCost < Paging.LINES_PAGE_COST)) {
           long before = sp.offset();
           line = sp.next();
           if (line == null) {
@@ -415,6 +416,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
                     + " take more than this node's size limit of "
                     + Sizes.bytes(sizeLimit)
                     + " for one page: lower Limit, or raise the size limit (at most 256 MiB).");
+          pageCost += Paging.partCost(3, line.length());
           budget.add(500 + 4L * line.length());
           lines.add(line);
         }
@@ -423,6 +425,33 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       }
       nextOffset = sp.offset();
       finished = nextOffset >= end;
+      if (!finished && whole) {
+        long about = Math.max(lines.size() + 1, lines.size() * end / Math.max(1, nextOffset));
+        throw new NodeError(
+            lines.size() < limit
+                ? "File "
+                    + f.text()
+                    + " has more lines than this node reads at once: a page is at most about "
+                    + Sizes.bytes(Paging.LINES_PAGE_COST)
+                    + " as the inboxes count it, which is about "
+                    + Sizes.count(lines.size())
+                    + " lines of this file (it has about "
+                    + Sizes.count(about)
+                    + "), and this build cannot raise that. Split the file, or read it as chunks."
+                    + " Nothing was sent."
+                : "File "
+                    + f.text()
+                    + " has more than one page of lines: this node reads up to its Limit of "
+                    + Sizes.count(limit)
+                    + " lines, and the file has about "
+                    + Sizes.count(about)
+                    + ". Raise Limit (at most "
+                    + Sizes.count(MAX_LIMIT)
+                    + "; a page is also cut at about "
+                    + Sizes.bytes(Paging.LINES_PAGE_COST)
+                    + " as the inboxes count it), or split the file, or read it as chunks. Nothing"
+                    + " was sent.");
+      }
       replaced = sp.replaced();
     }
     long total = start.total() + lines.size();
@@ -475,7 +504,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       Message in, List<Message> parts, ObjectNode page, boolean finished) {
     Message pageMessage = in.withPayload(page);
     Outputs o = parts.isEmpty() ? Outputs.none() : Outputs.toAll("out", parts);
-    return o.and(finished ? "done" : "more", pageMessage);
+    return o.and("done", pageMessage).allOrNothing();
   }
 
   private Outputs chunks(Message in, FileRef f, long sizeLimit, Config c, NodeHost<Config> host)
@@ -530,6 +559,18 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       }
     }
     boolean finished = at >= end;
+    if (!finished && Paging.wholeFile(start))
+      throw new NodeError(
+          "File "
+              + f.text()
+              + " has more than one page of chunks: this build reads up to "
+              + Sizes.count(limit)
+              + " chunks of "
+              + Sizes.bytes(chunk)
+              + ", and the file has "
+              + Sizes.count((end + chunk - 1) / chunk)
+              + ". Raise Limit (and the Size limit, which a page of that many chunks must fit),"
+              + " or Chunk size, or split the file. Nothing was sent.");
     long total = start.total() + parts.size();
     ObjectNode nextAt = finished ? null : next(at, -1, check, total, host);
     List<Message> marked = new ArrayList<>(parts.size());
@@ -552,6 +593,12 @@ public class FileRead implements ProcessNode<FileRead.Config> {
   @Override
   public List<Problem> validate(Config c, DraftView draft) {
     List<Problem> problems = new ArrayList<>();
+    if (draft != null && draft.outputWired("more"))
+      problems.add(
+          Problem.error(
+              null,
+              "File Read has no output 'more' in this build: reading large files in pages comes in a later"
+                  + " build, and a file is read as one page. Remove the connection from 'more'."));
     if (c.file() != null) Paths.checkTemplate("file", c.file(), problems);
     boolean fromMessage =
         c.file() == null

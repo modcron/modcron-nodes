@@ -250,12 +250,14 @@ class CsvTest {
     assertThat(all).hasSize(5);
     try (var h = parse(config("limit", 2))) {
       List<JsonNode> paged = new ArrayList<>();
-      var p = page(h, withCsv(h, bytes));
+      // a flow that reads slices on purpose names where the first starts: payload.next is 1
+      var p = page(h, withCsv(h, bytes).withPayload(JSON.valueToTree(Map.of("next", 1))));
       int pages = 1;
-      while (p.output().equals("more")) {
+      while (!p.page().payload().get("done").asBoolean()) {
         paged.addAll(rows(p));
         assertThat(p.page().payload().get("next").get("offset").asLong()).isPositive();
-        p = page(h, p.page());
+        // a flow reading slices on purpose feeds the next place in itself, with the CSV again
+        p = page(h, withCsv(h, bytes).withPayload(p.page().payload()));
         pages++;
       }
       paged.addAll(rows(p));
@@ -269,9 +271,9 @@ class CsvTest {
   @Test
   void anotherAttachmentInTheMoreMessageIsAnErrorInWords() {
     try (var h = parse(config("limit", 1))) {
-      var p = page(h, withCsv(h, SHEETS.getBytes(StandardCharsets.UTF_8)));
+      var p = page(h, withCsv(h, SHEETS.getBytes(StandardCharsets.UTF_8)).withPayload(JSON.valueToTree(Map.of("next", 1))));
       Message changed =
-          p.page().withoutAttachment("data.csv")
+          withCsv(h, new byte[0]).withPayload(p.page().payload()).withoutAttachment("data.csv")
               .withAttachment("data.csv", "text/csv", BANK.getBytes(StandardCharsets.UTF_8));
       h.send(changed);
       assertThat(h.nextError().error().what())
@@ -378,6 +380,63 @@ class CsvTest {
       var p = page(h, read);
       assertThat(rows(p)).hasSize(3);
       assertThat(rows(p).getFirst().get("Name").asString()).isEqualTo("Ada Lovelace");
+    }
+  }
+
+  static byte[] numbered(int rows) {
+    StringBuilder sb = new StringBuilder("id,name\n");
+    for (int i = 1; i <= rows; i++) sb.append(i).append(",n").append(i).append('\n');
+    return sb.toString().getBytes(StandardCharsets.UTF_8);
+  }
+
+  @Test
+  void aCsvAtTheLimitIsReadWholeEachRowOnce() {
+    try (var h = parse(config("limit", 50))) {
+      var p = page(h, withCsv(h, numbered(50)));
+      assertThat(p.lines()).hasSize(50);
+      assertThat(p.lines().stream().map(m -> m.payload().get("number").asInt()).toList())
+          .isEqualTo(java.util.stream.IntStream.rangeClosed(1, 50).boxed().toList());
+      assertThat(p.page().payload().get("done").asBoolean()).isTrue();
+      assertThat(p.page().payload().get("total").asLong()).isEqualTo(50);
+    }
+  }
+
+  @Test
+  void aCsvOneRowOverTheLimitIsRefusedInWordsAndNothingIsSent() {
+    try (var h = parse(config("limit", 50))) {
+      h.send(withCsv(h, numbered(51)));
+      assertThat(h.nextError().error().what())
+          .startsWith(
+              "The CSV in the attachment data.csv has more than one page of rows: this node reads up to"
+                  + " its Limit of 50 rows, and the CSV has about 5")
+          .contains("Raise Limit (at most 100,000; a page is also cut at about 4 MiB as the inboxes count it)")
+          .endsWith("or split the file. Nothing was sent.");
+      assertThat(h.poll("out", java.time.Duration.ofMillis(100))).isNull();
+      assertThat(h.poll("done", java.time.Duration.ofMillis(100))).isNull();
+    }
+  }
+
+  @Test
+  void aCsvWithMoreRowsThanTheCostOfAPageAllowsIsRefusedToo() {
+    StringBuilder sb = new StringBuilder("a,b,c,d,e,f,g,h\n");
+    String cell = "x".repeat(40);
+    for (int i = 0; i < 6_000; i++) sb.append(String.join(",", java.util.Collections.nCopies(8, cell))).append('\n');
+    try (var h = parse(config("limit", 100_000))) {
+      h.send(withCsv(h, sb.toString().getBytes(StandardCharsets.UTF_8)));
+      assertThat(h.nextError().error().what())
+          .contains("has more rows than this node reads at once: a page is at most about 4 MiB as the inboxes count it, which is about")
+          .contains("rows of this file (it has about 6")
+          .endsWith("and this build cannot raise that. Split the file. Nothing was sent.");
+    }
+  }
+
+  @Test
+  void aSliceNamedOnPurposeSaysWhereTheNextStartsAndIsNeverRefused() {
+    try (var h = parse(config("limit", 20))) {
+      var p = page(h, withCsv(h, numbered(50)).withPayload(JSON.valueToTree(Map.of("next", 1))));
+      assertThat(p.lines()).hasSize(20);
+      assertThat(p.page().payload().get("done").asBoolean()).isFalse();
+      assertThat(p.page().payload().get("next").get("from").asLong()).isEqualTo(21);
     }
   }
 }
