@@ -307,8 +307,6 @@ class ScheduleSunTest {
     assertThat(problems(Map.of("mode", "sun", "latitude", 91.0, "longitude", 0.0))).singleElement().asString().contains("-90");
     assertThat(problems(Map.of("mode", "sun", "latitude", 0.0, "longitude", 181.0))).singleElement().asString().contains("-180");
     assertThat(problems(Map.of("mode", "sun", "latitude", 78.2, "longitude", 15.6))).singleElement().asString().contains("72°");
-    assertThat(problems(Map.of("mode", "sun", "latitude", 0.0, "longitude", 0.0, "events", List.of("sunrise", "sunnset"))))
-        .singleElement().asString().contains("Unknown event 'sunnset' (did you mean sunset?)").contains("morning-golden-hour-end");
     assertThat(problems(Map.of("mode", "sun", "latitude", 0.0, "longitude", 0.0, "events", List.of())))
         .singleElement().asString().contains("at least one event");
     assertThat(problems(Map.of("mode", "sun", "latitude", 0.0, "longitude", 0.0, "offsetMinutes", 2000)))
@@ -383,6 +381,23 @@ class ScheduleSunTest {
     var c = configOf(Map.of("mode", "sun"));
     assertThat(Schedule.scheduleOf(c, java.util.Optional.of(new com.modcron.node.GeoPoint(1, 2))))
         .isNotEqualTo(Schedule.scheduleOf(c, java.util.Optional.of(new com.modcron.node.GeoPoint(1, 3))));
+  }
+
+  @Test
+  void anUnknownEventIsRefusedOnceByTheServersOwnCheckOfAMultiChoice() {
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> sun(Map.of("events", List.of("sunnset")), "2027-06-21T00:00:00Z").close())
+        .hasMessageContaining("sunnset");
+  }
+
+  @Test
+  void anIdPastTheDraftCheckIsSkippedAndNoKnownEventIsSaidInWords() {
+    var host = new TestHost<>(configOf(Map.of("mode", "sun", "latitude", 51.5, "longitude", 0.0, "events", List.of("sunnset", "sunset"))));
+    new Schedule().start(host);
+    assertThat(host.cronExpression).isNotNull(); // sunset still runs; no crash
+    var none = new TestHost<>(configOf(Map.of("mode", "sun", "latitude", 51.5, "longitude", 0.0, "events", List.of("sunnset"))));
+    new Schedule().start(none);
+    assertThat(none.logLines).anyMatch(l -> l.contains("no event to run on"));
+    assertThat(none.cronExpression).isNull();
   }
 
   @Test

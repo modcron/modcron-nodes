@@ -493,7 +493,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     return new SunSchedule(
         place.latitude(),
         place.longitude(),
-        eventIds(config).stream().map(id -> SunEvent.byId(id).orElseThrow()).toList(),
+        eventIds(config).stream().map(SunEvent::byId).flatMap(Optional::stream).toList(),
         offsetMinutes(config));
   }
 
@@ -526,6 +526,9 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     GeoPoint here = placeOf(host, config).orElse(null);
     if (here == null) {
       throw new NodeError(NO_PLACE + ".");
+    }
+    if (eventIds(config).stream().noneMatch(id -> SunEvent.byId(id).isPresent())) {
+      throw new NodeError("Sun mode has no event to run on: choose at least one of " + String.join(", ", SunEvent.ids()) + ".");
     }
     SunSchedule schedule = sunOf(config, here);
     ZoneId zone = zoneOf(host, config);
@@ -724,39 +727,6 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     return problems;
   }
 
-  /** " (did you mean sunrise?)" for the event id nearest to a typo, if one is near; else "". */
-  private static String closest(String id) {
-    String best = null;
-    int bestDistance = Integer.MAX_VALUE;
-    for (String known : SunEvent.ids()) {
-      int d = distance(id, known);
-      if (d < bestDistance) {
-        bestDistance = d;
-        best = known;
-      }
-    }
-    return best != null && bestDistance <= Math.max(2, id.length() / 3)
-        ? " (did you mean " + best + "?)"
-        : "";
-  }
-
-  private static int distance(String a, String b) {
-    int[] row = new int[b.length() + 1];
-    for (int j = 0; j <= b.length(); j++) {
-      row[j] = j;
-    }
-    for (int i = 1; i <= a.length(); i++) {
-      int diagonal = row[0];
-      row[0] = i;
-      for (int j = 1; j <= b.length(); j++) {
-        int above = row[j];
-        row[j] = Math.min(Math.min(row[j] + 1, row[j - 1] + 1), diagonal + (a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1));
-        diagonal = above;
-      }
-    }
-    return row[b.length()];
-  }
-
   private static void validateSun(Config config, DraftView draft, List<Problem> problems) {
     Double latitude = config.latitude();
     Double longitude = config.longitude();
@@ -789,20 +759,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     if (ids.isEmpty()) {
       problems.add(Problem.error("events", "Choose at least one event: " + String.join(", ", SunEvent.ids()) + "."));
     }
-    for (String id : ids) {
-      if (SunEvent.byId(id).isEmpty()) {
-        problems.add(
-            Problem.error(
-                "events",
-                "Unknown event '"
-                    + id
-                    + "'"
-                    + closest(id)
-                    + ". The events are "
-                    + String.join(", ", SunEvent.ids())
-                    + "."));
-      }
-    }
+    // An id that is not one of the choices is refused by the server's own check of a multi-choice.
     if (config.offsetMinutes() != null && Math.abs(config.offsetMinutes()) > 1440) {
       problems.add(Problem.error("offsetMinutes", "The offset is at most a day: -1440 to 1440 minutes."));
     }
