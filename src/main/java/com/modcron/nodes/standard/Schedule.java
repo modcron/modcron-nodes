@@ -198,11 +198,24 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
           Double longitude,
       @Field(
               label = "Events",
-              kind = FieldKind.LIST,
+              kind = FieldKind.MULTISELECT,
+              options = {
+                "sunrise",
+                "sunset",
+                "civil-dawn",
+                "nautical-dawn",
+                "astronomical-dawn",
+                "civil-dusk",
+                "nautical-dusk",
+                "astronomical-dusk",
+                "solar-noon",
+                "evening-golden-hour-start",
+                "morning-golden-hour-end"
+              },
               defaultValue = "[\"sunrise\",\"sunset\"]",
               showWhen = "mode=sun",
               help =
-                  "The events to run on, one per line: sunrise, sunset, civil-dawn, nautical-dawn,"
+                  "The events to run on: sunrise, sunset, civil-dawn, nautical-dawn,"
                       + " astronomical-dawn, civil-dusk, nautical-dusk, astronomical-dusk,"
                       + " solar-noon, evening-golden-hour-start (the sun comes down to 6° above"
                       + " the horizon) and morning-golden-hour-end (the sun has risen to"

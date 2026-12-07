@@ -111,4 +111,32 @@ class ScheduleUpgradeTest {
     assertThat(host.runMissed).isTrue();
     assertThat(host.lastRun).as("the missed sunset is run, counting from the saved last run").isNotNull();
   }
+
+  /** The Events field became a multi-choice: what 4348cc9 saved (an array of ids) binds unchanged. */
+  @Test
+  void eventsSavedAsAnArrayOfIdsBindUnchangedAndTheOptionsAreEveryEvent() throws Exception {
+    var c = Configs.build(Schedule.Config.class, Map.of("mode", "sun", "latitude", 1.0, "longitude", 2.0,
+        "events", List.of("sunset", "civil-dawn")));
+    assertThat(c.events()).containsExactly("sunset", "civil-dawn");
+    assertThat(new Schedule().validate(c, null)).isEmpty();
+    var field = Schedule.Config.class.getRecordComponents();
+    String[] options = java.util.Arrays.stream(field).filter(f -> f.getName().equals("events")).findFirst().orElseThrow()
+        .getAnnotation(com.modcron.node.Field.class).options();
+    assertThat(List.of(options)).containsExactlyElementsOf(SunEvent.ids());
+    assertThat(Configs.build(Schedule.Config.class, Map.of("mode", "sun")).events()).containsExactly("sunrise", "sunset");
+  }
+
+  /**
+   * The way back: a sun schedule meets 0.4.0-rc1's draft check, which refuses mode sun with
+   * "Choose interval or cron." (checked by running rc1's Schedule on a sun config: it binds, the
+   * draft check refuses, nothing starts and nothing is lost). rc1 ignores the sun fields. This
+   * test pins the config that rc1 would be given, so a later change to field names is noticed.
+   */
+  @Test
+  void aSunConfigIsTheShapeRc1RefusesInWords() {
+    var c = Configs.build(Schedule.Config.class, Map.of("mode", "sun", "latitude", 1.0, "longitude", 2.0));
+    assertThat(c.mode()).isEqualTo("sun");
+    assertThat(c.cron()).as("rc1's own fields keep their names").isNotNull();
+    assertThat(c.intervalSeconds()).isNotNull();
+  }
 }
