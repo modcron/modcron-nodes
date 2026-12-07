@@ -72,15 +72,18 @@ public record MqttBroker(
                     + " mqtts:// or wss://.")
         Boolean tls,
     @Field(
-            label = "Turn off TLS certificate checks",
+            label = "Don't check the server's certificate",
             kind = FieldKind.BOOLEAN,
             defaultValue = "false",
             help =
-                "UNSAFE. On: the broker's certificate is not checked at all (not its issuer, its"
-                    + " dates or its host name), so anyone on the network path can read and change"
-                    + " the traffic and the password. Use it only for a test broker with a"
-                    + " self-signed certificate. Has an effect only when TLS is on. Off (the"
-                    + " default): the certificate must be valid.")
+                "Off (the default): with TLS, the broker's certificate must come from an authority"
+                    + " this server trusts (Java's own, or one in modcron.tls.extra-certificates)"
+                    + " and name the broker's host. On: it is not checked at all (any issuer,"
+                    + " self-signed, expired, any name), for a broker whose certificate cannot be"
+                    + " put there. Anyone on the network path could then read or change the"
+                    + " traffic, the password included. Has an effect only with TLS. The draft"
+                    + " check and the log of each MQTT node using this service say so. A change"
+                    + " here takes effect at each node's next start.")
         Boolean skipTlsChecks,
     @Field(
             label = "Keep messages while away",

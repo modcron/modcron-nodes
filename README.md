@@ -75,7 +75,7 @@ The CSV reader and writer are hand-written (RFC 4180, no library). Encodings: UT
 
 ## Services
 
-MQTT In and MQTT Out pick an **MQTT broker** service (`mqtt-broker`: address, client id, user, password, TLS, option to turn off certificate checks, *Keep messages while away*); LLM picks an **LLM endpoint** service (`llm-endpoint`: API style, base URL, API key). Passwords and keys are secret fields, kept in the secrets store. MQTT nodes whose services have the same settings share one connection.
+MQTT In and MQTT Out pick an **MQTT broker** service (`mqtt-broker`: address, client id, user, password, TLS, *Don't check the server's certificate*, *Keep messages while away*); LLM picks an **LLM endpoint** service (`llm-endpoint`: API style, base URL, API key). Passwords and keys are secret fields, kept in the secrets store. MQTT nodes whose services have the same settings share one connection.
 
 ## Writing node types
 

@@ -486,7 +486,12 @@ class MqttNodesTest {
             .findFirst()
             .orElseThrow()
             .getAnnotation(com.modcron.node.Field.class);
-    assertThat(field.help()).contains("UNSAFE");
+    assertThat(field.label()).isEqualTo("Don't check the server's certificate");
+    assertThat(field.defaultValue()).isEqualTo("false");
+    assertThat(field.help())
+        .contains("Off (the default)")
+        .contains("Anyone on the network path could then read or change")
+        .contains("takes effect at each node's next start");
   }
 
   @Test

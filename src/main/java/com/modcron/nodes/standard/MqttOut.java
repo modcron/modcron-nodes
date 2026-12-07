@@ -145,7 +145,8 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               public com.modcron.node.ConnectionLease filter(String filter) {
                 return host.connections().open(MqttShared.filterNeed(settings, filter));
               }
-            });
+            },
+            MqttShared.tlsFactory(host, settings));
   }
 
   @Override
@@ -223,6 +224,16 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
    * The MQTT client of its broker (one for all nodes on the same broker settings, keyed by them)
    * and nothing more: what it opens while connected.
    */
+  /**
+   * Whether the broker service it names says not to check the broker's certificate (with TLS), read
+   * as at start: a change to the service counts from the node's next start.
+   */
+  @Override
+  public boolean skipsTlsChecks(Config c, com.modcron.node.ServiceView services) {
+    MqttShared.Settings s = MqttShared.settingsOf(services, c.broker());
+    return s != null && s.skipsTlsChecks();
+  }
+
   @Override
   public List<com.modcron.node.ConnectionNeed> connections(
       Config c, com.modcron.node.ServiceView services) {

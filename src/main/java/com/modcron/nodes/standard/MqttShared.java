@@ -81,6 +81,20 @@ final class MqttShared {
       this(uri, clientId, username, password, insecureTls, false);
     }
 
+    /** Whether the connection speaks TLS (ssl:// or wss://). */
+    boolean tls() {
+      return uri.startsWith("ssl:") || uri.startsWith("wss:");
+    }
+
+    /**
+     * Whether the broker's certificate is not checked: the service's option, with TLS. What the
+     * node types say in {@code skipsTlsChecks}, and the only case they ask the host for {@code
+     * TlsTrust.UNVERIFIED}.
+     */
+    boolean skipsTlsChecks() {
+      return insecureTls && tls();
+    }
+
     /** The address for logs and messages: never with user info, whatever {@link #uri} holds. */
     String address() {
       return withoutUserInfo(uri);
@@ -366,14 +380,43 @@ final class MqttShared {
     return open(settings, giveUpMillis, events, null);
   }
 
+  /** As {@link #open(Settings, long, Events, Leases)}, with the JVM's default TLS. */
+  static Link open(Settings settings, long giveUpMillis, Events events, Leases leases) {
+    return open(settings, giveUpMillis, events, leases, null);
+  }
+
+  /**
+   * The socket factory a node's host gives for these settings ({@code host.tlsSocketFactory}),
+   * checking the broker's certificate unless the service says not to; null without TLS.
+   */
+  static javax.net.ssl.SSLSocketFactory tlsFactory(
+      com.modcron.node.NodeHost<?> host, Settings settings) throws com.modcron.node.NodeError {
+    if (!settings.tls()) {
+      return null;
+    }
+    return host.tlsSocketFactory(
+        settings.skipsTlsChecks()
+            ? com.modcron.node.TlsTrust.UNVERIFIED
+            : com.modcron.node.TlsTrust.VERIFIED);
+  }
+
   /**
    * As {@link #open(Settings, long, Events)}, the connection taking its place in the server's
-   * connections share through {@code leases} (one place per shared connection, not per node).
+   * connections share through {@code leases} (one place per shared connection, not per node), and
+   * its TLS sockets made by {@code tls} (see {@link #tlsFactory}; null: Paho's default). The first
+   * node's factory serves the connection: the nodes sharing it have the same settings, so the same
+   * trust.
    */
-  static Link open(Settings settings, long giveUpMillis, Events events, Leases leases) {
+  static Link open(
+      Settings settings,
+      long giveUpMillis,
+      Events events,
+      Leases leases,
+      javax.net.ssl.SSLSocketFactory tls) {
     synchronized (CONNECTIONS) {
       Connection c =
-          CONNECTIONS.computeIfAbsent(settings.key(), k -> new Connection(settings, ENDING.get(k)));
+          CONNECTIONS.computeIfAbsent(
+              settings.key(), k -> new Connection(settings, ENDING.get(k), tls));
       Link link = new Link(c, giveUpMillis, events, leases);
       c.links.add(link);
       c.start();
@@ -598,9 +641,24 @@ final class MqttShared {
     /** Hands the arrivals to the nodes, in order. */
     private volatile Thread deliverer;
 
-    Connection(Settings settings, Connection predecessor) {
+    /**
+     * Makes its TLS sockets: from the host of the node that opened the connection; null for Paho's
+     * default. The nodes that join later get the same trust: they share this connection only with
+     * identical broker settings, the service's 'Don't check the server's certificate' included
+     * (part of the key).
+     */
+    final javax.net.ssl.SSLSocketFactory tls;
+
+    /**
+     * The words for the last attempt when the broker's certificate was not trusted, else null: a
+     * publish waiting for the connection says them.
+     */
+    private volatile String untrusted;
+
+    Connection(Settings settings, Connection predecessor, javax.net.ssl.SSLSocketFactory tls) {
       this.settings = settings;
       this.predecessor = predecessor;
+      this.tls = tls;
       this.clientId =
           settings.clientId() == null || settings.clientId().isBlank()
               ? "modcron-" + UUID.randomUUID().toString().substring(0, 12)
@@ -970,6 +1028,7 @@ final class MqttShared {
           // before the connect: a kept session's messages may come before connectOnce returns
           generation++;
           connectOnce();
+          untrusted = null;
           long upSince = System.nanoTime();
           synchronized (stateLock) {
             connected = true;
@@ -1037,7 +1096,8 @@ final class MqttShared {
           if (downSince == Long.MAX_VALUE) {
             downSince = System.nanoTime();
           }
-          lastWhy = describe(e);
+          untrusted = untrustedWords(e, settings.uri());
+          lastWhy = untrusted != null ? untrusted : describe(e);
           String why = lastWhy;
           for (Link l : links) {
             safely(() -> l.events.lost(why));
@@ -1083,12 +1143,12 @@ final class MqttShared {
       o.setAutomaticReconnect(false);
       o.setConnectionTimeout(10);
       o.setKeepAliveInterval(keepAliveSeconds);
-      if (settings.insecureTls() && settings.uri().startsWith("ssl")) {
-        o.setSocketFactory(insecureSocketFactory());
-        o.setHttpsHostnameVerificationEnabled(false);
-      } else if (settings.insecureTls() && settings.uri().startsWith("wss")) {
-        o.setSocketFactory(insecureSocketFactory());
-        o.setHttpsHostnameVerificationEnabled(false);
+      if (tls != null && settings.tls()) {
+        // the host's factory: the authorities the server trusts, or none checked
+        o.setSocketFactory(tls);
+        if (settings.skipsTlsChecks()) {
+          o.setHttpsHostnameVerificationEnabled(false); // Paho checks the name itself
+        }
       }
       if (settings.username() != null && !settings.username().isBlank()) {
         o.setUserName(settings.username());
@@ -1212,7 +1272,9 @@ final class MqttShared {
           }
           long left = (deadline - System.nanoTime()) / 1_000_000;
           if (left <= 0) {
-            throw new java.util.concurrent.TimeoutException("Not connected to the broker");
+            String u = untrusted;
+            throw new java.util.concurrent.TimeoutException(
+                "Not connected to the broker" + (u == null ? "" : ": " + u));
           }
           stateLock.wait(left);
         }
@@ -1636,37 +1698,46 @@ final class MqttShared {
     public void deliveryComplete(org.eclipse.paho.client.mqttv3.IMqttDeliveryToken token) {}
   }
 
-  /** A socket factory that accepts any certificate. Only used when a node asks for it. */
-  private static javax.net.ssl.SSLSocketFactory insecureSocketFactory() throws MqttException {
-    try {
-      javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
-      ctx.init(null, new javax.net.ssl.TrustManager[] {new TrustEverything()}, null);
-      return ctx.getSocketFactory();
-    } catch (java.security.GeneralSecurityException e) {
-      throw new MqttException(e);
-    }
+  /**
+   * The words for a connection refused because no authority the server trusts vouches for the
+   * broker's certificate, or null when that is not why: core's sentence for the connections nodes
+   * make, naming both ways out, the option being on the broker service.
+   */
+  /** What an alarm says for {@link #untrustedWords}: it fits; the node log has the sentence. */
+  static final String UNTRUSTED_SHORT = "The broker's certificate isn't trusted: see the node log";
+
+  /** Whether {@code why} is the sentence of {@link #untrustedWords}. */
+  static boolean isUntrusted(String why) {
+    return why != null
+        && why.startsWith("The certificate of ")
+        && why.endsWith(" or turn on the broker service's option not to check the server's"
+            + " certificate.");
   }
 
-  private static final class TrustEverything extends javax.net.ssl.X509ExtendedTrustManager {
-    public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
-
-    public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
-
-    public void checkClientTrusted(
-        java.security.cert.X509Certificate[] c, String a, java.net.Socket s) {}
-
-    public void checkServerTrusted(
-        java.security.cert.X509Certificate[] c, String a, java.net.Socket s) {}
-
-    public void checkClientTrusted(
-        java.security.cert.X509Certificate[] c, String a, javax.net.ssl.SSLEngine e) {}
-
-    public void checkServerTrusted(
-        java.security.cert.X509Certificate[] c, String a, javax.net.ssl.SSLEngine e) {}
-
-    public java.security.cert.X509Certificate[] getAcceptedIssuers() {
-      return new java.security.cert.X509Certificate[0];
+  static String untrustedWords(Throwable failure, String uri) {
+    boolean pkix = false;
+    for (Throwable t = failure; t != null && !pkix; t = t.getCause()) {
+      String m = t.getMessage() == null ? "" : t.getMessage();
+      pkix =
+          t instanceof java.security.cert.CertPathBuilderException
+              || t instanceof java.security.cert.CertPathValidatorException
+              || m.contains("PKIX path building failed")
+              || m.contains("PKIX path validation failed");
     }
+    if (!pkix) {
+      return null;
+    }
+    String host;
+    try {
+      host = URI.create(uri).getHost();
+    } catch (RuntimeException e) {
+      host = null;
+    }
+    return "The certificate of "
+        + (host == null ? "the broker" : host)
+        + " is not one this server trusts. Put its authority's certificate in"
+        + " modcron.tls.extra-certificates and restart, or turn on the broker service's option not"
+        + " to check the server's certificate.";
   }
 
   private static void safely(Runnable r) {
@@ -1709,6 +1780,9 @@ final class MqttShared {
   static String retryAlarm(String address, Retry r) {
     long seconds = Math.max(1, Math.round(r.waitMillis() / 1000.0));
     String why = r.why() == null || r.why().isBlank() ? "" : r.why().strip();
+    if (isUntrusted(why)) {
+      why = UNTRUSTED_SHORT; // the whole sentence is in the node log
+    }
     String text;
     if (r.serverRefused()) {
       // the setting goes first, so the 200 characters always keep it
