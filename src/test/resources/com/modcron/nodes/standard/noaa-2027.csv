@@ -1,0 +1,388 @@
+# location,local date,event,seconds into the local civil day (blank: no such event that day),source
+# NOAA Solar Calculator, https://gml.noaa.gov/grad/solcalc/ : the sunrise, sunset and solar noon tables for 2027 (minutes; noon in seconds), and for the twilights and golden hour
+# NOAA's own calculator code (main.js) with the zenith 96, 102, 108 and 84 degrees in place of 90.833. Seconds are of the local civil day in Europe/London, America/New_York, Australia/Sydney, Europe/Oslo (Tromso) and America/Guayaquil (Quito), daylight saving included, as NOAA's tables show them.
+London,2027-01-15,civilDawn,26467,NOAA JS, zenith changed
+London,2027-01-15,nauticalDawn,23955,NOAA JS, zenith changed
+London,2027-01-15,astronomicalDawn,21556,NOAA JS, zenith changed
+London,2027-01-15,sunrise,28800,NOAA table
+London,2027-01-15,solarNoon,43779,NOAA table
+London,2027-01-15,goldenHourEnd,32212,NOAA JS, zenith changed
+London,2027-01-15,goldenHourStart,55391,NOAA JS, zenith changed
+London,2027-01-15,sunset,58800,NOAA table
+London,2027-01-15,civilDusk,61138,NOAA JS, zenith changed
+London,2027-01-15,nauticalDusk,63651,NOAA JS, zenith changed
+London,2027-01-15,astronomicalDusk,66052,NOAA JS, zenith changed
+London,2027-03-20,civilDawn,19840,NOAA JS, zenith changed
+London,2027-03-20,nauticalDawn,17485,NOAA JS, zenith changed
+London,2027-03-20,astronomicalDawn,15035,NOAA JS, zenith changed
+London,2027-03-20,sunrise,21840,NOAA table
+London,2027-03-20,solarNoon,43690,NOAA table
+London,2027-03-20,goldenHourEnd,24474,NOAA JS, zenith changed
+London,2027-03-20,goldenHourStart,62942,NOAA JS, zenith changed
+London,2027-03-20,sunset,65580,NOAA table
+London,2027-03-20,civilDusk,67588,NOAA JS, zenith changed
+London,2027-03-20,nauticalDusk,69954,NOAA JS, zenith changed
+London,2027-03-20,astronomicalDusk,72417,NOAA JS, zenith changed
+London,2027-05-20,civilDawn,15575,NOAA JS, zenith changed
+London,2027-05-20,nauticalDawn,12023,NOAA JS, zenith changed
+London,2027-05-20,astronomicalDawn,5959,NOAA JS, zenith changed
+London,2027-05-20,sunrise,18120,NOAA table
+London,2027-05-20,solarNoon,46621,NOAA table
+London,2027-05-20,goldenHourEnd,21158,NOAA JS, zenith changed
+London,2027-05-20,goldenHourStart,72130,NOAA JS, zenith changed
+London,2027-05-20,sunset,75180,NOAA table
+London,2027-05-20,civilDusk,77741,NOAA JS, zenith changed
+London,2027-05-20,nauticalDusk,81330,NOAA JS, zenith changed
+London,2027-05-20,astronomicalDusk,1342,NOAA JS, zenith changed
+London,2027-06-21,civilDawn,14116,NOAA JS, zenith changed
+London,2027-06-21,nauticalDawn,9637,NOAA JS, zenith changed
+London,2027-06-21,astronomicalDawn,,NOAA JS, zenith changed
+London,2027-06-21,sunrise,16980,NOAA table
+London,2027-06-21,solarNoon,46931,NOAA table
+London,2027-06-21,goldenHourEnd,20238,NOAA JS, zenith changed
+London,2027-06-21,goldenHourStart,73636,NOAA JS, zenith changed
+London,2027-06-21,sunset,76920,NOAA table
+London,2027-06-21,civilDusk,79758,NOAA JS, zenith changed
+London,2027-06-21,nauticalDusk,84238,NOAA JS, zenith changed
+London,2027-06-21,astronomicalDusk,,NOAA JS, zenith changed
+London,2027-07-25,civilDawn,16271,NOAA JS, zenith changed
+London,2027-07-25,nauticalDawn,12744,NOAA JS, zenith changed
+London,2027-07-25,astronomicalDawn,6877,NOAA JS, zenith changed
+London,2027-07-25,sunrise,18840,NOAA table
+London,2027-07-25,solarNoon,47224,NOAA table
+London,2027-07-25,goldenHourEnd,21839,NOAA JS, zenith changed
+London,2027-07-25,goldenHourStart,72567,NOAA JS, zenith changed
+London,2027-07-25,sunset,75600,NOAA table
+London,2027-07-25,civilDusk,78107,NOAA JS, zenith changed
+London,2027-07-25,nauticalDusk,81597,NOAA JS, zenith changed
+London,2027-07-25,astronomicalDusk,816,NOAA JS, zenith changed
+London,2027-09-23,civilDawn,22461,NOAA JS, zenith changed
+London,2027-09-23,nauticalDawn,20095,NOAA JS, zenith changed
+London,2027-09-23,astronomicalDawn,17630,NOAA JS, zenith changed
+London,2027-09-23,sunrise,24480,NOAA table
+London,2027-09-23,solarNoon,46390,NOAA table
+London,2027-09-23,goldenHourEnd,27107,NOAA JS, zenith changed
+London,2027-09-23,goldenHourStart,65598,NOAA JS, zenith changed
+London,2027-09-23,sunset,68220,NOAA table
+London,2027-09-23,civilDusk,70231,NOAA JS, zenith changed
+London,2027-09-23,nauticalDusk,72587,NOAA JS, zenith changed
+London,2027-09-23,astronomicalDusk,75038,NOAA JS, zenith changed
+London,2027-12-21,civilDawn,26596,NOAA JS, zenith changed
+London,2027-12-21,nauticalDawn,24004,NOAA JS, zenith changed
+London,2027-12-21,astronomicalDawn,21555,NOAA JS, zenith changed
+London,2027-12-21,sunrise,29040,NOAA table
+London,2027-12-21,solarNoon,43093,NOAA table
+London,2027-12-21,goldenHourEnd,32719,NOAA JS, zenith changed
+London,2027-12-21,goldenHourStart,53496,NOAA JS, zenith changed
+London,2027-12-21,sunset,57180,NOAA table
+London,2027-12-21,civilDusk,59619,NOAA JS, zenith changed
+London,2027-12-21,nauticalDusk,62211,NOAA JS, zenith changed
+London,2027-12-21,astronomicalDusk,64660,NOAA JS, zenith changed
+NewYork,2027-01-15,civilDawn,24471,NOAA JS, zenith changed
+NewYork,2027-01-15,nauticalDawn,22447,NOAA JS, zenith changed
+NewYork,2027-01-15,astronomicalDawn,20478,NOAA JS, zenith changed
+NewYork,2027-01-15,sunrise,26280,NOAA table
+NewYork,2027-01-15,solarNoon,43514,NOAA table
+NewYork,2027-01-15,goldenHourEnd,28805,NOAA JS, zenith changed
+NewYork,2027-01-15,goldenHourStart,58263,NOAA JS, zenith changed
+NewYork,2027-01-15,sunset,60780,NOAA table
+NewYork,2027-01-15,civilDusk,62597,NOAA JS, zenith changed
+NewYork,2027-01-15,nauticalDusk,64622,NOAA JS, zenith changed
+NewYork,2027-01-15,astronomicalDusk,66591,NOAA JS, zenith changed
+NewYork,2027-03-20,civilDawn,23544,NOAA JS, zenith changed
+NewYork,2027-03-20,nauticalDawn,21629,NOAA JS, zenith changed
+NewYork,2027-03-20,astronomicalDawn,19680,NOAA JS, zenith changed
+NewYork,2027-03-20,sunrise,25200,NOAA table
+NewYork,2027-03-20,solarNoon,47017,NOAA table
+NewYork,2027-03-20,goldenHourEnd,27345,NOAA JS, zenith changed
+NewYork,2027-03-20,goldenHourStart,66709,NOAA JS, zenith changed
+NewYork,2027-03-20,sunset,68880,NOAA table
+NewYork,2027-03-20,civilDusk,70516,NOAA JS, zenith changed
+NewYork,2027-03-20,nauticalDusk,72437,NOAA JS, zenith changed
+NewYork,2027-03-20,astronomicalDusk,74392,NOAA JS, zenith changed
+NewYork,2027-05-20,civilDawn,18191,NOAA JS, zenith changed
+NewYork,2027-05-20,nauticalDawn,15829,NOAA JS, zenith changed
+NewYork,2027-05-20,astronomicalDawn,13171,NOAA JS, zenith changed
+NewYork,2027-05-20,sunrise,20100,NOAA table
+NewYork,2027-05-20,solarNoon,46353,NOAA table
+NewYork,2027-05-20,goldenHourEnd,22459,NOAA JS, zenith changed
+NewYork,2027-05-20,goldenHourStart,70276,NOAA JS, zenith changed
+NewYork,2027-05-20,sunset,72660,NOAA table
+NewYork,2027-05-20,civilDusk,74556,NOAA JS, zenith changed
+NewYork,2027-05-20,nauticalDusk,76928,NOAA JS, zenith changed
+NewYork,2027-05-20,astronomicalDusk,79603,NOAA JS, zenith changed
+NewYork,2027-06-21,civilDawn,17492,NOAA JS, zenith changed
+NewYork,2027-06-21,nauticalDawn,14932,NOAA JS, zenith changed
+NewYork,2027-06-21,astronomicalDawn,11908,NOAA JS, zenith changed
+NewYork,2027-06-21,sunrise,19500,NOAA table
+NewYork,2027-06-21,solarNoon,46664,NOAA table
+NewYork,2027-06-21,goldenHourEnd,21978,NOAA JS, zenith changed
+NewYork,2027-06-21,goldenHourStart,71363,NOAA JS, zenith changed
+NewYork,2027-06-21,sunset,73860,NOAA table
+NewYork,2027-06-21,civilDusk,75849,NOAA JS, zenith changed
+NewYork,2027-06-21,nauticalDusk,78408,NOAA JS, zenith changed
+NewYork,2027-06-21,astronomicalDusk,81433,NOAA JS, zenith changed
+NewYork,2027-07-25,civilDawn,18877,NOAA JS, zenith changed
+NewYork,2027-07-25,nauticalDawn,16527,NOAA JS, zenith changed
+NewYork,2027-07-25,astronomicalDawn,13887,NOAA JS, zenith changed
+NewYork,2027-07-25,sunrise,20760,NOAA table
+NewYork,2027-07-25,solarNoon,46955,NOAA table
+NewYork,2027-07-25,goldenHourEnd,23134,NOAA JS, zenith changed
+NewYork,2027-07-25,goldenHourStart,70750,NOAA JS, zenith changed
+NewYork,2027-07-25,sunset,73140,NOAA table
+NewYork,2027-07-25,civilDusk,74995,NOAA JS, zenith changed
+NewYork,2027-07-25,nauticalDusk,77335,NOAA JS, zenith changed
+NewYork,2027-07-25,astronomicalDusk,79956,NOAA JS, zenith changed
+NewYork,2027-09-23,civilDawn,22624,NOAA JS, zenith changed
+NewYork,2027-09-23,nauticalDawn,20704,NOAA JS, zenith changed
+NewYork,2027-09-23,astronomicalDawn,18750,NOAA JS, zenith changed
+NewYork,2027-09-23,sunrise,24240,NOAA table
+NewYork,2027-09-23,solarNoon,46116,NOAA table
+NewYork,2027-09-23,goldenHourEnd,26431,NOAA JS, zenith changed
+NewYork,2027-09-23,goldenHourStart,65743,NOAA JS, zenith changed
+NewYork,2027-09-23,sunset,67920,NOAA table
+NewYork,2027-09-23,civilDusk,69543,NOAA JS, zenith changed
+NewYork,2027-09-23,nauticalDusk,71458,NOAA JS, zenith changed
+NewYork,2027-09-23,astronomicalDusk,73405,NOAA JS, zenith changed
+NewYork,2027-12-21,civilDawn,24327,NOAA JS, zenith changed
+NewYork,2027-12-21,nauticalDawn,22257,NOAA JS, zenith changed
+NewYork,2027-12-21,astronomicalDawn,20255,NOAA JS, zenith changed
+NewYork,2027-12-21,sunrise,26160,NOAA table
+NewYork,2027-12-21,solarNoon,42830,NOAA table
+NewYork,2027-12-21,goldenHourEnd,28813,NOAA JS, zenith changed
+NewYork,2027-12-21,goldenHourStart,56876,NOAA JS, zenith changed
+NewYork,2027-12-21,sunset,59520,NOAA table
+NewYork,2027-12-21,civilDusk,61362,NOAA JS, zenith changed
+NewYork,2027-12-21,nauticalDusk,63432,NOAA JS, zenith changed
+NewYork,2027-12-21,astronomicalDusk,65434,NOAA JS, zenith changed
+Sydney,2027-01-15,civilDawn,19854,NOAA JS, zenith changed
+Sydney,2027-01-15,nauticalDawn,17777,NOAA JS, zenith changed
+Sydney,2027-01-15,astronomicalDawn,15533,NOAA JS, zenith changed
+Sydney,2027-01-15,sunrise,21540,NOAA table
+Sydney,2027-01-15,solarNoon,47049,NOAA table
+Sydney,2027-01-15,goldenHourEnd,23720,NOAA JS, zenith changed
+Sydney,2027-01-15,goldenHourStart,70383,NOAA JS, zenith changed
+Sydney,2027-01-15,sunset,72540,NOAA table
+Sydney,2027-01-15,civilDusk,74241,NOAA JS, zenith changed
+Sydney,2027-01-15,nauticalDusk,76313,NOAA JS, zenith changed
+Sydney,2027-01-15,astronomicalDusk,78548,NOAA JS, zenith changed
+Sydney,2027-03-20,civilDawn,23570,NOAA JS, zenith changed
+Sydney,2027-03-20,nauticalDawn,21823,NOAA JS, zenith changed
+Sydney,2027-03-20,astronomicalDawn,20055,NOAA JS, zenith changed
+Sydney,2027-03-20,sunrise,25080,NOAA table
+Sydney,2027-03-20,solarNoon,46976,NOAA table
+Sydney,2027-03-20,goldenHourEnd,27043,NOAA JS, zenith changed
+Sydney,2027-03-20,goldenHourStart,66862,NOAA JS, zenith changed
+Sydney,2027-03-20,sunset,68820,NOAA table
+Sydney,2027-03-20,civilDusk,70330,NOAA JS, zenith changed
+Sydney,2027-03-20,nauticalDusk,72074,NOAA JS, zenith changed
+Sydney,2027-03-20,astronomicalDusk,73837,NOAA JS, zenith changed
+Sydney,2027-05-20,civilDawn,22595,NOAA JS, zenith changed
+Sydney,2027-05-20,nauticalDawn,20771,NOAA JS, zenith changed
+Sydney,2027-05-20,astronomicalDawn,18982,NOAA JS, zenith changed
+Sydney,2027-05-20,sunrise,24180,NOAA table
+Sydney,2027-05-20,solarNoon,42699,NOAA table
+Sydney,2027-05-20,goldenHourEnd,26406,NOAA JS, zenith changed
+Sydney,2027-05-20,goldenHourStart,58979,NOAA JS, zenith changed
+Sydney,2027-05-20,sunset,61200,NOAA table
+Sydney,2027-05-20,civilDusk,62790,NOAA JS, zenith changed
+Sydney,2027-05-20,nauticalDusk,64614,NOAA JS, zenith changed
+Sydney,2027-05-20,astronomicalDusk,66402,NOAA JS, zenith changed
+Sydney,2027-06-21,civilDawn,23530,NOAA JS, zenith changed
+Sydney,2027-06-21,nauticalDawn,21655,NOAA JS, zenith changed
+Sydney,2027-06-21,astronomicalDawn,19827,NOAA JS, zenith changed
+Sydney,2027-06-21,sunrise,25200,NOAA table
+Sydney,2027-06-21,solarNoon,43004,NOAA table
+Sydney,2027-06-21,goldenHourEnd,27493,NOAA JS, zenith changed
+Sydney,2027-06-21,goldenHourStart,58529,NOAA JS, zenith changed
+Sydney,2027-06-21,sunset,60840,NOAA table
+Sydney,2027-06-21,civilDusk,62491,NOAA JS, zenith changed
+Sydney,2027-06-21,nauticalDusk,64366,NOAA JS, zenith changed
+Sydney,2027-06-21,astronomicalDusk,66195,NOAA JS, zenith changed
+Sydney,2027-07-25,civilDawn,23184,NOAA JS, zenith changed
+Sydney,2027-07-25,nauticalDawn,21363,NOAA JS, zenith changed
+Sydney,2027-07-25,astronomicalDawn,19575,NOAA JS, zenith changed
+Sydney,2027-07-25,sunrise,24780,NOAA table
+Sydney,2027-07-25,solarNoon,43303,NOAA table
+Sydney,2027-07-25,goldenHourEnd,26988,NOAA JS, zenith changed
+Sydney,2027-07-25,goldenHourStart,59635,NOAA JS, zenith changed
+Sydney,2027-07-25,sunset,61860,NOAA table
+Sydney,2027-07-25,civilDusk,63439,NOAA JS, zenith changed
+Sydney,2027-07-25,nauticalDusk,65261,NOAA JS, zenith changed
+Sydney,2027-07-25,astronomicalDusk,67048,NOAA JS, zenith changed
+Sydney,2027-09-23,civilDawn,19165,NOAA JS, zenith changed
+Sydney,2027-09-23,nauticalDawn,17423,NOAA JS, zenith changed
+Sydney,2027-09-23,astronomicalDawn,15662,NOAA JS, zenith changed
+Sydney,2027-09-23,sunrise,20640,NOAA table
+Sydney,2027-09-23,solarNoon,42478,NOAA table
+Sydney,2027-09-23,goldenHourEnd,22633,NOAA JS, zenith changed
+Sydney,2027-09-23,goldenHourStart,62330,NOAA JS, zenith changed
+Sydney,2027-09-23,sunset,64320,NOAA table
+Sydney,2027-09-23,civilDusk,65803,NOAA JS, zenith changed
+Sydney,2027-09-23,nauticalDusk,67549,NOAA JS, zenith changed
+Sydney,2027-09-23,astronomicalDusk,69314,NOAA JS, zenith changed
+Sydney,2027-12-21,civilDawn,18682,NOAA JS, zenith changed
+Sydney,2027-12-21,nauticalDawn,16528,NOAA JS, zenith changed
+Sydney,2027-12-21,astronomicalDawn,14169,NOAA JS, zenith changed
+Sydney,2027-12-21,sunrise,20460,NOAA table
+Sydney,2027-12-21,solarNoon,46360,NOAA table
+Sydney,2027-12-21,goldenHourEnd,22645,NOAA JS, zenith changed
+Sydney,2027-12-21,goldenHourStart,70105,NOAA JS, zenith changed
+Sydney,2027-12-21,sunset,72300,NOAA table
+Sydney,2027-12-21,civilDusk,74068,NOAA JS, zenith changed
+Sydney,2027-12-21,nauticalDusk,76222,NOAA JS, zenith changed
+Sydney,2027-12-21,astronomicalDusk,78582,NOAA JS, zenith changed
+Tromso,2027-01-15,civilDawn,32266,NOAA JS, zenith changed
+Tromso,2027-01-15,nauticalDawn,26896,NOAA JS, zenith changed
+Tromso,2027-01-15,astronomicalDawn,22455,NOAA JS, zenith changed
+Tromso,2027-01-15,sunrise,,NOAA table
+Tromso,2027-01-15,solarNoon,42798,NOAA table
+Tromso,2027-01-15,goldenHourEnd,,NOAA JS, zenith changed
+Tromso,2027-01-15,goldenHourStart,,NOAA JS, zenith changed
+Tromso,2027-01-15,sunset,,NOAA table
+Tromso,2027-01-15,civilDusk,53397,NOAA JS, zenith changed
+Tromso,2027-01-15,nauticalDusk,58772,NOAA JS, zenith changed
+Tromso,2027-01-15,astronomicalDusk,63219,NOAA JS, zenith changed
+Tromso,2027-03-20,civilDawn,17095,NOAA JS, zenith changed
+Tromso,2027-03-20,nauticalDawn,12533,NOAA JS, zenith changed
+Tromso,2027-03-20,astronomicalDawn,6504,NOAA JS, zenith changed
+Tromso,2027-03-20,sunrise,20700,NOAA table
+Tromso,2027-03-20,solarNoon,42711,NOAA table
+Tromso,2027-03-20,goldenHourEnd,25464,NOAA JS, zenith changed
+Tromso,2027-03-20,goldenHourStart,60047,NOAA JS, zenith changed
+Tromso,2027-03-20,sunset,64860,NOAA table
+Tromso,2027-03-20,civilDusk,68467,NOAA JS, zenith changed
+Tromso,2027-03-20,nauticalDusk,73092,NOAA JS, zenith changed
+Tromso,2027-03-20,astronomicalDusk,79353,NOAA JS, zenith changed
+Tromso,2027-05-20,civilDawn,,NOAA JS, zenith changed
+Tromso,2027-05-20,nauticalDawn,,NOAA JS, zenith changed
+Tromso,2027-05-20,astronomicalDawn,,NOAA JS, zenith changed
+Tromso,2027-05-20,sunrise,,NOAA table
+Tromso,2027-05-20,solarNoon,45641,NOAA table
+Tromso,2027-05-20,goldenHourEnd,14194,NOAA JS, zenith changed
+Tromso,2027-05-20,goldenHourStart,77235,NOAA JS, zenith changed
+Tromso,2027-05-20,sunset,,NOAA table
+Tromso,2027-05-20,civilDusk,,NOAA JS, zenith changed
+Tromso,2027-05-20,nauticalDusk,,NOAA JS, zenith changed
+Tromso,2027-05-20,astronomicalDusk,,NOAA JS, zenith changed
+Tromso,2027-06-21,civilDawn,,NOAA JS, zenith changed
+Tromso,2027-06-21,nauticalDawn,,NOAA JS, zenith changed
+Tromso,2027-06-21,astronomicalDawn,,NOAA JS, zenith changed
+Tromso,2027-06-21,sunrise,,NOAA table
+Tromso,2027-06-21,solarNoon,45950,NOAA table
+Tromso,2027-06-21,goldenHourEnd,10609,NOAA JS, zenith changed
+Tromso,2027-06-21,goldenHourStart,81305,NOAA JS, zenith changed
+Tromso,2027-06-21,sunset,,NOAA table
+Tromso,2027-06-21,civilDusk,,NOAA JS, zenith changed
+Tromso,2027-06-21,nauticalDusk,,NOAA JS, zenith changed
+Tromso,2027-06-21,astronomicalDusk,,NOAA JS, zenith changed
+Tromso,2027-07-25,civilDawn,,NOAA JS, zenith changed
+Tromso,2027-07-25,nauticalDawn,,NOAA JS, zenith changed
+Tromso,2027-07-25,astronomicalDawn,,NOAA JS, zenith changed
+Tromso,2027-07-25,sunrise,,NOAA table
+Tromso,2027-07-25,solarNoon,46244,NOAA table
+Tromso,2027-07-25,goldenHourEnd,14964,NOAA JS, zenith changed
+Tromso,2027-07-25,goldenHourStart,77381,NOAA JS, zenith changed
+Tromso,2027-07-25,sunset,,NOAA table
+Tromso,2027-07-25,civilDusk,,NOAA JS, zenith changed
+Tromso,2027-07-25,nauticalDusk,,NOAA JS, zenith changed
+Tromso,2027-07-25,astronomicalDusk,,NOAA JS, zenith changed
+Tromso,2027-09-23,civilDawn,19581,NOAA JS, zenith changed
+Tromso,2027-09-23,nauticalDawn,14946,NOAA JS, zenith changed
+Tromso,2027-09-23,astronomicalDawn,8635,NOAA JS, zenith changed
+Tromso,2027-09-23,sunrise,23220,NOAA table
+Tromso,2027-09-23,solarNoon,45411,NOAA table
+Tromso,2027-09-23,goldenHourEnd,28001,NOAA JS, zenith changed
+Tromso,2027-09-23,goldenHourStart,62693,NOAA JS, zenith changed
+Tromso,2027-09-23,sunset,67440,NOAA table
+Tromso,2027-09-23,civilDusk,71062,NOAA JS, zenith changed
+Tromso,2027-09-23,nauticalDusk,75634,NOAA JS, zenith changed
+Tromso,2027-09-23,astronomicalDusk,81705,NOAA JS, zenith changed
+Tromso,2027-12-21,civilDawn,34263,NOAA JS, zenith changed
+Tromso,2027-12-21,nauticalDawn,27993,NOAA JS, zenith changed
+Tromso,2027-12-21,astronomicalDawn,23290,NOAA JS, zenith changed
+Tromso,2027-12-21,sunrise,,NOAA table
+Tromso,2027-12-21,solarNoon,42112,NOAA table
+Tromso,2027-12-21,goldenHourEnd,,NOAA JS, zenith changed
+Tromso,2027-12-21,goldenHourStart,,NOAA JS, zenith changed
+Tromso,2027-12-21,sunset,,NOAA table
+Tromso,2027-12-21,civilDusk,49988,NOAA JS, zenith changed
+Tromso,2027-12-21,nauticalDusk,56258,NOAA JS, zenith changed
+Tromso,2027-12-21,astronomicalDusk,60961,NOAA JS, zenith changed
+Quito,2027-01-15,civilDawn,21429,NOAA JS, zenith changed
+Quito,2027-01-15,nauticalDawn,19882,NOAA JS, zenith changed
+Quito,2027-01-15,astronomicalDawn,18329,NOAA JS, zenith changed
+Quito,2027-01-15,sunrise,22740,NOAA table
+Quito,2027-01-15,solarNoon,44585,NOAA table
+Quito,2027-01-15,goldenHourEnd,24518,NOAA JS, zenith changed
+Quito,2027-01-15,goldenHourStart,64675,NOAA JS, zenith changed
+Quito,2027-01-15,sunset,66420,NOAA table
+Quito,2027-01-15,civilDusk,67762,NOAA JS, zenith changed
+Quito,2027-01-15,nauticalDusk,69308,NOAA JS, zenith changed
+Quito,2027-01-15,astronomicalDusk,70860,NOAA JS, zenith changed
+Quito,2027-03-20,civilDawn,21443,NOAA JS, zenith changed
+Quito,2027-03-20,nauticalDawn,20003,NOAA JS, zenith changed
+Quito,2027-03-20,astronomicalDawn,18564,NOAA JS, zenith changed
+Quito,2027-03-20,sunrise,22680,NOAA table
+Quito,2027-03-20,solarNoon,44487,NOAA table
+Quito,2027-03-20,goldenHourEnd,24323,NOAA JS, zenith changed
+Quito,2027-03-20,goldenHourStart,64634,NOAA JS, zenith changed
+Quito,2027-03-20,sunset,66300,NOAA table
+Quito,2027-03-20,civilDusk,67514,NOAA JS, zenith changed
+Quito,2027-03-20,nauticalDusk,68953,NOAA JS, zenith changed
+Quito,2027-03-20,astronomicalDusk,70393,NOAA JS, zenith changed
+Quito,2027-05-20,civilDawn,20708,NOAA JS, zenith changed
+Quito,2027-05-20,nauticalDawn,19173,NOAA JS, zenith changed
+Quito,2027-05-20,astronomicalDawn,17634,NOAA JS, zenith changed
+Quito,2027-05-20,sunrise,22020,NOAA table
+Quito,2027-05-20,solarNoon,43824,NOAA table
+Quito,2027-05-20,goldenHourEnd,23773,NOAA JS, zenith changed
+Quito,2027-05-20,goldenHourStart,63877,NOAA JS, zenith changed
+Quito,2027-05-20,sunset,65640,NOAA table
+Quito,2027-05-20,civilDusk,66944,NOAA JS, zenith changed
+Quito,2027-05-20,nauticalDusk,68480,NOAA JS, zenith changed
+Quito,2027-05-20,astronomicalDusk,70021,NOAA JS, zenith changed
+Quito,2027-06-21,civilDawn,20987,NOAA JS, zenith changed
+Quito,2027-06-21,nauticalDawn,19414,NOAA JS, zenith changed
+Quito,2027-06-21,astronomicalDawn,17834,NOAA JS, zenith changed
+Quito,2027-06-21,sunrise,22320,NOAA table
+Quito,2027-06-21,solarNoon,44135,NOAA table
+Quito,2027-06-21,goldenHourEnd,24128,NOAA JS, zenith changed
+Quito,2027-06-21,goldenHourStart,64156,NOAA JS, zenith changed
+Quito,2027-06-21,sunset,65940,NOAA table
+Quito,2027-06-21,civilDusk,67296,NOAA JS, zenith changed
+Quito,2027-06-21,nauticalDusk,68869,NOAA JS, zenith changed
+Quito,2027-06-21,astronomicalDusk,70449,NOAA JS, zenith changed
+Quito,2027-07-25,civilDawn,21312,NOAA JS, zenith changed
+Quito,2027-07-25,nauticalDawn,19781,NOAA JS, zenith changed
+Quito,2027-07-25,astronomicalDawn,18245,NOAA JS, zenith changed
+Quito,2027-07-25,sunrise,22620,NOAA table
+Quito,2027-07-25,solarNoon,44426,NOAA table
+Quito,2027-07-25,goldenHourEnd,24371,NOAA JS, zenith changed
+Quito,2027-07-25,goldenHourStart,64482,NOAA JS, zenith changed
+Quito,2027-07-25,sunset,66240,NOAA table
+Quito,2027-07-25,civilDusk,67539,NOAA JS, zenith changed
+Quito,2027-07-25,nauticalDusk,69069,NOAA JS, zenith changed
+Quito,2027-07-25,astronomicalDusk,70603,NOAA JS, zenith changed
+Quito,2027-09-23,civilDawn,20542,NOAA JS, zenith changed
+Quito,2027-09-23,nauticalDawn,19102,NOAA JS, zenith changed
+Quito,2027-09-23,astronomicalDawn,17662,NOAA JS, zenith changed
+Quito,2027-09-23,sunrise,21780,NOAA table
+Quito,2027-09-23,solarNoon,43587,NOAA table
+Quito,2027-09-23,goldenHourEnd,23421,NOAA JS, zenith changed
+Quito,2027-09-23,goldenHourStart,63731,NOAA JS, zenith changed
+Quito,2027-09-23,sunset,65340,NOAA table
+Quito,2027-09-23,civilDusk,66611,NOAA JS, zenith changed
+Quito,2027-09-23,nauticalDusk,68050,NOAA JS, zenith changed
+Quito,2027-09-23,astronomicalDusk,69490,NOAA JS, zenith changed
+Quito,2027-12-21,civilDawn,20719,NOAA JS, zenith changed
+Quito,2027-12-21,nauticalDawn,19145,NOAA JS, zenith changed
+Quito,2027-12-21,astronomicalDawn,17563,NOAA JS, zenith changed
+Quito,2027-12-21,sunrise,22080,NOAA table
+Quito,2027-12-21,solarNoon,43901,NOAA table
+Quito,2027-12-21,goldenHourEnd,23860,NOAA JS, zenith changed
+Quito,2027-12-21,goldenHourStart,63972,NOAA JS, zenith changed
+Quito,2027-12-21,sunset,65760,NOAA table
+Quito,2027-12-21,civilDusk,67113,NOAA JS, zenith changed
+Quito,2027-12-21,nauticalDusk,68687,NOAA JS, zenith changed
+Quito,2027-12-21,astronomicalDusk,70269,NOAA JS, zenith changed
