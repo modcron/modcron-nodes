@@ -32,7 +32,7 @@ import java.util.List;
             + " messages and made again on the next message after it is lost (or after each message,"
             + " if so set). These go to the error output with the message unchanged: a refused or"
             + " lost connection, a name that does not resolve, a time limit passed, TLS that does"
-            + " not trust the device, data larger than the largest frame or not fitting the framing,"
+            + " not trust the device's certificate (in words naming both ways out), data larger than the largest frame or not fitting the framing,"
             + " a missing value or attachment, and a connection the server has no room for. A test"
             + " run connects to nothing and sends nothing: it logs the device, TLS, the framing and"
             + " the first 200 bytes it would send, so this node is safe to simulate.")
@@ -57,6 +57,13 @@ public class TcpOut implements ProcessNode<TcpOut.Config> {
               defaultValue = "false",
               help = NetworkNodes.TLS_HELP)
           Boolean tls,
+      @Field(
+              label = "Don't check the server's certificate",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              showWhen = "tls=true",
+              help = NetworkNodes.SKIP_TLS_HELP)
+          Boolean skipTlsChecks,
       @Field(
               label = "Send",
               kind = FieldKind.PATH,
@@ -148,6 +155,7 @@ public class TcpOut implements ProcessNode<TcpOut.Config> {
           host,
           port,
           tls,
+          skipTlsChecks,
           encoding,
           framing,
           delimiter,
@@ -184,7 +192,9 @@ public class TcpOut implements ProcessNode<TcpOut.Config> {
     NetworkNodes.Outgoing data = NetworkNodes.outgoing(in, c.send(), c.encoding());
     byte[] frame = t.frame(data.bytes());
     if (link == null) {
-      link = new NetworkNodes.Link(host, NetworkNodes.hostOf(c.host()), c.port(), t.options());
+      link =
+          new NetworkNodes.Link(
+              host, NetworkNodes.hostOf(c.host()), c.port(), t.options(), t.trust());
     }
     try {
       try {
@@ -196,7 +206,7 @@ public class TcpOut implements ProcessNode<TcpOut.Config> {
                 NetworkNodes.wouldSend(
                     "TCP Out would send to "
                         + NetworkNodes.target(c.host(), c.port())
-                        + (t.tlsOn() ? " with TLS" : "")
+                        + t.tlsWords()
                         + ", framing "
                         + t.describeFraming()
                         + ":",
@@ -209,6 +219,12 @@ public class TcpOut implements ProcessNode<TcpOut.Config> {
       if (Boolean.TRUE.equals(c.closeAfterEach())) link.drop();
     }
     return Outputs.to("out", in);
+  }
+
+  /** Whether the device's certificate is not checked: the option, with TLS. */
+  @Override
+  public boolean skipsTlsChecks(Config c, ServiceView services) {
+    return c.tcp().trust() == com.modcron.node.TlsTrust.UNVERIFIED;
   }
 
   @Override

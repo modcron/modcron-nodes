@@ -35,7 +35,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " These go to the error output with the message unchanged: a refused connection, a"
             + " name that does not resolve, a time limit passed, a connection lost or closed by the"
             + " device before the whole answer came, an answer larger than the largest frame,"
-            + " TLS that does not trust the device, data not fitting the framing, a missing value"
+            + " TLS that does not trust the device's certificate (in words naming both ways out),"
+            + " data not fitting the framing, a missing value"
             + " or attachment, and a connection the server has no room for. A request is never"
             + " tried again after the connection is lost, because the device may have acted on it."
             + " A test run connects to nothing and sends nothing: Result path gets {simulated, the"
@@ -62,6 +63,13 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
               defaultValue = "false",
               help = NetworkNodes.TLS_HELP)
           Boolean tls,
+      @Field(
+              label = "Don't check the server's certificate",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              showWhen = "tls=true",
+              help = NetworkNodes.SKIP_TLS_HELP)
+          Boolean skipTlsChecks,
       @Field(
               label = "Send",
               kind = FieldKind.PATH,
@@ -191,6 +199,7 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
           host,
           port,
           tls,
+          skipTlsChecks,
           encoding,
           framing,
           delimiter,
@@ -227,7 +236,9 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
     byte[] frame = t.frame(data.bytes());
     String resultPath = c.resultPath() == null || c.resultPath().isBlank() ? "payload" : c.resultPath();
     if (link == null) {
-      link = new NetworkNodes.Link(host, NetworkNodes.hostOf(c.host()), c.port(), t.options());
+      link =
+          new NetworkNodes.Link(
+              host, NetworkNodes.hostOf(c.host()), c.port(), t.options(), t.trust());
     }
     byte[] answer;
     try {
@@ -297,12 +308,18 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
             NetworkNodes.wouldSend(
                 "TCP Request would send to "
                     + NetworkNodes.target(c.host(), c.port())
-                    + (t.tlsOn() ? " with TLS" : "")
+                    + t.tlsWords()
                     + ", framing "
                     + t.describeFraming()
                     + ":",
                 p));
     return write(in, resultPath, r);
+  }
+
+  /** Whether the device's certificate is not checked: the option, with TLS. */
+  @Override
+  public boolean skipsTlsChecks(Config c, ServiceView services) {
+    return c.tcp().trust() == com.modcron.node.TlsTrust.UNVERIFIED;
   }
 
   @Override

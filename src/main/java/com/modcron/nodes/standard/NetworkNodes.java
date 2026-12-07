@@ -12,6 +12,7 @@ import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.TcpConnection;
 import com.modcron.node.TcpOptions;
+import com.modcron.node.TlsTrust;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
@@ -61,9 +62,16 @@ final class NetworkNodes {
   static final String PORT_HELP = "The device's TCP port, 1 to 65535.";
   static final String UDP_PORT_HELP = "The device's UDP port, 1 to 65535.";
   static final String TLS_HELP =
-      "Speak TLS. The device's certificate is checked against the system's trusted certificates"
-          + " and its name against Host, so a device with a self-signed certificate fails until"
-          + " it is trusted by the system; there is no option not to verify.";
+      "Speak TLS. The device's certificate is checked against the authorities this server trusts"
+          + " (Java's own, or one in modcron.tls.extra-certificates) and its name against Host,"
+          + " so a device with a self-signed certificate is refused until its certificate is put"
+          + " there, or 'Don't check the server's certificate' is on.";
+  static final String SKIP_TLS_HELP =
+      "Off (the default): the device's certificate is checked, as TLS says. On: it is not checked"
+          + " at all (any issuer, self-signed, expired, any name), for a device whose certificate"
+          + " cannot be put in the server's trusted authorities. Anyone on the network path could"
+          + " then read or change what is sent and answered. The draft check and the node log say"
+          + " so.";
   static final String SEND_HELP =
       "Where the data to send is in the message; payload by default. A string is sent as text in"
           + " Encoding. An attachment (attachments.name) or an object {bytes: <base64 text>} is"
@@ -265,6 +273,7 @@ final class NetworkNodes {
       String host,
       Integer port,
       Boolean tls,
+      Boolean skipTlsChecks,
       String encoding,
       String framing,
       String delimiter,
@@ -280,6 +289,19 @@ final class NetworkNodes {
 
     boolean tlsOn() {
       return Boolean.TRUE.equals(tls);
+    }
+
+    /** For a test run's line: "", " with TLS", or " with TLS, not checking its certificate". */
+    String tlsWords() {
+      if (!tlsOn()) return "";
+      return trust() == TlsTrust.UNVERIFIED ? " with TLS, not checking its certificate" : " with TLS";
+    }
+
+    /** Whether the device's certificate is checked: unless the option is on, with TLS. */
+    TlsTrust trust() {
+      return tlsOn() && Boolean.TRUE.equals(skipTlsChecks)
+          ? TlsTrust.UNVERIFIED
+          : TlsTrust.VERIFIED;
     }
 
     String framingName() {
@@ -491,13 +513,15 @@ final class NetworkNodes {
     private final String hostName;
     private final int port;
     private final TcpOptions options;
+    private final TlsTrust trust;
     private volatile TcpConnection connection;
 
-    Link(NodeHost<?> host, String hostName, int port, TcpOptions options) {
+    Link(NodeHost<?> host, String hostName, int port, TcpOptions options, TlsTrust trust) {
       this.host = host;
       this.hostName = hostName;
       this.port = port;
       this.options = options;
+      this.trust = trust;
     }
 
     /**
@@ -509,7 +533,7 @@ final class NetworkNodes {
       if (c != null && c.isOpen()) return c;
       drop();
       Network network = host.network();
-      c = network.connect(hostName, port, options);
+      c = network.connect(hostName, port, options, trust);
       connection = c;
       return c;
     }
