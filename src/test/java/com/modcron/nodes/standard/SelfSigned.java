@@ -145,6 +145,69 @@ final class SelfSigned {
     return s;
   }
 
+  /**
+   * A wss:// server on 127.0.0.1, as small as a WebSocket server can be: it takes the opening
+   * handshake, sends one text frame "hello" and keeps the connection until the client or the test
+   * closes it.
+   */
+  static SSLServerSocket wssHello() throws Exception {
+    SSLServerSocket s =
+        (SSLServerSocket)
+            serverContext()
+                .getServerSocketFactory()
+                .createServerSocket(0, 5, InetAddress.getLoopbackAddress());
+    Thread.ofPlatform()
+        .daemon()
+        .start(
+            () -> {
+              while (!s.isClosed()) {
+                try {
+                  var c = s.accept();
+                  Thread.ofPlatform().daemon().start(() -> helloOver(c));
+                } catch (java.io.IOException e) {
+                  return;
+                }
+              }
+            });
+    return s;
+  }
+
+  private static void helloOver(java.net.Socket c) {
+    try (c) {
+      var in =
+          new java.io.BufferedReader(
+              new java.io.InputStreamReader(c.getInputStream(), StandardCharsets.ISO_8859_1));
+      String key = null;
+      for (String line; (line = in.readLine()) != null && !line.isEmpty(); ) {
+        if (line.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:"))
+          key = line.substring(line.indexOf(':') + 1).strip();
+      }
+      String accept =
+          java.util.Base64.getEncoder()
+              .encodeToString(
+                  java.security.MessageDigest.getInstance("SHA-1")
+                      .digest(
+                          (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+                              .getBytes(StandardCharsets.ISO_8859_1)));
+      var out = c.getOutputStream();
+      out.write(
+          ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  + "Sec-WebSocket-Accept: "
+                  + accept
+                  + "\r\n\r\n")
+              .getBytes(StandardCharsets.ISO_8859_1));
+      byte[] hello = "hello".getBytes(StandardCharsets.UTF_8);
+      out.write(new byte[] {(byte) 0x81, (byte) hello.length});
+      out.write(hello);
+      out.flush();
+      while (c.getInputStream().read() >= 0) {
+        // until the client goes
+      }
+    } catch (Exception e) {
+      // the client refused the handshake, or the test ended
+    }
+  }
+
   /** The draft check's warnings for the node under test. */
   static List<String> warnings(NodeHarness h) {
     return h.engine().configure().check().problems().stream()

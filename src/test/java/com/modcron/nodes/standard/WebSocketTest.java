@@ -143,6 +143,7 @@ class WebSocketTest {
     node.start(h);
     assertThat(h.wsConnectUrl.toString()).isEqualTo("wss://example.test/feed");
     assertThat(h.wsConnectHeaders).containsEntry("Authorization", "Bearer x");
+    assertThat(h.wsConnectTrust).isEqualTo(com.modcron.node.TlsTrust.VERIFIED);
     var conn = TestHost.connection("c1", "wss://example.test/feed");
     h.wsHandler.opened(conn);
     h.wsHandler.closed(conn, 1006, "gone");
@@ -165,7 +166,19 @@ class WebSocketTest {
     new WebSocketIn().start(noRetry);
     noRetry.wsHandler.closed(TestHost.connection("c", "ws://x.test/f"), 1006, "refused");
     assertThat(noRetry.failures).hasSize(1);
-    assertThat(noRetry.failures.getFirst().getMessage()).contains("1006");
+    // a 1006 before it opened is the engine's connect failing: its words are said as they are
+    assertThat(noRetry.failures.getFirst().getMessage())
+        .isEqualTo("The WebSocket connection is down: refused");
+    var dropped =
+        new TestHost<>(
+            new WebSocketIn.Config(
+                "connect", null, "ws://x.test/f", null, false, null, null, null));
+    dropped.recordFailures = true;
+    new WebSocketIn().start(dropped);
+    var open = TestHost.connection("d", "ws://x.test/f");
+    dropped.wsHandler.opened(open);
+    dropped.wsHandler.closed(open, 1006, "gone");
+    assertThat(dropped.failures.getFirst().getMessage()).contains("closed with 1006 gone");
   }
 
   @Test

@@ -5,10 +5,12 @@ import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
 import com.modcron.node.Message;
+import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
 import com.modcron.node.Overloaded;
 import com.modcron.node.Problem;
 import com.modcron.node.Registration;
+import com.modcron.node.TlsTrust;
 import com.modcron.node.TriggerDisabled;
 import com.modcron.node.TriggerHost;
 import com.modcron.node.TriggerNode;
@@ -38,7 +40,9 @@ import tools.jackson.databind.node.ObjectNode;
         "Receives WebSocket messages and sends each one into the flow. In 'listen' mode it accepts"
             + " connections on a path of the server's HTTP listener for flows"
             + " (ws://host:port/hooks/<namespace id>/<path>); in 'connect' mode it connects out to"
-            + " a WebSocket server. Each text or binary frame becomes one message by 'out', with"
+            + " a WebSocket server; for a wss:// URL its certificate is checked unless 'Don't check"
+            + " the server's certificate' is on, and one this server does not trust is said in"
+            + " words naming both ways out (log, alarm). Each text or binary frame becomes one message by 'out', with"
             + " the payload {connectionId, path, payload}: the text, parsed as JSON when it is a"
             + " JSON object or array (see 'Text as'), and a binary frame as an attachment named"
             + " payload with the payload field left out and size added. The connection id lets a"
@@ -180,7 +184,47 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
                       + " the message is dropped, and the node log says so. In connect mode the"
                       + " remote is the sender: the connection stays and the node's alarm says how"
                       + " many messages were dropped.")
-          String whenBusy) {
+          String whenBusy,
+      @Field(
+              label = "Don't check the server's certificate",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              showWhen = "mode=connect",
+              help =
+                  "For a wss:// URL. Off (the default): the server's certificate must come from an"
+                      + " authority this server trusts (Java's own, or one in"
+                      + " modcron.tls.extra-certificates) and name the host. On: it is not checked"
+                      + " at all (any issuer, self-signed, expired, any name), for a server whose"
+                      + " certificate cannot be put there. Anyone on the network path could then"
+                      + " read or change the messages both ways, the headers included. The draft"
+                      + " check and the node log say so.")
+          Boolean skipTlsChecks) {
+
+    /** Without 'Don't check the server's certificate' (off). */
+    public Config(
+        String mode,
+        String path,
+        String url,
+        Map<String, String> headers,
+        Boolean reconnect,
+        String textAs,
+        Boolean connectEvents,
+        Boolean disconnectEvents,
+        String listener,
+        String whenBusy) {
+      this(
+          mode,
+          path,
+          url,
+          headers,
+          reconnect,
+          textAs,
+          connectEvents,
+          disconnectEvents,
+          listener,
+          whenBusy,
+          null);
+    }
 
     /** With no 'When the flow is busy' setting: close. */
     Config(
@@ -399,8 +443,9 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
               .connect(
                   URI.create(c.url().strip()),
                   c.headers() == null ? Map.of() : c.headers(),
-                  handler(host, true));
-    } catch (RuntimeException e) {
+                  handler(host, true),
+                  skipsTlsChecks(c, null) ? TlsTrust.UNVERIFIED : TlsTrust.VERIFIED);
+    } catch (RuntimeException | NodeError e) {
       // never the address itself: it may carry a token
       String why = withoutAddresses(e.getMessage());
       host.log().warn("Cannot connect: " + why);
@@ -601,8 +646,12 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
 
   private WebSocketHandler handler(TriggerHost<Config> host, boolean outgoing) {
     return new WebSocketHandler() {
+      /** Whether this connection opened: one that never did was closed by the engine's connect. */
+      private volatile boolean opened;
+
       @Override
       public void opened(WebSocketConnection connection) {
+        opened = true;
         if (outgoing) {
           // Not at the open: a connection this server refuses may open first and be closed with
           // 4013 just after. Only one that stays open a while ends the wait's growth and the
@@ -693,8 +742,12 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
           refused(host, reason);
         } else if (outgoing) {
           // not ended here: one alarm stands while the node is not connected
-          // the engine's own words for a connect that failed are said as they are
-          boolean couldNot = reason != null && reason.startsWith("could not connect");
+          // the engine's own words for a connect that failed are said as they are (an untrusted
+          // certificate, the outbound proxy: 1006 before it opened)
+          boolean couldNot =
+              reason != null
+                  && (reason.startsWith("could not connect")
+                      || (!opened && code == 1006 && !reason.isBlank()));
           lost(
               host,
               couldNot
@@ -847,6 +900,15 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
    * In connect mode, the WebSocket it makes out: declared so the deploy counts it; the
    * engine opens and charges it when the node connects (100 KB, 140 over wss).
    */
+  /** In connect mode to a wss:// URL, with the option on: the server's certificate is not checked. */
+  @Override
+  public boolean skipsTlsChecks(Config c, com.modcron.node.ServiceView services) {
+    return "connect".equals(c.mode())
+        && c.url() != null
+        && c.url().strip().toLowerCase(java.util.Locale.ROOT).startsWith("wss:")
+        && Boolean.TRUE.equals(c.skipTlsChecks());
+  }
+
   @Override
   public List<com.modcron.node.ConnectionNeed> connections(
       Config c, com.modcron.node.ServiceView services) {
