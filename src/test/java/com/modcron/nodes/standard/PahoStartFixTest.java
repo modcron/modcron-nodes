@@ -109,7 +109,9 @@ class PahoStartFixTest {
         "Paho changed under our patched copies of CommsReceiver, CommsSender and CommsCallback"
             + " (src/main/java/org/eclipse/paho/client/mqttv3/internal). Take the three files again"
             + " from the new release's sources and apply the start() fix (Paho issue #850) again, or"
-            + " delete them if the release fixes it; then update PAHO_VERSION and ORIGINALS here.";
+            + " delete them if the release fixes it; then update PAHO_VERSION and ORIGINALS here."
+            + " Check too that the private fields PahoTeardown and MqttShared.pahoInbound read"
+            + " through reflection are still there under the same names.";
     try (JarFile jar = new JarFile(paho.toFile())) {
       assertThat(jar.getManifest().getMainAttributes().getValue("Bundle-Version"))
           .as(why)
