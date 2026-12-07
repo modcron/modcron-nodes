@@ -29,7 +29,8 @@ import tools.jackson.databind.node.ObjectNode;
     outputs = {"out", "done"},
     simulateSafe = true,
     description =
-        "Reads a file from one of the server's file areas (area:path, such as files:in/a.csv). Read"
+        "Reads a file named by an area and a path, such as files:in/a.csv, or by a whole path from"
+            + " the root, such as /mnt/x/a.csv, where the server allows any path. Read"
             + " as 'attachment' (the default) sends the whole file on as an attachment named after"
             + " the file, with {area, path, size, modified} as the payload; 'text' sends it as text"
             + " in payload.text. Both refuse a file larger than the size limit. 'lines' and"
@@ -64,21 +65,26 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               templates = true,
               defaultValue = "\"{{payload.file}}\"",
               help =
-                  "The file, as area:path, such as files:in/orders.csv. The default,"
+                  "The file: an area and a path, such as files:in/orders.csv; a whole path from the"
+                      + " root, such as /mnt/x/a.csv, where the server allows any path. The default,"
                       + " {{payload.file}}, is the file the message names (File Watch sends it as"
                       + " payload.file): the message chooses the file, in any area this namespace"
-                      + " may use; to allow only one area, set Only in area. Otherwise the path may"
-                      + " contain {{path}} templates, such as files:in/{{payload.name}}. A path"
-                      + " from the message is checked when it is read: one leading out of the area,"
-                      + " or in an area this namespace may not use, goes to the error output.")
+                      + " may use, or anywhere on the machine if the server allows any path; to"
+                      + " allow only one area, set Only in area. Otherwise the path may contain"
+                      + " {{path}} templates, such as files:in/{{payload.name}}. A path from the"
+                      + " message is checked when it is read: one leading out of the area, or in an"
+                      + " area this namespace may not use, or (where the server does not allow any"
+                      + " path) a whole path, goes to the error output.")
           String file,
       @Field(
               label = "Only in area",
               kind = FieldKind.TEXT,
               help =
                   "Optional: the name of one file area, such as files. A message that names a file"
-                      + " in another area goes to the error output, in words. Empty (the default):"
-                      + " any area this namespace may use. Set it when File is taken from a message"
+                      + " in another area goes to the error output, in words, and so does a whole"
+                      + " path such as /mnt/x/a.csv, which names no area. Empty (the default):"
+                      + " any area this namespace may use, and a whole path where the server allows"
+                      + " any path. Set it when File is taken from a message"
                       + " you do not control, such as an HTTP In request.")
           String onlyInArea,
       @Field(
@@ -195,8 +201,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
 
   private static ObjectNode about(FileRef f, long size, NodeHost<?> host) throws NodeError {
     ObjectNode p = host.json().objectNode();
-    p.put("area", f.area());
-    p.put("path", f.path());
+    FileNodes.where(p, f);
     p.put("size", size);
     var m = f.modified();
     if (m != null) p.put("modified", m.toString());
@@ -466,8 +471,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       parts.add(SplitParts.mark(in.withPayload(p), in.id(), i, lines.size(), "string", "\n"));
     }
     ObjectNode page = Paging.pagePayload(finished, nextAt, "lines", lines.size());
-    page.put("area", f.area());
-    page.put("path", f.path());
+    FileNodes.where(page, f);
     page.put("total", total);
     page.put("replaced", replaced);
     return pageOutputs(in, parts, page, finished);
@@ -584,8 +588,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       marked.add(SplitParts.mark(m, in.id(), i, parts.size(), "array", null));
     }
     ObjectNode page = Paging.pagePayload(finished, nextAt, "chunks", parts.size());
-    page.put("area", f.area());
-    page.put("path", f.path());
+    FileNodes.where(page, f);
     page.put("total", total);
     return pageOutputs(in, marked, page, finished);
   }
@@ -612,8 +615,8 @@ public class FileRead implements ProcessNode<FileRead.Config> {
                 "onlyInArea",
                 "A caller of "
                     + String.join(" or ", callers)
-                    + " can choose which file this node reads, in any area this namespace may use:"
-                    + " set Only in area, or give the File a fixed folder."));
+                    + " can choose which file this node reads, in any area this namespace may use, or"
+                    + " anywhere on the machine if the server allows any path: set Only in area, or give the File a fixed folder."));
     }
     if (c.onlyInArea() != null && !c.onlyInArea().isBlank() && !c.onlyInArea().strip().matches("[^:/\\s]+"))
       problems.add(

@@ -35,14 +35,16 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "file-export",
     simulateSafe = true,
     description =
-        "Writes a file in one of the server's file areas (area:path, such as files:out/a.csv),"
+        "Writes a file named by an area and a path, such as files:out/a.csv, or by a whole path from"
+            + " the root, such as /mnt/x/a.csv, where the server allows any path,"
             + " from an attachment of the message (the default) or from text in its payload."
             + " 'replace' writes a new file and puts it in place in one step, so a reader never"
             + " sees half of it, and a write that fails part-way leaves the old file as it was;"
             + " 'append' adds to the end (for logs, or CSV rows one message at a time), making the"
             + " file if needed, and a failed append may leave part of what it was adding at the"
             + " end; 'create-new' refuses a file that exists. The"
-            + " message goes on by 'out' with payload.file = {area, path, size, written}: the"
+            + " message goes on by 'out' with payload.file = {area, path, size, written} (a whole path"
+            + " has no area: {path, size, written}): the"
             + " file's size after the write and the bytes written (a payload that is not an"
             + " object becomes {file}). Every failure goes to the error output in words, naming the"
             + " file: a path leading out of the area, no attachment or text to write, a file that"
@@ -65,10 +67,13 @@ public class FileWrite implements ProcessNode<FileWrite.Config> {
               required = true,
               templates = true,
               help =
-                  "The file, as area:path, such as files:out/report.csv. The path may contain"
-                      + " {{path}} templates, such as files:out/{{payload.date}}.csv; the area is"
-                      + " written as it is. A path from the message is checked when it is written:"
-                      + " one leading out of the area goes to the error output.")
+                  "The file: an area and a path, such as files:out/report.csv; a whole path from the"
+                      + " root, such as /mnt/x/report.csv, where the server allows any path. The"
+                      + " path may contain {{path}} templates, such as"
+                      + " files:out/{{payload.date}}.csv; the area is written as it is. A path from"
+                      + " the message is checked when it is written: one leading out of the area"
+                      + " (or, where the server does not allow any path, a whole path) goes to the"
+                      + " error output.")
           String file,
       @Field(
               label = "Write",
@@ -150,9 +155,9 @@ public class FileWrite implements ProcessNode<FileWrite.Config> {
         };
     Content content = content(in, c, mode);
     if (Boolean.FALSE.equals(c.makeFolders())) {
-      int slash = f.path().lastIndexOf('/');
-      if (slash > 0) {
-        FileRef folder = host.files().file(f.area(), f.path().substring(0, slash));
+      String parent = FileNodes.parentFolder(f);
+      if (parent != null) {
+        FileRef folder = host.files().file(f.area(), parent);
         if (!folder.isDirectory())
           throw new NodeError(
               "There is no folder "
@@ -164,8 +169,7 @@ public class FileWrite implements ProcessNode<FileWrite.Config> {
     }
     if (f.isDirectory()) throw new NodeError(f.text() + " is a folder, not a file.");
     ObjectNode result = host.json().objectNode();
-    result.put("area", f.area());
-    result.put("path", f.path());
+    FileNodes.where(result, f);
     try {
       // put in place only if the whole content was written
       f.write(wm, out -> out.write(content.bytes()));

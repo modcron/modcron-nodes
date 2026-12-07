@@ -29,10 +29,12 @@ import tools.jackson.databind.node.ObjectNode;
     category = "triggers",
     icon = "folder-open",
     description =
-        "Sends a message for each new, changed or deleted file in a folder of one of the server's"
-            + " file areas (area:path, such as files:in). Each change is one message, in the order"
+        "Sends a message for each new, changed or deleted file in a folder named by an area and a"
+            + " path, such as files:in, or by a whole path from the root, such as /mnt/x/in, where"
+            + " the server allows any path. Each change is one message, in the order"
             + " the changes were seen, never merged: payload {area, path, file, kind, size,"
-            + " modified, at}, where file is area:path, kind is new, changed or deleted (also the"
+            + " modified, at}, where file is the reference to read it by (area:path, or the whole"
+            + " path, which has no area: then the payload has no area and path is the whole path), kind is new, changed or deleted (also the"
             + " message's tag), size and modified are the file's when the change was seen (empty"
             + " for a deleted file) and at is when the change was seen. To read the file, wire this"
             + " node to File Read: its File defaults to {{payload.file}}, so with no settings it"
@@ -79,7 +81,9 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
               kind = FieldKind.FILE,
               required = true,
               help =
-                  "The folder to watch, as area:path, such as files:in. A folder, not a file."
+                  "The folder to watch: an area and a path, such as files:in; a whole path from the"
+                      + " root, such as /mnt/x/in, where the server allows any path. A folder, not"
+                      + " a file."
                       + " It must exist when the node starts; if it does not, or is a file, the"
                       + " node's alarm says so and nothing is watched. Only one folder; no"
                       + " templates (a trigger has no message).")
@@ -187,8 +191,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     if (glob != null && !glob.matches(java.nio.file.Path.of(FileNodes.name(change.file())))) return;
     ObjectNode p = host.json().objectNode();
     FileRef f = change.file();
-    p.put("area", f.area());
-    p.put("path", f.path());
+    FileNodes.where(p, f);
     p.put("file", f.text());
     p.put("kind", kind);
     if (change.kind() == FileChange.Kind.DELETED) {
@@ -247,7 +250,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
       if (c.folder().contains("{{"))
         problems.add(
             Problem.error("folder", "The folder has no templates: write it as area:path."));
-      else if (c.folder().indexOf(':') <= 0)
+      else if (c.folder().indexOf(':') <= 0 && !FileNodes.wholePath(c.folder()))
         problems.add(
             Problem.error(
                 "folder",

@@ -254,7 +254,8 @@ class FileWatchFlowTest {
     Map<String, Object> hook = Map.of("path", "/orders");
     String words =
         "A caller of Orders hook can choose which file this node reads, in any area this namespace may"
-            + " use: set Only in area, or give the File a fixed folder.";
+            + " use, or anywhere on the machine if the server allows any path: set Only in area,"
+            + " or give the File a fixed folder.";
     assertThat(readWarnings("http-in", hook, Map.of())).containsExactly(words);
     stop();
     assertThat(readWarnings("http-in", hook, Map.of("file", "{{payload.body.file}}")))

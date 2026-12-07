@@ -9,6 +9,7 @@ import com.modcron.node.Path;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
+import tools.jackson.databind.node.ObjectNode;
 
 /** What File Read and File Write share: the file a message names, and words for failures. */
 final class FileNodes {
@@ -33,6 +34,13 @@ final class FileNodes {
     } catch (IllegalArgumentException e) {
       throw new NodeError("File: " + e.getMessage(), e);
     }
+    if (onlyArea != null && !onlyArea.isBlank() && wholePath(text))
+      throw new NodeError(
+          "The file '"
+              + text
+              + "' is a whole path, which names no area: this node reads only in the area '"
+              + onlyArea.strip()
+              + "' (its Only in area setting).");
     if (onlyArea != null && !onlyArea.isBlank()) {
       int colon = text.indexOf(':');
       String area = colon < 0 ? text : text.substring(0, colon);
@@ -45,6 +53,33 @@ final class FileNodes {
                 + "': this node reads only in that area (its Only in area setting).");
     }
     return host.files().file(text);
+  }
+
+  /**
+   * Whether the text is a whole path from the root (/mnt/x/a.csv, or C:/x on a machine with
+   * drives) rather than area:path. Only for choosing words: core decides what is allowed.
+   */
+  static boolean wholePath(String text) {
+    return text.startsWith("/") || text.startsWith("\\") || text.matches("[A-Za-z]:[/\\\\].*");
+  }
+
+  /**
+   * Puts where the file is into a payload: {@code area} only when it has one (a whole path has
+   * none), and {@code path}. Use {@code f.text()} for the reference to show, never area + ":" +
+   * path.
+   */
+  static void where(ObjectNode p, FileRef f) {
+    if (!f.area().isEmpty()) p.put("area", f.area());
+    p.put("path", f.path());
+  }
+
+  /** The folder a file is in, as a path within its area (or the whole path); null at the top. */
+  static String parentFolder(FileRef f) {
+    String p = f.path();
+    int slash = p.lastIndexOf('/');
+    if (slash <= 0) return null;
+    if (f.area().isEmpty() && slash == 2 && p.matches("[A-Za-z]:/.*")) return null; // C:/a.csv
+    return p.substring(0, slash);
   }
 
   /** The file's name, the last part of its path. */
