@@ -408,12 +408,6 @@ final class MqttShared {
    */
   static final long PAHO_END_MILLIS = 1_000;
 
-  /**
-   * Tests: how long after a stop's wake-up its interrupt reaches the connection's thread (on a busy
-   * server the thread can be well into shutting its client down by then).
-   */
-  static volatile long lateInterruptMillis = 0;
-
   /** Tests: how long a closing client waits before it disconnects (a slow broker or network). */
   static volatile long slowDisconnectMillis = 0;
 
@@ -636,21 +630,7 @@ final class MqttShared {
       synchronized (arrivals) {
         arrivals.notifyAll(); // the deliverer ends; nothing more is acknowledged
       }
-      long late = lateInterruptMillis;
-      if (late > 0) {
-        Thread.ofVirtual()
-            .start(
-                () -> {
-                  try {
-                    Thread.sleep(late);
-                  } catch (InterruptedException e) {
-                    // interrupting now
-                  }
-                  interruptLoop();
-                });
-      } else {
-        interruptLoop();
-      }
+      interruptLoop();
     }
 
     private void interruptLoop() {

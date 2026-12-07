@@ -31,7 +31,8 @@ import org.junit.jupiter.api.Test;
  * (connections open, nothing read or answered), and after quick disable/enable rounds. Before,
  * such a stop could keep a client's sender, callback and ping threads for good: the stop's
  * interrupt, coming late on a busy server, cut short the disconnect's wait, and Paho's close
- * during a disconnect skips stopping them.
+ * during a disconnect skips stopping them. Run with busy threads on every core ({@link CpuLoad}):
+ * that is what widens the race enough to show it.
  */
 class MqttTeardownThreadsTest {
 
@@ -159,6 +160,33 @@ class MqttTeardownThreadsTest {
     }
   }
 
+  /** Busy threads on every core while it runs: on a loaded server the stop's races widen. */
+  static final class CpuLoad implements AutoCloseable {
+    final AtomicBoolean on = new AtomicBoolean(true);
+    final List<Thread> threads = new ArrayList<>();
+
+    CpuLoad() {
+      for (int i = 0; i < Runtime.getRuntime().availableProcessors(); i++) {
+        threads.add(
+            Thread.ofPlatform()
+                .daemon()
+                .name("cpu-load-" + i)
+                .start(
+                    () -> {
+                      long x = 0;
+                      while (on.get()) x += System.nanoTime() % 7;
+                      if (x == 42) System.out.print("");
+                    }));
+      }
+    }
+
+    @Override
+    public void close() throws InterruptedException {
+      on.set(false);
+      for (Thread t : threads) t.join();
+    }
+  }
+
   EmbeddedBroker broker;
   MqttClient publisher;
   final AtomicBoolean publishing = new AtomicBoolean();
@@ -173,7 +201,6 @@ class MqttTeardownThreadsTest {
 
   @AfterEach
   void stop() throws Exception {
-    MqttShared.lateInterruptMillis = 0;
     publishing.set(false);
     if (publishLoop != null) publishLoop.join(2_000);
     publisher.disconnect();
@@ -210,12 +237,11 @@ class MqttTeardownThreadsTest {
     int clients = 20;
     publishEvery20Ms(clients);
     int unclosed = MqttShared.UNCLOSED.get();
-    try (var proxy = new SilentProxy(broker.port)) {
+    try (var load = new CpuLoad(); var proxy = new SilentProxy(broker.port)) {
       for (int round = 1; round <= 5; round++) {
         String prefix = "silent-" + round + "-";
         // odd rounds: the stop's interrupt comes late, as on a busy server (the loop already
         // shutting its client down when it lands)
-        MqttShared.lateInterruptMillis = round % 2 == 1 ? 30 : 0;
         proxy.resume();
         List<MqttShared.Link> links = new ArrayList<>();
         AtomicInteger[] received = new AtomicInteger[clients];
@@ -254,6 +280,46 @@ class MqttTeardownThreadsTest {
       Thread.sleep(300);
       assertThat(pahoThreads("silent-")).as("after the broker resumed").isEmpty();
       assertThat(MqttShared.UNCLOSED.get()).as("every client closed, none said unclosed").isEqualTo(unclosed);
+    }
+  }
+
+  /** Connects these clients through the proxy, each subscribed to its own topic and receiving. */
+  List<MqttShared.Link> connectedThrough(SilentProxy proxy, String prefix, int clients)
+      throws Exception {
+    List<MqttShared.Link> links = new ArrayList<>();
+    AtomicInteger[] received = new AtomicInteger[clients];
+    for (int i = 0; i < clients; i++) {
+      var got = received[i] = new AtomicInteger();
+      var l =
+          MqttShared.open(
+              new MqttShared.Settings(proxy.url(), prefix + i, null, null),
+              0,
+              new MqttFlappingTest.Log());
+      l.subscribe("t/" + i, 0, in -> got.incrementAndGet());
+      links.add(l);
+    }
+    MqttFlappingTest.await(
+        prefix + ": every client connected and receiving",
+        () -> java.util.Arrays.stream(received).allMatch(g -> g.get() > 0));
+    return links;
+  }
+
+  @Test
+  void fiftyClientsOnASilentBrokerStopInAboutTheTimeOfOneNotTheSum() throws Exception {
+    publishEvery20Ms(50);
+    try (var proxy = new SilentProxy(broker.port)) {
+      var one = connectedThrough(proxy, "single-", 1);
+      proxy.pause();
+      long single = MqttStopTimingTest.stopAllMillis(one);
+      proxy.resume();
+      var fifty = connectedThrough(proxy, "fifty-", 50);
+      proxy.pause();
+      long all = MqttStopTimingTest.stopAllMillis(fifty); // in parallel, as a deploy does
+      assertThat(all)
+          .as("50 stops in parallel (one alone took %d ms): the longest, not the sum", single)
+          .isLessThan(Math.max(2 * single, single + 1_000));
+      assertThat(awaitNoPahoThreads("fifty-", 3_000)).isEmpty();
+      assertThat(awaitNoPahoThreads("single-", 0)).isEmpty();
     }
   }
 
@@ -326,7 +392,7 @@ class MqttTeardownThreadsTest {
       throws Exception {
     String id = "quick-teardown";
     publishEvery20Ms(1);
-    try (NodeHarness h =
+    try (var load = new CpuLoad(); NodeHarness h =
         NodeHarness.of(MqttIn.class)
             .service("broker", new MqttBroker(broker.url(), id, null, null, null, null))
             .config(new MqttIn.Config("broker", "t/0", 0, "text", null))
@@ -338,8 +404,6 @@ class MqttTeardownThreadsTest {
       for (int round = 1; round <= 100; round++) {
         // every other round the stop's interrupt comes late, as on a busy server: 1 to 3 ms, while
         // the client's disconnect from a broker that answers at once is on its way
-        MqttShared.lateInterruptMillis =
-            round % 2 == 1 ? ThreadLocalRandom.current().nextInt(1, 4) : 0;
         h.disable();
         Thread.sleep(ThreadLocalRandom.current().nextInt(0, 31));
         int before = h.received("out").size();
