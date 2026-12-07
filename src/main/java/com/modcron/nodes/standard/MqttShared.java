@@ -402,6 +402,18 @@ final class MqttShared {
   /** How long a stop waits for its connection to end, and a successor for its predecessor. */
   static final long END_WAIT_MILLIS = 5_000;
 
+  /**
+   * How long a stopped client's own thread waits for Paho's threads its close left running to end,
+   * once told to (they end within milliseconds; nothing waits when the close ended them).
+   */
+  static final long PAHO_END_MILLIS = 1_000;
+
+  /**
+   * Tests: how long after a stop's wake-up its interrupt reaches the connection's thread (on a busy
+   * server the thread can be well into shutting its client down by then).
+   */
+  static volatile long lateInterruptMillis = 0;
+
   /** Tests: how long a closing client waits before it disconnects (a slow broker or network). */
   static volatile long slowDisconnectMillis = 0;
 
@@ -624,14 +636,46 @@ final class MqttShared {
       synchronized (arrivals) {
         arrivals.notifyAll(); // the deliverer ends; nothing more is acknowledged
       }
-      Thread t = thread;
-      if (t != null) {
-        t.interrupt();
+      long late = lateInterruptMillis;
+      if (late > 0) {
+        Thread.ofVirtual()
+            .start(
+                () -> {
+                  try {
+                    Thread.sleep(late);
+                  } catch (InterruptedException e) {
+                    // interrupting now
+                  }
+                  interruptLoop();
+                });
+      } else {
+        interruptLoop();
       }
     }
 
+    private void interruptLoop() {
+      synchronized (interruptLock) {
+        // not once the client is being shut down: the loop may have ended by the releases in
+        // close(), and a late interrupt cut short the disconnect's wait there, and the close that
+        // followed it left Paho's threads running (see leave)
+        Thread t = thread;
+        if (t != null && !shuttingDown) {
+          t.interrupt();
+        }
+      }
+    }
+
+    /** Guards {@link #shuttingDown} against the stop's interrupt. */
+    private final Object interruptLock = new Object();
+
+    /** Set when the connection's thread starts to shut its client down: no interrupt after it. */
+    private boolean shuttingDown;
+
     /** Runs on the connection's own thread when it ends. */
     private void shutdownClient() {
+      synchronized (interruptLock) {
+        shuttingDown = true;
+      }
       MqttAsyncClient c = client;
       if (c == null) {
         return;
@@ -654,14 +698,15 @@ final class MqttShared {
       // connected client once it is connected, and only past the bound force it closed (a
       // client left as it was kept its threads and socket for good).
       long end = System.nanoTime() + CONNECT_RESOLVE_MILLIS * 1_000_000;
+      // what the client runs, read before each close (close forgets it), ended after the last
+      PahoTeardown.Parts parts = PahoTeardown.NONE;
+      String notClosed = null;
+      boolean connectThreadLeft = false;
       while (true) {
         if (c.isConnected()) {
-          try {
-            c.disconnect(500).waitForCompletion(1000);
-          } catch (MqttException e) {
-            // closing anyway
-          }
+          leave(c);
         }
+        parts = PahoTeardown.of(c);
         try {
           c.close(true);
           break;
@@ -696,36 +741,76 @@ final class MqttShared {
                     + " s and was closed; it may still be pending at the broker, and if the broker"
                     + " takes it the next connection of that id is taken over and reconnects.");
           }
-          awaitPahoThreadGone("MQTT Con: " + clientId, 1_000);
+          connectThreadLeft = !awaitPahoThreadGone("MQTT Con: " + clientId, 1_000);
           try {
             c.disconnectForcibly(0, 0, false);
           } catch (MqttException fe) {
             // closing anyway
           }
+          parts = PahoTeardown.of(c);
           try {
             c.close(true);
           } catch (MqttException ce) {
-            // still not closed after the forced disconnect: said, and counted, never dropped
-            // silently
-            int n = UNCLOSED.incrementAndGet();
-            LOG.log(
-                System.Logger.Level.WARNING,
-                "An MQTT client to "
-                    + settings.address()
-                    + " (client id "
-                    + clientId
-                    + ") could not be closed after it was stopped ("
-                    + describe(ce)
-                    + "); its threads and socket may remain until the server restarts. "
-                    + n
-                    + (n == 1 ? " such client" : " such clients")
-                    + " since start.");
+            notClosed = describe(ce);
           }
           break;
         }
       }
+      // Paho's close can leave the client's sender, callback and keep-alive threads running (a
+      // close while its disconnect is on its way): ended here, bounded, and a client whose
+      // threads still run, or that could not be closed, is said and counted, never left silently
+      List<String> left = new java.util.ArrayList<>(PahoTeardown.end(parts, PAHO_END_MILLIS));
+      if (connectThreadLeft && !awaitPahoThreadGone("MQTT Con: " + clientId, 0)) {
+        left.add(0, "Con");
+      }
+      if (notClosed != null || !left.isEmpty()) {
+        int n = UNCLOSED.incrementAndGet();
+        LOG.log(
+            System.Logger.Level.WARNING,
+            "An MQTT client to "
+                + settings.address()
+                + " (client id "
+                + clientId
+                + ") "
+                + (notClosed != null
+                    ? "could not be closed after it was stopped (" + notClosed + ")"
+                    : "was closed, but its threads "
+                        + String.join(", ", left.stream().map(k -> "MQTT " + k).toList())
+                        + " did not end")
+                + "; its threads and socket may remain until the server restarts. "
+                + n
+                + (n == 1 ? " such client" : " such clients")
+                + " since start.");
+      }
       if (interrupted) {
         Thread.currentThread().interrupt();
+      }
+    }
+
+    /**
+     * Disconnects a connected client, waiting for it a short while. A disconnect still on its way
+     * after that (a broker that has stopped reading) is not left to a close: Paho's close() then
+     * only marks it closing, and the disconnect's own shutdown, coming later, skips stopping the
+     * client's threads and socket. It is forced through instead, on this thread.
+     */
+    private static void leave(MqttAsyncClient c) {
+      IMqttToken token;
+      try {
+        token = c.disconnect(500);
+      } catch (MqttException e) {
+        return; // disconnecting or disconnected already
+      }
+      try {
+        token.waitForCompletion(1000);
+      } catch (MqttException e) {
+        // timed out, or it failed: whether it is done is what counts
+      }
+      if (!token.isComplete()) {
+        try {
+          c.disconnectForcibly(0, 0, false);
+        } catch (MqttException e) {
+          // closing anyway
+        }
       }
     }
 
@@ -734,15 +819,15 @@ final class MqttShared {
       return settings.clientId() != null && !settings.clientId().isBlank();
     }
 
-    /** Waits, at most this long, until no live thread has this name. */
-    private static void awaitPahoThreadGone(String name, long millis) {
+    /** Waits, at most this long, until no live thread has this name; whether none has. */
+    private static boolean awaitPahoThreadGone(String name, long millis) {
       // holds under an interrupt (the stop's): parked, not slept, and the
       // interrupt kept for the caller; polled every 50 ms, the JDK's thread list being the only
       // place to find Paho's connect thread
       long end = System.nanoTime() + millis * 1_000_000;
       boolean interrupted = Thread.interrupted();
       try {
-        while (System.nanoTime() < end) {
+        while (true) {
           boolean alive = false;
           for (Thread t : Thread.getAllStackTraces().keySet()) {
             if (t.isAlive() && name.equals(t.getName())) {
@@ -751,7 +836,10 @@ final class MqttShared {
             }
           }
           if (!alive) {
-            return;
+            return true;
+          }
+          if (System.nanoTime() >= end) {
+            return false;
           }
           java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L);
           if (Thread.interrupted()) {
