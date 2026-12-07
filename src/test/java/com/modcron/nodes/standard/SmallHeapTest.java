@@ -55,6 +55,8 @@ class SmallHeapTest {
   void htmlExtractAloneAtTheDefaultLimitAt128MbReadsAPage() throws Exception {
     assertThat(run("html-alone-body", 8L << 20)).containsExactly("read");
     assertThat(run("html-alone", 8L << 20)).containsExactly("read");
+    // an everyday page at the default 8 MiB: a few text and href values are read, not refused
+    assertThat(run("html-alone-few", 8L << 20)).containsExactly("read");
     // 20 wrapper divs, each match of div a copy of nearly all of it: refused in words, never an exit
     assertThat(run("html-alone-nested", 8L << 20).getFirst()).startsWith("refused: ");
   }

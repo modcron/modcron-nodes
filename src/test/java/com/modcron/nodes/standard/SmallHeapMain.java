@@ -136,6 +136,13 @@ public final class SmallHeapMain {
                   kind.contains("-text") ? "text" : "outer-html",
                   "many",
                   true)));
+    if (kind.equals("html-alone-few")) // an everyday page: the title, the first link, a count
+      return Map.of(
+          "extractions",
+          List.of(
+              Map.of("name", "title", "selector", "title"),
+              Map.of("name", "first", "selector", "div.item a", "what", "attribute href"),
+              Map.of("name", "n", "selector", "div.item", "what", "count")));
     if (kind.equals("html-alone-body")) return Map.of("extractions", List.of(Map.of("name", "all", "selector", "body")));
     if (kind.startsWith("html"))
       return Map.of(
