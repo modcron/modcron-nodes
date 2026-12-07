@@ -119,7 +119,9 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <version>3.6.1</version>
         <configuration>
-          <argLine>--enable-native-access=ALL-UNNAMED -XX:SoftRefLRUPolicyMSPerMB=0 --add-opens java.base/java.lang=ALL-UNNAMED</argLine>
+          <!-- tunnelling.disabledSchemes: Basic sign-in to a proxy for https (the CONNECT), as the
+               server's main sets it; the JDK reads it once, at its first HTTP client -->
+          <argLine>--enable-native-access=ALL-UNNAMED -XX:SoftRefLRUPolicyMSPerMB=0 --add-opens java.base/java.lang=ALL-UNNAMED -Djdk.http.auth.tunneling.disabledSchemes=none</argLine>
         </configuration>
       </plugin>
       <plugin>

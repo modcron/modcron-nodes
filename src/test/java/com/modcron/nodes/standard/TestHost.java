@@ -379,7 +379,79 @@ class TestHost<C extends Record> implements TriggerHost<C> {
         wsConnects++;
         return () -> wsRegistrationClosed = true;
       }
+
+      @Override
+      public Registration connect(
+          java.net.URI url,
+          Map<String, String> headers,
+          com.modcron.node.WebSocketHandler handler,
+          com.modcron.node.TlsTrust trust) {
+        wsConnectTrust = trust;
+        return connect(url, headers, handler);
+      }
     };
+  }
+
+  /** The trust the node asked for in its last {@code webSocket().connect}. */
+  volatile com.modcron.node.TlsTrust wsConnectTrust;
+
+  /** As the engine's, without a proxy: a fresh builder with a 10 s connect timeout. */
+  @Override
+  public java.net.http.HttpClient.Builder httpClient() {
+    return java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10));
+  }
+
+  /**
+   * Unverified: a context that takes any certificate. This fake host does not ask the node's type
+   * (the engine does: the tests with {@code NodeHarness} show it).
+   */
+  @Override
+  public java.net.http.HttpClient.Builder httpClient(com.modcron.node.TlsTrust trust) {
+    var b = httpClient();
+    if (trust == com.modcron.node.TlsTrust.UNVERIFIED) b.sslContext(takesAny());
+    return b;
+  }
+
+  @Override
+  public javax.net.ssl.SSLSocketFactory tlsSocketFactory(com.modcron.node.TlsTrust trust) {
+    return trust == com.modcron.node.TlsTrust.UNVERIFIED
+        ? takesAny().getSocketFactory()
+        : (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
+  }
+
+  static javax.net.ssl.SSLContext takesAny() {
+    try {
+      var ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+      ctx.init(
+          null,
+          new javax.net.ssl.TrustManager[] {
+            new javax.net.ssl.X509ExtendedTrustManager() {
+              public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
+
+              public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
+
+              public void checkClientTrusted(
+                  java.security.cert.X509Certificate[] c, String a, java.net.Socket s) {}
+
+              public void checkServerTrusted(
+                  java.security.cert.X509Certificate[] c, String a, java.net.Socket s) {}
+
+              public void checkClientTrusted(
+                  java.security.cert.X509Certificate[] c, String a, javax.net.ssl.SSLEngine e) {}
+
+              public void checkServerTrusted(
+                  java.security.cert.X509Certificate[] c, String a, javax.net.ssl.SSLEngine e) {}
+
+              public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                return new java.security.cert.X509Certificate[0];
+              }
+            }
+          },
+          null);
+      return ctx;
+    } catch (java.security.GeneralSecurityException e) {
+      throw new IllegalStateException(e);
+    }
   }
 
   @Override

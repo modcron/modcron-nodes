@@ -367,23 +367,30 @@ class HttpRequestNodeTest {
       assertThat(
               ok.emissions().getFirst().message().payload().get("body").get("secure").asBoolean())
           .isTrue();
+      // the engine warns (HttpRequestTlsTest), from the type's word; the node itself no longer
+      assertThat(node.skipsTlsChecks(loose, null)).isTrue();
+      assertThat(node.skipsTlsChecks(strict, null)).isFalse();
       assertThat(node.validate(loose, TestHost.draft(false, false, Set.of())))
-          .anyMatch(p -> p.field().equals("skipTlsChecks"));
+          .noneMatch(p -> p.field().equals("skipTlsChecks"));
     } finally {
       https.stop(0);
     }
   }
 
   @Test
-  void theTlsOptionHelpSaysItIsUnsafe() throws Exception {
-    var f = HttpRequestNode.Config.class.getRecordComponents();
-    String help = null;
-    for (var c : f) {
+  void theTlsOptionSaysWhatItDoesThatItIsOffByDefaultAndTheRisk() throws Exception {
+    com.modcron.node.Field field = null;
+    for (var c : HttpRequestNode.Config.class.getRecordComponents()) {
       if (c.getName().equals("skipTlsChecks")) {
-        help = c.getAnnotation(com.modcron.node.Field.class).help();
+        field = c.getAnnotation(com.modcron.node.Field.class);
       }
     }
-    assertThat(help).contains("UNSAFE");
+    assertThat(field.label()).isEqualTo("Don't check the server's certificate");
+    assertThat(field.defaultValue()).isEqualTo("false");
+    assertThat(field.help())
+        .contains("Off (the default)")
+        .contains("not checked at all")
+        .contains("Anyone on the network path could then read or change");
   }
 
   static long httpClientWorkers() {
@@ -417,5 +424,51 @@ class HttpRequestNodeTest {
       https.stop(0);
     }
     assertThat(httpClientWorkers()).isLessThanOrEqualTo(before);
+  }
+
+  static long selectorThreads() {
+    return Thread.getAllStackTraces().keySet().stream()
+        .filter(Thread::isAlive)
+        .filter(t -> t.getName().matches("HttpClient-\\d+-SelectorManager"))
+        .count();
+  }
+
+  @Test
+  void fiftyStartedNodesShareAClientPerTrustAndItIsGoneAfterTheyStop() throws Exception {
+    long before = selectorThreads();
+    var https = selfSignedServer();
+    var nodes = new java.util.ArrayList<HttpRequestNode>();
+    var hosts = new java.util.ArrayList<TestHost<HttpRequestNode.Config>>();
+    try {
+      String secure = "https://127.0.0.1:" + https.getAddress().getPort() + "/";
+      for (int i = 0; i < 50; i++) {
+        var config =
+            i % 2 == 0
+                ? new HttpRequestNode.Config("GET", secure, null, null, null, 10, null, null, true)
+                : config("GET", base + "/json", null, null, null, 10, null);
+        var n = new HttpRequestNode();
+        var h = new TestHost<>(config);
+        n.start(h);
+        nodes.add(n);
+        hosts.add(h);
+      }
+      for (int i = 0; i < 50; i++) {
+        assertThat(nodes.get(i).onMessage(TestMessage.of("{\"id\":1}"), hosts.get(i)).isError())
+            .isFalse();
+      }
+      synchronized (HttpRequestNode.POOLS) {
+        assertThat(HttpRequestNode.POOLS).hasSize(2); // one checking, one not
+      }
+      assertThat(selectorThreads()).isLessThanOrEqualTo(before + 2);
+    } finally {
+      for (int i = 0; i < nodes.size(); i++) nodes.get(i).stop(hosts.get(i));
+      https.stop(0);
+    }
+    synchronized (HttpRequestNode.POOLS) {
+      assertThat(HttpRequestNode.POOLS).isEmpty();
+    }
+    long end = System.currentTimeMillis() + 5000;
+    while (selectorThreads() > before && System.currentTimeMillis() < end) Thread.sleep(20);
+    assertThat(selectorThreads()).isLessThanOrEqualTo(before);
   }
 }

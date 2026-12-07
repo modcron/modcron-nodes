@@ -12,6 +12,8 @@ import com.modcron.node.Outputs;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
+import com.modcron.node.ServiceView;
+import com.modcron.node.TlsTrust;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -41,10 +43,13 @@ import tools.jackson.databind.node.ObjectNode;
             + " parsed as JSON when it is JSON. A reply with a status outside 200 to 299 goes to"
             + " the error output with the answer attached, unless 'Treat other statuses as normal'"
             + " is on. An answer over 10 MB is an error. Network failures, a bad URL, a missing"
-            + " secret and the time limit also go to the error output. Certificates of https"
-            + " servers are checked; the option 'Turn off TLS certificate checks' is unsafe and"
-            + " only for test servers. The call really happens even in a preview, so this node is"
-            + " not safe to simulate.")
+            + " secret and the time limit also go to the error output. Calls go through the"
+            + " server's outbound proxy, if it has one, signing in to it when the server has a"
+            + " proxy password; a proxy that cannot be reached, refuses the host (403) or wants a"
+            + " sign-in it did not get (407) is an error in words, never a 407 answer. An https"
+            + " server's certificate is checked; one this server does not trust goes to the error"
+            + " output, naming both ways out (see 'Don't check the server's certificate'). The call"
+            + " really happens even in a preview, so this node is not safe to simulate.")
 public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
 
   public record Config(
@@ -101,7 +106,9 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
               defaultValue = "false",
               help =
                   "Off: a status outside 200 to 299 goes to the error output. On: every status"
-                      + " leaves by 'out' and the flow looks at the status itself.")
+                      + " leaves by 'out' and the flow looks at the status itself. The server's"
+                      + " outbound proxy wanting a sign-in (407) is not the server's answer: it is"
+                      + " always an error.")
           Boolean anyStatusIsNormal,
       @Field(
               label = "Result path",
@@ -112,15 +119,17 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
                       + " the payload itself.")
           String resultPath,
       @Field(
-              label = "Turn off TLS certificate checks",
+              label = "Don't check the server's certificate",
               kind = FieldKind.BOOLEAN,
               defaultValue = "false",
               help =
-                  "UNSAFE. On: an https server's certificate is not checked at all (not its"
-                      + " issuer, its dates or its host name), so anyone on the network path can"
-                      + " read and change the call. Use it only for a test server with a"
-                      + " self-signed certificate. Off (the default): the certificate must be"
-                      + " valid.")
+                  "Off (the default): an https server's certificate must come from an authority"
+                      + " this server trusts (Java's own, or one in"
+                      + " modcron.tls.extra-certificates) and name the host. On: it is not checked"
+                      + " at all (any issuer, self-signed, expired, any name), for a device whose"
+                      + " certificate cannot be put there. Anyone on the network path could then"
+                      + " read or change the call and its answer, the token included. The draft"
+                      + " check and the node log say so.")
           Boolean skipTlsChecks) {}
 
   /** The largest answer body read, so one call cannot exhaust memory. */
@@ -141,79 +150,114 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
   private static final JsonMapper JSON = Json.MAPPER;
 
   /**
-   * The shared clients live while a node that uses them is started (and for the length of one call
-   * of a node that is not started), then they are shut down and dropped, so a replaced plugin's
-   * class loader is not kept alive by a client thread.
+   * The clients, one per trust, shared by every HTTP Request node of this plugin: one selector
+   * thread and one connection pool for all of them, so nodes calling the same API reuse its
+   * connections. Built from the host's builder ({@code host.httpClient(trust)}: the server's
+   * outbound proxy and its sign-in, the authorities it trusts, or none checked), which is the same
+   * for every node of a server; the rest (redirects, connect timeout) is the same for every node
+   * too. Counted: a started node holds its client, a call holds it while it runs, and the last to
+   * let go shuts it down and drops it, so a replaced plugin's class loader is not kept alive.
    */
-  private static final Shared<HttpClient> CLIENTS =
-      new Shared<>(
-          () ->
-              VirtualHttp.build(
-                  HttpClient.newBuilder()
-                      .followRedirects(HttpClient.Redirect.NORMAL)
-                      .connectTimeout(Duration.ofSeconds(10))),
-          HttpClient::shutdownNow);
+  static final class Pool {
+    final TlsTrust trust;
+    final HttpClient client;
+    int users; // guarded by POOLS
 
-  /** A client that accepts any certificate and host name. Only used when the node asks for it. */
-  private static final Shared<HttpClient> INSECURE =
-      new Shared<>(HttpRequestNode::newInsecureClient, HttpClient::shutdownNow);
-
-  private final Shared.Hold<HttpClient> plainHold = new Shared.Hold<>(CLIENTS);
-  private final Shared.Hold<HttpClient> insecureHold = new Shared.Hold<>(INSECURE);
-
-  private static HttpClient newInsecureClient() {
-    try {
-      javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
-      ctx.init(null, new javax.net.ssl.TrustManager[] {new TrustEverything()}, null);
-      return VirtualHttp.build(
-          HttpClient.newBuilder()
-              .followRedirects(HttpClient.Redirect.NORMAL)
-              .connectTimeout(Duration.ofSeconds(10))
-              .sslContext(ctx));
-    } catch (java.security.GeneralSecurityException e) {
-      throw new IllegalStateException(e);
+    Pool(TlsTrust trust, HttpClient client) {
+      this.trust = trust;
+      this.client = client;
     }
   }
 
+  /**
+   * Keyed by trust alone: a server has one engine, so one outbound proxy. A JVM running two engines
+   * with different proxies at once (two test harnesses open together) would share the first one's
+   * client while both hold it.
+   */
+  static final java.util.Map<TlsTrust, Pool> POOLS = new java.util.EnumMap<>(TlsTrust.class);
+
+  /**
+   * Takes a hold on the client for this node's trust. The host is asked every time, so a node
+   * whose type does not say it skips TLS checks is refused the unverified one in core's words,
+   * even when another node's is open.
+   */
+  static Pool acquire(NodeHost<Config> host) throws NodeError {
+    TlsTrust trust = trust(host.config());
+    HttpClient.Builder builder = host.httpClient(trust);
+    synchronized (POOLS) {
+      Pool p = POOLS.get(trust);
+      if (p == null) {
+        p =
+            new Pool(
+                trust,
+                VirtualHttp.build(
+                    builder
+                        .followRedirects(HttpClient.Redirect.NORMAL)
+                        .connectTimeout(Duration.ofSeconds(10))));
+        POOLS.put(trust, p);
+      }
+      p.users++;
+      return p;
+    }
+  }
+
+  /** Gives a hold back; the last one shuts the client down. */
+  static void release(Pool p) {
+    synchronized (POOLS) {
+      if (--p.users > 0) {
+        return;
+      }
+      POOLS.remove(p.trust, p);
+    }
+    p.client.shutdownNow();
+  }
+
+  /** The hold this node takes at start and gives back at stop; null while not started. */
+  private Pool held; // guarded by this
+
+  /** Whether the certificate of the server is checked, by this node's config. */
+  static TlsTrust trust(Config c) {
+    return Boolean.TRUE.equals(c.skipTlsChecks()) ? TlsTrust.UNVERIFIED : TlsTrust.VERIFIED;
+  }
+
   @Override
-  public void start(NodeHost<Config> host) {
-    if (Boolean.TRUE.equals(host.config().skipTlsChecks())) {
-      insecureHold.take();
-    } else {
-      plainHold.take();
+  public boolean skipsTlsChecks(Config c, ServiceView services) {
+    return trust(c) == TlsTrust.UNVERIFIED;
+  }
+
+  @Override
+  public void start(NodeHost<Config> host) throws NodeError {
+    Pool p = acquire(host);
+    Pool before;
+    synchronized (this) {
+      before = held;
+      held = p;
+    }
+    if (before != null) {
+      release(before);
     }
   }
 
   @Override
   public void stop(NodeHost<Config> host) {
-    plainHold.drop();
-    insecureHold.drop();
+    Pool p;
+    synchronized (this) {
+      p = held;
+      held = null;
+    }
+    if (p != null) {
+      release(p);
+    }
   }
 
-  /**
-   * Accepts every certificate. Being an extended trust manager also stops the JDK from checking the
-   * host name.
-   */
-  private static final class TrustEverything extends javax.net.ssl.X509ExtendedTrustManager {
-    public void checkClientTrusted(java.security.cert.X509Certificate[] c, String a) {}
-
-    public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {}
-
-    public void checkClientTrusted(
-        java.security.cert.X509Certificate[] c, String a, java.net.Socket s) {}
-
-    public void checkServerTrusted(
-        java.security.cert.X509Certificate[] c, String a, java.net.Socket s) {}
-
-    public void checkClientTrusted(
-        java.security.cert.X509Certificate[] c, String a, javax.net.ssl.SSLEngine e) {}
-
-    public void checkServerTrusted(
-        java.security.cert.X509Certificate[] c, String a, javax.net.ssl.SSLEngine e) {}
-
-    public java.security.cert.X509Certificate[] getAcceptedIssuers() {
-      return new java.security.cert.X509Certificate[0];
+  /** Whether the request never left: the TLS handshake failed (an untrusted certificate, say). */
+  private static boolean handshakeFailed(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof javax.net.ssl.SSLHandshakeException) {
+        return true;
+      }
     }
+    return false;
   }
 
   @Override
@@ -268,10 +312,9 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
 
     HttpResponse<java.io.InputStream> response;
     String responseBody;
-    Shared<HttpClient> shared = Boolean.TRUE.equals(config.skipTlsChecks()) ? INSECURE : CLIENTS;
-    HttpClient client = shared.acquire();
+    Pool pool = acquire(host);
     try {
-      response = client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+      response = pool.client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
       try (java.io.InputStream in2 = response.body()) {
         byte[] bytes = in2.readNBytes(MAX_BODY_BYTES + 1);
         if (bytes.length > MAX_BODY_BYTES) {
@@ -288,7 +331,7 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
               + (safeToRepeat(method) ? "" : MAY_HAVE_HAPPENED),
           e);
     } catch (IOException e) {
-      boolean notArrived = e instanceof java.net.ConnectException;
+      boolean notArrived = e instanceof java.net.ConnectException || handshakeFailed(e);
       throw new NodeError(
           "The call failed: "
               + e.getMessage()
@@ -298,7 +341,7 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
       Thread.currentThread().interrupt();
       throw new NodeError("The call was interrupted", e);
     } finally {
-      shared.release();
+      release(pool);
     }
 
     ObjectNode result = JSON.createObjectNode();
@@ -366,11 +409,6 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
         && !draft.secretExists(config.bearerSecret())) {
       problems.add(
           Problem.warning("bearerSecret", "No secret named " + config.bearerSecret() + "."));
-    }
-    if (Boolean.TRUE.equals(config.skipTlsChecks())) {
-      problems.add(
-          Problem.warning(
-              "skipTlsChecks", "TLS certificate checks are off: this call is not safe."));
     }
     if (config.resultPath() != null && !config.resultPath().isBlank()) {
       if (!Path.isValid(config.resultPath())) {
