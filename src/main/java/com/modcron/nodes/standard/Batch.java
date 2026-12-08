@@ -28,6 +28,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
     name = "Batch",
     category = "flow-control",
     icon = "stack-2",
+    oneWorker = true,
     simulateSafe = true,
     description =
         "Groups messages and sends each group on as one message whose payload is the array of the"
@@ -48,7 +49,8 @@ import tools.jackson.databind.node.JsonNodeFactory;
             + " simulate."
             + " A message the node is handling at the moment of a reset goes to the error output"
             + " ('the node was reset while handling this message'); wire the error output if that"
-            + " matters.")
+            + " matters."
+            + " Runs one worker only.")
 public class Batch implements ProcessNode<Batch.Config> {
 
   public record Config(

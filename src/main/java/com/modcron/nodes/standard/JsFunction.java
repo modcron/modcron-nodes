@@ -82,7 +82,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " and the rest, with payloadNotKept ({reason, bytes}) and no payload, and reading its"
             + " .payload throws an Error named PayloadNotKept (as does valueAt of a history path to"
             + " it); check payloadNotKept first where an old payload is optional. A hop that does"
-            + " not exist gives null.")
+            + " not exist gives null."
+            + " With several workers, scripts updating node context must use the atomic update.")
 public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   public record Config(

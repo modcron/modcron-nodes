@@ -26,6 +26,7 @@ import tools.jackson.databind.JsonNode;
     name = "Filter",
     category = "logic",
     icon = "filter",
+    oneWorker = true,
     simulateSafe = false,
     description =
         "Passes a message only when the value at a path has changed, in the manner of Node-RED's"
@@ -39,7 +40,8 @@ import tools.jackson.databind.JsonNode;
             + " the value path; in 'more-than' mode, the new or the last value is not a number;"
             + " the node's context is full, so the value cannot be kept (the message is then"
             + " neither passed nor blocked, and goes unchanged with the words 'Context is full')."
-            + " The node context is written, so this node is not safe to simulate.")
+            + " The node context is written, so this node is not safe to simulate."
+            + " Runs one worker only.")
 public class Filter implements ProcessNode<Filter.Config> {
 
   public record Config(

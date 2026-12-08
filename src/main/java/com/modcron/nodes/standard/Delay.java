@@ -28,6 +28,7 @@ import tools.jackson.databind.JsonNode;
     name = "Delay",
     category = "flow-control",
     icon = "clock-pause",
+    oneWorker = true,
     simulateSafe = true,
     description =
         "Delays each message, then passes it on unchanged by 'out'. The time is"
@@ -43,7 +44,8 @@ import tools.jackson.databind.JsonNode;
             + " It is safe to simulate."
             + " A message the node is handling at the moment of a reset goes to the error output"
             + " ('the node was reset while handling this message'); wire the error output if that"
-            + " matters.")
+            + " matters."
+            + " Runs one worker only.")
 public class Delay implements ProcessNode<Delay.Config> {
 
   public record Config(

@@ -28,6 +28,7 @@ import tools.jackson.databind.node.ObjectNode;
     name = "Join",
     category = "flow-control",
     icon = "arrows-join-2",
+    oneWorker = true,
     simulateSafe = true,
     description =
         "Puts several messages back together as one. 'split' mode reverses a Split node: it reads"
@@ -54,7 +55,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " message is joined alone. It is safe to simulate."
             + " A message the node is handling at the moment of a reset goes to the error output"
             + " ('the node was reset while handling this message'); wire the error output if that"
-            + " matters.")
+            + " matters."
+            + " Runs one worker only.")
 public class Join implements ProcessNode<Join.Config> {
 
   public record Config(

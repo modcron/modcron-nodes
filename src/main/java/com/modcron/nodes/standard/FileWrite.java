@@ -69,7 +69,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " Add a newline and Encoding are for messages only: a stream is written as its bytes."
             + " Once the file is in place, a message (the one the stream started from) goes on by"
             + " 'out' with payload.file as above, and 'ended' says how the stream ended. Any"
-            + " failure fails the stream, in words, to the error output.")
+            + " failure fails the stream, in words, to the error output."
+            + " With several workers, append writes whole messages in no set order.")
 public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<FileWrite.Config> {
   /** How much of the content simulate shows. */
   static final int SHOWN_LINES = 10;
