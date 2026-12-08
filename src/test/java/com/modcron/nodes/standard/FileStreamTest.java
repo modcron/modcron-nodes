@@ -191,6 +191,66 @@ class FileStreamTest {
         .wire("gate", "ended", "ended");
   }
 
+  /** The gated copy of in.bin to files:copy.bin, and a message write to files:{{payload.target}}. */
+  StreamFlows gatedCopyAndMessageWrite() {
+    return gatedCopy("files:copy.bin")
+        .node(
+            "mwrite",
+            "file-write",
+            Map.of(
+                "file", "files:{{payload.target}}",
+                "write", "append",
+                "addNewline", false,
+                "contentFrom", "payload-text",
+                "textPath", "payload.text"))
+        .wire("start", "out", "mwrite")
+        .wire("mwrite", "error", "error");
+  }
+
+  @Test
+  void whileAStreamWritesAFileAMessageWriteToItIsRefusedNamingTheStream() throws Exception {
+    random(area.resolve("in.bin"), 16L << 20, 6);
+    f = gatedCopyAndMessageWrite();
+    f.deploy();
+    // the first message writes another file; its stream is held at the gate, writing copy.bin
+    f.fire(Map.of("from", "in.bin", "target", "other.txt", "text", "first"));
+    assertThat(StreamFlows.Gate.reached.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    assertThat(Files.readString(area.resolve("other.txt"))).isEqualTo("first");
+    // a message writes the file the stream is writing: refused, nothing written (a second stream
+    // from the same message is refused too, in its own words)
+    f.fire(Map.of("from", "in.bin", "target", "copy.bin", "text", "second"));
+    List<String> said = new java.util.ArrayList<>();
+    for (int i = 0; i < 2; i++) {
+      said.add(StreamFlows.await("error", Duration.ofSeconds(30)).error().what());
+    }
+    assertThat(said)
+        .anySatisfy(
+            w ->
+                assertThat(w)
+                    .contains("is being written by a stream (since ")
+                    .endsWith("nothing was written."));
+    StreamFlows.Gate.open.countDown();
+    StreamFlows.await("out", Duration.ofSeconds(60)); // the first stream's file is in place
+    assertThat(Files.size(area.resolve("copy.bin"))).isEqualTo(16L << 20);
+  }
+
+  @Test
+  void whileAStreamWritesAFileASecondStreamToItIsRefusedAsAnotherStream() throws Exception {
+    random(area.resolve("in.bin"), 16L << 20, 7);
+    f = gatedCopy("files:copy.bin");
+    f.deploy();
+    f.fire(Map.of("from", "in.bin"));
+    assertThat(StreamFlows.Gate.reached.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    f.fire(Map.of("from", "in.bin")); // a second stream to the same file
+    Message err = StreamFlows.await("error", Duration.ofSeconds(30));
+    assertThat(err.error().what())
+        .contains("is being written by another stream (since ")
+        .endsWith("nothing was written.");
+    StreamFlows.Gate.open.countDown();
+    StreamFlows.await("out", Duration.ofSeconds(60)); // the first stream's file is in place
+    assertThat(Files.size(area.resolve("copy.bin"))).isEqualTo(16L << 20);
+  }
+
   @Test
   void aFileThatShrinksWhileItStreamsFailsTheStreamInWordsAndLeavesNoFile() throws Exception {
     random(area.resolve("in.bin"), 16L << 20, 4);

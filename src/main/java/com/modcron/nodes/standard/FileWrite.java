@@ -70,6 +70,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " Once the file is in place, a message (the one the stream started from) goes on by"
             + " 'out' with payload.file as above, and 'ended' says how the stream ended. Any"
             + " failure fails the stream, in words, to the error output."
+            + " While a stream writes a file, no other stream or message may write it: they fail to"
+            + " the error output, naming who is writing. Messages appending to one file take turns."
             + " With several workers, append writes whole messages in no set order.")
 public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<FileWrite.Config> {
   /** How much of the content simulate shows. */
