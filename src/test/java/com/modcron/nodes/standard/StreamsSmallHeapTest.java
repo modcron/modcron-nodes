@@ -91,4 +91,16 @@ class StreamsSmallHeapTest {
     assertThat(out).noneMatch(l -> l.startsWith("error: "));
     assertThat(liveMib(out, "peak")).isLessThan(100);
   }
+
+  @Test
+  void twoFilesThroughStreamBufferAFunctionAndStreamCollectAt128MbComeOutByteForByte() throws Exception {
+    List<String> out = run("collect");
+    long bytes = BYTES / StreamsSmallHeapMain.LINE * StreamsSmallHeapMain.LINE;
+    assertThat(out)
+        .contains("written a-copy.txt: " + bytes + " of " + bytes, "written b-copy.txt: " + bytes + " of " + bytes);
+    assertThat(out).contains("identical a: true", "identical b: true");
+    assertThat(out).noneMatch(l -> l.startsWith("error: "));
+    assertThat(out.stream().filter(l -> l.equals("ended: ended"))).hasSize(8);
+    assertThat(liveMib(out, "peak")).isLessThan(100);
+  }
 }

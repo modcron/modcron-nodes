@@ -94,6 +94,15 @@ final class StreamFlows implements AutoCloseable {
     }
   }
 
+  /** Passes each message on by 'out', except one with the end-of-stream tag, which it drops. */
+  @NodeType(id = "streams-test-drop-last", name = "Drop last")
+  public static class DropLast implements ProcessNode<NoConfig> {
+    @Override
+    public Outputs onMessage(Message in, NodeHost<NoConfig> host) {
+      return in.tags().contains(StreamBuffer.END_TAG) ? Outputs.none() : Outputs.to("out", in);
+    }
+  }
+
   /** Reads a mebibyte of its stream, then waits at the gate until the test opens it; then reads on. */
   @NodeType(id = "streams-test-gate", name = "Gate", outputs = {}, streamInputs = {"in"})
   public static class Gate implements ProcessNode<NoConfig>, StreamNode<NoConfig> {
@@ -153,6 +162,7 @@ final class StreamFlows implements AutoCloseable {
                 Gate.class,
                 Slow.class,
                 Failing.class,
+                DropLast.class,
                 FileRead.class,
                 FileWrite.class,
                 StreamBuffer.class,
@@ -196,6 +206,21 @@ final class StreamFlows implements AutoCloseable {
   StreamFlows node(String id, String type, Object config) {
     nodes.add(new Node(id, null, id, type, JSON.valueToTree(config), null, null));
     return this;
+  }
+
+  /** A node with engine settings, such as its workers. */
+  StreamFlows node(String id, String type, Object config, com.modcron.engine.configuration.EngineSettings settings) {
+    nodes.add(new Node(id, null, id, type, JSON.valueToTree(config), settings, null));
+    return this;
+  }
+
+  /** The draft check's errors, in words. */
+  List<String> checkErrors() throws Exception {
+    engine.configure().putFlow(flow());
+    return engine.configure().check().problems().stream()
+        .filter(p -> p.severity().name().equals("ERROR"))
+        .map(p -> p.field() + ": " + p.message())
+        .toList();
   }
 
   /** A sink collecting under its own id. */

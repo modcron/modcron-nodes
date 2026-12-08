@@ -21,6 +21,8 @@ import java.util.concurrent.atomic.AtomicLong;
  *   <li>{@code split}: File Read (stream) → Stream Buffer (split on lines) → a slow node, which
  *       sleeps a millisecond every 100 messages, or a Delay (with {@code delay}).
  *   <li>{@code copy}: File Read (stream) → File Write (stream).
+ *   <li>{@code collect}: File Read (stream) → Stream Buffer (split on lines) → JS Function (a
+ *       pass-through) → Stream (Collect) → File Write: the file written back, byte for byte.
  * </ul>
  *
  * Prints the lines counted (split) or the bytes written (copy) for each flow, the errors, and the
@@ -68,7 +70,7 @@ public final class StreamsSmallHeapMain {
                     // the server's message log holds its share of the heap, 8 MiB here: about
                     // 5,000 of these messages (the engine alone counts 100,000 by default)
                     .limits(StreamFlows.limits(java.time.Duration.ofSeconds(30), 5_000))
-                    .nodeTypes(Delay.class));
+                    .nodeTypes(Delay.class, JsFunction.class));
     f.sink("error").sink("ended");
     for (String x : new String[] {"a", "b"}) {
       f.node("read-" + x, "file-read", Map.of("file", "files:" + x + ".txt", "readAs", "stream"))
@@ -95,6 +97,23 @@ public final class StreamsSmallHeapMain {
               .wire("slow-" + x, "out", "count-" + x)
               .wire("slow-" + x, "error", "error");
         }
+      } else if (kind.equals("collect")) {
+        f.node("buffer-" + x, "stream-buffer", Map.of())
+            .node("function-" + x, "js-function", Map.of("code", "return message;"))
+            .node("collect-" + x, "stream", Map.of("streams", "collect", "textPath", "payload.text"))
+            .node("write-" + x, "file-write", Map.of("file", "files:" + x + "-copy.txt"))
+            .pipe("read-" + x, "stream", "buffer-" + x, "in")
+            .wire("buffer-" + x, "out", "function-" + x)
+            .wire("function-" + x, "out", "collect-" + x)
+            .pipe("collect-" + x, "stream", "write-" + x, "stream")
+            .wire("buffer-" + x, "error", "error")
+            .wire("function-" + x, "error", "error")
+            .wire("collect-" + x, "error", "error")
+            .wire("write-" + x, "out", "out")
+            .wire("write-" + x, "error", "error")
+            .wire("buffer-" + x, "ended", "ended")
+            .wire("collect-" + x, "ended", "ended")
+            .wire("write-" + x, "ended", "ended");
       } else {
         f.node("write-" + x, "file-write", Map.of("file", "files:" + x + "-copy.txt"))
             .pipe("read-" + x, "stream", "write-" + x, "stream")
@@ -126,7 +145,7 @@ public final class StreamsSmallHeapMain {
     long t0 = System.nanoTime();
     f.fire(Map.of());
     long until = System.nanoTime() + Duration.ofHours(3).toNanos();
-    int expectedEnded = kind.startsWith("split") ? 4 : 4;
+    int expectedEnded = kind.equals("collect") ? 8 : 4;
     while (System.nanoTime() < until) {
       boolean done =
           kind.startsWith("split")
@@ -152,6 +171,13 @@ public final class StreamsSmallHeapMain {
         System.out.println(
             "written " + m.payload().get("file").get("path").asString() + ": "
                 + m.payload().get("file").get("written").asLong() + " of " + bytes);
+      if (kind.equals("collect"))
+        for (String x : new String[] {"a", "b"}) {
+          Path copy = area.resolve(x + "-copy.txt");
+          System.out.println(
+              "identical " + x + ": "
+                  + (Files.exists(copy) && Files.mismatch(area.resolve(x + ".txt"), copy) == -1));
+        }
     }
     var errors = StreamFlows.all("error");
     System.out.println("errors: " + errors.size());

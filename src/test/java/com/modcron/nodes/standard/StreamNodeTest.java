@@ -118,8 +118,8 @@ class StreamNodeTest {
   @Test
   void theDraftCheckRefusesAWrongChoiceAndEncoding() {
     var problems =
-        new StreamNodeType().validate(new StreamNodeType.Config("file", null, "EBCDIC", null, null), null);
+        new StreamNodeType().validate(new StreamNodeType.Config("file", null, "EBCDIC", null, null, null, null, null, null, null, null, null, null, null, null, null), null);
     assertThat(problems.stream().map(p -> p.field()).toList()).containsExactlyInAnyOrder("contentFrom", "encoding");
-    assertThat(new StreamNodeType().validate(new StreamNodeType.Config(null, null, null, null, null), null)).isEmpty();
+    assertThat(new StreamNodeType().validate(new StreamNodeType.Config(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null), null)).isEmpty();
   }
 }
