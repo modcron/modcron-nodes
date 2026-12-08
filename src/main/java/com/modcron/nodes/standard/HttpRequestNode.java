@@ -40,8 +40,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " (a space becomes %20, and / ? & = # are encoded), {{{path}}} inserts the value raw,"
             + " a URL that is only {{path}} is inserted as it is, and {{path}} in the host or port"
             + " is an error (use {{{path}}}). The answer is written to the"
-            + " result path (the payload by default) as status, headers and body; the body is"
-            + " parsed as JSON when it is JSON. A reply with a status outside 200 to 299 goes to"
+            + " result path (the payload by default) as status, headers and body; Set-Cookie is"
+            + " always a list of its values, every other header is text (repeats joined with a"
+            + " comma and a space); the body is parsed as JSON when it is JSON. A reply with a status outside 200 to 299 goes to"
             + " the error output with the answer attached, unless 'Treat other statuses as normal'"
             + " is on. An answer over 10 MB is an error. Network failures, a bad URL, a missing"
             + " secret and the time limit also go to the error output. Calls go through the"
@@ -375,7 +376,7 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
     ObjectNode result = JSON.createObjectNode();
     result.put("status", response.statusCode());
     ObjectNode headers = result.putObject("headers");
-    response.headers().map().forEach((k, v) -> headers.put(k.toLowerCase(), String.join(", ", v)));
+    response.headers().map().forEach((k, v) -> NetworkNodes.putHeader(headers, k.toLowerCase(), v));
     String type = response.headers().firstValue("content-type").orElse("").toLowerCase();
     JsonNode parsed = null;
     if (type.contains("json") && !responseBody.isEmpty()) {
@@ -416,7 +417,7 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
     ObjectNode result = JSON.createObjectNode();
     result.put("status", response.statusCode());
     ObjectNode headers = result.putObject("headers");
-    response.headers().map().forEach((k, v) -> headers.put(k.toLowerCase(), String.join(", ", v)));
+    response.headers().map().forEach((k, v) -> NetworkNodes.putHeader(headers, k.toLowerCase(), v));
     return result;
   }
 

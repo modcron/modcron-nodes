@@ -39,7 +39,9 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "world-download",
     description =
         "Receives HTTP requests on a path of the server's HTTP listener for flows and sends each"
-            + " one into the flow as a message. The payload holds method, path, query, headers and"
+            + " one into the flow as a message. The payload holds method, path, query, headers (Set-Cookie"
+            + " is always a list of its values, every other header is text, repeats joined with a"
+            + " comma and a space) and"
             + " body; the body is parsed as JSON when it is JSON. The sender is answered at once"
             + " with 'accepted' (202), or when the flow answers: by a message sent to this node's"
             + " reply connector (any node may connect to it), or by an HTTP Response node"
@@ -447,7 +449,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     request.query().forEach(query::put);
     ObjectNode headers = payload.putObject("headers");
     for (Map.Entry<String, List<String>> h : request.headers().entrySet()) {
-      headers.put(h.getKey(), String.join(", ", h.getValue()));
+      NetworkNodes.putHeader(headers, h.getKey(), h.getValue());
     }
     String text = request.bodyText();
     String type = request.contentType() == null ? "" : request.contentType().toLowerCase();

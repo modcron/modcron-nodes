@@ -22,7 +22,10 @@ class HttpInAndScheduleTest {
         "POST",
         "/orders",
         Map.of("a", "1"),
-        Map.of("x-one", List.of("1", "2")),
+        Map.of(
+            "x-one", List.of("1", "2"),
+            "x-once", List.of("a, b"),
+            "set-cookie", List.of("c=1; Expires=Wed, 09 Jun 2027 10:18:14 GMT", "d=2; Expires=Thu, 10 Jun 2027 10:18:14 GMT")),
         type,
         body.getBytes(StandardCharsets.UTF_8));
   }
@@ -40,7 +43,14 @@ class HttpInAndScheduleTest {
     Message m = (Message) host.emitted.getFirst()[1];
     assertThat(m.payload().get("method").asString()).isEqualTo("POST");
     assertThat(m.payload().get("query").get("a").asString()).isEqualTo("1");
-    assertThat(m.payload().get("headers").get("x-one").asString()).isEqualTo("1, 2");
+    var headers = m.payload().get("headers");
+    // every header is text, repeats joined; Set-Cookie is always a list of whole values
+    assertThat(headers.get("x-one").asString()).isEqualTo("1, 2");
+    assertThat(headers.get("x-once").asString()).isEqualTo("a, b");
+    assertThat(headers.get("set-cookie").isArray()).isTrue();
+    assertThat(headers.get("set-cookie").size()).isEqualTo(2);
+    assertThat(headers.get("set-cookie").get(1).asString())
+        .isEqualTo("d=2; Expires=Thu, 10 Jun 2027 10:18:14 GMT");
     assertThat(m.payload().get("body").get("k").get(0).asInt()).isEqualTo(1);
     assertThat(reply.answer.status()).isEqualTo(202);
     node.stop(host);

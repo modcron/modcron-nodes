@@ -33,6 +33,21 @@ import tools.jackson.databind.JsonNode;
  * to send taken from a message, the connection a node keeps, and what a simulated run shows.
  */
 final class NetworkNodes {
+  /**
+   * One header at a headers object. Set-Cookie is always a list of its values, each kept whole (a
+   * joined text cannot be taken apart again when a value holds a comma, as a cookie's date does);
+   * every other header is text, its repeats joined with ", ".
+   */
+  static void putHeader(
+      tools.jackson.databind.node.ObjectNode headers, String name, java.util.List<String> values) {
+    if (name.equalsIgnoreCase("set-cookie")) {
+      var list = headers.putArray(name);
+      values.forEach(list::add);
+    } else {
+      headers.put(name, String.join(", ", values));
+    }
+  }
+
   static final String ENCODING_UTF_8 = "UTF-8";
   static final List<String> ENCODINGS =
       List.of(ENCODING_UTF_8, "ISO-8859-1", "Windows-1252", "US-ASCII", "UTF-16");

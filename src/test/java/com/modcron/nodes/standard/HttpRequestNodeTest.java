@@ -41,6 +41,24 @@ class HttpRequestNodeTest {
           ex.close();
         });
     server.createContext(
+        "/cookies",
+        ex -> {
+          ex.getResponseHeaders().add("Set-Cookie", "a=1; Expires=Wed, 09 Jun 2027 10:18:14 GMT");
+          ex.getResponseHeaders().add("Set-Cookie", "b=2; Expires=Thu, 10 Jun 2027 10:18:14 GMT");
+          ex.getResponseHeaders().add("X-Once", "one, still one");
+          ex.getResponseHeaders().add("X-Twice", "1");
+          ex.getResponseHeaders().add("X-Twice", "2");
+          ex.sendResponseHeaders(200, -1);
+          ex.close();
+        });
+    server.createContext(
+        "/onecookie",
+        ex -> {
+          ex.getResponseHeaders().add("Set-Cookie", "a=1");
+          ex.sendResponseHeaders(200, -1);
+          ex.close();
+        });
+    server.createContext(
         "/echo",
         ex -> {
           seenUri.set(ex.getRequestURI().getRawPath() + "|" + ex.getRequestURI().getRawQuery());
@@ -118,6 +136,28 @@ class HttpRequestNodeTest {
     assertThat(seenAuth.get()).isEqualTo("Bearer s3cret");
     assertThat(seenBody.get()).isEqualTo("{\"id\":42}");
     assertThat(seenType.get()).isEqualTo("application/json");
+  }
+
+  @Test
+  void setCookieIsAlwaysAListWhoseValuesKeepTheirCommasAndOtherHeadersAreText() throws Exception {
+    var host = new TestHost<>(config("GET", base + "/cookies", null, null, null, 5, null));
+    var headers = node.onMessage(TestMessage.of("{}"), host).emissions().getFirst().message().payload().get("headers");
+    assertThat(headers.get("set-cookie").isArray()).isTrue();
+    assertThat(headers.get("set-cookie").size()).isEqualTo(2);
+    assertThat(headers.get("set-cookie").get(0).asString())
+        .isEqualTo("a=1; Expires=Wed, 09 Jun 2027 10:18:14 GMT");
+    assertThat(headers.get("set-cookie").get(1).asString())
+        .isEqualTo("b=2; Expires=Thu, 10 Jun 2027 10:18:14 GMT");
+    assertThat(headers.get("x-once").asString()).isEqualTo("one, still one");
+    assertThat(headers.get("x-twice").asString()).isEqualTo("1, 2");
+  }
+
+  @Test
+  void aSingleSetCookieIsStillAList() throws Exception {
+    var host = new TestHost<>(config("GET", base + "/onecookie", null, null, null, 5, null));
+    var headers = node.onMessage(TestMessage.of("{}"), host).emissions().getFirst().message().payload().get("headers");
+    assertThat(headers.get("set-cookie").isArray()).isTrue();
+    assertThat(headers.get("set-cookie").size()).isEqualTo(1);
   }
 
   @Test
