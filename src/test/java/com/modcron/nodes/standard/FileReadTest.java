@@ -128,8 +128,17 @@ class FileReadTest {
       Message err = done == null ? h.poll("error", Duration.ofMillis(5)) : null;
       if (err != null) throw new AssertionError("error output: " + err.error().what());
       if (done != null) {
+        // the parts may reach the harness just after 'done': wait for as many as it counts
+        long count = -1;
+        for (String k : List.of("lines", "chunks", "rows"))
+          if (done.payload().path(k).isIntegralNumber()) count = done.payload().get(k).asLong();
         List<Message> lines = new ArrayList<>();
-        for (Message m; (m = h.poll("out", Duration.ofMillis(1))) != null; ) lines.add(m);
+        long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (count < 0 ? true : lines.size() < count) {
+          Message m = h.poll("out", Duration.ofMillis(count < 0 ? 1 : 50));
+          if (m != null) lines.add(m);
+          else if (count < 0 || System.nanoTime() > until) break;
+        }
         return new Page(lines, done, "done");
       }
     }
