@@ -58,7 +58,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " extractions run inside that element, marked as Split marks its parts so Join can put"
             + " them back. Encoding is read from the attachment's content type or the page's meta"
             + " charset, else UTF-8. Goes to the error output in words, with the message unchanged:"
-            + " no HTML at Property; HTML over the size limit (8 MiB, at most 64 MiB); HTML nested"
+            + " no HTML at Property; HTML over the size limit (2 MiB by default, at most 64 MiB); HTML nested"
             + " deeper than 500 levels; a selector matching more than 100,000 elements; Split on"
             + " matching more than Most messages (1,000 by default), when nothing is sent; a row marked"
             + " Required that matches nothing, naming its selector; values that would come to more than 32 MiB,"
@@ -66,8 +66,13 @@ import tools.jackson.databind.node.ObjectNode;
             + " (the server reserves for its tags first, about 2 to 15 times its size, and says who is using the"
             + " memory). It is safe to simulate.")
 public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
-  /** The default largest HTML, in MiB. */
-  static final int DEFAULT_MAX_MIB = 8;
+  /**
+   * The default largest HTML, in MiB. At the smallest server (128 MB) a page of this size of table
+   * rows takes about 29 MiB of working memory, which one node alone is given, and of two at once one
+   * is read and the other refused in words; the old default of 8 MiB asked for about 114 MiB and
+   * could never be given. Bigger servers may set it higher.
+   */
+  static final int DEFAULT_MAX_MIB = 2;
 
   /** The largest the HTML limit can be set to, in MiB. */
   static final int HARD_MAX_MIB = 64;
@@ -186,11 +191,13 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
       @Field(
               label = "Largest HTML (MiB)",
               kind = FieldKind.NUMBER,
-              defaultValue = "8",
+              defaultValue = "2",
               help =
-                  "The most HTML read, 1 to 64 MiB. While it is processing, the server's working"
-                      + " memory is reserved for the page's tree, 2 to 15 times its size by how many"
-                      + " tags it has, so a small server refuses a large page in words.")
+                  "The most HTML read, 1 to 64 MiB (2 by default, which a server with 128 MB can"
+                      + " read; a larger server may set it higher). Needs about 15 times the page's"
+                      + " size in working memory. While it is processing, the server's working memory"
+                      + " is reserved for the page's tree, 2 to 15 times its size by how many tags it"
+                      + " has, so a small server refuses a large page in words.")
           Integer maxMib) {}
 
   public record Extraction(

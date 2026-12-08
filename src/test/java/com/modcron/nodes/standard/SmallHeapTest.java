@@ -50,19 +50,52 @@ class SmallHeapTest {
     return lines;
   }
 
-  /** One HTML Extract alone at 128 MB: an 8 MiB page is read, with all its text in one value and with its lists. */
+  /** The default limit of HTML Extract, in bytes. */
+  static final long HTML_DEFAULT = HtmlExtract.DEFAULT_MAX_MIB * Sizes.MIB;
+
+  /** One HTML Extract alone at 128 MB: a page of the default limit is read, with all its text in one value and with its lists. */
   @Test
   void htmlExtractAloneAtTheDefaultLimitAt128MbReadsAPage() throws Exception {
-    assertThat(run("html-alone-body", 8L << 20)).containsExactly("read");
-    assertThat(run("html-alone", 8L << 20)).containsExactly("read");
-    // an everyday page at the default 8 MiB: a few text and href values are read, not refused
-    assertThat(run("html-alone-few", 8L << 20)).containsExactly("read");
-    // 20 wrapper divs, each match of div a copy of nearly all of it: refused in words, never an exit
-    assertThat(run("html-alone-nested", 8L << 20).getFirst()).startsWith("refused: ");
+    assertThat(run("html-alone-body", HTML_DEFAULT)).containsExactly("read");
+    assertThat(run("html-alone", HTML_DEFAULT)).containsExactly("read");
+    // an everyday page at the default limit: a few text and href values are read, not refused
+    assertThat(run("html-alone-few", HTML_DEFAULT)).containsExactly("read");
+    // 60 wrapper divs, each match of div a copy of nearly all of it: refused in words, never an exit
+    assertThat(run("html-alone-nested", HTML_DEFAULT).getFirst()).startsWith("refused: ");
   }
 
   /**
-   * Valid input, and values that would each be a copy of nearly all of it (20 wrapper divs, text of
+   * A table of rows of about 100 bytes at the default limit, in a server of 128 MB (the page that
+   * the old default of 8 MiB could never read): alone it is read; two at once are each read or
+   * refused in words naming the working memory, and the JVM never exits.
+   */
+  @Test
+  void htmlExtractTablePagesAtTheDefaultLimitAt128MbAreReadAloneAndTwoAtOnceReadOrRefuse() throws Exception {
+    assertThat(run("html-table-alone", HTML_DEFAULT)).containsExactly("read");
+    List<String> two = run("html-table", HTML_DEFAULT);
+    assertThat(two).hasSize(2);
+    for (String line : two)
+      assertThat(line)
+          .satisfiesAnyOf(
+              l -> assertThat(l).isEqualTo("read"),
+              l -> assertThat(l).startsWith("refused: ").contains("working memory"));
+  }
+
+  /** A page just past the default limit is refused in words (the size limit), alone and two at once, never an exit. */
+  @Test
+  void htmlExtractPageOverTheDefaultLimitIsRefusedInWordsAt128Mb() throws Exception {
+    for (String kind : new String[] {"html-alone", "html-table-alone", "html", "html-table"})
+      for (String line : run(kind, HTML_DEFAULT + (1L << 20)))
+        assertThat(line)
+            .as(kind)
+            .startsWith("refused: ")
+            .contains(
+                "over the size limit of " + HtmlExtract.DEFAULT_MAX_MIB + " MiB ("
+                    + Sizes.count(HTML_DEFAULT) + " bytes)");
+  }
+
+  /**
+   * Valid input, and values that would each be a copy of nearly all of it (60 wrapper divs, text of
    * every div): the values are counted before they are built, so each is refused in words, never an
    * exit (two at once, one may be refused for the page's tree first). Alone, two at once, and as an attachment (File Read's way). What the server's memory is
    * (the core installed) does not change that.
@@ -70,7 +103,7 @@ class SmallHeapTest {
   @Test
   void htmlExtractNestedValuesAreRefusedInWordsAndNeverAnExitAt128Mb() throws Exception {
     for (String kind : new String[] {"html-alone-nested-text", "html-alone-nested-text-attach", "html-nested-text", "html-nested-text-attach"})
-      for (String line : run(kind, 8L << 20))
+      for (String line : run(kind, HTML_DEFAULT))
         assertThat(line).as(kind).startsWith("refused: ").containsAnyOf("working memory", "values limit");
   }
 
@@ -121,11 +154,11 @@ class SmallHeapTest {
     check("yaml");
   }
 
-  /** At the default size limit of 8 MiB (and below it): read, or refused in words naming the working memory. */
+  /** At the default size limit (and below it): read, or refused in words naming the working memory. */
   @Test
   void htmlExtractTwoAtOnceAtTheDefaultsAt128MbReadsOrRefusesInWords() throws Exception {
     for (String kind : new String[] {"html", "html-dense", "html-nested"})
-    for (long bytes : new long[] {1 << 20, 4 << 20, 8 << 20}) {
+    for (long bytes : new long[] {HTML_DEFAULT / 4, HTML_DEFAULT / 2, HTML_DEFAULT}) {
       for (String line : run(kind, bytes)) {
         assertThat(line)
             .as(kind + " " + bytes)

@@ -34,7 +34,24 @@ class HtmlExtractLimitTest {
     assertThat(HtmlExtractTest.extract(pageOf(limit), rows(row("p", "p", "text"))).get("p").asString()).isEqualTo("x");
     assertThat(refusal(pageOf(limit + 1), rows(row("p", "p", "text"))))
         .isEqualTo(
-            "The HTML in the text at payload is 8,388,609 bytes, over the size limit of 8 MiB (8,388,608 bytes).");
+            "The HTML in the text at payload is "
+                + Sizes.count(limit + 1)
+                + " bytes, over the size limit of "
+                + HtmlExtract.DEFAULT_MAX_MIB
+                + " MiB ("
+                + Sizes.count(limit)
+                + " bytes).");
+  }
+
+  @Test
+  void theDefaultSizeLimitOfTheFieldIsTheNodesDefault() {
+    var field =
+        java.util.Arrays.stream(HtmlExtract.Config.class.getRecordComponents())
+            .filter(c -> c.getName().equals("maxMib"))
+            .findFirst()
+            .orElseThrow()
+            .getAnnotation(com.modcron.node.Field.class);
+    assertThat(field.defaultValue()).isEqualTo(String.valueOf(HtmlExtract.DEFAULT_MAX_MIB));
   }
 
   @Test
@@ -81,7 +98,7 @@ class HtmlExtractLimitTest {
 
   @Test
   void limitTestAPageNestedFarPastTheDepthLimitIsRefusedAndNotMisread() {
-    assertThat(refusal(nested(200_000), rows(row("d", "div", "count")))).contains("nested deeper than 500 levels");
+    assertThat(refusal(nested(150_000), rows(row("d", "div", "count")))).contains("nested deeper than 500 levels");
   }
 
   // ---------------------------------------------------------------- matches

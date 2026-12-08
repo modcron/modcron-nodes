@@ -84,6 +84,7 @@ public final class SmallHeapMain {
     if (kind.contains("nested") && !kind.endsWith("-attach")) message = host.newMessage(json.valueToTree(htmlNested(bytes)));
     if (kind.endsWith("-attach")) // File Read's way: the page is an attachment, nothing at payload
       message = host.newMessage(tools.jackson.databind.node.NullNode.getInstance()).withAttachment("page.html", "text/html", htmlNested(bytes).getBytes(StandardCharsets.UTF_8));
+    if (kind.startsWith("html-table")) message = host.newMessage(json.valueToTree(htmlTable(bytes)));
     if (kind.equals("html-dense")) message = host.newMessage(json.valueToTree(htmlDense(bytes)));
     try {
       host.emit("out", message);
@@ -143,6 +144,12 @@ public final class SmallHeapMain {
               Map.of("name", "title", "selector", "title"),
               Map.of("name", "first", "selector", "div.item a", "what", "attribute href"),
               Map.of("name", "n", "selector", "div.item", "what", "count")));
+    if (kind.startsWith("html-table")) // a table of orders: the title and the first id
+      return Map.of(
+          "extractions",
+          List.of(
+              Map.of("name", "title", "selector", "title"),
+              Map.of("name", "first", "selector", "td.id")));
     if (kind.equals("html-alone-body")) return Map.of("extractions", List.of(Map.of("name", "all", "selector", "body")));
     if (kind.startsWith("html"))
       return Map.of(
@@ -189,9 +196,24 @@ public final class SmallHeapMain {
     return sb.append("</body></html>").toString();
   }
 
-  /** A valid HTML page of just under this many bytes: its content inside 20 wrapper divs, so that each match of div holds a copy of nearly all of it. */
+  /** A valid HTML page of just under this many bytes: its content inside 60 wrapper divs, so that each match of div holds a copy of nearly all of it. */
+  /** Wrapper divs: enough that the values of one page come to over the values limit even at a small page. */
+  static final int WRAPPERS = 60;
+
   static String htmlNested(long bytes) {
-    return "<div>".repeat(20) + html(bytes - 20 * 11).replace("<!doctype html><html><head><title>t</title></head><body>", "").replace("</body></html>", "") + "</div>".repeat(20);
+    return "<div>".repeat(WRAPPERS) + html(bytes - WRAPPERS * 11).replace("<!doctype html><html><head><title>t</title></head><body>", "").replace("</body></html>", "") + "</div>".repeat(WRAPPERS);
+  }
+
+  /** A valid HTML page of just under this many bytes: a table of rows of about 100 bytes, as an order list is. */
+  static String htmlTable(long bytes) {
+    StringBuilder sb = new StringBuilder("<html><head><title>Orders</title></head><body><h1>Orders</h1><table>");
+    int i = 0;
+    while (sb.length() < bytes - 200) {
+      sb.append("<tr class=\"row\"><td class=\"id\">").append(i).append("</td><td><a href=\"/c/").append(i).append("\">customer ").append(i).append("</a></td><td>")
+          .append(String.format(java.util.Locale.ROOT, "%.2f", i * 1.5)).append("</td></tr>\n");
+      i++;
+    }
+    return sb.append("</table></body></html>").toString();
   }
 
   /** A valid HTML page of just under this many bytes of the smallest elements there are: the most elements for its size. */
