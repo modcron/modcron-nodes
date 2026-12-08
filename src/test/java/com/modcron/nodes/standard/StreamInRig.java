@@ -181,6 +181,28 @@ final class StreamInRig implements AutoCloseable {
           }
         });
     upstream.createContext(
+        "/stall",
+        ex -> {
+          ex.sendResponseHeaders(200, 0);
+          OutputStream out = ex.getResponseBody();
+          try {
+            out.write(new byte[1024]);
+            out.flush();
+            Thread.sleep(4_000); // then nothing for 4 s
+            // then bytes for up to 4 s: a write fails once the reader has let the call go
+            for (int i = 0; i < 80; i++) {
+              out.write(new byte[1024]);
+              out.flush();
+              Thread.sleep(50);
+            }
+            out.close();
+          } catch (IOException e) {
+            upstreamStopped.countDown(); // the reader went
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+    upstream.createContext(
         "/silent",
         ex -> {
           ex.sendResponseHeaders(200, 0);
@@ -252,13 +274,18 @@ final class StreamInRig implements AutoCloseable {
 
   /** The proxy: HTTP Stream In on GET /p → HTTP Request to our upstream → the stream reply. */
   StreamInRig proxy(Map<String, Object> streamIn) {
+    return proxy(streamIn, Map.of());
+  }
+
+  /** As above, with more HTTP Request settings. */
+  StreamInRig proxy(Map<String, Object> streamIn, Map<String, Object> request) {
     var in = new java.util.HashMap<String, Object>(Map.of("path", "/p", "method", "GET"));
     in.putAll(streamIn);
     return node("h", "http-stream-in", in)
         .node(
             "get",
             "http-request",
-            Map.of("url", up + "{{{payload.headers.x-up}}}", "method", "GET", "answerAs", "stream"))
+            with(request, "url", up + "{{{payload.headers.x-up}}}", "method", "GET", "answerAs", "stream"))
         .sink("done")
         .sink("error")
         .wire("h", "out", "get")
@@ -319,16 +346,19 @@ final class StreamInRig implements AutoCloseable {
    * straight into the stream reply, the upstream's status and headers with it (the whole proxy).
    */
   StreamInRig proxiedUpload(String upPath, Map<String, Object> streamIn, boolean asStream) {
+    return proxiedUpload(upPath, streamIn, asStream, Map.of());
+  }
+
+  /** As above, with more HTTP Request settings. */
+  StreamInRig proxiedUpload(
+      String upPath, Map<String, Object> streamIn, boolean asStream, Map<String, Object> request) {
     var in =
         new java.util.HashMap<String, Object>(
             Map.of("path", "/up", "method", "POST", "bodyAs", "stream", "maxBodyMib", 4096));
     in.putAll(streamIn);
     if (asStream) {
       return node("h", "http-stream-in", in)
-          .node(
-              "send",
-              "http-request",
-              Map.of("url", up + upPath, "method", "POST", "answerAs", "stream"))
+          .node("send", "http-request", with(request, "url", up + upPath, "method", "POST", "answerAs", "stream"))
           .sink("done")
           .sink("error")
           .wire("h", "done", "done")
@@ -346,6 +376,30 @@ final class StreamInRig implements AutoCloseable {
         .wire("send", "error", "error")
         .pipe("h", "body", "send", "body")
         .pipe("say", "stream", "h", "reply");
+  }
+
+  static Map<String, Object> with(Map<String, Object> more, Object... kv) {
+    var m = new java.util.HashMap<String, Object>();
+    for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);
+    m.putAll(more);
+    return m;
+  }
+
+  /** Sets a node's stream idle time (the engine setting streamIdleSeconds). */
+  StreamInRig idle(String nodeId, int seconds) {
+    nodes.replaceAll(
+        n ->
+            n.id().equals(nodeId)
+                ? new Node(
+                    n.id(),
+                    null,
+                    n.name(),
+                    n.type(),
+                    n.config(),
+                    new com.modcron.engine.configuration.EngineSettings(null, null, null, null, seconds),
+                    null)
+                : n);
+    return this;
   }
 
   /** POSTs {@code n} random bytes (seeded by n) to /up with their length; [status, answer]. */

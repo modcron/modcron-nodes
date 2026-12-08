@@ -307,7 +307,10 @@ public class HttpRequestNode
     String body = prepared.body();
     String renderedUrl = prepared.url();
     int seconds = config.timeoutSeconds() == null ? 30 : Math.max(1, config.timeoutSeconds());
-    builder.timeout(Duration.ofSeconds(seconds));
+    boolean streaming = "stream".equals(config.answerAs());
+    if (!streaming) {
+      builder.timeout(Duration.ofSeconds(seconds)); // the whole call
+    }
     builder.method(
         method,
         body.isEmpty() || method.equals("GET") || method.equals("HEAD")
@@ -317,15 +320,21 @@ public class HttpRequestNode
     HttpResponse<java.io.InputStream> response;
     String responseBody;
     Pool pool = acquire(host);
-    boolean streaming = "stream".equals(config.answerAs());
     boolean handedOver = false;
+    Thread bounded = null;
     try {
-      response = pool.client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+      response =
+          streaming
+              ? start(pool, builder.build(), seconds)
+              : pool.client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
       boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
       if (streaming && (ok || Boolean.TRUE.equals(config.anyStatusIsNormal()))) {
         Outputs o = stream(in, config, renderedUrl, response, pool, seconds, host);
         handedOver = true;
         return o;
+      }
+      if (streaming) {
+        bounded = closeAfter(response.body(), seconds); // an error answer read whole, in time
       }
       try (java.io.InputStream in2 = response.body()) {
         byte[] bytes = in2.readNBytes(MAX_BODY_BYTES + 1);
@@ -353,6 +362,7 @@ public class HttpRequestNode
       Thread.currentThread().interrupt();
       throw new NodeError("The call was interrupted", e);
     } finally {
+      if (bounded != null) bounded.interrupt();
       if (!handedOver) release(pool);
     }
 
@@ -472,6 +482,41 @@ public class HttpRequestNode
     } catch (IllegalArgumentException e) {
       throw new NodeError("Cannot write the answer: " + e.getMessage(), e);
     }
+  }
+
+  /**
+   * Sends a request whose answer is streamed: the time limit covers its start (status and
+   * headers), not the body, which flows as long as bytes come (the stream's idle time ends a stall).
+   */
+  static HttpResponse<java.io.InputStream> start(Pool pool, HttpRequest request, int seconds)
+      throws IOException, InterruptedException {
+    var call = pool.client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
+    try {
+      return call.get(seconds, java.util.concurrent.TimeUnit.SECONDS);
+    } catch (java.util.concurrent.TimeoutException e) {
+      call.cancel(true);
+      throw new java.net.http.HttpTimeoutException("no answer started within the time limit");
+    } catch (InterruptedException e) {
+      call.cancel(true);
+      throw e;
+    } catch (java.util.concurrent.ExecutionException e) {
+      if (e.getCause() instanceof IOException io) throw io;
+      throw new IOException(e.getCause() == null ? e.getMessage() : e.getCause().getMessage(), e.getCause());
+    }
+  }
+
+  /** Closes a body after the time limit unless interrupted first (the read is then done). */
+  static Thread closeAfter(java.io.InputStream body, int seconds) {
+    return Thread.ofVirtual()
+        .start(
+            () -> {
+              try {
+                Thread.sleep(Duration.ofSeconds(seconds));
+                closeQuietly(body);
+              } catch (InterruptedException e) {
+                // read in time
+              }
+            });
   }
 
   /** The answer's status and headers, as they are written at the result path. */
@@ -600,7 +645,7 @@ public class HttpRequestNode
             });
   }
 
-  private static void closeQuietly(java.io.InputStream s) {
+  static void closeQuietly(java.io.InputStream s) {
     try {
       s.close();
     } catch (IOException e) {
