@@ -1375,7 +1375,27 @@ final class MqttShared {
       MqttMessage m = new MqttMessage(payload);
       m.setQos(qos);
       m.setRetained(retain);
-      IMqttToken token = client.publish(topic, m);
+      IMqttToken token;
+      while (true) {
+        try {
+          token = client.publish(topic, m);
+          break;
+        } catch (MqttException e) {
+          if (e.getReasonCode() != MqttException.REASON_CODE_MAX_INFLIGHT) {
+            throw e;
+          }
+          // Paho holds at most MAX_INFLIGHT_DEFAULT publishes awaiting the broker's acknowledgement and
+          // refuses the next at once: this one waits for a place, up to its time limit.
+          if (deadline - System.nanoTime() <= 0) {
+            throw new java.util.concurrent.TimeoutException(
+                "There were already "
+                    + MqttConnectOptions.MAX_INFLIGHT_DEFAULT
+                    + " publishes on this connection waiting for the broker's acknowledgement, and"
+                    + " none was acknowledged in time");
+          }
+          Thread.sleep(5);
+        }
+      }
       long left = Math.max(1, (deadline - System.nanoTime()) / 1_000_000);
       token.waitForCompletion(left);
       if (!token.isComplete()) {

@@ -40,7 +40,9 @@ import tools.jackson.databind.JsonNode;
             + " there the node waits for it up to the time limit. These go to the error output with"
             + " the message unchanged: no connection within the time limit, the broker refusing the"
             + " sign-in, a publish that the broker does not acknowledge within the time limit (QoS"
-            + " 1 and 2), a topic that is empty or holds wildcards, a missing value or attachment,"
+            + " 1 and 2; at most 10 publishes wait for the broker's acknowledgement at once on a"
+            + " connection, the others wait for a place within the same limit), a topic that is empty"
+            + " or holds wildcards, a missing value or attachment,"
             + " and a missing service. The message is really published even when simulated, so this"
             + " node is not safe to simulate.")
 public class MqttOut implements ProcessNode<MqttOut.Config> {

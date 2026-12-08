@@ -298,6 +298,40 @@ class MqttWithoutLossTest {
     }
   }
 
+  /**
+   * More QoS 1 publishes at once than Paho's window of in-flight ones (10) are not refused with
+   * Paho's "Too many publishes in progress": each waits for a free place and is published.
+   */
+  @Test
+  void moreConcurrentQos1PublishesThanPahosWindowAreAllPublished() throws Exception {
+    var out =
+        MqttShared.open(
+            new MqttBroker(broker.url(), "burst-out", null, null, false, false).settings(),
+            0,
+            new MqttShared.Events() {});
+    try {
+      int n = 60;
+      var pool = java.util.concurrent.Executors.newFixedThreadPool(n);
+      var go = new java.util.concurrent.CountDownLatch(1);
+      List<java.util.concurrent.Future<Object>> results = new ArrayList<>();
+      for (int i = 0; i < n; i++) {
+        int k = i;
+        results.add(
+            pool.submit(
+                () -> {
+                  go.await();
+                  out.publish("burst/x", ("p" + k).getBytes(StandardCharsets.UTF_8), 1, false, 30_000);
+                  return null;
+                }));
+      }
+      go.countDown();
+      for (var r : results) r.get(60, TimeUnit.SECONDS);
+      pool.shutdown();
+    } finally {
+      out.close();
+    }
+  }
+
   /** Paho's callback queue, which a clean reconnect clears, is read to count its loss. */
   @Test
   void pahosCallbackQueueCanBeReadToCountWhatADropLeaves() throws Exception {
