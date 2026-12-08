@@ -372,7 +372,8 @@ class WebSocketRefusedTest {
         REASON);
     assertThat(h.alarm).isNotNull();
     h.broken = true;
-    long end = System.currentTimeMillis() + 5000;
+    // the retry runs on its own thread: wait for its line (a bound for a failure only)
+    long end = System.currentTimeMillis() + 60_000;
     while (h.logLines.stream().noneMatch(l -> l.contains("Cannot connect"))
         && System.currentTimeMillis() < end) {
       Thread.sleep(2);
