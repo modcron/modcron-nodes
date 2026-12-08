@@ -13,9 +13,9 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The small-heap rule for streams, at 128 MB with {@code -XX:+ExitOnOutOfMemoryError}: two flows
- * at once, each File Read (stream) → Stream Buffer (split) → a slow node, and each File Read
- * (stream) → File Write (stream). Every line arrives, every byte is written, the live heap stays
- * flat, and the JVM does not exit. The files are 64 MiB each here; the rule's 2 GiB each is the
+ * at once, each File Read (stream) → Stream Buffer (split) → a slow node, the same through a
+ * Delay, and each File Read (stream) → File Write (stream). Every line arrives, every byte is
+ * written, the live heap stays flat, and the JVM does not exit. The files are 64 MiB each here; the rule's 2 GiB each is the
  * same test with {@code -Dstreams.small-heap.bytes=2147483648} (README: the measured run).
  */
 class StreamsSmallHeapTest {
@@ -69,6 +69,16 @@ class StreamsSmallHeapTest {
     assertThat(out).noneMatch(l -> l.startsWith("error: "));
     assertThat(out.stream().filter(l -> l.equals("ended: ended"))).hasSize(4);
     // flat: the live heap's peak stays well inside the heap, whatever the files' size
+    assertThat(liveMib(out, "peak")).isLessThan(100);
+  }
+
+  @Test
+  void twoSplitFlowsThroughADelayAt128MbCountEveryLine() throws Exception {
+    List<String> out = run("split-delay");
+    long lines = BYTES / StreamsSmallHeapMain.LINE;
+    assertThat(out).contains("lines a: " + lines + " of " + lines, "lines b: " + lines + " of " + lines);
+    assertThat(out).noneMatch(l -> l.startsWith("error: "));
+    assertThat(out.stream().filter(l -> l.equals("ended: ended"))).hasSize(4);
     assertThat(liveMib(out, "peak")).isLessThan(100);
   }
 
