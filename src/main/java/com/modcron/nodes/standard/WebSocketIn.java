@@ -928,6 +928,12 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
     } else if (mode.equals("listen")) {
       if (c.path() == null || c.path().isBlank()) {
         problems.add(Problem.error("path", "A path is required."));
+      } else if (ListenPaths.key(c.path()).endsWith(ListenPaths.WILDCARD)) {
+        problems.add(
+            Problem.error(
+                "path",
+                "A WebSocket path has no wildcard: /* is for HTTP In and HTTP Stream In. Give the"
+                    + " exact path."));
       }
     } else {
       if (c.url() == null || !c.url().strip().matches("(?i)wss?://.+")) {

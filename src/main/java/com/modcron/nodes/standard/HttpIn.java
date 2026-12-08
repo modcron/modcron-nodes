@@ -39,7 +39,9 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "world-download",
     description =
         "Receives HTTP requests on a path of the server's HTTP listener for flows and sends each"
-            + " one into the flow as a message. The payload holds method, path, query, headers (Set-Cookie"
+            + " one into the flow as a message. A path ending in /* (/api/*) receives every path"
+            + " under it as well, and the rest after the prefix is in pathRest. The payload holds"
+            + " method, path, pathRest (on a /* path), url, query, headers (Set-Cookie"
             + " is always a list of its values, every other header is text, repeats joined with a"
             + " comma and a space) and"
             + " body; the body is parsed as JSON when it is JSON. The sender is answered at once"
@@ -67,7 +69,8 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
                       + " per listener. The address is /hooks/<namespace id><path>: the namespace's"
                       + " ID, never its name, so renaming the namespace changes nothing. An address"
                       + " the namespace had before (its old name, or a former ID) keeps answering"
-                      + " as a webhook alias until it is removed.")
+                      + " as a webhook alias until it is removed."
+                      + ListenPaths.MATCHING_HELP)
           String path,
       @Field(
               label = "Method",
@@ -445,6 +448,12 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     ObjectNode payload = JSON.createObjectNode();
     payload.put("method", request.method());
     payload.put("path", request.path());
+    if (request.pathRest() != null) {
+      payload.put("pathRest", request.pathRest()); // on a wildcard path only
+    }
+    if (request.url() != null) {
+      payload.put("url", request.url());
+    }
     ObjectNode query = payload.putObject("query");
     request.query().forEach(query::put);
     ObjectNode headers = payload.putObject("headers");
@@ -477,42 +486,15 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     List<Problem> problems = new ArrayList<>();
     if (config.path() == null || config.path().isBlank()) {
       problems.add(Problem.error("path", "A path is required."));
-    } else if (config.path().strip().contains(" ") || config.path().contains("?")) {
-      problems.add(Problem.error("path", "A path has no spaces or query string."));
-    }
-    String myListener = listenerOf(config.listener());
-    if (config.path() != null && !config.path().isBlank()) {
-      String mine = methodOf(config.method());
-      for (JsonNode other : draft.otherConfigs("http-in")) {
-        JsonNode otherListener = other.get("listener");
-        if (!myListener.equals(
-            listenerOf(
-                otherListener == null || otherListener.isNull()
-                    ? null
-                    : otherListener.asString()))) {
-          continue;
-        }
-        JsonNode otherPath = other.get("path");
-        if (otherPath == null
-            || !otherPath.isString()
-            || !normalise(otherPath.asString()).equals(normalise(config.path()))) {
-          continue;
-        }
-        JsonNode otherMethod = other.get("method");
-        String theirs =
-            methodOf(otherMethod == null || otherMethod.isNull() ? null : otherMethod.asString());
-        if (mine.equals(theirs) || mine.equals("ANY") || theirs.equals("ANY")) {
-          problems.add(
-              Problem.error(
-                  "path",
-                  "The path "
-                      + normalise(config.path())
-                      + " is already used by another HTTP In"
-                      + " node for "
-                      + (mine.equals(theirs) ? mine : mine + " and " + theirs)
-                      + ". Paths are unique in a namespace."));
-          break;
-        }
+    } else {
+      String wrong = ListenPaths.problem(config.path());
+      String clash =
+          wrong != null
+              ? wrong
+              : ListenPaths.clash(
+                  config.listener(), config.path(), methodOf(config.method()), draft);
+      if (clash != null) {
+        problems.add(Problem.error("path", clash));
       }
     }
     if (config.reply() != null

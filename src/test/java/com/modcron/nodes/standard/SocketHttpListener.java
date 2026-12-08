@@ -120,8 +120,18 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
       long length = said == null ? -1 : Long.parseLong(said.getFirst()); // -1: until the sender closes
       String target = parts[1];
       String path = target.contains("?") ? target.substring(0, target.indexOf('?')) : target;
-      HttpHandler handler = routes.get(parts[0] + " " + path);
-      if (handler == null) handler = routes.get("* " + path);
+      // as the server's listener: the exact path, else the longest wildcard prefix (no decoding
+      // here: the tests send plain paths)
+      var match =
+          com.modcron.engine.spi.HttpPaths.match(
+              path,
+              p -> {
+                HttpHandler h = routes.get(parts[0] + " " + p);
+                return h != null ? h : routes.get("* " + p);
+              });
+      HttpHandler handler = match == null ? null : match.handler();
+      String rest = match == null ? null : match.rest(path);
+      String url = "http://127.0.0.1:" + server.getLocalPort() + target;
       Reply reply = new Reply(socket);
       List<String> type = headers.get("content-type");
       String contentType = type == null ? null : type.getFirst();
@@ -131,7 +141,9 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
         InputStream body = new Bounded(in, length < 0 ? Long.MAX_VALUE : length);
         reply.unread = body;
         streaming.handleStreaming(
-            new HttpRequest(parts[0], path, queryOf(target), headers, contentType, null), body, reply);
+            new HttpRequest(parts[0], path, queryOf(target), headers, contentType, null, rest, url),
+            body,
+            reply);
         return;
       }
       byte[] body = in.readNBytes((int) Math.max(0, length));
@@ -139,7 +151,8 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
         reply.send(HttpReply.text(404, "Not found."));
         return;
       }
-      handler.handle(new HttpRequest(parts[0], path, queryOf(target), headers, contentType, body), reply);
+      handler.handle(
+          new HttpRequest(parts[0], path, queryOf(target), headers, contentType, body, rest, url), reply);
     } catch (IOException | RuntimeException e) {
       try {
         socket.close();

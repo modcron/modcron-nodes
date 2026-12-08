@@ -31,7 +31,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import tools.jackson.databind.JsonNode;
 
 @NodeType(
     id = "http-stream-in",
@@ -47,7 +46,9 @@ import tools.jackson.databind.JsonNode;
             + " stream reply connector (on top) are written to the sender as they come, flushed"
             + " after every read, so server-sent events arrive one by one and a download of any"
             + " size passes through without being held. Each request goes into the flow by 'out'"
-            + " as a message (method, path, query, headers and body, as HTTP In sends it); with"
+            + " as a message (method, path, pathRest, url, query, headers and body, as HTTP In"
+            + " sends it); a path ending in /* receives every path under it, so a proxy sends"
+            + " pathRest on to the upstream with HTTP Request's Path from the message; with"
             + " Body as: stream the message has no body, and the body goes on the stream output"
             + " 'body' as it arrives, any size, at the sender's pace (an upload to File Write)."
             + " A body past Largest body (1024 MiB by default) is answered 413; a body the flow"
@@ -90,7 +91,8 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
               help =
                   "The path, for example /download. On the default listener it follows"
                       + " /hooks/<namespace id>; on any other listener it is the whole path. A path"
-                      + " and method belong to one node, of this type or HTTP In.")
+                      + " and method belong to one node, of this type or HTTP In."
+                      + ListenPaths.MATCHING_HELP)
           String path,
       @Field(
               label = "Method",
@@ -485,8 +487,8 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     List<Problem> problems = new ArrayList<>();
     if (config.path() == null || config.path().isBlank()) {
       problems.add(Problem.error("path", "A path is required."));
-    } else if (config.path().strip().contains(" ") || config.path().contains("?")) {
-      problems.add(Problem.error("path", "A path has no spaces or query string."));
+    } else if (ListenPaths.problem(config.path()) != null) {
+      problems.add(Problem.error("path", ListenPaths.problem(config.path())));
     } else {
       String clash = clash(config, draft);
       if (clash != null) {
@@ -535,36 +537,6 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
 
   /** The words for a path and method another HTTP In or HTTP Stream In node holds, or null. */
   static String clash(Config config, DraftView draft) {
-    String listener = HttpIn.listenerOf(config.listener());
-    String path = HttpIn.normalise(config.path());
-    String mine = methodOf(config.method());
-    for (String type : List.of("http-in", "http-stream-in")) {
-      for (JsonNode other : draft.otherConfigs(type)) {
-        JsonNode l = other.get("listener");
-        if (!listener.equals(HttpIn.listenerOf(l == null || l.isNull() ? null : l.asString()))) {
-          continue;
-        }
-        JsonNode p = other.get("path");
-        if (p == null || !p.isString() || !HttpIn.normalise(p.asString()).equals(path)) {
-          continue;
-        }
-        JsonNode m = other.get("method");
-        String given = m == null || m.isNull() ? null : m.asString();
-        String theirs =
-            type.equals("http-in")
-                ? (given == null || given.isBlank() ? "POST" : given.strip().toUpperCase())
-                : methodOf(given);
-        if (mine.equals(theirs) || mine.equals("ANY") || theirs.equals("ANY")) {
-          return "The path "
-              + path
-              + " is already used by another "
-              + (type.equals("http-in") ? "HTTP In" : "HTTP Stream In")
-              + " node for "
-              + (mine.equals(theirs) ? mine : mine + " and " + theirs)
-              + ". A path and method belong to one node, of HTTP In or HTTP Stream In.";
-        }
-      }
-    }
-    return null;
+    return ListenPaths.clash(config.listener(), config.path(), methodOf(config.method()), draft);
   }
 }
