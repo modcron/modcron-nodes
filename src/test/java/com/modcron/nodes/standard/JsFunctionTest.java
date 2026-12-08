@@ -420,7 +420,7 @@ class JsFunctionTest {
     for (int i = 0; i < 100; i++) {
       node.onMessage(TestMessage.of("{}"), host);
     }
-    assertThat(JsFunction.watchdogQueued()).isZero();
+    assertThat(JsFunction.watchdogQueued()).isZero(); // none for the time limit
     node.stop(host);
   }
 

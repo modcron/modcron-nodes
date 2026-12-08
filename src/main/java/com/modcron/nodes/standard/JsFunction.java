@@ -47,7 +47,22 @@ import tools.jackson.databind.node.ObjectNode;
     outputs = {"out"},
     description =
         "Runs your JavaScript on each message, in a sandbox with no access to Java, files or the"
-            + " network, and a time limit. In a JS Function, local-time methods of Date follow the"
+            + " network, and a time limit. Each worker keeps its JavaScript globals and built-ins"
+            + " from message to message, and makes them anew after the time limit, a failure that"
+            + " is not the script's own error, 10,000 messages, or when the server's heap is three"
+            + " quarters full after a garbage collection. They are frozen, so nothing one message"
+            + " does is left for the next: a name assigned without let, const or var (total = 0)"
+            + " is an error that names it, as is setting a new global, and the draft check warns"
+            + " about such a name; a change to a built-in or a global that is there is ignored (an"
+            + " error in strict mode), and the draft check warns about one it can see"
+            + " (Array.prototype.last = …, Math.random = …). A script that changes a built-in"
+            + " through another name (var m = Math; m.random = …) sees the change ignored without"
+            + " an error. A"
+            + " script's own let, const, var and functions are its"
+            + " message's; keep state in context.flow or context.node. A worker's globals are let"
+            + " go after a minute without a message. The first message after a start, or after a"
+            + " minute idle, takes a little longer (up to about half a second) while the script's"
+            + " realm is built. In a JS Function, local-time methods of Date follow the"
             + " server's time zone setting (modcron.time-zone), and so does Intl. The code is the body of a function with three arguments:"
             + " 'message' (payload, tags, priority, id, traceId, parentId, error (the error record,"
             + " read-only, null unless the message left a node by its error output), and the"
@@ -97,8 +112,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               defaultValue = "\"return message;\"",
               help =
                   "The body of a function (message, context, log). Return the message, an array of"
-                      + " [output, message] pairs, or null. A script is limited in time but not in"
-                      + " memory: a runaway script can stop the server.")
+                      + " [output, message] pairs, or null. Globals and built-ins cannot be"
+                      + " changed: keep state in context.flow or context.node. A script is limited"
+                      + " in time but not in memory: a runaway script can stop the server.")
           String code,
       @Field(
               label = "Output names",
@@ -410,6 +426,13 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   private static final java.util.concurrent.CountDownLatch WARMED =
       new java.util.concurrent.CountDownLatch(1);
 
+  /**
+   * Counted down when the warm-up has parsed a script as a draft check does, before it makes a
+   * realm (which takes longer): a check waits only for this.
+   */
+  private static final java.util.concurrent.CountDownLatch CHECK_WARMED =
+      new java.util.concurrent.CountDownLatch(1);
+
   static {
     // The engine builds one node of each type when the plugin loads, which runs this. The first
     // script of a server start pays for the script engine warming up (over a second on an idle
@@ -422,12 +445,14 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     try {
       Thread.ofPlatform().daemon().name("modcron-js-warmup").start(JsFunction::warmUp);
     } catch (RuntimeException | OutOfMemoryError e) {
-      WARMED.countDown(); // no thread: nothing to wait for
+      CHECK_WARMED.countDown(); // no thread: nothing to wait for
+      WARMED.countDown();
     }
   }
 
   /**
-   * Parses and runs a tiny script the way a draft check and a message do, then lets the engine go.
+   * Parses a tiny script the way a draft check does, then makes a realm and runs it there the way a
+   * message does, then lets the engine go.
    * Errors are ignored: the warm-up is only a head start, and what it would have reported shows
    * again where the script really runs.
    */
@@ -435,37 +460,47 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     Scripting scripting = null;
     try {
       scripting = SCRIPTING.acquire();
-      org.graalvm.polyglot.Context js =
+      // A draft check's parse, in a context of its own as a check has.
+      org.graalvm.polyglot.Context check =
           newContext(
               scripting.engine(),
               OutputStream.nullOutputStream(),
               OutputStream.nullOutputStream(),
               java.time.ZoneOffset.UTC);
-      ScheduledFuture<?> cut =
+      ScheduledFuture<?> cutCheck =
           scripting
               .watchdog()
-              .schedule(() -> js.close(true), WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
+              .schedule(() -> check.close(true), WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
       try {
-        js.getBindings("js")
+        check
+            .getBindings("js")
             .getMember("Function")
             .newInstance("message", "context", "log", "return message;");
-        ProxyExecutable none = args -> null;
-        js.eval(prelude())
-            .execute(
-                "return message;",
-                "{\"id\":\"w\",\"payload\":null,\"tags\":[],\"priority\":0,"
-                    + "\"error\":null}",
-                none,
-                none,
-                none,
-                "r:");
       } finally {
-        cut.cancel(false);
+        cutCheck.cancel(false);
         try {
-          js.close(true);
+          check.close(true);
         } catch (RuntimeException ignored) {
           // Already closed by the watchdog.
         }
+        CHECK_WARMED.countDown();
+      }
+      // Then a realm made and used as a message's is.
+      Realm r = new Realm(scripting, java.time.ZoneOffset.UTC);
+      ScheduledFuture<?> cut =
+          scripting.watchdog().schedule(r::close, WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
+      try {
+        ProxyExecutable none = args -> null;
+        r.run.execute(
+            r.function("return message;"),
+            "{\"id\":\"w\",\"payload\":null,\"tags\":[],\"priority\":0,\"error\":null}",
+            none,
+            none,
+            none,
+            "r:");
+      } finally {
+        cut.cancel(false);
+        r.close();
       }
     } catch (RuntimeException | LinkageError ignored) {
       // Only a head start.
@@ -473,20 +508,21 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       if (scripting != null) {
         SCRIPTING.release(false);
       }
+      CHECK_WARMED.countDown();
       WARMED.countDown();
     }
   }
 
   /**
-   * Waits for the warm-up if it is still running, so that the time limit of a draft check only
-   * counts the script's own time and not the engine's warming up. It would have been paid either
-   * way; this makes it no one's limit. The wait is short: a draft check holds the draft lock, which
-   * every draft write and deploy waits for. Past it the check runs anyway, and a check that is
-   * still too slow is only a warning.
+   * Waits for the warm-up's parse if it is still running, so that the time limit of a draft check
+   * only counts the script's own time and not the engine's warming up. It would have been paid
+   * either way; this makes it no one's limit. The wait is short: a draft check holds the draft
+   * lock, which every draft write and deploy waits for. Past it the check runs anyway, and a check
+   * that is still too slow is only a warning.
    */
   private static void awaitWarmUp() {
     try {
-      WARMED.await(CHECK_WARM_UP_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+      CHECK_WARMED.await(CHECK_WARM_UP_WAIT_MILLIS, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
@@ -539,17 +575,29 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   private final Shared.Hold<Scripting> hold = new Shared.Hold<>(SCRIPTING);
 
+  /** This worker's realm, kept from message to message; null until a message needs one. */
+  private final java.util.concurrent.atomic.AtomicReference<Realm> realm =
+      new java.util.concurrent.atomic.AtomicReference<>();
+
   /**
    * True once this node was stopped: a handler still running then gives the engine back for good,
    * with no linger, or a replaced plugin would stay loaded for the linger.
    */
   private volatile boolean stopped;
 
-  /** How many watchdog tasks are queued now, 0 when no node is running (for tests). */
+  /**
+   * How many watchdog tasks for a time limit or a check are queued now (an idle release is not
+   * counted), 0 when no node is running (for tests).
+   */
   static int watchdogQueued() {
     Scripting rt = SCRIPTING.current();
-    return rt == null ? 0 : rt.watchdog().getQueue().size();
+    return rt == null
+        ? 0
+        : (int) rt.watchdog().getQueue().stream().filter(t -> !IDLE_LOOKS.contains(t)).count();
   }
+
+  /** The idle releases scheduled and not yet run or cancelled, to tell them apart (for tests). */
+  private static final Set<Object> IDLE_LOOKS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
   @Override
   public void start(NodeHost<Config> host) {
@@ -560,98 +608,214 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   @Override
   public void stop(NodeHost<Config> host) {
     stopped = true;
+    dropRealm();
     hold.drop();
   }
 
+  /**
+   * Run once when a realm is made: installs console, print and printErr, freezes the built-ins and
+   * the globals (when {@code __freeze} is true), and returns {@code [run, compile]}. {@code
+   * compile(code)} turns the node's code into a function; {@code run} handles one message with it.
+   * Everything a message sees (message, context, log, console's counts and timers) is made afresh
+   * in {@code run}; what is made here is shared by the realm's messages and is frozen.
+   */
   private static final String PRELUDE =
       """
-      (function(__code, __msg, __hop, __ctx, __log, __refusal){
-        var message = JSON.parse(__msg);
-        var parse = function(s){ return s === null || s === undefined ? null : JSON.parse(s); };
-        if (message.error !== null && message.error !== undefined) { Object.freeze(message.error); }
-        var __fail = function(name, text){ var e = new Error(text); e.name = name; return e; };
-        var __lookup = function(kind, arg){
-          var r = __hop(kind, arg);
-          if (typeof r === 'string' && r.indexOf(__refusal) === 0) {
-            var rest = r.substring(__refusal.length);
-            var i = rest.indexOf(':');
-            throw __fail(rest.substring(0, i), rest.substring(i + 1));
-          }
-          return r;
+      (function(__freeze){
+        'use strict';
+        var __parse = JSON.parse, __stringify = JSON.stringify, __Error = Error,
+            __TypeError = TypeError, __String = String, __Proxy = Proxy, __Function = Function,
+            __now = Date.now, __define = Object.defineProperty, __describe = Object.getOwnPropertyDescriptor,
+            __frozen = Object.freeze, __protoOf = Object.getPrototypeOf, __keys = Reflect.ownKeys,
+            __set = Reflect.set;
+        var __sink = null; // the log of the message being handled
+        var __forget = /(?:)/;
+        var __write = function(level, text){ if (__sink !== null) { __sink(level, text); } };
+        var parse = function(s){ return s === null || s === undefined ? null : __parse(s); };
+        var __fail = function(name, text){
+          var e = new __Error(text);
+          __define(e, 'name', { value: name, writable: true, enumerable: true, configurable: true });
+          return e;
         };
-        var __hopOf = function(r){
-          var h = parse(r);
-          if (h !== null && typeof h === 'object' && h.payloadNotKept) {
-            var words = h[__refusal];
-            delete h[__refusal];
-            Object.defineProperty(h, 'payload', { enumerable: false, configurable: true,
-              get: function(){ throw __fail('PayloadNotKept', words); } });
-          }
-          return h;
-        };
-        message.valueAt = function(p){ return parse(__lookup('valueAt', p)); };
-        message.previous = function(n){ return __hopOf(__lookup('previous', String(n))); };
-        message.previousByType = function(t){ return __hopOf(__lookup('previousByType', t)); };
-        message.previousByName = function(n){ return __hopOf(__lookup('previousByName', n)); };
-        var __raw = __ctx;
-        __ctx = function(){
-          var r = __raw.apply(null, arguments);
-          if (typeof r === 'string' && r.indexOf(__refusal) === 0) {
-            var e = new Error(r.substring(__refusal.length)); e.name = 'ContextFull'; throw e;
-          }
-          return r;
-        };
-        var level = function(l){ return {
-          get: function(k){ return parse(__ctx('get', l, k)); },
-          set: function(k, v){ __ctx('set', l, k, JSON.stringify(v === undefined ? null : v)); },
-          delete: function(k){ __ctx('delete', l, k); },
-          keys: function(){ return JSON.parse(__ctx('keys', l)); },
-          update: function(k, f){ return parse(__ctx('update', l, k, function(s){
-            var r = f(parse(s)); return JSON.stringify(r === undefined ? null : r); })); }
-        }; };
-        var context = { node: level('node'), flow: level('flow') };
-        var log = { debug: function(m){ __log('debug', String(m)); }, info: function(m){ __log('info', String(m)); },
-                    warn: function(m){ __log('warn', String(m)); }, error: function(m){ __log('error', String(m)); } };
         var show = function(v){
           if (typeof v === 'string') { return v; }
-          if (v !== null && typeof v === 'object' && !(v instanceof Error)) {
-            try { var j = JSON.stringify(v); if (j !== undefined) { return j; } } catch (e) {}
+          if (v !== null && typeof v === 'object' && !(v instanceof __Error)) {
+            try { var j = __stringify(v); if (j !== undefined) { return j; } } catch (e) {}
           }
-          return String(v);
+          return __String(v);
         };
         var join = function(args, from){
           var parts = [];
           for (var i = from; i < args.length; i++) { parts.push(show(args[i])); }
           return parts.join(' ');
         };
-        var line = function(level){ return function(){ __log(level, join(arguments, 0)); }; };
-        var counts = {}, timers = {};
-        var label = function(l){ return l === undefined ? 'default' : String(l); };
+        var line = function(level){ return function(){ __write(level, join(arguments, 0)); }; };
+        var counts = {}, timers = {}; // made afresh for every message
+        var label = function(l){ return l === undefined ? 'default' : __String(l); };
         var quiet = function(){};
         var con = { log: line('info'), info: line('info'), debug: line('debug'),
-          trace: function(){ __log('info', 'Trace: ' + join(arguments, 0)); },
+          trace: function(){ __write('info', 'Trace: ' + join(arguments, 0)); },
           dir: line('info'), dirxml: line('info'), table: line('info'),
           warn: line('warn'), error: line('error'),
           assert: function(ok){ if (!ok) { var m = join(arguments, 1);
-            __log('error', 'Assertion failed' + (m ? ': ' + m : '')); } },
+            __write('error', 'Assertion failed' + (m ? ': ' + m : '')); } },
           count: function(l){ l = label(l); counts[l] = (counts[l] || 0) + 1;
-            __log('info', l + ': ' + counts[l]); },
+            __write('info', l + ': ' + counts[l]); },
           countReset: function(l){ delete counts[label(l)]; },
-          time: function(l){ timers[label(l)] = Date.now(); },
+          time: function(l){ timers[label(l)] = __now(); },
           timeLog: function(l){ l = label(l); if (l in timers) {
             var m = join(arguments, 1);
-            __log('info', l + ': ' + (Date.now() - timers[l]) + ' ms' + (m ? ' ' + m : '')); } },
+            __write('info', l + ': ' + (__now() - timers[l]) + ' ms' + (m ? ' ' + m : '')); } },
           timeEnd: function(l){ l = label(l); if (l in timers) {
-            __log('info', l + ': ' + (Date.now() - timers[l]) + ' ms'); delete timers[l]; } },
+            __write('info', l + ': ' + (__now() - timers[l]) + ' ms'); delete timers[l]; } },
           group: line('info'), groupCollapsed: line('info'), groupEnd: quiet,
           clear: quiet, timeStamp: quiet, profile: quiet, profileEnd: quiet };
+        var anyLine = line('info');
         // Any other console method writes to the log at info too, so none is missing or escapes.
-        globalThis.console = new Proxy(con, { get: function(t, k){
-          return k in t ? t[k] : (typeof k === 'string' ? line('info') : undefined); } });
+        globalThis.console = new __Proxy(con, { get: function(t, k){
+          return k in t ? t[k] : (typeof k === 'string' ? anyLine : undefined); } });
         globalThis.print = line('info');
         globalThis.printErr = line('error');
-        var result = new Function('message', 'context', 'log', __code)(message, context, log);
-        return result === undefined || result === null ? null : JSON.stringify(result);
+
+        var run = function(__fn, __msg, __hop, __ctx, __log, __refusal){
+          __sink = __log;
+          counts = {};
+          timers = {};
+          var message = __parse(__msg);
+          if (message.error !== null && message.error !== undefined) { __frozen(message.error); }
+          var __lookup = function(kind, arg){
+            var r = __hop(kind, arg);
+            if (typeof r === 'string' && r.indexOf(__refusal) === 0) {
+              var rest = r.substring(__refusal.length);
+              var i = rest.indexOf(':');
+              throw __fail(rest.substring(0, i), rest.substring(i + 1));
+            }
+            return r;
+          };
+          var __hopOf = function(r){
+            var h = parse(r);
+            if (h !== null && typeof h === 'object' && h.payloadNotKept) {
+              var words = h[__refusal];
+              delete h[__refusal];
+              __define(h, 'payload', { enumerable: false, configurable: true,
+                get: function(){ throw __fail('PayloadNotKept', words); } });
+            }
+            return h;
+          };
+          message.valueAt = function(p){ return parse(__lookup('valueAt', p)); };
+          message.previous = function(n){ return __hopOf(__lookup('previous', __String(n))); };
+          message.previousByType = function(t){ return __hopOf(__lookup('previousByType', t)); };
+          message.previousByName = function(n){ return __hopOf(__lookup('previousByName', n)); };
+          var __call = function(){
+            var r = __ctx.apply(null, arguments);
+            if (typeof r === 'string' && r.indexOf(__refusal) === 0) {
+              throw __fail('ContextFull', r.substring(__refusal.length));
+            }
+            return r;
+          };
+          var level = function(l){ return {
+            get: function(k){ return parse(__call('get', l, k)); },
+            set: function(k, v){ __call('set', l, k, __stringify(v === undefined ? null : v)); },
+            delete: function(k){ __call('delete', l, k); },
+            keys: function(){ return __parse(__call('keys', l)); },
+            update: function(k, f){ return parse(__call('update', l, k, function(s){
+              var r = f(parse(s)); return __stringify(r === undefined ? null : r); })); }
+          }; };
+          var context = { node: level('node'), flow: level('flow') };
+          var log = { debug: function(m){ __log('debug', __String(m)); },
+                      info: function(m){ __log('info', __String(m)); },
+                      warn: function(m){ __log('warn', __String(m)); },
+                      error: function(m){ __log('error', __String(m)); } };
+          try {
+            var result = __fn(message, context, log);
+            return result === undefined || result === null ? null : __stringify(result);
+          } finally {
+            // RegExp.lastMatch, RegExp.$1 and the like keep the last string a regular expression
+            // ran on, which may be the message's whole payload: a match on '' lets it go.
+            __forget.exec('');
+          }
+        };
+        var compile = function(code){
+          var f = new __Function('message', 'context', 'log', code);
+          // Nothing hangs on the function either (arguments.callee in a sloppy script).
+          if (__freeze) { __frozen(f.prototype); __frozen(f); }
+          return f;
+        };
+        if (!__freeze) { return [run, compile]; }
+
+        // From here on the realm's globals and built-ins cannot be changed, so nothing a message
+        // does is left for the next one.
+        var keepHint = ' (To keep a value between messages use context.flow or context.node.)';
+        var __ReferenceError = ReferenceError;
+        var notDeclared = function(k){
+          var name = __String(k);
+          return new __ReferenceError('`' + name + '` is not declared: write `let ' + name + ' = …`.' + keepHint);
+        };
+        // A script may still give its own objects a property that a built-in prototype has, such
+        // as e.name = 'Mine' or obj.toString = ...: an assignment through a frozen prototype would
+        // fail, so these become accessors whose setter makes the property the object's own.
+        var own = function(holder, where, names){
+          for (var i = 0; i < names.length; i++) {
+            (function(k){
+              var d = __describe(holder, k);
+              if (!d || !('value' in d) || !d.configurable) { return; }
+              var v = d.value;
+              __define(holder, k, { enumerable: d.enumerable, configurable: false,
+                get: function(){ return v; },
+                set: function(nv){
+                  if ((typeof this !== 'object' && typeof this !== 'function') || this === null) {
+                    return; // a primitive's property: nothing to keep, as before
+                  }
+                  if (this === holder) {
+                    throw new __TypeError(where + '.' + k + ' is a built-in, and built-ins cannot be changed.' + keepHint);
+                  }
+                  __define(this, k, { value: nv, writable: true, enumerable: true, configurable: true });
+                } });
+            })(names[i]);
+          }
+        };
+        // Only names a script assigns on its own objects and seldom calls in a loop: an accessor
+        // costs a call on every read.
+        own(Object.prototype, 'Object.prototype', ['constructor', 'toLocaleString', 'toString',
+          'valueOf']);
+        own(Function.prototype, 'Function.prototype', ['toString']);
+        own(Array.prototype, 'Array.prototype', ['toString']);
+        own(Error.prototype, 'Error.prototype', ['constructor', 'message', 'name', 'toString']);
+        var errors = ['EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError',
+          'URIError', 'AggregateError'];
+        for (var i = 0; i < errors.length; i++) {
+          var E = globalThis[errors[i]];
+          if (typeof E === 'function') {
+            own(E.prototype, errors[i] + '.prototype', ['constructor', 'message', 'name']);
+          }
+        }
+        own(Promise.prototype, 'Promise.prototype', ['constructor']);
+        // A name that is not a global cannot become one, also in a script that is not in strict
+        // mode: `total = 0` with no declaration would set a global, and says so instead.
+        var g = globalThis;
+        Object.setPrototypeOf(g, new __Proxy(__protoOf(g), { set: function(t, k, v, receiver){
+          if (receiver === g) { throw notDeclared(k); }
+          return __set(t, k, v, receiver);
+        } }));
+        // Every object reachable from the globals is frozen, the global object included: a global
+        // that is there cannot be changed (ignored, or an error in strict mode, as for any
+        // built-in).
+        var seen = new Set(), stack = [g];
+        while (stack.length > 0) {
+          var o = stack.pop();
+          if ((typeof o !== 'object' && typeof o !== 'function') || o === null || seen.has(o)) {
+            continue;
+          }
+          seen.add(o);
+          __frozen(o);
+          var ds = Object.getOwnPropertyDescriptors(o), ks = __keys(ds);
+          for (var j = 0; j < ks.length; j++) {
+            var dj = ds[ks[j]];
+            if ('value' in dj) { stack.push(dj.value); } else { stack.push(dj.get, dj.set); }
+          }
+          stack.push(__protoOf(o));
+        }
+        return [run, compile];
       })
       """;
 
@@ -688,6 +852,310 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         .out(out)
         .err(err)
         .build();
+  }
+
+  /**
+   * Whether a realm's globals and built-ins are frozen when it is made (see the prelude). Not a
+   * setting.
+   */
+  static final boolean FREEZE = true;
+
+  /** A realm is replaced after this many messages. Not a setting; a test lowers it. */
+  static volatile int realmMessages = 10_000;
+
+  /**
+   * A realm is replaced after a message when the heap the server holds after its latest garbage
+   * collection is above this part of its largest heap. The polyglot library cannot say how much of
+   * the heap one realm holds, so the server's own figure stands in for it: when the heap is that
+   * full, a realm that has handled {@link #heapRealmMessages} messages gives back whatever it holds
+   * (a frozen realm can still grow: the symbol registry, Symbol.for, keeps every key it is given).
+   * Not a setting; a test changes it.
+   */
+  static volatile double heapBound = 0.75;
+
+  /**
+   * The fewest messages a realm handles before the heap may replace it, so a heap that stays full
+   * for another reason makes a realm at most once per this many messages: about 0.5 ms a message,
+   * what a context per message cost before. Not a setting; a test changes it.
+   */
+  static volatile int heapRealmMessages = 10;
+
+  /**
+   * A realm no message has used for this long is closed, so a node that is idle holds no realm
+   * (one holds about 100 KB). Not a setting; a test shortens it.
+   */
+  static volatile long realmIdleMillis = 60_000;
+
+  /** How many realms were made since the plugin loaded (for tests). */
+  static final java.util.concurrent.atomic.AtomicLong realmsMade =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /**
+   * One worker's JavaScript realm: a polyglot context (not a Modcron context) with its globals and
+   * built-ins, the prelude run once, and the node's code compiled once. It is kept from message to
+   * message and replaced after a forced close (the time limit, a stop), after a message that could
+   * not run (any failure but the script's own throw, which a frozen realm cannot keep anything
+   * of), after {@link #realmMessages} messages, when the heap is full ({@link #heapBound}), or when
+   * the engine or the server's time zone changed. A new node instance (a deploy, a reset) makes its
+   * own. Used by one worker, one message at a time.
+   */
+  private static final class Realm {
+    /** Marks a call that the watchdog ended. */
+    private static final Object ENDED = new Object();
+
+    final Scripting scripting;
+    final java.time.ZoneId zone;
+    final org.graalvm.polyglot.Context js;
+    final Redirect out = new Redirect();
+    final Redirect err = new Redirect();
+    final Value run;
+    final Value compile;
+
+    /** The call the watchdog may still end, {@link #ENDED} once it did, or null between calls. */
+    final java.util.concurrent.atomic.AtomicReference<Object> call =
+        new java.util.concurrent.atomic.AtomicReference<>();
+
+    private String code;
+
+    /** When a message last took it (System.nanoTime). */
+    volatile long used = System.nanoTime();
+
+    /** The idle release's next look, if one is scheduled. */
+    volatile ScheduledFuture<?> idle;
+
+    /** Closed: the idle release has nothing left to look at. */
+    volatile boolean closed;
+    private Value function;
+    int handled;
+
+    Realm(Scripting scripting, java.time.ZoneId zone) {
+      this.scripting = scripting;
+      this.zone = zone;
+      this.js = newContext(scripting.engine(), out, err, zone);
+      try {
+        Value made = js.eval(prelude()).execute(FREEZE);
+        this.run = made.getArrayElement(0);
+        this.compile = made.getArrayElement(1);
+      } catch (RuntimeException e) {
+        close();
+        throw e;
+      }
+      realmsMade.incrementAndGet();
+    }
+
+    /** The node's code as a function, compiled once while the code stays the same. */
+    Value function(String text) {
+      if (function == null || !text.equals(code)) {
+        function = null;
+        function = compile.execute(text);
+        code = text;
+      }
+      return function;
+    }
+
+    /** Ends the call now, unless it has ended; true if this ended it. For the watchdog. */
+    boolean end(Object token) {
+      if (call.compareAndSet(token, ENDED)) {
+        close();
+        return true;
+      }
+      return false;
+    }
+
+    void close() {
+      closed = true;
+      ScheduledFuture<?> look = idle;
+      if (look != null) {
+        look.cancel(false);
+        IDLE_LOOKS.remove(look);
+      }
+      try {
+        js.close(true);
+      } catch (RuntimeException ignored) {
+        // Already closed (by the watchdog, or with its engine).
+      }
+    }
+  }
+
+  /**
+   * A realm's output or error stream: it writes to the stream of the message being handled, and
+   * drops what comes between messages.
+   */
+  private static final class Redirect extends OutputStream {
+    private volatile OutputStream to;
+
+    void to(OutputStream stream) {
+      to = stream;
+    }
+
+    @Override
+    public void write(int b) throws java.io.IOException {
+      OutputStream s = to;
+      if (s != null) {
+        s.write(b);
+      }
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) throws java.io.IOException {
+      OutputStream s = to;
+      if (s != null) {
+        s.write(b, off, len);
+      }
+    }
+  }
+
+  /**
+   * The heap the server held after its latest garbage collection, read from the collectors' own
+   * figures only when a collection has happened since the last look.
+   */
+  static final class HeapAfterCollection {
+    private static final java.util.List<java.lang.management.GarbageCollectorMXBean> COLLECTORS =
+        java.lang.management.ManagementFactory.getGarbageCollectorMXBeans();
+    private static final java.util.Set<String> HEAP_POOLS =
+        java.lang.management.ManagementFactory.getMemoryPoolMXBeans().stream()
+            .filter(p -> p.getType() == java.lang.management.MemoryType.HEAP)
+            .map(java.lang.management.MemoryPoolMXBean::getName)
+            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    private static final long MAX = Runtime.getRuntime().maxMemory();
+    private static volatile long collections = -1;
+    private static volatile long used;
+
+    /** Whether the heap after the latest collection is above the part of the largest heap. */
+    static boolean above(double part) {
+      return MAX > 0 && MAX != Long.MAX_VALUE && used() > part * MAX;
+    }
+
+    static long used() {
+      long count = 0;
+      for (var c : COLLECTORS) {
+        count += Math.max(0, c.getCollectionCount());
+      }
+      if (count != collections) {
+        long latest = -1;
+        long total = 0;
+        for (var c : COLLECTORS) {
+          if (c instanceof com.sun.management.GarbageCollectorMXBean g) {
+            var info = g.getLastGcInfo();
+            if (info != null && info.getEndTime() >= latest) {
+              long sum = 0;
+              for (var e : info.getMemoryUsageAfterGc().entrySet()) {
+                if (HEAP_POOLS.contains(e.getKey())) {
+                  sum += e.getValue().getUsed();
+                }
+              }
+              latest = info.getEndTime();
+              total = sum;
+            }
+          }
+        }
+        used = total;
+        collections = count;
+      }
+      return used;
+    }
+  }
+
+  /**
+   * This worker's realm, or a new one when there is none or it cannot serve this message (another
+   * engine, another time zone, closed).
+   */
+  private Realm realm(Scripting scripting, java.time.ZoneId zone) {
+    Realm r = realm.get();
+    if (r != null
+        && (r.scripting != scripting || !r.zone.equals(zone) || r.call.get() != null)) {
+      r.close();
+      r = null;
+    }
+    if (r == null) {
+      r = new Realm(scripting, zone);
+      realm.set(r);
+      idleCheck(r, realmIdleMillis);
+    }
+    return r;
+  }
+
+  /**
+   * This worker's realm, taken for one call ({@code token}): the idle release can no longer close
+   * it until the call gives it back. If the idle release closed it first, a new one.
+   */
+  private Realm claim(Scripting scripting, java.time.ZoneId zone, Object token) {
+    Realm r = realm(scripting, zone);
+    if (!r.call.compareAndSet(null, token)) {
+      r = realm(scripting, zone); // closed by the idle release since the look: a new one
+      r.call.set(token); // nobody else has seen it yet
+    }
+    r.used = System.nanoTime();
+    return r;
+  }
+
+  /**
+   * Looks at the realm after {@code delayMillis} on the watchdog's thread: one that no call holds
+   * and that no message has used for {@link #realmIdleMillis} is closed and let go; otherwise the
+   * look comes again when it could be idle. The realm is taken for the close as a call takes it
+   * ({@link Realm#call}), so a message and the release never both have it.
+   */
+  private void idleCheck(Realm r, long delayMillis) {
+    if (r.closed) {
+      return;
+    }
+    var self = new java.util.concurrent.atomic.AtomicReference<ScheduledFuture<?>>();
+    try {
+      ScheduledFuture<?> look =
+          r.scripting
+              .watchdog()
+              .schedule(
+                  () -> {
+                    try {
+                      idleLook(r);
+                    } finally {
+                      ScheduledFuture<?> me = self.get();
+                      if (me != null) {
+                        IDLE_LOOKS.remove(me);
+                      }
+                    }
+                  },
+                  delayMillis,
+                  TimeUnit.MILLISECONDS);
+      self.set(look);
+      IDLE_LOOKS.add(look);
+      if (look.isDone()) {
+        IDLE_LOOKS.remove(look); // it ran already
+      }
+      r.idle = look;
+      if (r.closed && look.cancel(false)) {
+        IDLE_LOOKS.remove(look); // closed meanwhile
+      }
+    } catch (java.util.concurrent.RejectedExecutionException e) {
+      // The engine is gone: so is the realm.
+    }
+  }
+
+  private void idleLook(Realm r) {
+    if (r.closed) {
+      return;
+    }
+    long idleFor = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - r.used);
+    long idle = realmIdleMillis;
+    if (idleFor < idle || r.call.get() != null) {
+      idleCheck(r, Math.max(1, idle - idleFor));
+    } else if (r.call.compareAndSet(null, Realm.ENDED)) {
+      realm.compareAndSet(r, null);
+      r.close();
+    }
+  }
+
+  /** Whether this instance holds a realm now (for tests). */
+  boolean hasRealm() {
+    return realm.get() != null;
+  }
+
+  /** Closes this worker's realm, if it has one. */
+  private void dropRealm() {
+    Realm r = realm.getAndSet(null);
+    if (r != null) {
+      r.close();
+    }
   }
 
   @Override
@@ -754,24 +1222,42 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         };
 
     String json;
-    org.graalvm.polyglot.Context js =
-        newContext(scripting.engine(), output.stream("info"), output.stream("warn"), host.timeZone());
-    ScheduledFuture<?> cut =
-        scripting.watchdog().schedule(() -> js.close(true), limit, TimeUnit.MILLISECONDS);
+    Object token = new Object();
+    Realm r;
     try {
-      Value run = js.eval(prelude());
+      // Made before the time limit starts: a new realm is not the script's time.
+      r = claim(scripting, host.timeZone(), token);
+    } catch (PolyglotException | IllegalStateException e) {
+      dropRealm();
+      throw new NodeError("The script could not run: " + Why.of(e), e);
+    }
+    ScheduledFuture<?> cut =
+        scripting.watchdog().schedule(() -> r.end(token), limit, TimeUnit.MILLISECONDS);
+    boolean keep = false;
+    try {
+      r.out.to(output.stream("info"));
+      r.err.to(output.stream("warn"));
       Value result =
-          run.execute(code, capped(view.toString(), "The message"), hop, ctx, log, refusal);
+          r.run.execute(
+              r.function(code), capped(view.toString(), "The message"), hop, ctx, log, refusal);
       json = result.isNull() ? null : capped(result.asString(), "The returned message");
+      keep = true;
     } catch (TooLarge e) {
+      keep = FREEZE; // refused in words: nothing ran, or the script has returned
       throw new NodeError(e.getMessage(), e);
     } catch (PolyglotException e) {
-      if (e.isHostException() && e.asHostException() instanceof TooLarge big) {
-        throw new NodeError(big.getMessage(), big);
-      }
-      if (e.isCancelled() || (e.isInterrupted())) {
+      if (e.isCancelled() || e.isInterrupted() || r.call.get() == Realm.ENDED) {
         throw new NodeError("The script ran longer than the time limit of " + limit + " ms");
       }
+      if (e.isHostException() && e.asHostException() instanceof TooLarge big) {
+        keep = FREEZE;
+        throw new NodeError(big.getMessage(), big);
+      }
+      // The script's own throw (or a syntax error) keeps the realm: frozen, it cannot hold
+      // anything the script left. Anything else (the engine's own failure, a stack or heap
+      // exhausted) makes a new one.
+      boolean own = e.isGuestException() && !e.isInternalError() && !e.isResourceExhausted();
+      keep = own && FREEZE;
       if (e.isSyntaxError()) {
         throw new NodeError("Syntax error in the script: " + e.getMessage(), e);
       }
@@ -780,16 +1266,27 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
       throw new NodeError("The script could not run: " + Why.of(e), e);
     } catch (IllegalStateException e) {
-      // The watchdog closed the context while the script was between steps.
+      // The watchdog closed the realm while the script was between steps.
       throw new NodeError("The script ran longer than the time limit of " + limit + " ms", e);
     } finally {
       cut.cancel(false);
-      try {
-        js.close(true);
-      } catch (RuntimeException ignored) {
-        // Already closed by the watchdog.
-      }
+      // Ended by the watchdog unless this call is still the realm's own.
+      r.used = System.nanoTime();
+      boolean ended = !r.call.compareAndSet(token, null);
+      r.out.to(null);
+      r.err.to(null);
       output.close();
+      r.handled++;
+      if (!keep
+          || ended
+          || stopped
+          || r.handled >= realmMessages
+          || (r.handled >= heapRealmMessages && HeapAfterCollection.above(heapBound))) {
+        // A forced close, a failure that is not the script's own throw, the node stopping, the
+        // realm's message count or a full heap: the next message gets a new realm.
+        realm.compareAndSet(r, null);
+        r.close();
+      }
     }
     if (json == null) {
       return Outputs.none();
@@ -1205,6 +1702,60 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             + " when it runs.");
   }
 
+  /** At most this many names are warned about, then one warning counts the rest. */
+  static final int MAX_UNDECLARED_WARNINGS = 5;
+
+  /**
+   * The draft check's warnings for names the code assigns without declaring them, in the words the
+   * script gets at run time.
+   */
+  static List<Problem> undeclared(List<String> names, List<String> builtIns, Set<String> globals) {
+    List<Problem> out = new ArrayList<>();
+    List<String> all = new ArrayList<>(names);
+    all.addAll(builtIns);
+    for (int k = 0; k < all.size(); k++) {
+      String name = all.get(k);
+      if (out.size() == MAX_UNDECLARED_WARNINGS) {
+        int more = all.size() - MAX_UNDECLARED_WARNINGS;
+        out.add(
+            Problem.warning(
+                "code",
+                more
+                    + (more == 1 ? " more assignment" : " more assignments")
+                    + " to an undeclared name or a built-in."));
+        break;
+      }
+      if (k >= names.size()) {
+        out.add(Problem.warning("code", builtInWords(name)));
+        continue;
+      }
+      out.add(
+          Problem.warning(
+              "code",
+              globals.contains(name)
+                  ? "`"
+                      + name
+                      + "` is a global, and globals cannot be changed: write `let "
+                      + name
+                      + " = …` for a variable of your own."
+                      + KEEP_HINT
+                  : "`" + name + "` is not declared: write `let " + name + " = …`." + KEEP_HINT));
+    }
+    return out;
+  }
+
+  /** What a write to a built-in gets, in the draft check and at run time in strict mode. */
+  static String builtInWords(String path) {
+    return "`"
+        + path
+        + " = …` changes a built-in, and built-ins cannot be changed: the assignment is ignored"
+        + " (an error in strict mode). Use a function or a variable of your own instead."
+        + KEEP_HINT;
+  }
+
+  private static final String KEEP_HINT =
+      " (To keep a value between messages use context.flow or context.node.)";
+
   @Override
   public List<Problem> validate(Config config, DraftView draft) {
     List<Problem> problems = new ArrayList<>();
@@ -1238,6 +1789,19 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         js.getBindings("js")
             .getMember("Function")
             .newInstance("message", "context", "log", config.code());
+        if (FREEZE) {
+          Set<String> globals = new java.util.HashSet<>();
+          Value names = js.eval("js", "Object.getOwnPropertyNames(globalThis)");
+          for (long i = 0; i < names.getArraySize(); i++) {
+            globals.add(names.getArrayElement(i).asString());
+          }
+          globals.addAll(Set.of("console", "print", "printErr"));
+          problems.addAll(
+              undeclared(
+                  UndeclaredAssignments.in(config.code()),
+                  UndeclaredAssignments.builtInWrites(config.code(), globals),
+                  globals));
+        }
       } catch (PolyglotException e) {
         if (outOfTime.get() || e.isCancelled() || e.isInterrupted()) {
           problems.add(notCheckedInTime());
