@@ -117,7 +117,7 @@ final class StreamCollect {
         throw new NodeError(
             "This message belongs to a stream that could not be opened: its first message was"
                 + " refused (see that message's error; most often there was no room for another"
-                + " stream). It was not written, so that no file is made with a part missing."
+                + " stream), or the server was too busy to start the stream within 10 seconds. It was not written, so that no file is made with a part missing."
                 + (ends
                     ? " It ends that group: the next message opens a new stream."
                     : " The messages of that group go to the error output until it ends."));

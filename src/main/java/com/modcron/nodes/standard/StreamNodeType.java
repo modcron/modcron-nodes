@@ -52,7 +52,8 @@ import java.util.List;
             + " the stream's idle time and leaves no file. The node log says which rule closed each"
             + " stream, after how many messages and bytes. With no room for another stream, the"
             + " message that would open it goes to the error output, and so do the rest of its"
-            + " group; running streams carry on. Stream runs one worker.")
+            + " group; running streams carry on. On a server too busy to start a stream within 10"
+            + " seconds, a collected stream may fail; it says so in words. Stream runs one worker.")
 public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
   public record Config(
       @Field(
