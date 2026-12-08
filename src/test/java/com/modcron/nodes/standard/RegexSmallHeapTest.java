@@ -70,7 +70,7 @@ class RegexSmallHeapTest {
 
   @Test
   void aReplacementThatGrowsPastTheSizeLimitIsRefusedInWords() throws Exception {
-    assertThat(run("replace-grows").getFirst()).startsWith("refused: The replaced text would be longer than 1 MiB");
+    assertThat(run("replace-grows").getFirst()).startsWith("refused: The replaced text would be longer than 1,048,576 characters");
   }
 
   @Test

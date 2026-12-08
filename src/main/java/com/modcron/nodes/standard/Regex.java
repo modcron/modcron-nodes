@@ -56,7 +56,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " replacement are fixed text, checked when the flow is deployed (a pattern that is not"
             + " valid is a draft error in words): {{path}} is not read in them, because a pattern that"
             + " comes with a message could be neither checked nor bounded before it runs. A pattern"
-            + " that backtracks without end, such as (a+)+$ on a long run of a's ending in !, cannot"
+            + " that backtracks without end, such as ((a+)+)+$ on a long run of a's ending in !, cannot"
             + " hold the node: text over Largest input (1,024 KiB by default, at most 16,384) is"
             + " refused, and each message is matched within Time limit (1,000 milliseconds by"
             + " default, at most 60,000; the node's own limit, beside the engine's time limit per"
@@ -238,7 +238,7 @@ public class Regex implements ProcessNode<Regex.Config> {
               help =
                   "The longest text matched, in KiB of UTF-8, 1 to 16,384 (1,024 by default, which a"
                       + " server with 128 MB can match). Longer text is refused in words. A replaced"
-                      + " text may not be longer than this either. The server reserves working memory"
+                      + " text may not be longer than this many characters either. The server reserves working memory"
                       + " for the result in proportion.")
           Integer maxKib,
       @Field(
@@ -586,8 +586,8 @@ public class Regex implements ProcessNode<Regex.Config> {
   private static NodeError tooLong(long limit) {
     return new NodeError(
         "The replaced text would be longer than "
-            + Sizes.bytes(limit)
-            + " (Largest input applies to it too): nothing was changed. Replace with less, or raise"
+            + Sizes.count(limit)
+            + " characters (Largest input applies to it too, counted in characters here): nothing was changed. Replace with less, or raise"
             + " Largest input.");
   }
 

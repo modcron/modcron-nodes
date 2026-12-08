@@ -248,11 +248,11 @@ class RegexTest {
     String big = "a".repeat(1000);
     String what =
         refusal(big, "operation", "replace", "pattern", "a", "replacement", "bbbbbbbbbb", "matches", "all", "maxKib", 1);
-    assertThat(what).startsWith("The replaced text would be longer than 1 KiB");
+    assertThat(what).startsWith("The replaced text would be longer than 1,024 characters");
     // one match, a reference to a large group, many times: refused before it is built
     String ref = "$0".repeat(2000);
     assertThat(refusal("x".repeat(1000), "operation", "replace", "pattern", ".*", "replacement", ref, "maxKib", 1))
-        .startsWith("The replaced text would be longer than 1 KiB");
+        .startsWith("The replaced text would be longer than 1,024 characters");
   }
 
   // ---------------------------------------------------------------- split
