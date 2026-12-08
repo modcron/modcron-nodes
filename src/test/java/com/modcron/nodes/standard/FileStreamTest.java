@@ -191,6 +191,14 @@ class FileStreamTest {
         .wire("gate", "ended", "ended");
   }
 
+  static String readOrEmpty(Path p) {
+    try {
+      return Files.readString(p);
+    } catch (java.io.IOException e) {
+      return "";
+    }
+  }
+
   /** The gated copy of in.bin to files:copy.bin, and a message write to files:{{payload.target}}. */
   StreamFlows gatedCopyAndMessageWrite() {
     return gatedCopy("files:copy.bin")
@@ -215,6 +223,11 @@ class FileStreamTest {
     // the first message writes another file; its stream is held at the gate, writing copy.bin
     f.fire(Map.of("from", "in.bin", "target", "other.txt", "text", "first"));
     assertThat(StreamFlows.Gate.reached.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    // the message write runs on its own thread, beside the stream: wait until it has written
+    // (the file exists the moment the append makes it, before its text is in)
+    long until = System.nanoTime() + java.time.Duration.ofSeconds(30).toNanos();
+    while (!"first".equals(readOrEmpty(area.resolve("other.txt"))) && System.nanoTime() < until)
+      Thread.sleep(20);
     assertThat(Files.readString(area.resolve("other.txt"))).isEqualTo("first");
     // a message writes the file the stream is writing: refused, nothing written (a second stream
     // from the same message is refused too, in its own words)
