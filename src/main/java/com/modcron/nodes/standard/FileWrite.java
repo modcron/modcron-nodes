@@ -15,7 +15,12 @@ import com.modcron.node.Outputs;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
+import com.modcron.node.StreamHost;
+import com.modcron.node.StreamIn;
+import com.modcron.node.StreamNode;
+import com.modcron.node.StreamOuts;
 import com.modcron.node.WriteMode;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -33,6 +38,7 @@ import tools.jackson.databind.node.ObjectNode;
     name = "File Write",
     category = "output",
     icon = "file-export",
+    streamInputs = {"stream"},
     simulateSafe = true,
     description =
         "Writes a file named by an area and a path, such as files:out/a.csv, or by a whole path from"
@@ -52,8 +58,19 @@ import tools.jackson.databind.node.ObjectNode;
             + " encoding cannot encode, and the area's disk below the free space the server keeps."
             + " Simulate writes nothing: the message goes on with payload.file saying what would"
             + " be written (simulated: true, the target, mode and size, and the start of the"
-            + " content in 'contentStart'), so it is safe to simulate.")
-public class FileWrite implements ProcessNode<FileWrite.Config> {
+            + " content in 'contentStart'), so it is safe to simulate. Its stream input 'stream'"
+            + " writes a stream of any size, such as File Read's (Read as: stream), at the pace of"
+            + " the disk: File is filled in from the message the stream started from (File Read's"
+            + " sets payload.file to the file it reads, so give File a name of its own), and Write"
+            + " applies as above. With replace and create-new the file is put in place only when"
+            + " the whole stream has been written: a stream that fails part-way, or is stopped,"
+            + " leaves no file (and the old one, for replace, as it was). With append a failed"
+            + " stream may leave part of what it was adding at the end. Content from, Text path,"
+            + " Add a newline and Encoding are for messages only: a stream is written as its bytes."
+            + " Once the file is in place, a message (the one the stream started from) goes on by"
+            + " 'out' with payload.file as above, and 'ended' says how the stream ended. Any"
+            + " failure fails the stream, in words, to the error output.")
+public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<FileWrite.Config> {
   /** How much of the content simulate shows. */
   static final int SHOWN_LINES = 10;
 
@@ -154,19 +171,7 @@ public class FileWrite implements ProcessNode<FileWrite.Config> {
           default -> WriteMode.REPLACE;
         };
     Content content = content(in, c, mode);
-    if (Boolean.FALSE.equals(c.makeFolders())) {
-      String parent = FileNodes.parentFolder(f);
-      if (parent != null) {
-        FileRef folder = host.files().file(f.area(), parent);
-        if (!folder.isDirectory())
-          throw new NodeError(
-              "There is no folder "
-                  + folder.text()
-                  + " to write "
-                  + f.text()
-                  + " in, and Make folders is off.");
-      }
-    }
+    checkFolder(host, c, f);
     if (f.isDirectory()) throw new NodeError(f.text() + " is a folder, not a file.");
     ObjectNode result = host.json().objectNode();
     FileNodes.where(result, f);
@@ -193,6 +198,58 @@ public class FileWrite implements ProcessNode<FileWrite.Config> {
     result.put("size", f.size());
     result.put("written", content.bytes().length);
     return Outputs.to("out", withFile(in, result, host));
+  }
+
+  /**
+   * A stream to the file: the target from the message the stream started from, written through
+   * {@link FileRef#write}, which puts it in place (replace, create-new) only when the body returns.
+   */
+  @Override
+  public void onStream(StreamIn in, StreamOuts outs, StreamHost<Config> host) throws Exception {
+    Config c = host.config();
+    Message origin = in.origin();
+    FileRef f = FileNodes.file(host, c.file(), origin);
+    if (f.path().isEmpty())
+      throw new NodeError("File names the area " + f.area() + " itself: name a file in it.");
+    String mode = c.write() == null ? "replace" : c.write();
+    WriteMode wm =
+        switch (mode) {
+          case "append" -> WriteMode.APPEND;
+          case "create-new" -> WriteMode.CREATE_NEW;
+          default -> WriteMode.REPLACE;
+        };
+    checkFolder(host, c, f);
+    if (f.isDirectory()) throw new NodeError(f.text() + " is a folder, not a file.");
+    // refused before a byte is read, rather than after the whole stream (the write checks again)
+    if (wm == WriteMode.CREATE_NEW && f.exists())
+      throw new NodeError(
+          "File " + f.text() + " exists, and Write is create-new: nothing was written.");
+    long[] written = {0};
+    f.write(
+        wm,
+        out -> {
+          byte[] b = new byte[64 * 1024];
+          InputStream body = in.body();
+          for (int n; (n = body.read(b)) >= 0; ) {
+            out.write(b, 0, n);
+            written[0] += n;
+          }
+        });
+    ObjectNode result = host.json().objectNode();
+    FileNodes.where(result, f);
+    result.put("size", f.size());
+    result.put("written", written[0]);
+    host.send("out", withFile(origin, result, host));
+  }
+
+  private static void checkFolder(NodeHost<Config> host, Config c, FileRef f) throws NodeError {
+    if (!Boolean.FALSE.equals(c.makeFolders())) return;
+    String parent = FileNodes.parentFolder(f);
+    if (parent == null) return;
+    FileRef folder = host.files().file(f.area(), parent);
+    if (!folder.isDirectory())
+      throw new NodeError(
+          "There is no folder " + folder.text() + " to write " + f.text() + " in, and Make folders is off.");
   }
 
   /** What is written, and whether it is text (for what simulate shows). */

@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The small-heap rule for streams, at 128 MB with {@code -XX:+ExitOnOutOfMemoryError}: two flows
+ * at once, each File Read (stream) → Stream Buffer (split) → a slow node, and each File Read
+ * (stream) → File Write (stream). Every line arrives, every byte is written, the live heap stays
+ * flat, and the JVM does not exit. The files are 64 MiB each here; the rule's 2 GiB each is the
+ * same test with {@code -Dstreams.small-heap.bytes=2147483648} (README: the measured run).
+ */
+class StreamsSmallHeapTest {
+  static final long BYTES = Long.getLong("streams.small-heap.bytes", 64L << 20);
+
+  static List<String> run(String kind) throws Exception {
+    Path area = Files.createTempDirectory("streams-small-heap");
+    try {
+      String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
+      Process p =
+          new ProcessBuilder(
+                  List.of(
+                      java,
+                      "-Xmx128m",
+                      "-XX:+ExitOnOutOfMemoryError",
+                      "--enable-native-access=ALL-UNNAMED",
+                      "-cp",
+                      System.getProperty("java.class.path"),
+                      StreamsSmallHeapMain.class.getName(),
+                      kind,
+                      String.valueOf(BYTES),
+                      "128",
+                      area.toString()))
+              .redirectErrorStream(true)
+              .start();
+      String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+      assertThat(p.waitFor(4, TimeUnit.HOURS)).as("finished").isTrue();
+      System.out.println("STREAMS SMALL HEAP " + kind + " " + BYTES + ":\n" + out);
+      assertThat(p.exitValue()).as("exit code; output:\n" + out).isZero();
+      assertThat(out).contains("finished");
+      return out.lines().toList();
+    } finally {
+      try (var s = Files.walk(area)) {
+        s.sorted(java.util.Comparator.reverseOrder()).forEach(f -> f.toFile().delete());
+      }
+    }
+  }
+
+  static long liveMib(List<String> lines, String which) {
+    String l = lines.stream().filter(x -> x.startsWith("live heap MiB:")).findFirst().orElseThrow();
+    var m = java.util.regex.Pattern.compile(which + " (\\d+)").matcher(l);
+    assertThat(m.find()).isTrue();
+    return Long.parseLong(m.group(1));
+  }
+
+  @Test
+  void twoSplitFlowsWithASlowNodeAt128MbCountEveryLineAndStayFlat() throws Exception {
+    List<String> out = run("split");
+    long lines = BYTES / StreamsSmallHeapMain.LINE;
+    assertThat(out).contains("lines a: " + lines + " of " + lines, "lines b: " + lines + " of " + lines);
+    assertThat(out).noneMatch(l -> l.startsWith("error: "));
+    assertThat(out.stream().filter(l -> l.equals("ended: ended"))).hasSize(4);
+    // flat: the live heap's peak stays well inside the heap, whatever the files' size
+    assertThat(liveMib(out, "peak")).isLessThan(100);
+  }
+
+  @Test
+  void twoCopiesFileReadToFileWriteAt128MbWriteEveryByte() throws Exception {
+    List<String> out = run("copy");
+    long bytes = BYTES / StreamsSmallHeapMain.LINE * StreamsSmallHeapMain.LINE;
+    assertThat(out)
+        .contains("written a-copy.txt: " + bytes + " of " + bytes, "written b-copy.txt: " + bytes + " of " + bytes);
+    assertThat(out).noneMatch(l -> l.startsWith("error: "));
+    assertThat(liveMib(out, "peak")).isLessThan(100);
+  }
+}

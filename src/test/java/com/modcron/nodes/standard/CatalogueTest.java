@@ -33,6 +33,7 @@ class CatalogueTest {
       Join.class,
       FileRead.class,
       FileWrite.class,
+      StreamBuffer.class,
       FileWatch.class,
       Csv.class,
       Xml.class,
@@ -72,7 +73,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(32);
+    assertThat(types).hasSize(33);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
@@ -101,6 +102,30 @@ class CatalogueTest {
                 .orElseThrow()
                 .shortName())
         .isEqualTo("JS f()");
+  }
+
+  @Test
+  void theStreamConnectorsAreFileReadsOutputFileWritesInputAndStreamBuffersInput() {
+    Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
+    engine.start();
+    List<NodeTypeInfo> types;
+    try {
+      types = engine.monitor().nodeTypes();
+    } finally {
+      engine.shutdown(java.time.Duration.ZERO);
+    }
+    NodeTypeInfo read = types.stream().filter(t -> t.id().equals("file-read")).findFirst().orElseThrow();
+    NodeTypeInfo write = types.stream().filter(t -> t.id().equals("file-write")).findFirst().orElseThrow();
+    NodeTypeInfo buffer = types.stream().filter(t -> t.id().equals("stream-buffer")).findFirst().orElseThrow();
+    assertThat(read.streamOutputs()).containsExactly("stream");
+    assertThat(read.streamInputs()).isEmpty();
+    assertThat(write.streamInputs()).containsExactly("stream");
+    assertThat(buffer.streamInputs()).containsExactly("in");
+    assertThat(buffer.streamOutputs()).isEmpty();
+    assertThat(buffer.name()).isEqualTo("Stream Buffer");
+    // the engine adds 'ended' to every type with streams
+    for (NodeTypeInfo t : List.of(read, write, buffer))
+      assertThat(t.outputs()).as(t.id()).contains("ended");
   }
 
   private static com.modcron.engine.FieldInfo field(

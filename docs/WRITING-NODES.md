@@ -87,6 +87,26 @@ return Outputs.none();                                     // drop (Filter when 
 - **State what counts as an error in the description**, and offer a setting where it is a judgement: HTTP Request's "treat other statuses as normal", DNS's "treat NXDOMAIN as an error", Ping's "treat no reply as an error".
 - **A trigger has no error output.** Its failures are logged, or reported with `host.fail(cause)` (a crash of the listener) when the trigger cannot go on. Say which in the description (the triggers here say "A trigger has no error output").
 
+### Streams (Node API 0.6)
+
+For bytes of any size, a node type declares stream connectors (`@NodeType(streamInputs = {"in"}, streamOutputs = {"stream"})`; the engine adds the output `ended`). See "Streams" in the Node API spec; File Read, File Write and Stream Buffer are the examples here.
+
+```java
+// opening a stream from a message (File Read): the writer runs on the stream's own thread after the result is accepted
+return Outputs.none().andStream("stream", origin, new StreamInfo(name, type, size), out -> copy(file, out));
+
+// reading one (implement StreamNode beside ProcessNode): once per stream, on its own thread
+public void onStream(StreamIn in, StreamOuts outs, StreamHost<Config> host) throws Exception {
+  host.files().file(target).write(WriteMode.REPLACE, out -> in.body().transferTo(out));   // in place only when whole
+  host.send("out", in.origin().withPayload(result));   // waits while the flow has no room
+}
+```
+
+- **Throwing fails the whole stream**: every node on it is told, and the origin leaves the error output of the node that threw. Throw `NodeError` in words; let `StreamFailed` (another node's failure, a stop) pass.
+- **Each stream gets an instance of its own** (`start`/`stop` around it): keep no state between streams but in context or a service.
+- **Simulate opens no stream**: whatever a test run should show (File Read's first 200 bytes), the message handler shows when `host.simulating()`, in a log line or a message.
+- **Messages made of a stream** go through `host.send`, built from `in.origin()`: one hop from it, however long the stream; `send` waits for room, so the node reads only as fast as the flow takes them.
+
 ## 4. Messages, paths and templates
 
 A message is immutable; every `with...` returns a new one. The payload is a Jackson 3 `JsonNode` (`tools.jackson.databind`) and **must be treated as read-only**: copy to change, or use `Path`.

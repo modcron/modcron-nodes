@@ -14,8 +14,12 @@ import com.modcron.node.NodeType;
 import com.modcron.node.Outputs;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
+import com.modcron.node.StreamFailed;
+import com.modcron.node.StreamInfo;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +31,7 @@ import tools.jackson.databind.node.ObjectNode;
     category = "general",
     icon = "file-import",
     outputs = {"out", "done"},
+    streamOutputs = {"stream"},
     simulateSafe = true,
     description =
         "Reads a file named by an area and a path, such as files:in/a.csv, or by a whole path from"
@@ -40,11 +45,20 @@ import tools.jackson.databind.node.ObjectNode;
             + " (tags split:<depth>:<index>:<count>:<kind>:<group>), so Join puts them back"
             + " together. After the parts one message leaves by 'done' with the totals."
             + Paging.ONE_PAGE_HELP
+            + " 'stream' reads a file of any size: it sends the whole file, as bytes in order, on"
+            + " the stream output 'stream', at the pace of the slowest node reading it, and nothing"
+            + " on 'out'. To make messages of it, connect Stream Buffer (one message per line, say);"
+            + " to copy it, File Write's stream input. The stream starts from the message, with"
+            + " payload.file, payload.size and payload.modified set (other payload fields stay)."
+            + " A file that shrinks, or is changed or replaced while it streams, fails the stream"
+            + " whole, in words: nothing after it treats what it had as whole, and File Write"
+            + " leaves no file. When it has ended, 'ended' says how, with the bytes."
             + " A file that grows while it is read (a log being written) is read up to the size it"
             + " had when it started. Every failure goes to the error output in words, naming the file: a missing"
             + " file (unless 'If missing' is skip), a path leading out of the area, a file over the"
             + " size limit, a line over the line length limit, a page over the size limit. It only"
-            + " reads, so it is safe to simulate.")
+            + " reads, so it is safe to simulate; a test run of 'stream' opens no stream, and the"
+            + " node log shows the file, its size and its first 200 bytes.")
 public class FileRead implements ProcessNode<FileRead.Config> {
   static final int DEFAULT_SIZE_MIB = 16;
   static final int MAX_SIZE_MIB = 256;
@@ -90,12 +104,14 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       @Field(
               label = "Read as",
               kind = FieldKind.SELECT,
-              options = {"attachment", "text", "lines", "chunks"},
+              options = {"attachment", "text", "lines", "chunks", "stream"},
               defaultValue = "\"attachment\"",
               help =
                   "attachment: the whole file as an attachment (for CSV, Mail, HTTP Request)."
                       + " text: the whole file as text in payload.text. lines: one message per"
-                      + " line, in pages. chunks: one message per chunk of bytes, in pages.")
+                      + " line, in pages. chunks: one message per chunk of bytes, in pages."
+                      + " stream: the whole file, any size, as a stream on the output 'stream'"
+                      + " (to Stream Buffer or File Write); this is how a large file is read.")
           String readAs,
       @Field(
               label = "Size limit (MiB)",
@@ -153,9 +169,9 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       @Field(
               label = "Content type",
               kind = FieldKind.TEXT,
-              showWhen = "readAs=attachment",
+              showWhen = "readAs=attachment|stream",
               help =
-                  "The attachment's content type, such as text/csv. Empty: from the file's"
+                  "The attachment's (or stream's) content type, such as text/csv. Empty: from the file's"
                       + " extension (application/octet-stream when it is not known).")
           String contentType,
       @Field(
@@ -184,6 +200,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     String mode = c.readAs() == null ? "attachment" : c.readAs();
     try {
       return switch (mode) {
+        case "stream" -> stream(in, f, c, host);
         case "text" -> Outputs.to("out", text(in, f, sizeLimit, c, host));
         case "lines" -> lines(in, f, sizeLimit, c, host);
         case "chunks" -> chunks(in, f, sizeLimit, c, host);
@@ -278,6 +295,128 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     p.put("text", sb.toString());
     p.put("replaced", replaced);
     return in.withPayload(p);
+  }
+
+  // ---------------------------------------------------------------- stream
+
+  /**
+   * The whole file on the stream output, read by the writer on the stream's own thread once the
+   * result is accepted. The size and time at the start are what the file must still have at the end
+   * (a file that grows is read to the size it had); its first bytes are compared again, so a file
+   * replaced by another of the same size is told apart.
+   */
+  private static Outputs stream(Message in, FileRef f, Config c, NodeHost<Config> host)
+      throws NodeError, IOException {
+    long size = f.size();
+    java.time.Instant modified = f.modified();
+    ObjectNode p =
+        in.payload() != null && in.payload().isObject()
+            ? (ObjectNode) in.payload().deepCopy()
+            : host.json().objectNode();
+    p.put("file", f.text());
+    p.put("size", size);
+    if (modified != null) p.put("modified", modified.toString());
+    else p.putNull("modified");
+    Message origin = in.withPayload(p);
+    String type =
+        c.contentType() == null || c.contentType().isBlank()
+            ? FileNodes.contentType(f.path())
+            : c.contentType().strip();
+    // a test run opens no stream: what it would start with is shown here instead
+    if (host.simulating()) {
+      byte[] head;
+      try (InputStream s = f.read()) {
+        head = s.readNBytes((int) Math.min(size, NetworkNodes.PREVIEW_BYTES));
+      }
+      var preview = NetworkNodes.preview(head, StandardCharsets.UTF_8);
+      host.log()
+          .info(
+              "Stream of "
+                  + f.text()
+                  + " on 'stream': "
+                  + Sizes.bytes(size)
+                  + (modified == null ? "" : ", modified " + modified)
+                  + "; "
+                  + (size > head.length ? "the first " + head.length + " bytes" : "all of it")
+                  + " as "
+                  + preview.as()
+                  + ": "
+                  + preview.start());
+    }
+    return Outputs.none()
+        .andStream(
+            "stream",
+            origin,
+            new StreamInfo(FileNodes.name(f), type, size),
+            out -> write(f, size, modified, out));
+  }
+
+  /** Writes the file's bytes, up to its size at the start, and checks it is the same file after. */
+  static void write(FileRef f, long size, java.time.Instant modified, OutputStream out)
+      throws Exception {
+    var crc = new java.util.zip.CRC32();
+    long checked = Math.min(size, CHECK_BYTES);
+    long sent = 0;
+    try (InputStream s = f.read()) {
+      byte[] b = new byte[64 * 1024];
+      while (sent < size) {
+        int n;
+        try {
+          n = s.read(b, 0, (int) Math.min(b.length, size - sent));
+        } catch (IOException e) {
+          throw new NodeError(
+              f.text() + " could not be read at byte " + Sizes.count(sent) + ": " + FileNodes.words(e), e);
+        }
+        if (n < 0)
+          throw changed(
+              f,
+              "it ended at byte "
+                  + Sizes.count(sent)
+                  + ", before the "
+                  + Sizes.bytes(size)
+                  + " it had when the stream started: it shrank or was replaced");
+        if (sent < checked) crc.update(b, 0, (int) Math.min(n, checked - sent));
+        out.write(b, 0, n); // waits while the readers are behind; StreamFailed once taken down
+        sent += n;
+      }
+    } catch (NodeError | StreamFailed e) {
+      throw e;
+    } catch (IOException e) {
+      throw new NodeError(f.text() + " could not be read: " + FileNodes.words(e), e);
+    }
+    long now;
+    java.time.Instant then;
+    String start;
+    try {
+      if (!f.exists()) throw changed(f, "it was deleted or moved away");
+      now = f.size();
+      then = f.modified();
+      start = check(f, Long.toHexString(0) + ":" + checked);
+    } catch (IOException e) {
+      throw new NodeError(f.text() + " could not be checked after streaming: " + FileNodes.words(e), e);
+    }
+    if (now < size)
+      throw changed(
+          f,
+          "it is now "
+              + Sizes.bytes(now)
+              + ", less than the "
+              + Sizes.bytes(size)
+              + " it had when the stream started: it shrank or was replaced");
+    if (now == size && modified != null && !modified.equals(then))
+      throw changed(f, "it was written to (modified " + then + ", not " + modified + " as at the start)");
+    if (!start.equals(Long.toHexString(crc.getValue()) + ":" + checked))
+      throw changed(f, "its first bytes are not the ones streamed: it was replaced");
+  }
+
+  private static NodeError changed(FileRef f, String what) {
+    return new NodeError(
+        "File "
+            + f.text()
+            + " changed while it was streamed: "
+            + what
+            + ". The stream failed whole, so nothing after it treats what it had as the file (File"
+            + " Write leaves no file); read it again once it is no longer being changed.");
   }
 
   // ---------------------------------------------------------------- pages
@@ -600,8 +739,9 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       problems.add(
           Problem.error(
               null,
-              "File Read has no output 'more' in this build: reading large files in pages comes in a later"
-                  + " build, and a file is read as one page. Remove the connection from 'more'."));
+              "File Read has no output 'more' in this build: a file is read as one page, and a"
+                  + " large file as a stream (Read as: stream, into Stream Buffer). Remove the"
+                  + " connection from 'more'."));
     if (c.file() != null) Paths.checkTemplate("file", c.file(), problems);
     boolean fromMessage =
         c.file() == null
@@ -621,8 +761,9 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     if (c.onlyInArea() != null && !c.onlyInArea().isBlank() && !c.onlyInArea().strip().matches("[^:/\\s]+"))
       problems.add(
           Problem.error("onlyInArea", "Only in area is the name of one file area, such as files."));
-    if (c.readAs() != null && !List.of("attachment", "text", "lines", "chunks").contains(c.readAs()))
-      problems.add(Problem.error("readAs", "Choose attachment, text, lines or chunks."));
+    if (c.readAs() != null
+        && !List.of("attachment", "text", "lines", "chunks", "stream").contains(c.readAs()))
+      problems.add(Problem.error("readAs", "Choose attachment, text, lines, chunks or stream."));
     if (c.sizeLimitMib() != null && (c.sizeLimitMib() < 1 || c.sizeLimitMib() > MAX_SIZE_MIB))
       problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MiB."));
     if (c.limit() != null && (c.limit() < 1 || c.limit() > MAX_LIMIT))
