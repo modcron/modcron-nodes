@@ -14,9 +14,18 @@ final class Why {
     int depth = 0;
     for (Throwable t = e; t != null && depth < 8; t = t.getCause(), depth++) {
       String m = t.getMessage();
-      if (m != null && !m.isBlank() && !m.equals("null")) return m.strip();
+      // new X(cause) takes cause.toString() as its message: that says nothing of its own
+      boolean borrowed = t.getCause() != null && m != null && m.equals(t.getCause().toString());
+      if (m != null && !m.isBlank() && !m.equals("null") && !borrowed) return m.strip();
     }
-    return kind(e);
+    return kind(deepest(e));
+  }
+
+  /** The innermost cause (at most 8 hops), where a wrapper such as ExecutionException says nothing. */
+  private static Throwable deepest(Throwable e) {
+    Throwable t = e;
+    for (int i = 0; i < 8 && t.getCause() != null && t.getCause() != t; i++) t = t.getCause();
+    return t;
   }
 
   private static String kind(Throwable e) {
@@ -28,8 +37,7 @@ final class Why {
     if (e instanceof javax.net.ssl.SSLException) return "the secure connection failed";
     if (e instanceof java.io.EOFException
         || e instanceof java.nio.channels.ClosedChannelException
-        || e instanceof java.net.SocketException
-        || e instanceof java.net.http.HttpConnectTimeoutException) return "the connection was closed";
+        || e instanceof java.net.SocketException) return "the connection was closed";
     if (e instanceof java.io.UncheckedIOException || e instanceof java.io.IOException)
       return "an input or output error";
     if (e instanceof InterruptedException || e instanceof java.util.concurrent.CancellationException)

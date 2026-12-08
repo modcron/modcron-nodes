@@ -47,4 +47,20 @@ class WhyTest {
       assertThat(Why.of(t)).isNotBlank().doesNotContain("null");
     }
   }
+
+  @Test
+  void aWrapperWithoutAMessageTakesTheKindOfTheInnermostCause() {
+    var wrapped =
+        new java.util.concurrent.ExecutionException(
+            new java.util.concurrent.CompletionException(new ConnectException()));
+    assertThat(Why.of(wrapped)).isEqualTo("the connection was refused");
+  }
+
+  @Test
+  void aCycleOfCausesEnds() {
+    var a = new RuntimeException();
+    var b = new RuntimeException(a);
+    a.initCause(b);
+    assertThat(Why.of(a)).startsWith("an unexpected error");
+  }
 }
