@@ -4,9 +4,12 @@ package com.modcron.nodes.standard;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.HeldCaller;
 import com.modcron.node.HttpReply;
 import com.modcron.node.HttpRequest;
+import com.modcron.node.Logger;
 import com.modcron.node.Message;
+import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
 import com.modcron.node.Overloaded;
 import com.modcron.node.PendingReply;
@@ -15,6 +18,8 @@ import com.modcron.node.Registration;
 import com.modcron.node.TriggerDisabled;
 import com.modcron.node.TriggerHost;
 import com.modcron.node.TriggerNode;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -28,15 +33,18 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "http-in",
     takesOutsideInput = true,
+    replyConnector = true,
     name = "HTTP In",
     category = "triggers",
     icon = "world-download",
     description =
         "Receives HTTP requests on a path of the server's HTTP listener for flows and sends each"
             + " one into the flow as a message. The payload holds method, path, query, headers and"
-            + " body; the body is parsed as JSON when it is JSON. The sender is answered either at"
-            + " once with 'accepted' (202), or when an HTTP Response node downstream answers; if"
-            + " none does within the wait time limit the sender gets 504. While the node is"
+            + " body; the body is parsed as JSON when it is JSON. The sender is answered at once"
+            + " with 'accepted' (202), or when the flow answers: by a message sent to this node's"
+            + " reply connector (any node may connect to it), or by an HTTP Response node"
+            + " downstream. The first answer wins. If none comes within the wait time limit the"
+            + " sender gets 504. While the node is"
             + " disabled, being reset, restarted after a crash or redeployed, its path answers 503"
             + " with Retry-After: 5, never 404 (so a"
             + " sender does not take the address for gone); a hard failed node does the same until"
@@ -66,23 +74,29 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               defaultValue = "\"POST\"",
               help =
                   "Only requests with this method are received. ANY receives all methods. The names"
-                      + " offered are the usual ones; another method name can be typed (the listener"
-                      + " reads it in any case, except ANY, which must be in capitals).")
+                      + " offered are the usual ones; another method name can be typed (the"
+                      + " listener reads it in any case, except ANY, which must be in capitals).")
           String method,
       @Field(
               label = "Reply",
               kind = FieldKind.SELECT,
-              options = {"accepted", "wait"},
+              options = {"accepted", "wait", "connector"},
               defaultValue = "\"accepted\"",
+              newNodeValue = "\"connector\"",
               help =
-                  "accepted: answer 202 at once. wait: hold the request until an HTTP Response"
-                      + " node in this flow answers it.")
+                  "connector: hold the request until a message reaches this node's reply connector;"
+                      + " its payload is the answer (by default status 200 and the payload as the"
+                      + " body; see the Answer settings). Any node of the flow may connect to the"
+                      + " reply connector, and the output done says how each request ended. An HTTP"
+                      + " Response node downstream can answer too; the first answer wins. accepted:"
+                      + " answer 202 at once. wait: hold the request until an HTTP Response node in"
+                      + " this flow answers it (older flows; the reply connector is not used).")
           String reply,
       @Field(
               label = "Wait time limit (seconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "30",
-              showWhen = "reply=wait",
+              showWhen = "reply=wait|connector",
               help = "How long to wait for the flow before answering 504.")
           Integer waitSeconds,
       @Field(
@@ -96,11 +110,47 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
                       + " server setting, each on its own port) is reached at http://<host>:<its"
                       + " port>/<path>: the path is the whole address path, with no /hooks and no"
                       + " namespace, and is unique across namespaces.")
-          String listener) {
+          String listener,
+      @Field(
+              label = "Answer status",
+              kind = FieldKind.TEXT,
+              defaultValue = "\"200\"",
+              templates = true,
+              showWhen = "reply=connector",
+              help =
+                  "The status of the answer, 200 to 599, read from the message that reaches the"
+                      + " reply connector. May use {{path}}, such as {{payload.status}}. A status"
+                      + " that is not a number from 200 to 599 answers the sender 500 and sends the"
+                      + " message to the error output.")
+          String answerStatus,
+      @Field(
+              label = "Answer headers",
+              kind = FieldKind.KEY_VALUE,
+              templates = true,
+              showWhen = "reply=connector",
+              help = "Headers of the answer. Values may use {{path}}.")
+          Map<String, String> answerHeaders,
+      @Field(
+              label = "Answer body",
+              kind = FieldKind.MULTILINE,
+              defaultValue = "\"{{payload}}\"",
+              templates = true,
+              showWhen = "reply=connector",
+              help =
+                  "The body of the answer. May use {{path}}, such as {{payload.result}}. If left"
+                      + " out, the whole payload is sent. A Content-Type header is added if you do"
+                      + " not set one: JSON when the body looks like JSON, otherwise plain text,"
+                      + " as HTTP Response does.")
+          String answerBody) {
 
-    /** On the standard listener. */
+    /** On the standard listener, the answer as the payload with status 200. */
     Config(String path, String method, String reply, Integer waitSeconds) {
       this(path, method, reply, waitSeconds, null);
+    }
+
+    /** The answer as the payload with status 200. */
+    Config(String path, String method, String reply, Integer waitSeconds, String listener) {
+      this(path, method, reply, waitSeconds, listener, null, null, null);
     }
   }
 
@@ -174,6 +224,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
   private void handle(TriggerHost<Config> host, HttpRequest request, PendingReply reply) {
     Config config = host.config();
     boolean wait = "wait".equals(config.reply());
+    boolean connector = CONNECTOR.equals(config.reply());
     Message message;
     try {
       message = host.newMessage(describe(request));
@@ -182,7 +233,17 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
       return;
     }
     try {
-      if (wait) {
+      if (connector) {
+        int seconds = config.waitSeconds() == null ? 30 : config.waitSeconds();
+        // The engine keeps the deadline and calls the caller once: no timer of the node's own. The
+        // handle stays on the message, so an HTTP Response downstream can answer too; the first
+        // answer wins.
+        host.emitHeld(
+            "out",
+            message.withReplyHandle(reply),
+            Duration.ofSeconds(seconds),
+            new Caller(reply, host.log(), config));
+      } else if (wait) {
         int seconds = config.waitSeconds() == null ? 30 : config.waitSeconds();
         ScheduledThreadPoolExecutor t = timer;
         if (t == null) {
@@ -195,7 +256,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               t.schedule(
                   () -> {
                     waiting.remove(reply);
-                    reply.send(HttpReply.text(504, "No answer from the flow in time."));
+                    reply.send(HttpReply.text(504, TIMED_OUT));
                   },
                   seconds,
                   TimeUnit.SECONDS);
@@ -256,6 +317,88 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     };
   }
 
+  /** The value of Reply that holds the request for the reply connector. */
+  static final String CONNECTOR = "connector";
+
+  /**
+   * The caller held for the engine in {@code connector} mode: it answers the request once, however
+   * it ends. Handing the answer over only completes the request's pending answer; the listener
+   * writes it to the connection, so a slow client costs the listener's own thread and never the
+   * node that sends the reply.
+   */
+  static final class Caller implements HeldCaller {
+    private final PendingReply reply;
+    private final Logger log;
+    private final Config config;
+
+    /** The 500 this caller was answered with when its reply could not be made into an answer. */
+    private volatile Answered refused;
+
+    Caller(PendingReply reply, Logger log, Config config) {
+      this.reply = reply;
+      this.log = log;
+      this.config = config;
+    }
+
+    @Override
+    public Answered answer(Message message) throws NodeError {
+      if (!reply.isOpen()) {
+        return Answered.earlier(); // an HTTP Response answered first: nothing to build or write
+      }
+      HttpReplies.Built answer;
+      try {
+        answer =
+            HttpReplies.build(
+                message,
+                HttpReplies.statusFrom(config.answerStatus(), message),
+                config.answerHeaders(),
+                config.answerBody());
+      } catch (NodeError e) {
+        // The reply cannot be made into an answer: the sender is told in words (no value, the
+        // endpoint may be public); the message leaves by the error output with the reason.
+        if (reply.send(HttpReply.text(500, NOT_ANSWERABLE))) {
+          refused = new Answered(500, NOT_ANSWERABLE.getBytes(StandardCharsets.UTF_8).length);
+        }
+        throw e;
+      }
+      return hand(answer);
+    }
+
+    @Override
+    public Answered timedOut() {
+      return hand(
+          new HttpReplies.Built(
+              HttpReply.text(504, TIMED_OUT), TIMED_OUT.getBytes(StandardCharsets.UTF_8).length));
+    }
+
+    @Override
+    public Answered gone(String why) {
+      Answered already = refused;
+      if (already != null) {
+        return already; // the engine ends the exchange as gone after the refused reply
+      }
+      log.info("A request was answered 503: " + why);
+      return hand(
+          new HttpReplies.Built(
+              HttpReply.text(503, UNAVAILABLE),
+              UNAVAILABLE.getBytes(StandardCharsets.UTF_8).length));
+    }
+
+    private Answered hand(HttpReplies.Built answer) {
+      return reply.send(answer.reply())
+          ? new Answered(answer.reply().status(), answer.bytes())
+          : Answered.earlier();
+    }
+  }
+
+  static final String NOT_ANSWERABLE =
+      "The flow could not make its answer: its status is not a number from 200 to 599.";
+
+  static final String TIMED_OUT = "No answer from the flow in time.";
+
+  static final String UNAVAILABLE =
+      "The flow can no longer answer this request. Try again in a moment.";
+
   /** The HTTP listener's own wait for an answer, by default (a server setting). */
   static final int LISTENER_WAIT_SECONDS = 30;
 
@@ -277,7 +420,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
       } catch (InterruptedException e) {
         return; // answered
       }
-      reply.send(HttpReply.text(504, "No answer from the flow in time."));
+      reply.send(HttpReply.text(504, TIMED_OUT));
     };
   }
 
@@ -370,15 +513,15 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
         }
       }
     }
-    if (config.reply() != null && !List.of("accepted", "wait").contains(config.reply())) {
-      problems.add(Problem.error("reply", "Choose accepted or wait."));
+    if (config.reply() != null
+        && !List.of("accepted", "wait", CONNECTOR).contains(config.reply())) {
+      problems.add(Problem.error("reply", "Choose accepted, wait or connector."));
     }
     if (config.waitSeconds() != null && config.waitSeconds() < 1) {
       problems.add(Problem.error("waitSeconds", "The wait time limit is at least 1 second."));
     }
-    if ("wait".equals(config.reply())
-        && config.waitSeconds() != null
-        && config.waitSeconds() > LISTENER_WAIT_SECONDS) {
+    boolean waits = "wait".equals(config.reply()) || CONNECTOR.equals(config.reply());
+    if (waits && config.waitSeconds() != null && config.waitSeconds() > LISTENER_WAIT_SECONDS) {
       problems.add(
           Problem.warning(
               "waitSeconds",
@@ -387,11 +530,59 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
                   + " seconds, the HTTP listener's own wait (by default): the listener may answer"
                   + " the sender first, so the longer wait may never take effect."));
     }
-    if ("wait".equals(config.reply()) && !draft.reachableDownstream("http-response")) {
+    if (config.answerStatus() != null && !config.answerStatus().isBlank()) {
+      Paths.checkTemplate("answerStatus", config.answerStatus(), problems);
+      if (config.answerStatus().indexOf('{') < 0) {
+        Integer fixed = HttpReplies.parseStatus(config.answerStatus());
+        if (fixed == null || !HttpResponse.isFinalStatus(fixed)) {
+          problems.add(
+              Problem.error(
+                  "answerStatus",
+                  "The answer status is a number from 200 to 599, or a {{path}} to one."));
+        }
+      }
+    }
+    Paths.checkTemplate("answerBody", config.answerBody(), problems);
+    if (config.answerHeaders() != null) {
+      config
+          .answerHeaders()
+          .values()
+          .forEach(v -> Paths.checkTemplate("answerHeaders", v, problems));
+    }
+    boolean responseDownstream = draft.reachableDownstream("http-response");
+    if (!CONNECTOR.equals(config.reply()) && draft.replyConnected()) {
+      problems.add(
+          Problem.warning(
+              "reply",
+              "Messages wired to the reply connector are not used: Reply is "
+                  + (config.reply() == null ? "accepted" : config.reply())
+                  + "."));
+    }
+    if ("wait".equals(config.reply()) && !responseDownstream) {
       problems.add(
           Problem.warning(
               "reply",
               "Reply is 'wait' but no HTTP Response node is downstream; senders will get 504."));
+    }
+    if (CONNECTOR.equals(config.reply())) {
+      boolean connected = draft.replyConnected();
+      if (connected && responseDownstream) {
+        problems.add(
+            Problem.warning(
+                "reply",
+                "This request is answered by the reply connector and by an HTTP Response"
+                    + " downstream; the first answer wins, and the other is not sent (an HTTP"
+                    + " Response that comes second leaves by its error output)."));
+      } else if (!connected && !responseDownstream) {
+        int seconds = config.waitSeconds() == null ? 30 : config.waitSeconds();
+        problems.add(
+            Problem.warning(
+                "reply",
+                "Nobody answers: callers get 504 after "
+                    + seconds
+                    + " s. Connect a node to the reply connector, or put an HTTP Response"
+                    + " downstream."));
+      }
     }
     return problems;
   }

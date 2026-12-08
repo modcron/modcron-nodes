@@ -3,7 +3,6 @@ package com.modcron.nodes.standard;
 
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
-import com.modcron.node.HttpReply;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
@@ -12,9 +11,7 @@ import com.modcron.node.Outputs;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
@@ -37,7 +34,7 @@ import tools.jackson.databind.JsonNode;
 public class HttpResponse implements ProcessNode<HttpResponse.Config> {
 
   /** The body used when none is configured: the whole payload. */
-  static final String DEFAULT_BODY = "{{payload}}";
+  static final String DEFAULT_BODY = HttpReplies.DEFAULT_BODY;
 
   public record Config(
       @Field(
@@ -78,8 +75,8 @@ public class HttpResponse implements ProcessNode<HttpResponse.Config> {
   }
 
   /**
-   * The lowest status of a final answer. A 1xx status is informational: sent as the only answer
-   * (a bare "HTTP/1.1 101", say) it can let a request smuggle past a proxy.
+   * The lowest status of a final answer. A 1xx status is informational: sent as the only answer (a
+   * bare "HTTP/1.1 101", say) it can let a request smuggle past a proxy.
    */
   static final int MIN_STATUS = 200;
 
@@ -100,24 +97,7 @@ public class HttpResponse implements ProcessNode<HttpResponse.Config> {
       // A configured status is refused by validate; this guards a configuration that skipped it.
       throw new NodeError("The status " + status + " is not a number from 200 to 599");
     }
-    String template = config.body() == null ? DEFAULT_BODY : config.body();
-    String body;
-    Map<String, String> headers = new LinkedHashMap<>();
-    try {
-      body = Path.render(template, in);
-      if (config.headers() != null) {
-        config.headers().forEach((k, v) -> headers.put(k, Path.render(v, in)));
-      }
-    } catch (IllegalArgumentException e) {
-      throw new NodeError(e.getMessage(), e);
-    }
-    boolean hasType = headers.keySet().stream().anyMatch(k -> k.equalsIgnoreCase("content-type"));
-    if (!hasType && !body.isEmpty()) {
-      String t = body.strip();
-      boolean json = t.startsWith("{") || t.startsWith("[");
-      headers.put("Content-Type", json ? "application/json" : "text/plain; charset=utf-8");
-    }
-    host.reply(in, new HttpReply(status, headers, body.getBytes(StandardCharsets.UTF_8)));
+    host.reply(in, HttpReplies.build(in, status, config.headers(), config.body()).reply());
     return Outputs.to("out", in);
   }
 

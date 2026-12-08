@@ -174,6 +174,24 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     emitted.add(new Object[] {output, message});
   }
 
+  /** One request held for the reply connector: what the node gave {@code emitHeld}. */
+  record Held(
+      String output, Message request, Duration deadline, com.modcron.node.HeldCaller caller) {}
+
+  final List<Held> held = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  @Override
+  public void emitHeld(
+      String output, Message request, Duration deadline, com.modcron.node.HeldCaller caller) {
+    if (emitRefusal != null) {
+      throw emitRefusal;
+    }
+    if (disabled) {
+      throw new com.modcron.node.TriggerDisabled("disabled");
+    }
+    held.add(new Held(output, request, deadline, caller));
+  }
+
   public HttpSource http() {
     return (method, path, handler) -> {
       listenMethod = method;
@@ -563,7 +581,21 @@ class TestHost<C extends Record> implements TriggerHost<C> {
 
   static com.modcron.node.DraftView draft(
       boolean up, boolean down, Set<String> secrets, List<JsonNode> others) {
+    return draft(up, down, secrets, others, false);
+  }
+
+  /** As above, saying whether anything is connected to the node's reply connector. */
+  static com.modcron.node.DraftView draft(
+      boolean up,
+      boolean down,
+      Set<String> secrets,
+      List<JsonNode> others,
+      boolean replyConnected) {
     return new com.modcron.node.DraftView() {
+      public boolean replyConnected() {
+        return replyConnected;
+      }
+
       public List<JsonNode> otherConfigs(String t) {
         return others;
       }
