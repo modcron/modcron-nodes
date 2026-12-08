@@ -42,6 +42,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | TCP In | `tcp-in` | trigger | Receives frames over TCP on a socket the server's operator has named (lines, delimiter, fixed length, length prefix or as it arrives) |
 | TCP Response | `tcp-response` | processing node | Answers the sender TCP In or UDP In received a message from, on the same connection |
 | UDP In | `udp-in` | trigger | Receives UDP datagrams on a socket the server's operator has named, one message each |
+| Execute Script | `execute-script` | processing node | Runs one script from a folder the server's operator has named (never a command line), with arguments passed as they are, optional stdin, a clean environment and limits; the result has the exit code and output |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
 
