@@ -732,7 +732,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
       problems.add(Problem.error("maxMib", "Choose 1 to " + HARD_MAX_MIB + " MiB."));
     else
       Capacity.check(
-          problems, draft, "maxMib", "The size limit",
+          problems, draft, "maxMib", "The size limit (this node needs several times the page in working memory)",
           (c.maxMib() == null ? DEFAULT_MAX_MIB : c.maxMib()) * Sizes.MIB);
     if (c.mostMessages() != null && (c.mostMessages() < 1 || c.mostMessages() > MAX_MATCHES))
       problems.add(

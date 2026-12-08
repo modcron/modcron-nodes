@@ -1067,7 +1067,7 @@ public class Csv implements ProcessNode<Csv.Config> {
       problems.add(Problem.error("pageLimitMib", "The page text limit is 1 to 256 MiB."));
     else
       Capacity.check(
-          problems, draft, "pageLimitMib", "The page text limit",
+          problems, draft, "pageLimitMib", "The page text limit (this node needs several times the text in working memory)",
           (c.pageLimitMib() == null ? DEFAULT_PAGE_MIB : c.pageLimitMib()) * Sizes.MIB);
     String enc = TextDecoding.problem(c.encoding());
     if (enc != null) problems.add(Problem.error("encoding", enc));
