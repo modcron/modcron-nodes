@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Message;
+import com.sun.net.httpserver.HttpServer;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.SplittableRandom;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * HTTP Request's stream output against a stand-in server on this machine: the answer as it arrives,
+ * to File Write and to Stream Buffer; an error status opens no stream; a body that breaks off fails
+ * the stream and leaves no file.
+ */
+class HttpRequestStreamTest {
+  @TempDir Path area;
+  HttpServer server;
+  String base;
+  StreamFlows f;
+  static final long BIG = 24L << 20;
+  final CountDownLatch firstLineSeen = new CountDownLatch(1);
+  volatile String bigSha;
+
+  @BeforeEach
+  void serve() throws Exception {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor());
+    server.createContext(
+        "/files/big.bin",
+        ex -> {
+          ex.getResponseHeaders().add("Content-Type", "application/octet-stream");
+          ex.sendResponseHeaders(200, 0); // chunked: no length
+          MessageDigest d;
+          try {
+            d = MessageDigest.getInstance("SHA-256");
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+          SplittableRandom r = new SplittableRandom(1);
+          byte[] b = new byte[64 * 1024];
+          try (OutputStream out = ex.getResponseBody()) {
+            for (long left = BIG; left > 0; left -= b.length) {
+              r.nextBytes(b);
+              out.write(b);
+              d.update(b);
+            }
+          }
+          bigSha = HexFormat.of().formatHex(d.digest());
+        });
+    server.createContext(
+        "/drip",
+        ex -> {
+          ex.getResponseHeaders().add("Content-Type", "text/plain");
+          ex.sendResponseHeaders(200, 0);
+          try (OutputStream out = ex.getResponseBody()) {
+            out.write("first\n".getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            // the rest only once the first line has reached the end of the flow
+            if (!firstLineSeen.await(20, TimeUnit.SECONDS)) return;
+            out.write("second\nthird\n".getBytes(StandardCharsets.UTF_8));
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+    server.createContext(
+        "/missing",
+        ex -> {
+          byte[] b = "no such thing".getBytes(StandardCharsets.UTF_8);
+          ex.sendResponseHeaders(404, b.length);
+          ex.getResponseBody().write(b);
+          ex.close();
+        });
+    server.createContext(
+        "/broken",
+        ex -> {
+          ex.sendResponseHeaders(200, 4L << 20); // says 4 MiB, sends 1, then hangs up
+          OutputStream out = ex.getResponseBody();
+          out.write(new byte[1 << 20]);
+          out.flush();
+          ex.close();
+        });
+    server.start();
+    base = "http://127.0.0.1:" + server.getAddress().getPort();
+  }
+
+  @AfterEach
+  void stop() {
+    if (f != null) f.close();
+    server.stop(0);
+  }
+
+  StreamFlows toFile(String path) {
+    return new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
+        .node("get", "http-request", Map.of("url", base + path, "answerAs", "stream"))
+        .node("write", "file-write", Map.of("file", "files:answer.bin"))
+        .sink("out")
+        .sink("ended")
+        .sink("error")
+        .wire("start", "out", "get")
+        .pipe("get", "stream", "write", "stream")
+        .wire("write", "out", "out")
+        .wire("get", "ended", "ended")
+        .wire("write", "ended", "ended")
+        .wire("get", "error", "error")
+        .wire("write", "error", "error");
+  }
+
+  static String sha(Path p) throws Exception {
+    return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(p)));
+  }
+
+  @Test
+  void aLargeAnswerStreamsToFileWriteWholeWithItsStatusAndHeaders() throws Exception {
+    f = toFile("/files/big.bin");
+    f.deploy();
+    f.fire(Map.of());
+    Message out = StreamFlows.await("out", Duration.ofSeconds(60));
+    assertThat(Files.size(area.resolve("answer.bin"))).isEqualTo(BIG);
+    assertThat(sha(area.resolve("answer.bin"))).isEqualTo(bigSha);
+    assertThat(out.payload().get("status").asInt()).isEqualTo(200);
+    assertThat(out.payload().get("headers").get("content-type").asString()).isEqualTo("application/octet-stream");
+    assertThat(out.payload().has("body")).isFalse();
+    assertThat(StreamFlows.all("error")).isEmpty();
+  }
+
+  @Test
+  void theAnswerGoesOnAsItArrivesThroughStreamBuffer() throws Exception {
+    f =
+        new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
+            .node("get", "http-request", Map.of("url", base + "/drip", "answerAs", "stream"))
+            .node("buffer", "stream-buffer", Map.of())
+            .sink("out")
+            .sink("error")
+            .wire("start", "out", "get")
+            .pipe("get", "stream", "buffer", "in")
+            .wire("buffer", "out", "out")
+            .wire("get", "error", "error")
+            .wire("buffer", "error", "error");
+    f.deploy();
+    f.fire(Map.of());
+    // the first line arrives while the server still holds back the rest
+    Message first = StreamFlows.await("out", Duration.ofSeconds(20));
+    assertThat(first.payload().get("text").asString()).isEqualTo("first");
+    firstLineSeen.countDown();
+    StreamFlows.awaitCount("out", 3, Duration.ofSeconds(20));
+    assertThat(StreamFlows.all("out").stream().map(m -> m.payload().get("text").asString()))
+        .containsExactly("second", "third");
+  }
+
+  @Test
+  void aTestRunShowsTheStartOfTheBodyAndReadsNoMore() {
+    var r =
+        com.modcron.engine.NodeTester.run(
+            HttpRequestNode.class, "{\"url\":\"" + base + "/drip\",\"answerAs\":\"stream\"}", "{}");
+    assertThat(r.error()).isNull();
+    assertThat(r.outputs()).isEmpty();
+    assertThat(r.logLines().toString())
+        .contains("Simulated: the answer to " + base + "/drip came with status 200, text/plain")
+        .contains("it starts, as text: first\\n");
+    firstLineSeen.countDown();
+  }
+
+  @Test
+  void anErrorStatusGoesToTheErrorOutputWithTheAnswerAndOpensNoStream() throws Exception {
+    f = toFile("/missing");
+    f.deploy();
+    f.fire(Map.of());
+    Message err = StreamFlows.await("error", Duration.ofSeconds(20));
+    assertThat(err.error().what()).isEqualTo("The server answered 404");
+    assertThat(err.payload().get("body").asString()).isEqualTo("no such thing");
+    Thread.sleep(300);
+    assertThat(StreamFlows.all("ended")).isEmpty();
+    assertThat(area.resolve("answer.bin")).doesNotExist();
+  }
+
+  @Test
+  void anAnswerThatBreaksOffFailsTheStreamInWordsAndLeavesNoFile() throws Exception {
+    f = toFile("/broken");
+    f.deploy();
+    f.fire(Map.of());
+    Message err = StreamFlows.await("error", Duration.ofSeconds(30));
+    assertThat(err.error().what()).satisfiesAnyOf(
+        w -> assertThat(w).startsWith("The answer broke off after"),
+        w -> assertThat(w).startsWith("The answer ended after 1 MiB of the 4 MiB it said it had"));
+    assertThat(StreamFlows.await("ended", Duration.ofSeconds(10)).payload().get("status").asString())
+        .isEqualTo("failed");
+    assertThat(area.resolve("answer.bin")).doesNotExist();
+    try (var s = Files.list(area)) {
+      assertThat(s.toList()).isEmpty();
+    }
+  }
+}

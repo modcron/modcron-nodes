@@ -94,7 +94,7 @@ class HttpRequestNodeTest {
       Integer t,
       String resultPath) {
     return new HttpRequestNode.Config(
-        method, url, Map.of("X-Id", "{{payload.id}}"), body, secret, t, any, resultPath, null);
+        method, url, Map.of("X-Id", "{{payload.id}}"), body, secret, t, any, resultPath, null, null);
   }
 
   @Test
@@ -356,12 +356,12 @@ class HttpRequestNodeTest {
     var https = selfSignedServer();
     try {
       String url = "https://127.0.0.1:" + https.getAddress().getPort() + "/";
-      var strict = new HttpRequestNode.Config("GET", url, null, null, null, 5, null, null, null);
+      var strict = new HttpRequestNode.Config("GET", url, null, null, null, 5, null, null, null, null);
       assertThatThrownBy(() -> node.onMessage(TestMessage.of("{}"), new TestHost<>(strict)))
           .isInstanceOf(NodeError.class)
           .hasMessageContaining("The call failed");
 
-      var loose = new HttpRequestNode.Config("GET", url, null, null, null, 5, null, null, true);
+      var loose = new HttpRequestNode.Config("GET", url, null, null, null, 5, null, null, true, null);
       Outputs ok = node.onMessage(TestMessage.of("{}"), new TestHost<>(loose));
       assertThat(ok.isError()).isFalse();
       assertThat(
@@ -410,7 +410,7 @@ class HttpRequestNodeTest {
       for (int i = 0; i < 200; i++) {
         var config =
             i % 4 == 0
-                ? new HttpRequestNode.Config("GET", secure, null, null, null, 10, null, null, true)
+                ? new HttpRequestNode.Config("GET", secure, null, null, null, 10, null, null, true, null)
                 : config("GET", base + "/json", null, null, null, 10, null);
         calls.add(
             pool.submit(() ->
@@ -444,7 +444,7 @@ class HttpRequestNodeTest {
       for (int i = 0; i < 50; i++) {
         var config =
             i % 2 == 0
-                ? new HttpRequestNode.Config("GET", secure, null, null, null, 10, null, null, true)
+                ? new HttpRequestNode.Config("GET", secure, null, null, null, 10, null, null, true, null)
                 : config("GET", base + "/json", null, null, null, 10, null);
         var n = new HttpRequestNode();
         var h = new TestHost<>(config);

@@ -107,7 +107,7 @@ class JsonDepthTest {
   }
 
   static HttpRequestNode.Config config(String url) {
-    return new HttpRequestNode.Config("GET", url, Map.of(), null, null, 5, null, null, null);
+    return new HttpRequestNode.Config("GET", url, Map.of(), null, null, 5, null, null, null, null);
   }
 
   @Test

@@ -32,6 +32,7 @@ import tools.jackson.databind.node.ObjectNode;
     name = "HTTP Request",
     category = "output",
     icon = "world-upload",
+    streamOutputs = {"stream"},
     description =
         "Calls an outside HTTP API and puts the answer into the message. Header values and body"
             + " may use {{path}} to take values from the message. The URL may too, and its values"
@@ -48,8 +49,16 @@ import tools.jackson.databind.node.ObjectNode;
             + " proxy password; a proxy that cannot be reached, refuses the host (403) or wants a"
             + " sign-in it did not get (407) is an error in words, never a 407 answer. An https"
             + " server's certificate is checked; one this server does not trust goes to the error"
-            + " output, naming both ways out (see 'Don't check the server's certificate'). The call"
-            + " really happens even in a preview, so this node is not safe to simulate.")
+            + " output, naming both ways out (see 'Don't check the server's certificate'). Answer as"
+            + " 'stream' sends the answer's body as it arrives, any size, on the stream output"
+            + " 'stream' (to File Write or Stream Buffer, say), at the pace of the slowest node"
+            + " reading it, and nothing on 'out': the stream starts from the message with status"
+            + " and headers at the result path, once they have come within the time limit. A"
+            + " status outside 200 to 299 goes to the error output as above, with no stream; an"
+            + " answer that breaks off fails the stream in words, so nothing after it treats it as"
+            + " whole (File Write leaves no file). The call really happens even in a preview (with"
+            + " stream, it shows the start of the body and reads no more), so this node is not safe"
+            + " to simulate.")
 public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
 
   public record Config(
@@ -130,7 +139,18 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
                       + " certificate cannot be put there. Anyone on the network path could then"
                       + " read or change the call and its answer, the token included. The draft"
                       + " check and the node log say so.")
-          Boolean skipTlsChecks) {}
+          Boolean skipTlsChecks,
+      @Field(
+              label = "Answer as",
+              kind = FieldKind.SELECT,
+              options = {"message", "stream"},
+              defaultValue = "\"message\"",
+              help =
+                  "message: the whole answer in the message (at most 10 MB), by 'out'. stream:"
+                      + " the body as it arrives, any size, on the stream output 'stream'; the"
+                      + " time limit is then for the answer to start (its status and headers), and"
+                      + " a body that stops moving is ended by the stream's idle time.")
+          String answerAs) {}
 
   /** The largest answer body read, so one call cannot exhaust memory. */
   static final int MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -313,8 +333,16 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
     HttpResponse<java.io.InputStream> response;
     String responseBody;
     Pool pool = acquire(host);
+    boolean streaming = "stream".equals(config.answerAs());
+    boolean handedOver = false;
     try {
       response = pool.client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+      boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
+      if (streaming && (ok || Boolean.TRUE.equals(config.anyStatusIsNormal()))) {
+        Outputs o = stream(in, config, renderedUrl, response, pool, seconds, host);
+        handedOver = true;
+        return o;
+      }
       try (java.io.InputStream in2 = response.body()) {
         byte[] bytes = in2.readNBytes(MAX_BODY_BYTES + 1);
         if (bytes.length > MAX_BODY_BYTES) {
@@ -341,7 +369,7 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
       Thread.currentThread().interrupt();
       throw new NodeError("The call was interrupted", e);
     } finally {
-      release(pool);
+      if (!handedOver) release(pool);
     }
 
     ObjectNode result = JSON.createObjectNode();
@@ -383,6 +411,140 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
     return Outputs.to("out", out);
   }
 
+  /** The answer's status and headers, as they are written at the result path. */
+  private static ObjectNode head(HttpResponse<?> response) {
+    ObjectNode result = JSON.createObjectNode();
+    result.put("status", response.statusCode());
+    ObjectNode headers = result.putObject("headers");
+    response.headers().map().forEach((k, v) -> headers.put(k.toLowerCase(), String.join(", ", v)));
+    return result;
+  }
+
+  /**
+   * The answer's body on the stream output, read by the writer once the result is accepted. Should
+   * the writer never run (no room for another stream, an output connected to nothing, a preview),
+   * the body is closed after the time limit, so the connection is not held.
+   */
+  private static Outputs stream(
+      Message in,
+      Config config,
+      String url,
+      HttpResponse<java.io.InputStream> response,
+      Pool pool,
+      int seconds,
+      NodeHost<Config> host)
+      throws NodeError {
+    String resultPath =
+        config.resultPath() == null || config.resultPath().isBlank() ? "payload" : config.resultPath();
+    Message origin;
+    try {
+      origin = Path.parse(resultPath).write(in, head(response));
+    } catch (IllegalArgumentException e) {
+      closeQuietly(response.body());
+      release(pool);
+      throw new NodeError("Cannot write the answer: " + e.getMessage(), e);
+    }
+    long length = response.headers().firstValueAsLong("content-length").orElse(-1);
+    String type = response.headers().firstValue("content-type").orElse(null);
+    String path = URI.create(url).getPath();
+    String name = path == null || path.isEmpty() || path.endsWith("/") ? null : path.substring(path.lastIndexOf('/') + 1);
+    if (host.simulating()) {
+      // a test run opens no stream: the start of the body is shown, and the rest is not read
+      byte[] head;
+      try (java.io.InputStream body = response.body()) {
+        // what has come so far, at most the preview: a slow body does not hold the test run
+        byte[] b = new byte[NetworkNodes.PREVIEW_BYTES];
+        int n = body.read(b);
+        head = n <= 0 ? new byte[0] : java.util.Arrays.copyOf(b, n);
+      } catch (IOException e) {
+        head = new byte[0];
+      } finally {
+        release(pool);
+      }
+      var preview = NetworkNodes.preview(head, java.nio.charset.StandardCharsets.UTF_8);
+      host.log()
+          .info(
+              "Simulated: the answer to "
+                  + url
+                  + " came with status "
+                  + response.statusCode()
+                  + (length >= 0 ? ", " + Sizes.bytes(length) : "")
+                  + (type == null ? "" : ", " + type)
+                  + "; its body would go on 'stream'; it starts, as "
+                  + preview.as()
+                  + ": "
+                  + preview.start());
+      return Outputs.none()
+          .andStream("stream", origin, new com.modcron.node.StreamInfo(name, type, length < -1 ? -1 : length), out -> {});
+    }
+    java.util.concurrent.atomic.AtomicBoolean taken = new java.util.concurrent.atomic.AtomicBoolean();
+    Thread giveUp =
+        Thread.ofVirtual()
+            .start(
+            () -> {
+              try {
+                Thread.sleep(Duration.ofSeconds(seconds));
+              } catch (InterruptedException e) {
+                // given up below all the same
+              }
+              if (taken.compareAndSet(false, true)) { // the writer never ran: no room, nothing connected
+                closeQuietly(response.body());
+                release(pool);
+              }
+            });
+    host.log()
+        .debug(
+            "The answer to "
+                + url
+                + " came with status "
+                + response.statusCode()
+                + (length >= 0 ? ", " + Sizes.bytes(length) : "")
+                + (type == null ? "" : ", " + type)
+                + "; its body goes on 'stream' as it arrives.");
+    return Outputs.none()
+        .andStream(
+            "stream",
+            origin,
+            new com.modcron.node.StreamInfo(name, type, length < -1 ? -1 : length),
+            out -> {
+              if (!taken.compareAndSet(false, true))
+                throw new NodeError(
+                    "The answer's body was given up: the stream did not start within the time limit"
+                        + " of " + seconds + " seconds.");
+              giveUp.interrupt();
+              long n = 0;
+              try (java.io.InputStream body = response.body()) {
+                byte[] b = new byte[64 * 1024];
+                while (true) {
+                  int r;
+                  try {
+                    r = body.read(b);
+                  } catch (IOException e) {
+                    throw new NodeError(
+                        "The answer broke off after " + Sizes.bytes(n) + ": " + e.getMessage(), e);
+                  }
+                  if (r < 0) break;
+                  out.write(b, 0, r); // waits while the readers are behind
+                  n += r;
+                }
+              } finally {
+                release(pool);
+              }
+              if (length >= 0 && n != length)
+                throw new NodeError(
+                    "The answer ended after " + Sizes.bytes(n) + " of the " + Sizes.bytes(length)
+                        + " it said it had.");
+            });
+  }
+
+  private static void closeQuietly(java.io.InputStream s) {
+    try {
+      s.close();
+    } catch (IOException e) {
+      // nothing to do
+    }
+  }
+
   @Override
   public List<Problem> validate(Config config, DraftView draft) {
     List<Problem> problems = new ArrayList<>();
@@ -400,6 +562,9 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
     if (config.method() != null
         && !List.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD").contains(config.method())) {
       problems.add(Problem.error("method", "Unknown method: " + config.method()));
+    }
+    if (config.answerAs() != null && !List.of("message", "stream").contains(config.answerAs())) {
+      problems.add(Problem.error("answerAs", "Choose message or stream."));
     }
     if (config.timeoutSeconds() != null && config.timeoutSeconds() < 1) {
       problems.add(Problem.error("timeoutSeconds", "The time limit is at least 1 second."));

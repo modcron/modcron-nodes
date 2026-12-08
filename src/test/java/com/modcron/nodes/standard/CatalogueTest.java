@@ -106,7 +106,7 @@ class CatalogueTest {
   }
 
   @Test
-  void theStreamConnectorsAreThoseOfFileReadFileWriteStreamBufferAndStream() {
+  void theStreamConnectorsAreThoseOfFileReadFileWriteStreamBufferStreamAndHttpRequest() {
     Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
     engine.start();
     List<NodeTypeInfo> types;
@@ -127,6 +127,8 @@ class CatalogueTest {
     NodeTypeInfo stream = types.stream().filter(t -> t.id().equals("stream")).findFirst().orElseThrow();
     assertThat(stream.streamOutputs()).containsExactly("stream");
     assertThat(stream.streamInputs()).isEmpty();
+    NodeTypeInfo http = types.stream().filter(t -> t.id().equals("http-request")).findFirst().orElseThrow();
+    assertThat(http.streamOutputs()).containsExactly("stream");
     // the engine adds 'ended' to every type with streams
     for (NodeTypeInfo t : List.of(read, write, buffer, stream))
       assertThat(t.outputs()).as(t.id()).contains("ended");
