@@ -59,7 +59,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " that backtracks without end, such as (a+)+$ on a long run of a's ending in !, cannot"
             + " hold the node: text over Largest input (1,024 KiB by default, at most 16,384) is"
             + " refused, and each message is matched within Time limit (1,000 milliseconds by"
-            + " default, at most 60,000), after which the pattern is stopped and the node goes on"
+            + " default, at most 60,000; the node's own limit, beside the engine's time limit per"
+            + " message: whichever comes first ends the matching), after which the pattern is stopped and the node goes on"
             + " with the next message. Goes to the error output in words, with the message unchanged:"
             + " no text at Property, or a value that is not text; text over the size limit; the time"
             + " limit passed (naming it); a pattern that needs more nesting than the stack allows for"
@@ -245,9 +246,12 @@ public class Regex implements ProcessNode<Regex.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "1000",
               help =
-                  "The longest one message may take to match, 1 to 60,000 (1,000 by default). A"
+                  "The longest the matching of one message may take, 1 to 60,000 (1,000 by default). A"
                       + " pattern that backtracks without end is stopped there and the message goes to"
-                      + " the error output in words. Waiting for working memory does not count.")
+                      + " the error output in words. It is this node's own limit, and it works beside the"
+                      + " engine's time limit per message (an engine setting of the node): whichever"
+                      + " comes first ends the matching, so a limit here above the engine's has no"
+                      + " effect. Waiting for working memory does not count.")
           Integer timeLimitMillis) {}
 
   /** A pattern and what it came to when compiled, kept while the settings do not change. */
