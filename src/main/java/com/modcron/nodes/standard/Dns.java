@@ -65,7 +65,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " path. A bad name or type, a name server that cannot be found, no answer from any"
             + " name server within the time limit, and a network failure go to the error output"
             + " with the message unchanged. A name server may refuse or shorten ANY answers. The"
-            + " lookup really happens even in a preview, so this node is not safe to simulate.")
+            + " lookup really happens even when simulated, so this node is not safe to simulate.")
 public class Dns implements ProcessNode<Dns.Config> {
 
   static final List<String> TYPES =

@@ -106,7 +106,7 @@ class StreamNodeTest {
   }
 
   @Test
-  void aTestRunOpensNoStreamAndShowsTheSizeAndTheStart() {
+  void simulatingOpensNoStreamAndShowsTheSizeAndTheStart() {
     var r = NodeTester.run(StreamNodeType.class, "{\"streamName\":\"{{payload.n}}\",\"textPath\":\"payload.t\"}", "{\"n\":\"a.txt\",\"t\":\"hello\\nworld\"}");
     assertThat(r.error()).isNull();
     assertThat(r.outputs()).isEmpty();

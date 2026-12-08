@@ -40,7 +40,7 @@ import tools.jackson.databind.JsonNode;
             + " with a short delay overtakes an earlier one with a long delay, and messages that"
             + " are not due stay in the inbox (counted in the inbox depth, and safe over a stop or"
             + " deploy). A message whose path holds no number, a negative number, or more than"
-            + " the longest delay goes to the error output unchanged. In a preview nothing waits."
+            + " the longest delay goes to the error output unchanged. When simulated nothing waits."
             + " It is safe to simulate."
             + " A message the node is handling at the moment of a reset goes to the error output"
             + " ('the node was reset while handling this message'); wire the error output if that"

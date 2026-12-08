@@ -33,8 +33,8 @@ import java.util.List;
             + " if so set). These go to the error output with the message unchanged: a refused or"
             + " lost connection, a name that does not resolve, a time limit passed, TLS that does"
             + " not trust the device's certificate (in words naming both ways out), data larger than the largest frame or not fitting the framing,"
-            + " a missing value or attachment, and a connection the server has no room for. A test"
-            + " run connects to nothing and sends nothing: it logs the device, TLS, the framing and"
+            + " a missing value or attachment, and a connection the server has no room for. When"
+            + " simulated it connects to nothing and sends nothing: it logs the device, TLS, the framing and"
             + " the first 200 bytes it would send, so this node is safe to simulate.")
 public class TcpOut implements ProcessNode<TcpOut.Config> {
 

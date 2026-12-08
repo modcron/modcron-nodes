@@ -53,7 +53,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " schema of type object, forces a tool whose input is the schema (written from"
             + " Anthropic's tool use documentation, tested only against a fake server), otherwise"
             + " it asks in the system prompt. Streaming and tool calls are not supported yet. The"
-            + " call really happens, and may cost money, even in a preview, so this node is not"
+            + " call really happens, and may cost money, even when simulated, so this node is not"
             + " safe to simulate.")
 public class Llm implements ProcessNode<Llm.Config> {
 

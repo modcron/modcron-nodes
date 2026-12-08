@@ -38,7 +38,7 @@ import java.util.List;
             + " a character the encoding cannot encode, goes to the error output in words, and no"
             + " stream is opened. The content is already in the message, so the stream is as large"
             + " as a message may be; for a file of any size use File Read's Read as: stream. It"
-            + " changes nothing outside, so it is safe to simulate; a test run opens no stream, and"
+            + " changes nothing outside, so it is safe to simulate; simulating opens no stream, and"
             + " the node log shows the size and the first 200 bytes.")
 public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
   public record Config(
@@ -109,7 +109,7 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
         content.attachment() != null
             ? content.attachment().contentType()
             : "text/plain; charset=" + TextDecoding.charset(c.encoding()).name();
-    if (host.simulating()) { // a test run opens no stream: what it would carry is shown
+    if (host.simulating()) { // simulating opens no stream: what it would carry is shown
       var preview =
           NetworkNodes.preview(
               Arrays.copyOf(bytes, Math.min(bytes.length, NetworkNodes.PREVIEW_BYTES)),

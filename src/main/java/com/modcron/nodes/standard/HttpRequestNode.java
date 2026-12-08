@@ -56,7 +56,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " and headers at the result path, once they have come within the time limit. A"
             + " status outside 200 to 299 goes to the error output as above, with no stream; an"
             + " answer that breaks off fails the stream in words, so nothing after it treats it as"
-            + " whole (File Write leaves no file). The call really happens even in a preview (with"
+            + " whole (File Write leaves no file). The call really happens even when simulated (with"
             + " stream, it shows the start of the body and reads no more), so this node is not safe"
             + " to simulate.")
 public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
@@ -422,7 +422,7 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
 
   /**
    * The answer's body on the stream output, read by the writer once the result is accepted. Should
-   * the writer never run (no room for another stream, an output connected to nothing, a preview),
+   * the writer never run (no room for another stream, an output connected to nothing, simulating),
    * the body is closed after the time limit, so the connection is not held.
    */
   private static Outputs stream(
@@ -449,10 +449,10 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
     String path = URI.create(url).getPath();
     String name = path == null || path.isEmpty() || path.endsWith("/") ? null : path.substring(path.lastIndexOf('/') + 1);
     if (host.simulating()) {
-      // a test run opens no stream: the start of the body is shown, and the rest is not read
+      // simulating opens no stream: the start of the body is shown, and the rest is not read
       byte[] head;
       try (java.io.InputStream body = response.body()) {
-        // what has come so far, at most the preview: a slow body does not hold the test run
+        // what has come so far, at most the preview: a slow body does not hold up simulating
         byte[] b = new byte[NetworkNodes.PREVIEW_BYTES];
         int n = body.read(b);
         head = n <= 0 ? new byte[0] : java.util.Arrays.copyOf(b, n);

@@ -316,7 +316,7 @@ class FileStreamTest {
   }
 
   @Test
-  void aTestRunOfStreamOpensNothingAndShowsTheFileItsSizeAndItsStart() throws Exception {
+  void simulatingStreamOpensNothingAndShowsTheFileItsSizeAndItsStart() throws Exception {
     Files.writeString(area.resolve("in.csv"), "id,name\n1,Ann\n2,Bob\n");
     var r =
         NodeTester.of(FileRead.class)

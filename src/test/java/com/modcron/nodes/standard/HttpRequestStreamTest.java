@@ -163,7 +163,7 @@ class HttpRequestStreamTest {
   }
 
   @Test
-  void aTestRunShowsTheStartOfTheBodyAndReadsNoMore() {
+  void simulatingShowsTheStartOfTheBodyAndReadsNoMore() {
     var r =
         com.modcron.engine.NodeTester.run(
             HttpRequestNode.class, "{\"url\":\"" + base + "/drip\",\"answerAs\":\"stream\"}", "{}");

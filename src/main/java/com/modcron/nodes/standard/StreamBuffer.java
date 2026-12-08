@@ -54,7 +54,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " piece, or a stream over the size limit in 'whole', fails the stream, in words, to the"
             + " error output: never cut short, and the pieces before it have gone on. A message"
             + " sent to it (not a stream) goes to the error output. It changes nothing outside, so"
-            + " it is safe to simulate (a test run opens no stream).")
+            + " it is safe to simulate (simulating opens no stream).")
 public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNode<StreamBuffer.Config> {
   static final int DEFAULT_LARGEST_PIECE = (int) Sizes.MIB;
   static final int MAX_LARGEST_PIECE = (int) (16 * Sizes.MIB);

@@ -38,8 +38,8 @@ import tools.jackson.databind.JsonNode;
             + " client to read: the frame is queued, and a client that falls too far behind is"
             + " closed (1013). In path mode nobody being connected is not an error, nor is a"
             + " connection dropped that way; the node log says how many were sent to and"
-            + " dropped. The frame really goes out even in a"
-            + " preview, so this node is not safe to simulate.")
+            + " dropped. The frame really goes out even when"
+            + " simulated, so this node is not safe to simulate.")
 public class WebSocketOut implements ProcessNode<WebSocketOut.Config> {
 
   public record Config(

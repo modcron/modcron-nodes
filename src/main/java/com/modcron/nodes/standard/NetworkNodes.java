@@ -30,7 +30,7 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * What TCP Out, TCP Request and UDP Out share: the settings of a device and its framing, the bytes
- * to send taken from a message, the connection a node keeps, and the preview a test run shows.
+ * to send taken from a message, the connection a node keeps, and what a simulated run shows.
  */
 final class NetworkNodes {
   static final String ENCODING_UTF_8 = "UTF-8";
@@ -45,7 +45,7 @@ final class NetworkNodes {
   static final List<String> FRAMINGS =
       List.of(FRAMING_LINES, FRAMING_DELIMITER, FRAMING_FIXED, FRAMING_PREFIX, FRAMING_WHATEVER);
 
-  /** How much of what would be sent a test run shows. */
+  /** How much of what would be sent a simulated run shows. */
   static final int PREVIEW_BYTES = 200;
 
   static final int DEFAULT_MAX_FRAME_KIB = 1024;
@@ -293,7 +293,7 @@ final class NetworkNodes {
       return Boolean.TRUE.equals(tls);
     }
 
-    /** For a test run's line: "", " with TLS", or " with TLS, not checking its certificate". */
+    /** For a simulated run's line: "", " with TLS", or " with TLS, not checking its certificate". */
     String tlsWords() {
       if (!tlsOn()) return "";
       return trust() == TlsTrust.UNVERIFIED ? " with TLS, not checking its certificate" : " with TLS";
@@ -528,7 +528,7 @@ final class NetworkNodes {
 
     /**
      * The open connection, made if there is none or the peer has closed it. Throws {@link
-     * com.modcron.node.NotWhenSimulating} in a test run.
+     * com.modcron.node.NotWhenSimulating} when simulated.
      */
     TcpConnection get() throws NodeError {
       TcpConnection c = connection;
@@ -554,7 +554,7 @@ final class NetworkNodes {
 
   // --------------------------------------------------------------- preview
 
-  /** What a test run says it would have sent: first {@link #PREVIEW_BYTES} bytes as text or hex. */
+  /** What a simulated run says it would have sent: first {@link #PREVIEW_BYTES} bytes as text or hex. */
   record Preview(String as, String start, int bytes, boolean cut) {}
 
   static Preview preview(byte[] sent, Charset cs) {
@@ -604,9 +604,9 @@ final class NetworkNodes {
     return sb.toString();
   }
 
-  /** Words for the log of a test run. */
+  /** Words for the log of a simulated run. */
   static String wouldSend(String what, Preview p) {
-    return "Test run: nothing is sent. "
+    return "Simulated: nothing is sent. "
         + what
         + " "
         + Sizes.bytes(p.bytes())

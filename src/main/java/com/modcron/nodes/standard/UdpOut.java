@@ -29,7 +29,7 @@ import java.util.List;
             + " added. UDP gives no answer and no word of delivery: 'out' means the datagram was"
             + " handed to the network. These go to the error output with the message unchanged: a"
             + " datagram over 65,507 bytes, a name that does not resolve, an address the server does"
-            + " not allow, and a missing value or attachment. A test run sends nothing: it logs the"
+            + " not allow, and a missing value or attachment. When simulated it sends nothing: it logs the"
             + " device and the first 200 bytes it would send, so this node is safe to simulate.")
 public class UdpOut implements ProcessNode<UdpOut.Config> {
 

@@ -45,7 +45,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
             + " the messages of a key wait in the inbox (counted in its depth, nothing processing"
             + " between messages) until their batch is full or its oldest message has waited the"
             + " interval. If the node is paused the group waits. Nothing goes to the error output"
-            + " unless a path is not valid. In a preview a message is its own batch. It is safe to"
+            + " unless a path is not valid. When simulated a message is its own batch. It is safe to"
             + " simulate."
             + " A message the node is handling at the moment of a reset goes to the error output"
             + " ('the node was reset while handling this message'); wire the error output if that"

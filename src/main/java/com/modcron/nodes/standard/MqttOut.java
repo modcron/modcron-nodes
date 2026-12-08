@@ -41,7 +41,7 @@ import tools.jackson.databind.JsonNode;
             + " the message unchanged: no connection within the time limit, the broker refusing the"
             + " sign-in, a publish that the broker does not acknowledge within the time limit (QoS"
             + " 1 and 2), a topic that is empty or holds wildcards, a missing value or attachment,"
-            + " and a missing service. The message is really published even in a preview, so this"
+            + " and a missing service. The message is really published even when simulated, so this"
             + " node is not safe to simulate.")
 public class MqttOut implements ProcessNode<MqttOut.Config> {
 

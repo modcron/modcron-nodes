@@ -240,8 +240,8 @@ public class DateTime implements ProcessNode<DateTime.Config> {
               help =
                   "On (the default): the time zone the node worked in is put beside the result as"
                       + " {name, source}, such as {name: UTC, source: the server's time zone}, at"
-                      + " Result at followed by Zone (payload.date gives payload.dateZone). A test"
-                      + " run shows it, so you see which zone an empty Time zone meant. Nothing is"
+                      + " Result at followed by Zone (payload.date gives payload.dateZone). When"
+                      + " simulated it shows it, so you see which zone an empty Time zone meant. Nothing is"
                       + " put beside a result that is the whole payload.")
           Boolean writeZone,
       @Field(

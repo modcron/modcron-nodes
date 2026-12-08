@@ -63,7 +63,7 @@ final class Shared<T> {
    * Gives a hold back. With {@code mayLinger} false the last one closes the resource at once, and
    * ends a linger that is running: a node that stops (a reset, a deploy, a plugin replacement)
    * leaves nothing behind, so the plugin's class loader can be freed. Only a
-   * use that has no node to stop (a draft check, a preview) may linger.
+   * use that has no node to stop (a draft check, a simulated run) may linger.
    */
   synchronized void release(boolean mayLinger) {
     if (users == 0) {

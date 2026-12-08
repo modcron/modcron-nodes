@@ -57,7 +57,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " had when it started. Every failure goes to the error output in words, naming the file: a missing"
             + " file (unless 'If missing' is skip), a path leading out of the area, a file over the"
             + " size limit, a line over the line length limit, a page over the size limit. It only"
-            + " reads, so it is safe to simulate; a test run of 'stream' opens no stream, and the"
+            + " reads, so it is safe to simulate; simulating 'stream' opens no stream, and the"
             + " node log shows the file, its size and its first 200 bytes.")
 public class FileRead implements ProcessNode<FileRead.Config> {
   static final int DEFAULT_SIZE_MIB = 16;
@@ -322,7 +322,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
         c.contentType() == null || c.contentType().isBlank()
             ? FileNodes.contentType(f.path())
             : c.contentType().strip();
-    // a test run opens no stream: what it would start with is shown here instead
+    // simulating opens no stream: what it would start with is shown here instead
     if (host.simulating()) {
       byte[] head;
       try (InputStream s = f.read()) {

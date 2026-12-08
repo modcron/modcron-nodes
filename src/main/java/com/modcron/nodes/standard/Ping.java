@@ -48,7 +48,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " (reachable false, 100% loss) and leaves by 'out', unless 'Treat no reply as an"
             + " error' is on. A host name that cannot be looked up, a bad count or an interrupted"
             + " ping go to the error output with the message unchanged. The pings really are sent"
-            + " even in a preview, so this node is not safe to simulate.")
+            + " even when simulated, so this node is not safe to simulate.")
 public class Ping implements ProcessNode<Ping.Config> {
 
   public record Config(

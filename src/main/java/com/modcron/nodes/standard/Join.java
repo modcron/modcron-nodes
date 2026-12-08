@@ -51,7 +51,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " the error output unchanged, and only that group's. A part that cannot be read (a"
             + " part path with no value is joined as null; an object part with no key, or a key"
             + " mode message with no key) goes to the error output with its group. Nothing stays"
-            + " processing between messages, so a stop or deploy loses nothing. In a preview each"
+            + " processing between messages, so a stop or deploy loses nothing. When simulated each"
             + " message is joined alone. It is safe to simulate."
             + " A message the node is handling at the moment of a reset goes to the error output"
             + " ('the node was reset while handling this message'); wire the error output if that"

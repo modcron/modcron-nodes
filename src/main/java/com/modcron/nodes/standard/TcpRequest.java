@@ -39,7 +39,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " data not fitting the framing, a missing value"
             + " or attachment, and a connection the server has no room for. A request is never"
             + " tried again after the connection is lost, because the device may have acted on it."
-            + " A test run connects to nothing and sends nothing: Result path gets {simulated, the"
+            + " When simulated it connects to nothing and sends nothing: Result path gets {simulated, the"
             + " device, TLS, the framing and the first 200 bytes it would send}, so this node is"
             + " safe to simulate.")
 public class TcpRequest implements ProcessNode<TcpRequest.Config> {
@@ -149,7 +149,7 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
               help =
-                  "Where the answer goes: as text in Encoding. Used for a test run, too, whatever"
+                  "Where the answer goes: as text in Encoding. Used when simulated, too, whatever"
                       + " Answer as is. Not used for an answer as Bytes.")
           String resultPath,
       @Field(
