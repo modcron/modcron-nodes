@@ -13,6 +13,10 @@ import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
 import com.modcron.node.ServiceView;
+import com.modcron.node.StreamHost;
+import com.modcron.node.StreamIn;
+import com.modcron.node.StreamNode;
+import com.modcron.node.StreamOuts;
 import com.modcron.node.TlsTrust;
 import java.io.IOException;
 import java.net.URI;
@@ -32,6 +36,7 @@ import tools.jackson.databind.node.ObjectNode;
     name = "HTTP Request",
     category = "output",
     icon = "world-upload",
+    streamInputs = {"body"},
     streamOutputs = {"stream"},
     description =
         "Calls an outside HTTP API and puts the answer into the message. Header values and body"
@@ -57,10 +62,22 @@ import tools.jackson.databind.node.ObjectNode;
             + " and headers at the result path, once they have come within the time limit. A"
             + " status outside 200 to 299 goes to the error output as above, with no stream; an"
             + " answer that breaks off fails the stream in words, so nothing after it treats it as"
-            + " whole (File Write leaves no file). The call really happens even when simulated (with"
-            + " stream, it shows the start of the body and reads no more), so this node is not safe"
-            + " to simulate.")
-public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
+            + " whole (File Write leaves no file). A stream reaching the stream input 'body' is"
+            + " sent as the request's body, as it arrives, any size: the request is made from the"
+            + " stream's origin message as the settings make it for a message (Body is not used),"
+            + " with the stream's length when it is known, else chunked, and its content type"
+            + " unless a Content-Type header is set; the time limit then counts from the body's"
+            + " end. The answer goes on as above, a message on 'out' or the stream 'stream'. A"
+            + " request with a body from a stream is sent once and never again, whatever happens:"
+            + " a refusal or a failure after it started goes to the error output in words, saying"
+            + " it may or may not have been carried out. GET and HEAD have no body. A proxied"
+            + " upload is HTTP Stream In (Body as: stream) → HTTP Request (its body from the"
+            + " stream, Answer as: stream) → HTTP Stream In's stream reply. The call really happens"
+            + " even when simulated (with stream, it shows the start of the body and reads no"
+            + " more), so this node is not safe to simulate; a body from a stream is never sent"
+            + " when simulated.")
+public class HttpRequestNode
+    implements ProcessNode<HttpRequestNode.Config>, StreamNode<HttpRequestNode.Config> {
 
   public record Config(
       @Field(
@@ -284,45 +301,11 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config config = host.config();
-    String method = config.method() == null ? "GET" : config.method().toUpperCase();
-    HttpRequest.Builder builder;
-    String body;
-    String renderedUrl;
-    try {
-      renderedUrl = Path.renderUrl(config.url() == null ? "" : config.url(), in).strip();
-    } catch (IllegalArgumentException e) {
-      throw new NodeError("Bad URL: " + e.getMessage(), e);
-    }
-    try {
-      URI uri = URI.create(renderedUrl);
-      if (uri.getScheme() == null || !uri.getScheme().matches("(?i)https?")) {
-        throw new NodeError("The URL must start with http:// or https://: " + uri);
-      }
-      builder = HttpRequest.newBuilder(uri);
-      body = config.body() == null ? "" : Path.render(config.body(), in);
-      boolean hasType = false;
-      if (config.headers() != null) {
-        for (Map.Entry<String, String> h : config.headers().entrySet()) {
-          builder.header(h.getKey(), Path.render(h.getValue(), in));
-          hasType |= h.getKey().equalsIgnoreCase("content-type");
-        }
-      }
-      if (!body.isEmpty() && !hasType) {
-        String t = body.strip();
-        if (t.startsWith("{") || t.startsWith("[")) {
-          builder.header("Content-Type", "application/json");
-        }
-      }
-      if (config.bearerSecret() != null && !config.bearerSecret().isBlank()) {
-        String token = host.secret(config.bearerSecret());
-        if (token == null) {
-          throw new NodeError("Secret not found: " + config.bearerSecret());
-        }
-        builder.header("Authorization", "Bearer " + token);
-      }
-    } catch (IllegalArgumentException e) {
-      throw new NodeError("Invalid request: " + e.getMessage(), e);
-    }
+    Prepared prepared = prepare(in, config, host, false);
+    String method = prepared.method();
+    HttpRequest.Builder builder = prepared.builder();
+    String body = prepared.body();
+    String renderedUrl = prepared.url();
     int seconds = config.timeoutSeconds() == null ? 30 : Math.max(1, config.timeoutSeconds());
     builder.timeout(Duration.ofSeconds(seconds));
     builder.method(
@@ -373,6 +356,69 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
       if (!handedOver) release(pool);
     }
 
+    Message out = result(in, response, responseBody, config);
+    boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
+    if (!ok && !Boolean.TRUE.equals(config.anyStatusIsNormal())) {
+      return Outputs.error(out, "The server answered " + response.statusCode());
+    }
+    return Outputs.to("out", out);
+  }
+
+
+  /**
+   * A request as the node's settings make it for a message: method, URL, headers and the bearer
+   * token; the Body setting's text unless the body comes from a stream.
+   */
+  record Prepared(
+      String method, String url, HttpRequest.Builder builder, String body, boolean hasType) {}
+
+  static Prepared prepare(Message in, Config config, NodeHost<Config> host, boolean streamed)
+      throws NodeError {
+    String method = config.method() == null ? "GET" : config.method().toUpperCase();
+    HttpRequest.Builder builder;
+    String body;
+    String renderedUrl;
+    boolean hasType = false;
+    try {
+      renderedUrl = Path.renderUrl(config.url() == null ? "" : config.url(), in).strip();
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("Bad URL: " + e.getMessage(), e);
+    }
+    try {
+      URI uri = URI.create(renderedUrl);
+      if (uri.getScheme() == null || !uri.getScheme().matches("(?i)https?")) {
+        throw new NodeError("The URL must start with http:// or https://: " + uri);
+      }
+      builder = HttpRequest.newBuilder(uri);
+      body = streamed || config.body() == null ? "" : Path.render(config.body(), in);
+      if (config.headers() != null) {
+        for (Map.Entry<String, String> h : config.headers().entrySet()) {
+          builder.header(h.getKey(), Path.render(h.getValue(), in));
+          hasType |= h.getKey().equalsIgnoreCase("content-type");
+        }
+      }
+      if (!body.isEmpty() && !hasType) {
+        String t = body.strip();
+        if (t.startsWith("{") || t.startsWith("[")) {
+          builder.header("Content-Type", "application/json");
+        }
+      }
+      if (config.bearerSecret() != null && !config.bearerSecret().isBlank()) {
+        String token = host.secret(config.bearerSecret());
+        if (token == null) {
+          throw new NodeError("Secret not found: " + config.bearerSecret());
+        }
+        builder.header("Authorization", "Bearer " + token);
+      }
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("Invalid request: " + e.getMessage(), e);
+    }
+    return new Prepared(method, renderedUrl, builder, body, hasType);
+  }
+
+  /** The message with the whole answer (status, headers, body) at the result path. */
+  static Message result(Message in, HttpResponse<?> response, String responseBody, Config config)
+      throws NodeError {
     ObjectNode result = JSON.createObjectNode();
     result.put("status", response.statusCode());
     ObjectNode headers = result.putObject("headers");
@@ -405,11 +451,27 @@ public class HttpRequestNode implements ProcessNode<HttpRequestNode.Config> {
     } catch (IllegalArgumentException e) {
       throw new NodeError("Cannot write the answer: " + e.getMessage(), e);
     }
-    boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
-    if (!ok && !Boolean.TRUE.equals(config.anyStatusIsNormal())) {
-      return Outputs.error(out, "The server answered " + response.statusCode());
+    return out;
+  }
+
+  /**
+   * A stream reaching the stream input 'body': the request made from its origin, with the stream
+   * as its body (see {@link HttpRequestStreamBody}).
+   */
+  @Override
+  public void onStream(StreamIn in, StreamOuts outs, StreamHost<Config> host) throws Exception {
+    HttpRequestStreamBody.send(in, outs, host);
+  }
+
+  /** The message with the answer's status and headers at the result path (no body). */
+  static Message withHead(Message in, HttpResponse<?> response, Config config) throws NodeError {
+    String resultPath =
+        config.resultPath() == null || config.resultPath().isBlank() ? "payload" : config.resultPath();
+    try {
+      return Path.parse(resultPath).write(in, head(response));
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("Cannot write the answer: " + e.getMessage(), e);
     }
-    return Outputs.to("out", out);
   }
 
   /** The answer's status and headers, as they are written at the result path. */

@@ -56,6 +56,12 @@ class HttpStreamInSmallHeapTest {
   }
 
   @Test
+  void twoProxiedUploadsOf2GiBAtOnceReachTheUpstreamByteIdentical() throws Exception {
+    String whole = "answered 200 " + HttpStreamInSmallHeapMain.TWO_GIB + " same";
+    assertThat(run("two-proxied-upload")).containsExactly(whole, whole);
+  }
+
+  @Test
   void aCrowdAboveTheDefaultLimitsIsAnsweredOrRefusedInWords() throws Exception {
     List<String> lines = run("crowd");
     assertThat(lines).hasSize(HttpStreamInSmallHeapMain.CROWD);

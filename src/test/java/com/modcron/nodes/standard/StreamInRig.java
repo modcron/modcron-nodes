@@ -48,6 +48,8 @@ final class StreamInRig implements AutoCloseable {
   final Map<Long, String> sentSha = new ConcurrentHashMap<>();
   final List<Long> eventSentNanos = java.util.Collections.synchronizedList(new ArrayList<>());
   final CountDownLatch upstreamStopped = new CountDownLatch(1);
+  /** What /sink and /refuse received: one line per request, "<bytes> <sha>|cut". */
+  final List<String> received = java.util.Collections.synchronizedList(new ArrayList<>());
   final List<Node> nodes = new ArrayList<>();
   final List<Connection> wires = new ArrayList<>();
   final List<StreamConnection> pipes = new ArrayList<>();
@@ -123,6 +125,45 @@ final class StreamInRig implements AutoCloseable {
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
           }
+        });
+    upstream.createContext(
+        "/sink",
+        ex -> {
+          MessageDigest d = sha();
+          byte[] b = new byte[64 * 1024];
+          long n = 0;
+          try (InputStream in = ex.getRequestBody()) {
+            for (int r; (r = in.read(b)) >= 0; ) {
+              d.update(b, 0, r);
+              n += r;
+            }
+          } catch (IOException e) {
+            received.add(n + " cut");
+            upstreamStopped.countDown(); // the sender went: the upload stopped
+            ex.close();
+            return;
+          }
+          String sha = HexFormat.of().formatHex(d.digest());
+          received.add(n + " " + sha);
+          byte[] answer =
+              ("{\"bytes\":" + n + ",\"sha\":\"" + sha + "\"}").getBytes(StandardCharsets.UTF_8);
+          ex.getResponseHeaders().add("Content-Type", "application/json");
+          ex.sendResponseHeaders(200, answer.length);
+          try (OutputStream out = ex.getResponseBody()) {
+            out.write(answer);
+          }
+        });
+    upstream.createContext(
+        "/refuse",
+        ex -> {
+          long n = ex.getRequestBody().readNBytes(1 << 20).length; // 1 MiB, then no more
+          received.add(n + " refused");
+          byte[] answer = "too large for us".getBytes(StandardCharsets.UTF_8);
+          ex.sendResponseHeaders(413, answer.length);
+          try (OutputStream out = ex.getResponseBody()) {
+            out.write(answer);
+          }
+          ex.close();
         });
     upstream.createContext(
         "/slow",
@@ -232,7 +273,11 @@ final class StreamInRig implements AutoCloseable {
 
   void deploy() throws Exception {
     engine.configure().putFlow(flow());
-    engine.configure().deploy("test");
+    try {
+      engine.configure().deploy("test");
+    } catch (com.modcron.engine.DraftInvalid e) {
+      throw new AssertionError(e.problems().toString(), e);
+    }
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
     while (!listener.hasAnyRoute() && System.nanoTime() < end) Thread.sleep(10);
   }
@@ -260,6 +305,49 @@ final class StreamInRig implements AutoCloseable {
         .pipe("say", "stream", "h", "reply");
   }
 
+  /**
+   * A proxied upload: HTTP Stream In on POST /up, Body as stream (and these settings) → HTTP
+   * Request (POST to our upstream path given, its body from the stream, the answer as a message) →
+   * a Stream node with the answer's body → the stream reply, with the upstream's status.
+   */
+  StreamInRig proxiedUpload(String upPath, Map<String, Object> streamIn) {
+    return proxiedUpload(upPath, streamIn, false);
+  }
+
+  /**
+   * As {@link #proxiedUpload(String, Map)}; with {@code asStream} HTTP Request answers as a stream
+   * straight into the stream reply, the upstream's status and headers with it (the whole proxy).
+   */
+  StreamInRig proxiedUpload(String upPath, Map<String, Object> streamIn, boolean asStream) {
+    var in =
+        new java.util.HashMap<String, Object>(
+            Map.of("path", "/up", "method", "POST", "bodyAs", "stream", "maxBodyMib", 4096));
+    in.putAll(streamIn);
+    if (asStream) {
+      return node("h", "http-stream-in", in)
+          .node(
+              "send",
+              "http-request",
+              Map.of("url", up + upPath, "method", "POST", "answerAs", "stream"))
+          .sink("done")
+          .sink("error")
+          .wire("h", "done", "done")
+          .wire("send", "error", "error")
+          .pipe("h", "body", "send", "body")
+          .pipe("send", "stream", "h", "reply");
+    }
+    return node("h", "http-stream-in", in)
+        .node("send", "http-request", Map.of("url", up + upPath, "method", "POST"))
+        .node("say", "stream", Map.of("contentFrom", "payload-text", "textPath", "payload.body"))
+        .sink("done")
+        .sink("error")
+        .wire("h", "done", "done")
+        .wire("send", "out", "say")
+        .wire("send", "error", "error")
+        .pipe("h", "body", "send", "body")
+        .pipe("say", "stream", "h", "reply");
+  }
+
   /** POSTs {@code n} random bytes (seeded by n) to /up with their length; [status, answer]. */
   String[] post(long n) throws Exception {
     return post(n, "up.bin");
@@ -280,6 +368,31 @@ final class StreamInRig implements AutoCloseable {
                 .build(),
             HttpResponse.BodyHandlers.ofString());
     return new String[] {Integer.toString(r.statusCode()), r.body()};
+  }
+
+  /**
+   * POSTs n random bytes to /up on a raw socket, as a client that keeps reading when the server
+   * answers early and closes: [status, answer body]. A write that fails is not an error here.
+   */
+  String[] rawPost(long n, String name) throws IOException {
+    try (java.net.Socket s = new java.net.Socket("127.0.0.1", listener.port())) {
+      s.setSoTimeout(60_000);
+      OutputStream out = s.getOutputStream();
+      out.write(
+          ("POST /up HTTP/1.1\r\nHost: x\r\nx-name: " + name + "\r\nContent-Length: " + n
+                  + "\r\nContent-Type: application/octet-stream\r\n\r\n")
+              .getBytes(StandardCharsets.ISO_8859_1));
+      try (InputStream body = randomBytes(n)) {
+        body.transferTo(out);
+        out.flush();
+      } catch (IOException e) {
+        // answered early and closed: read the answer
+      }
+      String all = new String(s.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+      String status = all.length() >= 12 ? all.substring(9, 12) : "none";
+      int split = all.indexOf("\r\n\r\n");
+      return new String[] {status, split < 0 ? "" : all.substring(split + 4)};
+    }
   }
 
   /** The SHA-256 of what {@link #randomBytes} gives for n. */

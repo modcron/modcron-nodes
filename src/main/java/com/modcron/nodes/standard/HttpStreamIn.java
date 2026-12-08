@@ -50,7 +50,9 @@ import tools.jackson.databind.JsonNode;
             + " as a message (method, path, query, headers and body, as HTTP In sends it); with"
             + " Body as: stream the message has no body, and the body goes on the stream output"
             + " 'body' as it arrives, any size, at the sender's pace (an upload to File Write)."
-            + " A body past Largest body (1024 MiB by default) is answered 413;"
+            + " A body past Largest body (1024 MiB by default) is answered 413; a body the flow"
+            + " fails to take (a node refused it) is answered 502 without the flow's words (the"
+            + " node log has them);"
             + " with Body as: stream the wait for the first byte counts from the body's end. A"
             + " proxy is HTTP Stream In → HTTP Request (Answer as: stream) → the stream reply"
             + " connector. To answer with a plain message instead (a refusal, say), send it"
@@ -332,6 +334,10 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
   static final String TIMED_OUT = "No answer from the flow in time.";
   static final String NO_FIRST_BYTE = "No answer from the flow in time: nothing came to stream.";
   static final String FAILED_BEFORE = "The flow's answer failed before it started.";
+  static final String BODY_FAILED = "The flow could not take the request's body.";
+
+  /** How the engine's words start when there is no room for another stream. */
+  static final String NO_ROOM = "no room for another stream";
   static final String NOT_ANSWERABLE =
       "The flow could not make its answer: its status is not a number from 200 to 599, or its"
           + " headers are not an object.";
@@ -452,8 +458,15 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       if (large != null) {
         return words(413, large);
       }
-      log.info("A request was answered 503: " + why);
-      return words(503, why);
+      if (!config.streamsBody() || why != null && why.startsWith(NO_ROOM)) {
+        log.info("A request was answered 503: " + why);
+        return words(503, why); // the server's own words: how many fit, and the setting
+      }
+      // with Body as: stream, the body's stream failed in the flow (a node refused it): its words
+      // may hold values from the flow or an upstream, so the sender is told only that it failed;
+      // the log says why
+      log.info("A request was answered 502: " + why);
+      return words(502, BODY_FAILED);
     }
 
     private Answered words(int status, String text) {

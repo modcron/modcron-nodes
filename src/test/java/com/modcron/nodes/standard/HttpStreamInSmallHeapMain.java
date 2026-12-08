@@ -41,6 +41,10 @@ public final class HttpStreamInSmallHeapMain {
                         new com.modcron.engine.spi.FileAreas(
                             List.of(new com.modcron.engine.spi.FileAreas.Area("files", area, java.util.Set.of())),
                             p -> 0)))) {
+      if (mode.equals("two-proxied-upload")) {
+        proxiedUploads(rig);
+        return;
+      }
       if (mode.equals("two-upload")) {
         uploads(rig, area);
         return;
@@ -86,6 +90,38 @@ public final class HttpStreamInSmallHeapMain {
                       }
                       String[] got = StreamInRig.readAll(java.nio.file.Files.newInputStream(area.resolve(name)));
                       said.add("answered 201 " + got[0] + " " + (got[1].equals(sha) ? "same" : "different"));
+                    } catch (OutOfMemoryError e) {
+                      said.add("out of memory");
+                    } catch (Exception e) {
+                      said.add("failed " + e);
+                    }
+                  });
+    }
+    for (Thread t : threads) t.join();
+    said.forEach(System.out::println);
+  }
+
+  /**
+   * Two 2 GiB uploads at once through HTTP Stream In → HTTP Request (body from the stream, answer as
+   * a stream) → our upstream → the stream reply; the upstream says what it received: each line says the answer and whether it is the same.
+   */
+  static void proxiedUploads(StreamInRig rig) throws Exception {
+    rig.proxiedUpload("/sink", Map.of(), true).deploy();
+    String sha = StreamInRig.randomSha(TWO_GIB);
+    String expected = "{\"bytes\":" + TWO_GIB + ",\"sha\":\"" + sha + "\"}";
+    List<String> said = java.util.Collections.synchronizedList(new ArrayList<>());
+    Thread[] threads = new Thread[2];
+    for (int i = 0; i < 2; i++) {
+      threads[i] =
+          Thread.ofPlatform()
+              .start(
+                  () -> {
+                    try {
+                      String[] r = rig.post(TWO_GIB);
+                      said.add(
+                          r[0].equals("200")
+                              ? "answered 200 " + TWO_GIB + " " + (r[1].equals(expected) ? "same" : "different " + r[1])
+                              : "refused " + r[0] + " " + r[1]);
                     } catch (OutOfMemoryError e) {
                       said.add("out of memory");
                     } catch (Exception e) {

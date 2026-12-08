@@ -110,7 +110,8 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
       String contentType = type == null ? null : type.getFirst();
       if (handler instanceof com.modcron.engine.spi.StreamingBody streaming) {
         // the body unread, at the sender's pace: its length, or until the sender shuts its side
-        InputStream body = length < 0 ? in : new Bounded(in, length);
+        // one reader at a time: the flow's, and the drain after an early answer
+        InputStream body = new Bounded(in, length < 0 ? Long.MAX_VALUE : length);
         reply.unread = body;
         streaming.handleStreaming(
             new HttpRequest(parts[0], path, Map.of(), headers, contentType, null), body, reply);
@@ -136,9 +137,12 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
     private final InputStream in;
     private long left;
 
+    private final boolean unbounded;
+
     Bounded(InputStream in, long left) {
       this.in = in;
       this.left = left;
+      this.unbounded = left == Long.MAX_VALUE;
     }
 
     @Override
@@ -148,9 +152,13 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
     }
 
     @Override
-    public int read(byte[] b, int off, int len) throws IOException {
+    public synchronized int read(byte[] b, int off, int len) throws IOException {
       if (left <= 0) return -1;
       int r = in.read(b, off, (int) Math.min(len, left));
+      if (r < 0 && unbounded) {
+        left = 0;
+        return -1;
+      }
       if (r < 0) throw new java.io.EOFException("the sender closed with " + left + " bytes to come");
       left -= r;
       return r;
@@ -208,12 +216,16 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
       InputStream b = unread;
       if (b == null) return;
       try {
-        socket.shutdownOutput();
+        socket.shutdownOutput(); // the answer is complete on the wire before what is left is read
         socket.setSoTimeout(2_000);
         long until = System.nanoTime() + 5_000_000_000L;
         byte[] skip = new byte[64 * 1024];
-        while (System.nanoTime() < until && b.read(skip) >= 0) {
-          // dropped
+        while (System.nanoTime() < until) {
+          try {
+            if (b.read(skip) < 0) break;
+          } catch (java.net.SocketTimeoutException e) {
+            break; // the sender stalls: closed below
+          }
         }
       } catch (IOException e) {
         // gone, or stalled: closed below
