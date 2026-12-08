@@ -134,7 +134,7 @@ class SelectFieldsTest {
   }
 
   @Test
-  void aTypoInAClosedListGetsTheDraftChecksWarningNamingTheOption() throws Exception {
+  void aTypoInAClosedListIsOneBlockingProblem() throws Exception {
     Engine engine =
         Engine.builder().classPathNodeTypes(false).nodeTypes(Split.class, Csv.class).build();
     try {
@@ -155,14 +155,15 @@ class SelectFieldsTest {
       var problems = engine.configure().check().problems();
       assertThat(problems)
           .filteredOn(p -> "mode".equals(p.field()))
-          .anySatisfy(
+          .singleElement()
+          .satisfies(
               p -> {
-                assertThat(p.severity().toString()).isEqualTo("WARNING");
-                assertThat(p.message()).contains("array, string, object").contains("Did you mean");
+                assertThat(p.severity().toString()).isEqualTo("ERROR");
               });
       assertThat(problems)
           .filteredOn(p -> "encoding".equals(p.field()))
-          .anySatisfy(p -> assertThat(p.message()).contains("Did you mean 'UTF-8'"));
+          .singleElement()
+          .satisfies(p -> assertThat(p.severity().toString()).isEqualTo("ERROR"));
     } finally {
       engine.close();
     }
