@@ -51,6 +51,7 @@ class CatalogueTest {
       DateTime.class,
       Zip.class,
       ExecuteScript.class,
+      Regex.class,
       LlmEndpoint.class,
       SecretKey.class,
       ScriptSecret.class
@@ -79,7 +80,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(38);
+    assertThat(types).hasSize(39);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();

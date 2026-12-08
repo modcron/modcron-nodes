@@ -44,8 +44,19 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | TCP Response | `tcp-response` | processing node | Answers the sender TCP In or UDP In received a message from, on the same connection |
 | UDP In | `udp-in` | trigger | Receives UDP datagrams on a socket the server's operator has named, one message each |
 | Execute Script | `execute-script` | processing node | Runs one script from a folder the server's operator has named (never a command line), with arguments passed as they are, optional stdin, a clean environment and limits; the result has the exit code and output |
+| Regex | `regex` | processing node | Tests, extracts, replaces or splits the text at a path with a Java regular expression, checked when the flow is deployed and stopped at a time limit when a pattern backtracks without end |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
+
+## Regex
+
+Regex uses **Java regular expressions** (`java.util.regex`: named groups are `(?<name>...)`, a replacement refers to groups with `$1` and `${name}`), not JavaScript's or PCRE. Flags: case-insensitive (all scripts), multiline, dot matches newline, and Unicode classes (`\w`, `\d`, `\b` know every script).
+
+- **Operations.** *test* sends the message unchanged to `matched` or `not-matched`. *extract* writes the first or all matches, each as the whole match, a list of its groups (group 0 is the whole match) or an object of its named groups. *replace* replaces the first or every match. *split* writes the pieces between matches as a list. An empty match is found at every position, as in Java; a split never cuts an empty piece off the very start or end for it.
+- **The pattern is fixed text.** It is compiled when the flow is deployed, so one that is not valid is a draft error in words, and so is a replacement that refers to a group the pattern does not have. `{{path}}` is not read in a pattern or a replacement: a pattern that comes with a message could be neither checked nor bounded before it runs.
+- **A pattern cannot hold the node.** Java cannot interrupt a match, so the text is handed to the pattern as a `CharSequence` that checks a deadline every 1,024 reads and throws when it has passed: each message is matched within *Time limit* (1,000 ms by default, at most 60,000), and one that runs out of time goes to the error output in words while the node goes on with the next. Text over *Largest input* (1,024 KiB by default, at most 16,384 KiB) is refused; so is a replaced text longer than that, and more than *Most results* (10,000 by default, at most 1,000,000) matches or pieces, with nothing written. Working memory is reserved for the result first. A pattern whose recursion is deeper than Java's stack for the text is refused in words too.
+- **Which patterns backtrack without end** changes with the Java version: `(a+)+$` no longer does on current Java, which remembers where a repeat has failed; `((a+)+)+$`, `(a+)+\1$` (a repeat with a back reference) and `a*a*a*a*a*a*b` still do.
+- **Simulate** runs normally: the node has no effect outside the flow.
 
 ## TCP and UDP
 
