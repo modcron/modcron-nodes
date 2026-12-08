@@ -38,6 +38,11 @@ class OneWorkerTest {
   }
 
   @Test
+  void csvRunsOneWorkerOnly() {
+    refusesTwoWorkers(Csv.class, "CSV");
+  }
+
+  @Test
   void aFilterWithOneWorkerStarts() {
     try (NodeHarness h = NodeHarness.of(Filter.class).workers(1).start()) {
       assertThat(h).isNotNull();

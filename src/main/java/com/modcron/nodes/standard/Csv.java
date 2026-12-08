@@ -42,6 +42,7 @@ import tools.jackson.databind.node.ObjectNode;
     category = "general",
     icon = "table",
     outputs = {"out", "done"},
+    oneWorker = true,
     simulateSafe = true,
     description =
         "Reads CSV into rows, or writes rows as CSV, as RFC 4180 says: quoted fields may contain the"
@@ -66,7 +67,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " closed, a field over the field length limit (naming the row and line), a ragged"
             + " row when Ragged rows is error, more rows than Limit for all-rows, a page over the"
             + " page text limit, a file with more rows than one page, no attachment or text to read, rows that cannot be written. It is"
-            + " safe to simulate.")
+            + " safe to simulate."
+            + " Runs one worker only: line-in-row-out keeps the header per trace and needs the lines in order.")
 public class Csv implements ProcessNode<Csv.Config> {
   static final int DEFAULT_LIMIT = 10_000;
   static final int MAX_LIMIT = 100_000;
