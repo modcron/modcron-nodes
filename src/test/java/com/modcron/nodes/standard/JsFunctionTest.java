@@ -521,6 +521,9 @@ class JsFunctionTest {
             "A script has no memory limit: one that keeps growing can use all the server's"
                 + " memory, and the server then exits, stopping every flow. It starts again only if"
                 + " something restarts it (systemd, Docker). Messages waiting in inboxes are lost.")
+        .contains(
+            "A script that builds very large values can run a small server out of memory; more"
+                + " workers make that easier.")
         .doesNotContain(sentence);
     var code = JsFunction.Config.class.getRecordComponents()[0];
     assertThat(code.getAnnotation(com.modcron.node.Field.class).help()).contains(sentence);
