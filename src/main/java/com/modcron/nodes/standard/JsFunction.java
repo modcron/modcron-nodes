@@ -386,6 +386,106 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   }
 
   /**
+   * The longest a draft check of the code may take before it is given up, in milliseconds. A check
+   * that runs out of time is a warning, not an error (see {@link #validate}). Not a setting; a
+   * test shortens it.
+   */
+  static volatile long checkLimitMillis = 2_000;
+
+  /**
+   * How long a check or a message waits for the warm-up that is running, at most. The warm-up ends
+   * by itself within {@link #WARM_UP_LIMIT_MILLIS}; this only keeps a stuck one from holding
+   * anything up.
+   */
+  private static final long WARM_UP_WAIT_MILLIS = 25_000;
+
+  private static final long WARM_UP_LIMIT_MILLIS = 20_000;
+
+  /** Counted down when the warm-up that the plugin's load started has ended, well or not. */
+  private static final java.util.concurrent.CountDownLatch WARMED =
+      new java.util.concurrent.CountDownLatch(1);
+
+  static {
+    // The engine builds one node of each type when the plugin loads, which runs this. The first
+    // script of a server start pays for the script engine warming up (over a second on an idle
+    // core, much more on a busy one); that is paid here, in the background, so no deploy and no
+    // message does. Starting never waits for it.
+    startWarmUp();
+  }
+
+  private static void startWarmUp() {
+    try {
+      Thread.ofPlatform().daemon().name("modcron-js-warmup").start(JsFunction::warmUp);
+    } catch (RuntimeException | OutOfMemoryError e) {
+      WARMED.countDown(); // no thread: nothing to wait for
+    }
+  }
+
+  /**
+   * Parses and runs a tiny script the way a draft check and a message do, then lets the engine go.
+   * Errors are ignored: the warm-up is only a head start, and what it would have reported shows
+   * again where the script really runs.
+   */
+  private static void warmUp() {
+    Scripting scripting = null;
+    try {
+      scripting = SCRIPTING.acquire();
+      org.graalvm.polyglot.Context js =
+          newContext(
+              scripting.engine(),
+              OutputStream.nullOutputStream(),
+              OutputStream.nullOutputStream(),
+              java.time.ZoneOffset.UTC);
+      ScheduledFuture<?> cut =
+          scripting
+              .watchdog()
+              .schedule(() -> js.close(true), WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
+      try {
+        js.getBindings("js")
+            .getMember("Function")
+            .newInstance("message", "context", "log", "return message;");
+        ProxyExecutable none = args -> null;
+        js.eval(prelude())
+            .execute(
+                "return message;",
+                "{\"id\":\"w\",\"payload\":null,\"tags\":[],\"priority\":0,"
+                    + "\"error\":null}",
+                none,
+                none,
+                none,
+                "r:");
+      } finally {
+        cut.cancel(false);
+        try {
+          js.close(true);
+        } catch (RuntimeException ignored) {
+          // Already closed by the watchdog.
+        }
+      }
+    } catch (RuntimeException | LinkageError ignored) {
+      // Only a head start.
+    } finally {
+      if (scripting != null) {
+        SCRIPTING.release(false);
+      }
+      WARMED.countDown();
+    }
+  }
+
+  /**
+   * Waits for the warm-up if it is still running, so that the time limit of a check or a message
+   * only counts the script's own time and not the engine's warming up. It would have been paid
+   * either way; this makes it no one's limit.
+   */
+  private static void awaitWarmUp() {
+    try {
+      WARMED.await(WARM_UP_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  /**
    * Building an engine takes about 17 ms and every draft check of a script builds one when no JS
    * Function runs, so an engine nobody uses is kept for 30 seconds before it is closed. The wait
    * ends with the linger, so a replaced plugin is freed within 30 seconds of its last node.
@@ -567,6 +667,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
+    awaitWarmUp();
     Scripting scripting = SCRIPTING.acquire();
     try {
       return run(in, host, scripting);
@@ -1009,12 +1110,25 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     }
   }
 
+  /**
+   * A check that ran out of time says nothing about the code: the server was busy. The deploy goes
+   * through, and the code is checked again when it runs, where a syntax error leaves by the error
+   * output.
+   */
+  private static Problem notCheckedInTime() {
+    return Problem.warning(
+        "code",
+        "This code could not be checked in time because the server was busy; it will be checked"
+            + " when it runs.");
+  }
+
   @Override
   public List<Problem> validate(Config config, DraftView draft) {
     List<Problem> problems = new ArrayList<>();
     if (config.code() == null || config.code().isBlank()) {
       problems.add(Problem.error("code", "The code is required."));
     } else {
+      awaitWarmUp();
       Scripting scripting = SCRIPTING.acquire();
       // A draft check only parses the code; it has no node log, so its streams go nowhere.
       org.graalvm.polyglot.Context js =
@@ -1023,8 +1137,18 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               OutputStream.nullOutputStream(),
               OutputStream.nullOutputStream(),
               java.time.ZoneOffset.UTC);
+      java.util.concurrent.atomic.AtomicBoolean outOfTime =
+          new java.util.concurrent.atomic.AtomicBoolean();
       ScheduledFuture<?> cut =
-          scripting.watchdog().schedule(() -> js.close(true), 2000, TimeUnit.MILLISECONDS);
+          scripting
+              .watchdog()
+              .schedule(
+                  () -> {
+                    outOfTime.set(true);
+                    js.close(true);
+                  },
+                  checkLimitMillis,
+                  TimeUnit.MILLISECONDS);
       try {
         // The Function constructor only parses the body; it never runs it. Code that tries to
         // break out of the function body is a syntax error here, as it is at run time.
@@ -1032,10 +1156,20 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             .getMember("Function")
             .newInstance("message", "context", "log", config.code());
       } catch (PolyglotException e) {
-        problems.add(
-            e.isSyntaxError()
-                ? Problem.error("code", e.getMessage())
-                : Problem.error("code", "The code could not be checked: " + e.getMessage()));
+        if (outOfTime.get() || e.isCancelled() || e.isInterrupted()) {
+          problems.add(notCheckedInTime());
+        } else {
+          problems.add(
+              e.isSyntaxError()
+                  ? Problem.error("code", e.getMessage())
+                  : Problem.error("code", "The code could not be checked: " + e.getMessage()));
+        }
+      } catch (IllegalStateException e) {
+        // The limit closed the context between two steps of the check.
+        if (!outOfTime.get()) {
+          throw e;
+        }
+        problems.add(notCheckedInTime());
       } finally {
         cut.cancel(false);
         try {
