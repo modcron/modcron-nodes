@@ -43,6 +43,9 @@ public final class JsColdStartMain {
       try {
         var out = node.onMessage(TestMessage.of("{\"n\":1}"), host);
         System.out.println("message: ok " + out.emissions().size());
+        // the cold start was waited for through the host's own sleep, which the engine's limit for
+        // a message does not count
+        System.out.println("slept: " + (host.sleeps.isEmpty() ? "no" : "yes"));
       } catch (com.modcron.node.NodeError e) {
         System.out.println("message: error " + e.getMessage());
       }

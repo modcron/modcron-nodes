@@ -21,6 +21,17 @@ class JsColdStartTest {
 
   /** The line a fresh JVM printed for {@code what}, run busy and on one core. */
   static String run(String what, String code) throws Exception {
+    return line(output(what, code), what + ": ");
+  }
+
+  static String line(String out, String prefix) {
+    return out.lines()
+        .filter(l -> l.startsWith(prefix))
+        .findFirst()
+        .orElse("no answer; output:\n" + out);
+  }
+
+  static String output(String what, String code) throws Exception {
     List<String> cmd = new ArrayList<>();
     if (new File("/usr/bin/taskset").canExecute()) {
       int last = Runtime.getRuntime().availableProcessors() - 1;
@@ -40,10 +51,7 @@ class JsColdStartTest {
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
     String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
     assertThat(p.waitFor(120, TimeUnit.SECONDS)).as("finished").isTrue();
-    return out.lines()
-        .filter(l -> l.startsWith(what + ": "))
-        .findFirst()
-        .orElse("no answer; output:\n" + out);
+    return out;
   }
 
   @Test
@@ -58,8 +66,9 @@ class JsColdStartTest {
   @Test
   void theFirstMessageAfterAStartIsNotFailedByTheEnginesWarmUp() throws Exception {
     assertThat(run("message", "return message;")).isEqualTo("message: ok 1");
-    assertThat(run("message", "message.payload.n = 2; return message;"))
-        .isEqualTo("message: ok 1");
+    String out = output("message", "message.payload.n = 2; return message;");
+    assertThat(line(out, "message: ")).isEqualTo("message: ok 1");
+    assertThat(line(out, "slept: ")).as("waited through the host's sleep").isEqualTo("slept: yes");
   }
 
   @Test

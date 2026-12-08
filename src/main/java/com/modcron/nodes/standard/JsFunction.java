@@ -473,15 +473,47 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   }
 
   /**
-   * Waits for the warm-up if it is still running, so that the time limit of a check or a message
-   * only counts the script's own time and not the engine's warming up. It would have been paid
-   * either way; this makes it no one's limit.
+   * Waits for the warm-up if it is still running, so that the time limit of a draft check only
+   * counts the script's own time and not the engine's warming up. It would have been paid either
+   * way; this makes it no one's limit.
    */
   private static void awaitWarmUp() {
     try {
       WARMED.await(WARM_UP_WAIT_MILLIS, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
+    }
+  }
+
+  /**
+   * The same for a message, but the wait is the host's own ({@code sleep}), which the engine's time
+   * limit for a message does not count, and which it can end (a stop or a reset ends it with
+   * {@link com.modcron.node.WaitCancelled}). A host that cannot wait (or returns at once) is waited
+   * for here instead.
+   */
+  private static void awaitWarmUp(NodeHost<Config> host) {
+    long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WARM_UP_WAIT_MILLIS);
+    boolean hostWaits = true;
+    while (WARMED.getCount() > 0 && System.nanoTime() < end) {
+      long began = System.nanoTime();
+      if (hostWaits) {
+        try {
+          host.sleep(java.time.Duration.ofMillis(100));
+        } catch (UnsupportedOperationException | IllegalStateException e) {
+          hostWaits = false;
+        }
+        if (System.nanoTime() - began < TimeUnit.MILLISECONDS.toNanos(50)) {
+          hostWaits = false; // it returned at once: it does not really wait
+        }
+      }
+      if (!hostWaits) {
+        try {
+          WARMED.await(100, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return;
+        }
+      }
     }
   }
 
@@ -667,7 +699,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
-    awaitWarmUp();
+    awaitWarmUp(host);
     Scripting scripting = SCRIPTING.acquire();
     try {
       return run(in, host, scripting);
