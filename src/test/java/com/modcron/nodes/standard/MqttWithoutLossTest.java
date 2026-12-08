@@ -77,8 +77,27 @@ class MqttWithoutLossTest {
     return h;
   }
 
+  /**
+   * Publishes and waits for the broker's acknowledgement. Paho's client frees a place in its window
+   * of 10 unacknowledged publishes a moment after the acknowledgement has been handed to the waiter,
+   * so a fast loop of publishes can meet "Too many publishes in progress" on the test's own
+   * publisher: it asks again until the place is free (the window being full is not what the tests
+   * are about).
+   */
   void publish(String topic, String body, int qos) throws Exception {
-    publisher.publish(topic, body.getBytes(StandardCharsets.UTF_8), qos, false);
+    long end = System.nanoTime() + java.time.Duration.ofSeconds(30).toNanos();
+    while (true) {
+      try {
+        publisher.publish(topic, body.getBytes(StandardCharsets.UTF_8), qos, false);
+        return;
+      } catch (org.eclipse.paho.client.mqttv3.MqttException e) {
+        if (e.getReasonCode() != org.eclipse.paho.client.mqttv3.MqttException.REASON_CODE_MAX_INFLIGHT
+            || System.nanoTime() > end) {
+          throw e;
+        }
+        Thread.sleep(5);
+      }
+    }
   }
 
   static List<String> bodies(TestHost<?> h) {
