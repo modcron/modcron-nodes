@@ -197,6 +197,51 @@ class TcpNodesTest {
   }
 
   @Test
+  void aConnectionTheDeviceClosedIsMadeAgainBeforeTheNextMessageIsWritten() throws Exception {
+    try (StandInPeer p = StandInPeer.collecting()) {
+      start(TcpOut.class, config(p));
+      h.send("\"one\"");
+      h.next("out");
+      assertThat(text(p.awaitBytes(4))).isEqualTo("one\n");
+      p.sockets.getFirst().close(); // the device closes; its end reaches the node's machine at once
+      Thread.sleep(300);
+      h.send("\"two\"");
+      h.next("out"); // no error, and no second try needed
+      assertThat(text(p.awaitBytes(8))).isEqualTo("one\ntwo\n");
+      assertThat(p.accepted.get()).as("the second message went on a new connection").isEqualTo(2);
+    }
+  }
+
+  @Test
+  void aDeviceThatSentSomethingHidesItsCloseFromTheLookAndTheNodeStillRecovers() throws Exception {
+    try (StandInPeer p = StandInPeer.collecting()) {
+      start(TcpOut.class, config(p));
+      h.send("\"one\"");
+      h.next("out");
+      assertThat(text(p.awaitBytes(4))).isEqualTo("one\n");
+      // the device speaks (a banner), which this node never reads, then closes
+      p.sockets.getFirst().getOutputStream().write("hello\n".getBytes());
+      p.sockets.getFirst().getOutputStream().flush();
+      Thread.sleep(300);
+      h.send("\"two\""); // looked at: the banner waits in the buffer, so the close is not seen yet
+      h.next("out");
+      p.sockets.getFirst().close();
+      Thread.sleep(300);
+      // the look is blind now: as before 0.7 a message is sent, found closed, and the next goes through
+      boolean throughOnNew = false;
+      long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+      for (int i = 0; !throughOnNew && System.nanoTime() < end; i++) {
+        h.send("\"again" + i + "\"");
+        Message m = h.poll("out", Duration.ofSeconds(5));
+        if (m == null) h.nextError();
+        else throughOnNew = p.accepted.get() == 2;
+        if (!throughOnNew) Thread.sleep(100);
+      }
+      assertThat(throughOnNew).isTrue();
+    }
+  }
+
+  @Test
   void closeAfterEachMessageMakesAConnectionForEach() throws Exception {
     try (StandInPeer p = StandInPeer.collecting()) {
       start(TcpOut.class, config(p, "closeAfterEach", true));

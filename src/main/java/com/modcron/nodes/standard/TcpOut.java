@@ -30,9 +30,13 @@ import java.util.List;
             + " delimiter or the length in front). It only writes: nothing is read back (use TCP"
             + " Request for a question and its answer). One connection per node is kept open between"
             + " messages and made again on the next message after it is lost (or after each message,"
-            + " if so set). TCP only tells a sender that the device closed its end when a"
-            + " message is written after it: the first message or two after a close can be"
-            + " reported as sent and never arrive, and none is sent again. Where each message must"
+            + " if so set). Before a message that follows a pause of 0.2 seconds or more the node looks at the"
+            + " kept connection and connects again if the device has closed it. The look sees"
+            + " nothing once the device has sent this node any data (this node reads none; use TCP"
+            + " Request for a device that answers). That narrows the gap but does not close"
+            + " it: TCP only tells a sender that the device closed its end when a message is written"
+            + " after it, so a message written just after the device closed can still be reported"
+            + " sent and never arrive, and none is sent again. Where each message must"
             + " be known to have arrived, set it to close after each message, or ask with TCP"
             + " Request. These go to the error output with the message unchanged: a refused or"
             + " lost connection, a name that does not resolve, a time limit passed, TLS that does"
@@ -202,7 +206,7 @@ public class TcpOut implements ProcessNode<TcpOut.Config> {
     }
     try {
       try {
-        link.get().write(frame);
+        link.get(true).write(frame); // looks for a close by the device first: nothing reads this connection
       } catch (NotWhenSimulating e) {
         var p = NetworkNodes.preview(frame, NetworkNodes.charset(c.encoding()));
         host.log()

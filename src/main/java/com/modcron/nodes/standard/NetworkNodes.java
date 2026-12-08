@@ -554,6 +554,10 @@ final class NetworkNodes {
     private final TcpOptions options;
     private final TlsTrust trust;
     private volatile TcpConnection connection;
+    private volatile long lastUsed = System.nanoTime();
+
+    /** A kept connection is looked at for a close only after this long unused. */
+    static final long LOOK_AFTER_IDLE_NANOS = 200_000_000L;
 
     Link(NodeHost<?> host, String hostName, int port, TcpOptions options, TlsTrust trust) {
       this.host = host;
@@ -568,8 +572,22 @@ final class NetworkNodes {
      * com.modcron.node.NotWhenSimulating} when simulated.
      */
     TcpConnection get() throws NodeError {
+      return get(false);
+    }
+
+    /**
+     * As {@link #get()}; with {@code look}, a connection kept from an earlier message is also
+     * looked at for a close by the peer (Node API 0.7), and made again if it has one, so a message
+     * is not written to a connection the device already closed. For a node that nothing else reads
+     * the connection of: the look reads it.
+     */
+    TcpConnection get(boolean look) throws NodeError {
       TcpConnection c = connection;
-      if (c != null && c.isOpen()) return c;
+      long now = System.nanoTime();
+      // the look costs about a millisecond: only after a pause, when a device may have closed
+      boolean idle = now - lastUsed > LOOK_AFTER_IDLE_NANOS;
+      lastUsed = now;
+      if (c != null && c.isOpen() && !(look && idle && c.peerClosed())) return c;
       drop();
       Network network = host.network();
       c = network.connect(hostName, port, options, trust);
