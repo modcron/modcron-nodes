@@ -55,6 +55,7 @@ class MqttWithoutLossTest {
       started.get(i).stop(hosts.get(i));
     }
     MqttShared.beforeAck = null;
+    MqttShared.afterAck = null;
     MqttShared.unitMillis = 1000;
     MqttShared.jitter = savedJitter;
     publisher.disconnect();
@@ -220,6 +221,44 @@ class MqttWithoutLossTest {
     } finally {
       out.close();
     }
+  }
+
+  /**
+   * A full line, the broker's window as large as ours: once the head is taken and acknowledged, the
+   * broker sends the next one at once, maybe before the head has left the line (a loaded machine).
+   * That one is held, not found the line full and dropped.
+   */
+  @Test
+  void theMessageAfterAnAcknowledgedHeadIsHeldEvenBeforeTheHeadLeavesTheLine() throws Exception {
+    var h = node("acks-next", "plant/#", 1);
+    var first = new AtomicBoolean();
+    MqttShared.afterAck =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            try {
+              Thread.sleep(500); // the head acknowledged, still in line: the broker sends m11
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          }
+        };
+    h.emitRefusal = new Overloaded(REASON);
+    for (int i = 1; i <= 12; i++) {
+      publish("plant/a", "m" + i, 1); // the broker's window of 10 full, two queued behind it
+    }
+    MqttNodesTest.awaitTrue(
+        "ten held",
+        () -> h.alarm != null && h.alarm.startsWith("waiting for the flow to take messages: 10 "));
+    h.emitRefusal = null;
+
+    MqttNodesTest.awaitTrue(
+        "all twelve taken, or one dropped",
+        () -> h.emitted.size() >= 12 || started.get(0).refusedTotal.get() > 0);
+    Thread.sleep(300);
+    assertThat(started.get(0).refusedTotal.get()).as("none dropped as an overflow").isZero();
+    List<String> want = new ArrayList<>();
+    for (int i = 1; i <= 12; i++) want.add("m" + i);
+    assertThat(bodies(h)).as("none dropped, in order, once each").isEqualTo(want);
   }
 
   /**

@@ -221,6 +221,9 @@ final class MqttShared {
   /** Tests: runs after a message was taken and before it is acknowledged to the broker. */
   static volatile Runnable beforeAck = null;
 
+  /** Tests: runs after a message was acknowledged and before it leaves the line. */
+  static volatile Runnable afterAck = null;
+
   /** 1, 2, 4 ... 30 seconds, each 20 % earlier or later at random: when to offer it again. */
   static long refusedBackoffMillis(int attempt) {
     long base = Math.min(MAX_REFUSED_BACKOFF_SECONDS, 1L << Math.min(attempt, 20)) * unitMillis;
@@ -675,6 +678,13 @@ final class MqttShared {
     final long generation;
     final List<Target> targets;
     volatile int next;
+
+    /**
+     * Its acknowledgement is queued: it no longer counts against the hold bounds (the broker sends
+     * the next message at once), but stays in line until removed, so a resend is recognised.
+     * Under the arrivals' lock.
+     */
+    boolean acknowledged;
 
     /** The bytes it holds, and the lease they were taken from (null: none). */
     long bytes;
@@ -1522,10 +1532,14 @@ final class MqttShared {
     private boolean hold(Arrival a) {
       long bytes = frameBytes(a.in);
       long held = 0;
+      int waiting = 0;
       for (Arrival h : arrivals) {
-        held += h.bytes;
+        if (!h.acknowledged) {
+          held += h.bytes;
+          waiting++;
+        }
       }
-      if (!arrivals.isEmpty() && (arrivals.size() >= maxHeld || held + bytes > maxHeldBytes)) {
+      if (waiting > 0 && (waiting >= maxHeld || held + bytes > maxHeldBytes)) {
         return false;
       }
       List<ConnectionLease> l = lease;
@@ -1592,6 +1606,10 @@ final class MqttShared {
         boolean done = deliver(a);
         if (done) {
           acknowledge(a); // while still held: a resend of it meanwhile is recognised, not queued
+          Runnable hook = afterAck;
+          if (hook != null) {
+            hook.run();
+          }
         }
         synchronized (arrivals) {
           delivering = null;
@@ -1803,7 +1821,13 @@ final class MqttShared {
           c.messageArrivedComplete(a.id, a.qos); // queues the PUBACK/PUBREC; does not wait
         } catch (MqttException | RuntimeException e) {
           // the connection is going: the broker has it unacknowledged, as above
+          return;
         }
+        // the broker may send the next message before the deliverer takes this one out of line:
+        // its place and bytes are free now, or that message would find the line full and be
+        // dropped (an overflow) although nothing waits
+        a.acknowledged = true;
+        release(a);
       }
     }
 
