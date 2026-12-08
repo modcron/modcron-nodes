@@ -68,8 +68,14 @@ import tools.jackson.databind.node.ObjectNode;
             + " row when Ragged rows is error, more rows than Limit for all-rows, a page over the"
             + " page text limit, a file with more rows than one page, no attachment or text to read, rows that cannot be written. It is"
             + " safe to simulate."
-            + " Runs one worker only: line-in-row-out keeps the header per trace and needs the lines in order.")
+            + " Runs one worker only: line-in-row-out keeps the header per trace and needs the lines in order."
+            + WorkWait.HELP)
 public class Csv implements ProcessNode<Csv.Config> {
+  /** After the server's words, when a wait for working memory ran out. */
+  private static final String PAGE_HINT = "A lower Page text limit (MiB) or Limit asks for less.";
+
+  private static final String WRITE_HINT = "Fewer rows in one message ask for less.";
+
   static final int DEFAULT_LIMIT = 10_000;
   static final int MAX_LIMIT = 100_000;
   static final int DEFAULT_FIELD_LIMIT = (int) Sizes.MIB;
@@ -470,7 +476,8 @@ public class Csv implements ProcessNode<Csv.Config> {
     // times that at the start
     long first = 24 * Math.min(pageLimit, src.size());
     if (!allRows) first = Math.min(first, 4 * Paging.CSV_PAGE_COST);
-    WorkBudget budget = new WorkBudget(host.memory().reserve(Math.max(WorkBudget.STEP, first)));
+    WorkBudget budget = new WorkBudget(
+            WorkWait.reserve(host.memory(), Math.max(WorkBudget.STEP, first), PAGE_HINT));
     boolean header = c.header() == null || c.header();
     boolean numbers = "numbers-and-booleans".equals(c.types());
     boolean keepEmpty = "keep".equals(c.emptyLines());
@@ -857,7 +864,8 @@ public class Csv implements ProcessNode<Csv.Config> {
               + ": CSV writes an array of rows (objects or arrays), or one row.");
     // The text is built beside the rows (a builder, then a string, then the bytes of an attachment):
     // about three times the text the rows hold, reserved first; given back with the result.
-    MemoryLease lease = host.memory().reserve(3 * MemoryEstimate.text(rowsChars(payload)));
+    MemoryLease lease =
+        WorkWait.reserve(host.memory(), 3 * MemoryEstimate.text(rowsChars(payload)), WRITE_HINT);
     boolean header = c.header() == null || c.header();
     boolean append = Boolean.TRUE.equals(c.appendRows());
     Context ctx = append ? host.context(Context.Level.NODE) : null;

@@ -64,12 +64,13 @@ import tools.jackson.databind.node.ObjectNode;
             + " Required that matches nothing, naming its selector; values that would come to more than 32 MiB,"
             + " counted before each is built, naming the selector; no working memory for the page"
             + " (the server reserves for its tags first, about 2 to 15 times its size, and says who is using the"
-            + " memory). It is safe to simulate.")
+            + " memory). It is safe to simulate."
+            + WorkWait.HELP)
 public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
   /**
    * The default largest HTML, in MiB. At the smallest server (128 MB) a page of this size of table
-   * rows takes about 29 MiB of working memory, which one node alone is given, and of two at once one
-   * is read and the other refused in words; the old default of 8 MiB asked for about 114 MiB and
+   * rows takes about 29 MiB of working memory, which one node alone is given: of two at once, one
+   * is read and the other waits for it ({@link WorkWait}); the old default of 8 MiB asked for about 114 MiB and
    * could never be given. Bigger servers may set it higher.
    */
   static final int DEFAULT_MAX_MIB = 2;
@@ -109,6 +110,9 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
 
   /** The least working memory a result is reserved. */
   static final long RESULT_BASE = 64 * Sizes.KIB;
+
+  /** After the server's words, when a wait for working memory ran out. */
+  private static final String HINT = "A lower Largest HTML (MiB) asks for less.";
 
   /** What jsoup's parser needs besides the tree (its buffers). */
   static final long PARSER_BASE = 256 * Sizes.KIB;
@@ -284,14 +288,15 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
     // came to.
     Tally tally = new Tally();
     List<ObjectNode> values;
-    try (MemoryLease tree = host.memory().reserve(treeEstimate(src, size))) {
+    try (MemoryLease tree =
+        WorkWait.reserve(host.memory(), treeEstimate(src, size), HINT)) {
       tally.lease = tree;
       tally.covered = 2 * size; // the part of the reservation meant for the values
       values = extract(src, c.encoding(), baseUri, compiled, keep, tally, splitOn, most);
     }
     // Left open on purpose: the engine gives it back once it has sent the messages. Closed here
     // when nothing is sent.
-    MemoryLease result = host.memory().reserve(Math.max(RESULT_BASE, tally.bytes));
+    MemoryLease result = WorkWait.reserve(host.memory(), Math.max(RESULT_BASE, tally.bytes), HINT);
     try {
       String path = Documents.blank(c.resultPath()) ? "payload" : c.resultPath();
       Message base = Documents.withoutRead(in, src);

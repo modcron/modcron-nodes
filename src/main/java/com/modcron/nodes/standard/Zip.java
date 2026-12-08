@@ -55,7 +55,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " naming the entry and the limit, and nothing is emitted. What is unpacked counts"
             + " against the server's memory for messages like any attachment: a result the inboxes"
             + " have no room for goes to the error output with the engine's words. It changes"
-            + " nothing outside the message, so it is safe to simulate.")
+            + " nothing outside the message, so it is safe to simulate."
+            + WorkWait.HELP)
 public class Zip implements ProcessNode<Zip.Config> {
   static final String ZIP_TYPE = "application/zip";
   static final String GZIP_TYPE = "application/gzip";
@@ -143,7 +144,8 @@ public class Zip implements ProcessNode<Zip.Config> {
     String op = c.operation() == null ? "zip" : c.operation();
     // What is built here is asked for first (working memory). The lease is left open: the result's
     // bytes stay counted until the engine has sent the message, then it gives the lease back.
-    MemoryLease lease = new FirstReserve(host.memory());
+    MemoryLease lease =
+        new FirstReserve(host.memory(), "A lower Max unpacked size (MiB) asks for less.");
     return Outputs.to(
         "out",
         switch (op) {

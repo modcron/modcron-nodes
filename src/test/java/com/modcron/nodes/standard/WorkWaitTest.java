@@ -1,0 +1,297 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.engine.Engine;
+import com.modcron.engine.configuration.Connection;
+import com.modcron.engine.configuration.EngineSettings;
+import com.modcron.engine.configuration.Flow;
+import com.modcron.engine.configuration.Node;
+import com.modcron.node.Field;
+import com.modcron.node.Message;
+import com.modcron.node.NoConfig;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.Outputs;
+import com.modcron.node.ProcessNode;
+import com.modcron.node.TriggerHost;
+import com.modcron.node.TriggerNode;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * A large page waits for working memory that another node holds, in a real engine with a 16 MiB
+ * share (as a server of 128 MB has): it is read when the other gives the memory back, refused in
+ * words when the wait runs past the time limit, and ended at once by a stop.
+ */
+class WorkWaitTest {
+  static final JsonMapper JSON = JsonMapper.builder().build();
+  static final long MIB = 1L << 20;
+
+  /** What the Holder holds, until the test lets it go. */
+  static volatile CountDownLatch holding = new CountDownLatch(1);
+
+  static volatile CountDownLatch release = new CountDownLatch(1);
+
+  /** Triggers by their node's name. */
+  static final Map<String, TriggerHost<NoConfig>> STARTS = new ConcurrentHashMap<>();
+
+  static final Map<String, LinkedBlockingQueue<Message>> GOT = new ConcurrentHashMap<>();
+
+  @NodeType(id = "wait-test-start", name = "Start", category = "triggers")
+  public static class Start implements TriggerNode<NoConfig> {
+    @Override
+    public void start(TriggerHost<NoConfig> host) {
+      STARTS.put(host.node().name(), host);
+    }
+  }
+
+  /** Reserves 12 MiB of working memory and keeps it until released. */
+  @NodeType(id = "wait-test-holder", name = "Holder")
+  public static class Holder implements ProcessNode<NoConfig> {
+    @Override
+    public Outputs onMessage(Message in, NodeHost<NoConfig> host) throws Exception {
+      try (var lease = host.memory().reserve(12 * MIB)) {
+        holding.countDown();
+        release.await(60, TimeUnit.SECONDS);
+      }
+      return Outputs.none();
+    }
+  }
+
+  @NodeType(id = "wait-test-sink", name = "Sink")
+  public static class Sink implements ProcessNode<Sink.Config> {
+    public record Config(@Field String key) {}
+
+    @Override
+    public Outputs onMessage(Message in, NodeHost<Config> host) {
+      GOT.computeIfAbsent(host.config().key(), k -> new LinkedBlockingQueue<>()).add(in);
+      return Outputs.none();
+    }
+  }
+
+  Engine engine;
+
+  @AfterEach
+  void stop() {
+    release.countDown();
+    if (engine != null) engine.shutdown(Duration.ZERO);
+    GOT.clear();
+    STARTS.clear();
+    holding = new CountDownLatch(1);
+    release = new CountDownLatch(1);
+    WorkWait.asked = WorkWait.WAIT;
+  }
+
+  static Node node(String id, String type, Object config, Integer timeLimitSeconds) {
+    return new Node(
+        id,
+        null,
+        id,
+        type,
+        JSON.valueToTree(config),
+        timeLimitSeconds == null
+            ? null
+            : new EngineSettings(timeLimitSeconds, null, null, null, null, null),
+        null,
+        null,
+        null);
+  }
+
+  static Connection wire(String from, String output, String to) {
+    return new Connection(
+        from + "-" + output + "-" + to, new Connection.From(from, output), new Connection.To(to));
+  }
+
+  /** A holder and an HTML Extract, each with a trigger of its own; the share is 16 MiB. */
+  void start(Integer htmlTimeLimitSeconds) throws Exception {
+    engine =
+        Engine.builder()
+            .classPathNodeTypes(false)
+            .nodeTypes(Start.class, Holder.class, Sink.class, HtmlExtract.class)
+            .workBytes(16 * MIB, 0)
+            .build();
+    engine.start();
+    putFlow(htmlTimeLimitSeconds);
+    engine.configure().deploy("test");
+    awaitStarts();
+    // the holder has the memory before the page arrives
+    STARTS.get("hold-start").emit("out", STARTS.get("hold-start").newMessage(JSON.readTree("{}")));
+    assertThat(holding.await(20, TimeUnit.SECONDS)).as("the holder holds").isTrue();
+  }
+
+  void putFlow(Integer htmlTimeLimitSeconds) {
+    Map<String, Object> html =
+        Map.of("extractions", List.of(Map.of("name", "title", "selector", "title")));
+    engine
+        .configure()
+        .putFlow(
+            new Flow(
+                "f",
+                "default",
+                "f",
+                "",
+                List.of(
+                    node("hold-start", "wait-test-start", Map.of(), null),
+                    node("page-start", "wait-test-start", Map.of(), null),
+                    node("holder", "wait-test-holder", Map.of(), null),
+                    node("page", "html-extract", html, htmlTimeLimitSeconds),
+                    node("out", "wait-test-sink", Map.of("key", "out"), null),
+                    node("error", "wait-test-sink", Map.of("key", "error"), null)),
+                List.of(
+                    wire("hold-start", "out", "holder"),
+                    wire("page-start", "out", "page"),
+                    wire("page", "out", "out"),
+                    wire("page", "error", "error")),
+                List.of()));
+  }
+
+  static void awaitStarts() throws InterruptedException {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (STARTS.size() < 2 && System.nanoTime() < end) Thread.sleep(10);
+    assertThat(STARTS).hasSize(2);
+  }
+
+  /** A table page of 2 MiB: about 29 MiB of working memory, given only when nothing else holds. */
+  static void sendPage() {
+    var host = STARTS.get("page-start");
+    host.emit("out", host.newMessage(JSON.valueToTree(SmallHeapMain.htmlTable(2 * MIB))));
+  }
+
+  static Message next(String key, Duration within) throws InterruptedException {
+    return GOT.computeIfAbsent(key, k -> new LinkedBlockingQueue<>())
+        .poll(within.toMillis(), TimeUnit.MILLISECONDS);
+  }
+
+  /** A node's thread is inside {@link WorkWait} (worker threads are virtual: a full thread dump shows them). */
+  static boolean someoneWaits() throws Exception {
+    java.nio.file.Path dump = java.nio.file.Files.createTempFile("threads", ".txt");
+    java.nio.file.Files.delete(dump); // the dump makes the file itself
+    try {
+      java.lang.management.ManagementFactory.getPlatformMXBean(
+              com.sun.management.HotSpotDiagnosticMXBean.class)
+          .dumpThreads(dump.toString(), com.sun.management.HotSpotDiagnosticMXBean.ThreadDumpFormat.TEXT_PLAIN);
+      return java.nio.file.Files.readString(dump).contains(WorkWait.class.getName() + ".reserve");
+    } finally {
+      java.nio.file.Files.deleteIfExists(dump);
+    }
+  }
+
+  @Test
+  void aPageWaitsForTheMemoryAnotherNodeHoldsAndIsReadWhenItIsGivenBack() throws Exception {
+    start(null);
+    sendPage();
+    // it waits: no answer while the holder holds, and no refusal either
+    assertThat(next("out", Duration.ofSeconds(2))).isNull();
+    assertThat(next("error", Duration.ofMillis(100))).isNull();
+    assertThat(someoneWaits()).isTrue();
+    release.countDown();
+    Message read = next("out", Duration.ofSeconds(20));
+    assertThat(read).as("read after the holder let go").isNotNull();
+    assertThat(read.payload().get("title").asString()).isEqualTo("Orders");
+    assertThat(next("error", Duration.ofMillis(100))).isNull();
+  }
+
+  /**
+   * The wait that runs out (a short one here, 1.5 s in place of the node's 30 s) is refused in the
+   * server's words, who holds the memory, and then the node's own hint.
+   */
+  @Test
+  void aWaitThatRunsOutIsRefusedInWordsWithTheNodesHint() throws Exception {
+    WorkWait.asked = Duration.ofMillis(1500);
+    start(null);
+    sendPage();
+    Message refused = next("error", Duration.ofSeconds(20));
+    assertThat(refused).as("refused when the wait ran out").isNotNull();
+    String words = refused.error().what();
+    // the server's words, then how long it waited, then what the node says about its limit
+    assertThat(words)
+        .contains("asked for")
+        .contains("working memory")
+        .contains("is held by holder in flow f")
+        .contains("It waited 1 s for room.")
+        .endsWith("A lower Largest HTML (MiB) asks for less.");
+    assertThat(next("out", Duration.ofMillis(100))).isNull();
+  }
+
+  /** A reset ends the wait at once: nothing is read, nothing refused, and the page holds nothing. */
+  @Test
+  void aResetDuringTheWaitEndsItAtOnce() throws Exception {
+    start(null);
+    sendPage();
+    assertThat(next("out", Duration.ofSeconds(1))).isNull();
+    assertThat(someoneWaits()).as("the page waits").isTrue();
+    long began = System.nanoTime();
+    engine.operate().perform("test", "page", "reset", null);
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (someoneWaits() && System.nanoTime() < end) Thread.sleep(20);
+    assertThat(someoneWaits()).as("the wait has ended").isFalse();
+    assertThat(Duration.ofNanos(System.nanoTime() - began)).isLessThan(Duration.ofSeconds(3));
+    // it leaves by the error output, as a message being handled does on a reset, never as a result
+    assertThat(next("error", Duration.ofSeconds(5))).isNotNull();
+    assertThat(next("out", Duration.ofMillis(200))).isNull();
+  }
+
+  /**
+   * A short time limit (2 s, under the node's 30 s wait) ends the wait in a refusal in words, not
+   * in a crash of the node: the limit counts work, not the wait.
+   */
+  @Test
+  void aShortTimeLimitGivesARefusalInWordsNotACrash() throws Exception {
+    start(2);
+    sendPage();
+    Message refused = next("error", Duration.ofSeconds(20));
+    assertThat(refused).isNotNull();
+    assertThat(refused.error().what())
+        .doesNotContain("crashed")
+        .contains("working memory")
+        .contains("is held by holder in flow f")
+        .endsWith("A lower Largest HTML (MiB) asks for less.");
+    assertThat(next("out", Duration.ofMillis(100))).isNull();
+  }
+
+  /** A deploy that changes the waiting node ends its wait at once, not after the busy-node grace. */
+  @Test
+  void aDeployDuringTheWaitEndsItFast() throws Exception {
+    start(null);
+    sendPage();
+    assertThat(next("out", Duration.ofSeconds(1))).isNull();
+    assertThat(someoneWaits()).as("the page waits").isTrue();
+    long began = System.nanoTime();
+    putFlow(120); // another time limit: the node is replaced
+    engine.configure().deploy("test");
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (someoneWaits() && System.nanoTime() < end) Thread.sleep(20);
+    assertThat(someoneWaits()).as("the wait has ended").isFalse();
+    assertThat(Duration.ofNanos(System.nanoTime() - began)).isLessThan(Duration.ofSeconds(5));
+  }
+
+  /** A stop ends the wait at once too. */
+  @Test
+  void aStopDuringTheWaitEndsItFast() throws Exception {
+    start(null);
+    sendPage();
+    assertThat(next("out", Duration.ofSeconds(1))).isNull();
+    assertThat(someoneWaits()).as("the page waits").isTrue();
+    long began = System.nanoTime();
+    // the holder is busy and ignores the stop, so the stop itself takes the busy-node grace: the
+    // page's wait is what must end at once
+    Thread stopping = Thread.ofPlatform().start(() -> engine.shutdown(Duration.ZERO));
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (someoneWaits() && System.nanoTime() < end) Thread.sleep(20);
+    assertThat(someoneWaits()).as("the wait has ended").isFalse();
+    assertThat(Duration.ofNanos(System.nanoTime() - began)).isLessThan(Duration.ofSeconds(5));
+    release.countDown();
+    stopping.join(Duration.ofSeconds(60));
+    assertThat(next("out", Duration.ofMillis(100))).isNull();
+  }
+}

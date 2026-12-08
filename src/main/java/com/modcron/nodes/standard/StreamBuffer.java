@@ -54,7 +54,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " piece, or a stream over the size limit in 'whole', fails the stream, in words, to the"
             + " error output: never cut short, and the pieces before it have gone on. A message"
             + " sent to it (not a stream) goes to the error output. It changes nothing outside, so"
-            + " it is safe to simulate (simulating opens no stream).")
+            + " it is safe to simulate (simulating opens no stream)."
+            + WorkWait.HELP)
 public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNode<StreamBuffer.Config> {
   static final int DEFAULT_LARGEST_PIECE = (int) Sizes.MIB;
   static final int MAX_LARGEST_PIECE = (int) (16 * Sizes.MIB);
@@ -279,7 +280,10 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
     if (known > limit) throw tooLong(in, limit, known);
     long expect = known >= 0 ? known : limit;
     MemoryLease lease =
-        host.memory().reserve(MemoryEstimate.bytes(expect) + (asText ? 2 * expect : 0));
+        WorkWait.reserve(
+            host.memory(),
+            MemoryEstimate.bytes(expect) + (asText ? 2 * expect : 0),
+            "A lower Size limit (MiB) asks for less.");
     byte[] all = new byte[(int) Math.min(limit + 1, expect + 1)];
     int size = 0;
     InputStream body = in.body();

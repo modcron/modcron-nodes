@@ -52,7 +52,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " a value that cannot be written (a key that is not an XML name, a list in a list, a"
             + " character XML cannot hold, a list at the top); no working memory for the document (the"
             + " server reserves about 24 times its size first, and says who holds the memory). It is"
-            + " safe to simulate.")
+            + " safe to simulate."
+            + WorkWait.HELP)
 public class Xml implements ProcessNode<Xml.Config> {
   static final String DEFAULT_ATTRIBUTE_PREFIX = "@";
   static final String DEFAULT_TEXT_KEY = "#text";
@@ -210,7 +211,8 @@ public class Xml implements ProcessNode<Xml.Config> {
     // reserved before anything is built; grows if the value turns out larger (see WorkBudget)
     {
       // not closed here: the server takes it back when the handler returns, after it has copied the result onto the message
-      MemoryLease lease = host.memory().reserve(Documents.estimate(size));
+      MemoryLease lease =
+          WorkWait.reserve(host.memory(), Documents.estimate(size), Documents.WAIT_HINT);
       WorkBudget budget = new WorkBudget(lease);
       if (src.isAttachment()) {
         try (InputStream s = src.attachment().openStream()) {

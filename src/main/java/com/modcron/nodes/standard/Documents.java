@@ -48,6 +48,9 @@ final class Documents {
     }
   }
 
+  /** After the server's words, when a wait for working memory ran out. */
+  static final String WAIT_HINT = "A smaller document asks for less.";
+
   /**
    * The estimate to reserve before reading a document of this many bytes into a value. Measured:
    * XML and YAML made of many small elements (the usual document) build a value of 10 to 11 times

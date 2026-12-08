@@ -43,7 +43,8 @@ public final class SmallHeapMain {
                 FileRead.class,
                 Xml.class,
                 Yaml.class,
-                HtmlExtract.class)
+                HtmlExtract.class,
+                Zip.class)
             // as a server at 128 MiB sets it: half the collector's headroom is working memory
             .fileAreas(area == null ? null : new com.modcron.engine.spi.FileAreas(List.of(new com.modcron.engine.spi.FileAreas.Area("files", area, java.util.Set.of())), p -> 0))
             .workBytes(heapMib << 17, heapMib << 17) // 1/8 of the heap each: 16 MiB at 128
@@ -84,6 +85,14 @@ public final class SmallHeapMain {
     if (kind.contains("nested") && !kind.endsWith("-attach")) message = host.newMessage(json.valueToTree(htmlNested(bytes)));
     if (kind.endsWith("-attach")) // File Read's way: the page is an attachment, nothing at payload
       message = host.newMessage(tools.jackson.databind.node.NullNode.getInstance()).withAttachment("page.html", "text/html", htmlNested(bytes).getBytes(StandardCharsets.UTF_8));
+    // Zip at its defaults: an archive that unpacks to `bytes`, or `bytes` of data that do not pack
+    if (kind.startsWith("zip-unzip"))
+      message = host.newMessage(json.valueToTree("{}")).withAttachment("in.zip", "application/zip", ZipArchives.zip("big.bin", ZipArchives.plain(bytes)));
+    if (kind.startsWith("zip-pack")) {
+      byte[] data = new byte[(int) bytes];
+      new java.util.Random(7).nextBytes(data);
+      message = host.newMessage(json.valueToTree("{}")).withAttachment("in", "application/octet-stream", data);
+    }
     if (kind.startsWith("html-table")) message = host.newMessage(json.valueToTree(htmlTable(bytes)));
     if (kind.equals("html-dense")) message = host.newMessage(json.valueToTree(htmlDense(bytes)));
     try {
@@ -115,7 +124,9 @@ public final class SmallHeapMain {
   }
 
   static String type(String kind) {
-    return kind.startsWith("file-read") ? "file-read" : kind.startsWith("html") ? "html-extract" : kind;
+    return kind.startsWith("file-read")
+        ? "file-read"
+        : kind.startsWith("html") ? "html-extract" : kind.startsWith("zip") ? "zip" : kind;
   }
 
   /** All rows in one message at the default limits: the CSV reader's own settings stay default. */
@@ -123,6 +134,8 @@ public final class SmallHeapMain {
     if (kind.equals("file-read-text")) return Map.of("file", "files:big.bin", "readAs", "text");
     if (kind.startsWith("file-read")) return Map.of("file", "files:big.bin");
     if (kind.equals("xml") || kind.equals("yaml")) return Map.of("direction", "parse");
+    if (kind.startsWith("zip-unzip")) return Map.of("operation", "unzip");
+    if (kind.startsWith("zip-pack")) return Map.of("operation", "zip");
     // the default settings (8 MiB at most) and the usual rows: every name and every link, and a count
     if (kind.contains("nested")) // every element's own copy of everything inside it
       return Map.of(
@@ -146,6 +159,7 @@ public final class SmallHeapMain {
               Map.of("name", "n", "selector", "div.item", "what", "count")));
     if (kind.startsWith("html-table")) // a table of orders: the title and the first id
       return Map.of(
+          "maxMib", kind.endsWith("-never") ? 8 : 2, // 8 MiB of table asks for about 114 MiB
           "extractions",
           List.of(
               Map.of("name", "title", "selector", "title"),

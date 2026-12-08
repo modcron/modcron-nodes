@@ -58,8 +58,13 @@ import tools.jackson.databind.node.ObjectNode;
             + " file (unless 'If missing' is skip), a path leading out of the area, a file over the"
             + " size limit, a line over the line length limit, a page over the size limit. It only"
             + " reads, so it is safe to simulate; simulating 'stream' opens no stream, and the"
-            + " node log shows the file, its size and its first 200 bytes.")
+            + " node log shows the file, its size and its first 200 bytes."
+            + WorkWait.HELP)
 public class FileRead implements ProcessNode<FileRead.Config> {
+  /** After the server's words, when a wait for working memory ran out. */
+  private static final String HINT =
+      "A lower Size limit (MiB), or reading by lines or in chunks, asks for less.";
+
   static final int DEFAULT_SIZE_MIB = 16;
   static final int MAX_SIZE_MIB = 256;
   static final int DEFAULT_LINE_LIMIT = (int) Sizes.MIB;
@@ -253,7 +258,8 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       throws NodeError, IOException {
     // the file's size is reserved before it is read, and the bytes go on the message without a
     // copy; the lease is not closed here, the server takes it back with the handler
-    MemoryLease lease = host.memory().reserve(MemoryEstimate.bytes(Math.min(f.size(), limit + 1)));
+    MemoryLease lease =
+        WorkWait.reserve(host.memory(), MemoryEstimate.bytes(Math.min(f.size(), limit + 1)), HINT);
     byte[] bytes = whole(f, limit, "read it as lines or chunks, or raise the limit (at most 256 MiB).");
     String type =
         c.contentType() == null || c.contentType().isBlank()
@@ -269,7 +275,8 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     // three times the file for text that is Latin-1 in memory; asked for again, twice more, when a
     // character beyond Latin-1 makes the builder and the string two bytes a character
     long size = Math.min(f.size(), limit + 1);
-    MemoryLease lease = host.memory().reserve(MemoryEstimate.bytes(size) + 2 * size);
+    MemoryLease lease =
+        WorkWait.reserve(host.memory(), MemoryEstimate.bytes(size) + 2 * size, HINT);
     byte[] bytes = whole(f, limit, "read it as lines, or raise the limit (at most 256 MiB).");
     Charset cs = TextDecoding.charset(c.encoding());
     // a character is never more than a byte of the file, so this many characters are enough
@@ -505,7 +512,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     }
     List<String> lines = new ArrayList<>();
     // a page's lines are reserved for as they are read (the text twice over, and a part for each)
-    WorkBudget budget = new WorkBudget(host.memory().reserve(WorkBudget.STEP));
+    WorkBudget budget = new WorkBudget(WorkWait.reserve(host.memory(), WorkBudget.STEP, HINT));
     long firstNumber;
     long replaced;
     long nextOffset;
@@ -678,10 +685,11 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               + " to start from.");
     // the chunks of a page, and a part for each; each chunk goes on its message without a copy
     MemoryLease lease =
-        host.memory()
-            .reserve(
-                MemoryEstimate.bytes(Math.min((long) limit * chunk, end - from))
-                    + 800L * Math.min(limit, (end - from + chunk - 1) / chunk));
+        WorkWait.reserve(
+            host.memory(),
+            MemoryEstimate.bytes(Math.min((long) limit * chunk, end - from))
+                + 800L * Math.min(limit, (end - from + chunk - 1) / chunk),
+            HINT);
     List<Message> parts = new ArrayList<>();
     long at = from;
     String name = FileNodes.name(f);

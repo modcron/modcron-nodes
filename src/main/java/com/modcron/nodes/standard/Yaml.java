@@ -48,7 +48,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " documents off; a document over the size, depth, node or alias limit; a value that"
             + " is too deep or too large to write. A document is read into memory the server must give"
             + " first (about 24 times its size): when it cannot, the message goes to the error output"
-            + " in the server's words. It is safe to simulate.")
+            + " in the server's words. It is safe to simulate."
+            + WorkWait.HELP)
 public class Yaml implements ProcessNode<Yaml.Config> {
   static final int DEFAULT_INDENT = 2;
 
@@ -159,7 +160,8 @@ public class Yaml implements ProcessNode<Yaml.Config> {
     // reserved before anything is built; grows if the value turns out larger (see WorkBudget)
     {
       // not closed here: the server takes it back when the handler returns, after it has copied the result onto the message
-      MemoryLease lease = host.memory().reserve(Documents.estimate(size));
+      MemoryLease lease =
+          WorkWait.reserve(host.memory(), Documents.estimate(size), Documents.WAIT_HINT);
       docs = YamlReader.read(opener, all, src.words(), new WorkBudget(lease));
     }
     JsonNode value;

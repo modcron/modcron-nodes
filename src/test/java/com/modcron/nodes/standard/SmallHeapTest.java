@@ -66,19 +66,38 @@ class SmallHeapTest {
 
   /**
    * A table of rows of about 100 bytes at the default limit, in a server of 128 MB (the page that
-   * the old default of 8 MiB could never read): alone it is read; two at once are each read or
-   * refused in words naming the working memory, and the JVM never exits.
+   * the old default of 8 MiB could never read): alone it is read; two at once are both read, in
+   * turn (the one that cannot have the memory yet waits for the other to give it back), never both
+   * refused, and the JVM never exits. The server's share is the real 16 MiB of a heap of 128 MB.
    */
   @Test
-  void htmlExtractTablePagesAtTheDefaultLimitAt128MbAreReadAloneAndTwoAtOnceReadOrRefuse() throws Exception {
+  void htmlExtractTablePagesAtTheDefaultLimitAt128MbAreReadAloneAndTwoAtOnceBothRead() throws Exception {
     assertThat(run("html-table-alone", HTML_DEFAULT)).containsExactly("read");
-    List<String> two = run("html-table", HTML_DEFAULT);
-    assertThat(two).hasSize(2);
-    for (String line : two)
-      assertThat(line)
-          .satisfiesAnyOf(
-              l -> assertThat(l).isEqualTo("read"),
-              l -> assertThat(l).startsWith("refused: ").contains("working memory"));
+    assertThat(run("html-table", HTML_DEFAULT)).containsExactly("read", "read");
+  }
+
+  /**
+   * Zip at its defaults: two archives arriving together, one that unpacks to 8 MiB (two of them
+   * past the 16 MiB share) and one to 18 MiB (past the share alone: given when nothing else holds),
+   * are each unpacked by both nodes, the second waiting for the first to give its memory back.
+   */
+  @Test
+  void zipTwoAtOnceAtTheDefaultsAt128MbAreBothUnpackedOneWaiting() throws Exception {
+    assertThat(run("zip-unzip", 8L << 20)).containsExactly("read", "read");
+    assertThat(run("zip-unzip", 18L << 20)).containsExactly("read", "read");
+  }
+
+  /**
+   * A page that no wait could ever give room for (8 MiB of table, about 114 MiB of working memory
+   * at 128 MB, with the limit raised to take it) is refused at once, in words, by both: not after
+   * the wait of 30 seconds.
+   */
+  @Test
+  void aPageThatCanNeverBeGivenMemoryIsRefusedAtOnceNotAfterTheWait() throws Exception {
+    long began = System.nanoTime();
+    List<String> two = run("html-table-never", 8L << 20);
+    assertThat(java.time.Duration.ofNanos(System.nanoTime() - began)).isLessThan(java.time.Duration.ofSeconds(25));
+    assertThat(two).hasSize(2).allSatisfy(l -> assertThat(l).startsWith("refused: ").contains("can ever give"));
   }
 
   /** A page just past the default limit is refused in words (the size limit), alone and two at once, never an exit. */
