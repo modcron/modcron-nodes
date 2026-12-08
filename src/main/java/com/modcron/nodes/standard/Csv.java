@@ -55,7 +55,12 @@ import tools.jackson.databind.node.ObjectNode;
             + Paging.ONE_PAGE_HELP
             + " The 'done' message says how many rows there were and how many empty lines were"
             + " skipped, ragged rows kept and invalid bytes replaced. 'all-rows' sends one message"
-            + " with every row in an array. 'write' turns payload (an array of objects or arrays,"
+            + " with every row in an array. 'line-in-row-out' reads a CSV file of any size a line at"
+            + " a time: File Read (Read as: stream) → Stream Buffer (split) → CSV, each message"
+            + " one line ({text, index} at Text path), each leaving as one row {row, number, line},"
+            + " the header taken from the line with index 0 or given in Columns; a quoted field"
+            + " holding a line end goes to the error output (read such a file as one page)."
+            + " 'write' turns payload (an array of objects or arrays,"
             + " or one row) into CSV text at Text path or into an attachment; quotes are written"
             + " only where needed. Goes to the error output in words: a quote that is never"
             + " closed, a field over the field length limit (naming the row and line), a ragged"
@@ -141,18 +146,28 @@ public class Csv implements ProcessNode<Csv.Config> {
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
               help =
-                  "parse with Input from payload-text: where the CSV text is. write with Output"
-                      + " to payload-text: where the CSV text is written.")
+                  "parse with Input from payload-text: where the CSV text is. line-in-row-out:"
+                      + " where the line is (Input from does not apply), or {text, index} as Stream"
+                      + " Buffer sends it. write with Output to payload-text: where the CSV text is"
+                      + " written.")
           String textPath,
       @Field(
               label = "Emit",
               kind = FieldKind.SELECT,
-              options = {"one-message-per-row", "all-rows"},
+              options = {"one-message-per-row", "all-rows", "line-in-row-out"},
               defaultValue = "\"one-message-per-row\"",
               showWhen = "direction=parse",
               help =
                   "one-message-per-row: a message per row ({row, number, line}), at most Limit"
-                      + " per page. all-rows: one message whose payload is the array of rows.")
+                      + " per page. all-rows: one message whose payload is the array of rows."
+                      + " line-in-row-out: each message holds one line of CSV, as Stream Buffer"
+                      + " sends a file's lines ({text, index} at Text path), and leaves as one row,"
+                      + " {row, number, line}: for a CSV file of any size, File Read (Read as:"
+                      + " stream) → Stream Buffer → CSV. With Header row on and no Columns, the"
+                      + " line with index 0 is the header for the lines after it from the same"
+                      + " stream (it sends nothing). A quoted field holding a line end cannot be"
+                      + " read a line at a time: read such a file as one page (File Read's"
+                      + " attachment).")
           String emit,
       @Field(
               label = "From",
@@ -283,7 +298,9 @@ public class Csv implements ProcessNode<Csv.Config> {
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config c = host.config();
     try {
-      return "write".equals(c.direction()) ? write(in, c, host) : parse(in, c, host);
+      if ("write".equals(c.direction())) return write(in, c, host);
+      if (LINE_IN_ROW_OUT.equals(c.emit())) return lineInRowOut(in, c, host);
+      return parse(in, c, host);
     } catch (IOException e) {
       throw new NodeError("The CSV could not be read: " + FileNodes.words(e), e);
     }
@@ -647,6 +664,115 @@ public class Csv implements ProcessNode<Csv.Config> {
     return p;
   }
 
+  // ---------------------------------------------------------------- line in, row out
+
+  static final String LINE_IN_ROW_OUT = "line-in-row-out";
+
+  /** The streams whose header this instance has read, by trace: the newest 1,000. */
+  private final Map<String, List<String>> headers =
+      new java.util.LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, List<String>> eldest) {
+          return size() > 1_000;
+        }
+      };
+
+  /**
+   * One line of CSV in, one row out. The line is the text at Text path, or that value's 'text'
+   * when it is an object (Stream Buffer's {text, index}); its index (from 0) says which line of the
+   * file it is. The header of a stream is its line with index 0, remembered by the trace the lines
+   * share (the message the stream started from).
+   */
+  private Outputs lineInRowOut(Message in, Config c, NodeHost<Config> host) throws NodeError, IOException {
+    String path = c.textPath() == null || c.textPath().isBlank() ? "payload" : c.textPath();
+    JsonNode v;
+    try {
+      v = Path.parse(path).read(in);
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("Text path: " + e.getMessage(), e);
+    }
+    long index = -1;
+    if (v != null && v.isObject()) {
+      if (v.path("index").isIntegralNumber()) index = v.get("index").asLong();
+      v = v.get("text");
+    }
+    if (v == null || v.isMissingNode() || v.isNull() || !v.isString())
+      throw new NodeError(
+          "There is no line of CSV at "
+              + path
+              + " (nor at "
+              + path
+              + ".text): line-in-row-out takes one line of text, as Stream Buffer sends it.");
+    String line = v.asString();
+    boolean header = c.header() == null || c.header();
+    List<String> names = c.columns() == null || c.columns().isEmpty() ? null : names(c.columns());
+    boolean takesHeader = header && names == null;
+    String where = index >= 0 ? "Line " + Sizes.count(index + 1) : "The line";
+    int fieldLimit = c.fieldLimit() == null || c.fieldLimit() <= 0 ? DEFAULT_FIELD_LIMIT : c.fieldLimit();
+    CsvReader.Row row;
+    try (Reader r = new java.io.StringReader(line)) {
+      CsvReader csv =
+          new CsvReader(r, delimiter(c), quote(c), fieldLimit, "the line")
+              .trimSpaces(Boolean.TRUE.equals(c.trimSpaces()));
+      row = csv.read();
+      if (row != null && csv.read() != null)
+        throw new NodeError(
+            where
+                + " holds more than one row (a line end inside it): line-in-row-out takes one line"
+                + " at a time.");
+    } catch (CsvReader.CsvError e) {
+      if (e.getMessage().contains("never closed"))
+        throw new NodeError(
+            where
+                + " opens a quote that is not closed on the line. A quoted field holding a line"
+                + " end cannot be read a line at a time: read this file as one page (File Read's"
+                + " attachment, then CSV), or check the line's quotes, or choose Quote: none.");
+      throw new NodeError(where + ": " + e.getMessage());
+    }
+    if (takesHeader && index == 0) {
+      synchronized (headers) {
+        headers.put(in.traceId(), names(row == null ? List.of() : row.fields()));
+      }
+      return Outputs.none();
+    }
+    if (takesHeader) {
+      if (index < 0)
+        throw new NodeError(
+            "The line has no index, so its header line cannot be found: Header row is on. Give the"
+                + " column names in Columns, or turn Header row off, or send lines as Stream Buffer"
+                + " does ({text, index}).");
+      synchronized (headers) {
+        names = headers.get(in.traceId());
+      }
+      if (names == null)
+        throw new NodeError(
+            where
+                + " came before its header line (the line with index 0 of the same stream), or"
+                + " the header was forgotten (a restart, or more than 1,000 streams at once). Lines"
+                + " must reach CSV in order: give it one worker, or give the column names in"
+                + " Columns.");
+    }
+    boolean blank = row == null || row.blank();
+    if (blank && !"keep".equals(c.emptyLines())) return Outputs.none();
+    if (row == null) row = new CsvReader.Row(List.of(""), new java.util.BitSet(), 1, true);
+    if ("error".equals(c.raggedRows()) && names != null && !row.blank() && row.fields().size() != names.size())
+      throw new NodeError(
+          where
+              + " has "
+              + row.fields().size()
+              + " fields, and the header "
+              + names.size()
+              + " (Ragged rows: error).");
+    JsonNode out = toRow(row, names, "numbers-and-booleans".equals(c.types()), new Counts());
+    ObjectNode p = JsonNodeFactory.instance.objectNode();
+    p.set("row", out);
+    if (index >= 0) {
+      p.put("number", takesHeader ? index : index + 1);
+      p.put("line", index + 1);
+    }
+    return Outputs.to("out", in.withPayload(p));
+  }
+
   private static Message withoutAttachments(Message m) {
     Message out = m;
     for (String name : m.attachments().keySet()) out = out.withoutAttachment(name);
@@ -859,8 +985,9 @@ public class Csv implements ProcessNode<Csv.Config> {
       problems.add(
           Problem.error(
               null,
-              "CSV has no output 'more' in this build: reading large files in pages comes in a later"
-                  + " build, and a file is read as one page. Remove the connection from 'more'."));
+              "CSV has no output 'more' in this build: a file is read as one page, and a large"
+                  + " file a line at a time (File Read, Read as: stream, into Stream Buffer, into CSV"
+                  + " with Emit line-in-row-out). Remove the connection from 'more'."));
     if (c.direction() != null && !List.of("parse", "write").contains(c.direction()))
       problems.add(Problem.error("direction", "Choose parse or write."));
     if (c.delimiter() != null && !List.of(",", ";", "tab", "|", "other").contains(c.delimiter()))
@@ -878,8 +1005,9 @@ public class Csv implements ProcessNode<Csv.Config> {
     if (c.inputFrom() != null && !List.of("attachment", "payload-text").contains(c.inputFrom()))
       problems.add(Problem.error("inputFrom", "Choose attachment or payload-text."));
     if (c.textPath() != null && !c.textPath().isBlank()) Paths.checkPath("textPath", c.textPath(), problems);
-    if (c.emit() != null && !List.of("one-message-per-row", "all-rows").contains(c.emit()))
-      problems.add(Problem.error("emit", "Choose one-message-per-row or all-rows."));
+    if (c.emit() != null
+        && !List.of("one-message-per-row", "all-rows", LINE_IN_ROW_OUT).contains(c.emit()))
+      problems.add(Problem.error("emit", "Choose one-message-per-row, all-rows or line-in-row-out."));
     if (c.limit() != null && (c.limit() < 1 || c.limit() > MAX_LIMIT))
       problems.add(Problem.error("limit", "Limit is 1 to 100,000."));
     if (c.types() != null && !List.of("text", "numbers-and-booleans").contains(c.types()))

@@ -41,7 +41,7 @@ class RemovedOutputTest {
                 p ->
                     p.message().contains("has no output 'more' in this build")
                         && p.message()
-                            .contains(type.equals("csv") ? "comes in a later build" : "Read as: stream, into Stream Buffer"));
+                            .contains("Read as: stream, into Stream Buffer"));
       } finally {
         engine.close();
       }
