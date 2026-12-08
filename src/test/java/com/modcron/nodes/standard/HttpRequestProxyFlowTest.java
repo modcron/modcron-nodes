@@ -83,6 +83,7 @@ class HttpRequestProxyFlowTest {
   @Test
   void aMethodThisNodeDoesNotSendIsAnErrorInWordsAndTheSenderIsAnswered() throws Exception {
     deploy();
+    long t0 = System.nanoTime();
     var r =
         rig.client.send(
             HttpRequest.newBuilder(URI.create(rig.listener.base() + "/p"))
@@ -90,8 +91,10 @@ class HttpRequestProxyFlowTest {
                 .timeout(Duration.ofSeconds(30))
                 .build(),
             HttpResponse.BodyHandlers.ofString());
-    // nothing answers the sender here: the flow's error output goes to a sink, so it waits out its time
-    assertThat(r.statusCode()).isEqualTo(504);
+    // the node that feeds the reply failed before it made a stream: the sender is told 502 at once,
+    // not left to wait out the time (its wait here is 3 s)
+    assertThat(r.statusCode()).isEqualTo(502);
+    assertThat((System.nanoTime() - t0) / 1_000_000).as("answered at once, not after the wait").isLessThan(2_500);
     assertThat(HttpRequestStreamBodyFlowTest.await("error").error().what())
         .contains("'TRACE', which this node does not send");
   }
