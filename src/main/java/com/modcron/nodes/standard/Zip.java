@@ -415,6 +415,10 @@ public class Zip implements ProcessNode<Zip.Config> {
         && (c.maxUnpackedMib() < 1 || c.maxUnpackedMib() > Unpacking.MAX_TOTAL_MIB))
       problems.add(
           Problem.error("maxUnpackedMib", "Max unpacked size is 1 to " + Unpacking.MAX_TOTAL_MIB + " MiB."));
+    else
+      Capacity.check(
+          problems, draft, "maxUnpackedMib", "Max unpacked size",
+          (c.maxUnpackedMib() == null ? Unpacking.DEFAULT_TOTAL_MIB : c.maxUnpackedMib()) * Sizes.MIB);
     if (!blank(c.archiveName())) {
       String bad = Unpacking.badName(c.archiveName().strip());
       if (bad != null)

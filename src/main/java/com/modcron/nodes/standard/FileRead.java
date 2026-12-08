@@ -774,6 +774,10 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       problems.add(Problem.error("readAs", "Choose attachment, text, lines, chunks or stream."));
     if (c.sizeLimitMib() != null && (c.sizeLimitMib() < 1 || c.sizeLimitMib() > MAX_SIZE_MIB))
       problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MiB."));
+    else
+      Capacity.check(
+          problems, draft, "sizeLimitMib", "The size limit",
+          (c.sizeLimitMib() == null ? DEFAULT_SIZE_MIB : c.sizeLimitMib()) * Sizes.MIB);
     if (c.limit() != null && (c.limit() < 1 || c.limit() > MAX_LIMIT))
       problems.add(Problem.error("limit", "Limit is 1 to 100,000, or empty."));
     if (c.lineLimit() != null && (c.lineLimit() < 1 || c.lineLimit() > MAX_CHUNK))

@@ -730,6 +730,10 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
               "encoding", "'" + c.encoding() + "' is not a character encoding this server knows."));
     if (c.maxMib() != null && (c.maxMib() < 1 || c.maxMib() > HARD_MAX_MIB))
       problems.add(Problem.error("maxMib", "Choose 1 to " + HARD_MAX_MIB + " MiB."));
+    else
+      Capacity.check(
+          problems, draft, "maxMib", "The size limit",
+          (c.maxMib() == null ? DEFAULT_MAX_MIB : c.maxMib()) * Sizes.MIB);
     if (c.mostMessages() != null && (c.mostMessages() < 1 || c.mostMessages() > MAX_MATCHES))
       problems.add(
           Problem.error("mostMessages", "Choose 1 to " + Sizes.count(MAX_MATCHES) + " messages."));

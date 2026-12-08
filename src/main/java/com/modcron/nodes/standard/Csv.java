@@ -1065,6 +1065,10 @@ public class Csv implements ProcessNode<Csv.Config> {
       problems.add(Problem.error("fieldLimit", "The field length limit is 1 to 268,435,456."));
     if (c.pageLimitMib() != null && (c.pageLimitMib() < 1 || c.pageLimitMib() > 256))
       problems.add(Problem.error("pageLimitMib", "The page text limit is 1 to 256 MiB."));
+    else
+      Capacity.check(
+          problems, draft, "pageLimitMib", "The page text limit",
+          (c.pageLimitMib() == null ? DEFAULT_PAGE_MIB : c.pageLimitMib()) * Sizes.MIB);
     String enc = TextDecoding.problem(c.encoding());
     if (enc != null) problems.add(Problem.error("encoding", enc));
     if (c.outputTo() != null && !List.of("payload-text", "attachment").contains(c.outputTo()))

@@ -208,6 +208,7 @@ public class Yaml implements ProcessNode<Yaml.Config> {
   @Override
   public List<Problem> validate(Config c, DraftView draft) {
     List<Problem> problems = new ArrayList<>();
+    Capacity.check(problems, draft, null, "The largest document this node reads", Documents.MAX_BYTES);
     if (c.direction() != null && !List.of("auto", "parse", "build").contains(c.direction()))
       problems.add(Problem.error("direction", "Choose auto, parse or build."));
     if (!Documents.blank(c.property())) Paths.checkPath("property", c.property(), problems);

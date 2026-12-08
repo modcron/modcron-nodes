@@ -353,6 +353,10 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
           Problem.error("largestPiece", "Largest piece is 1 to 16,777,216 bytes (16 MiB)."));
     if (c.sizeLimitMib() != null && (c.sizeLimitMib() < 1 || c.sizeLimitMib() > MAX_SIZE_MIB))
       problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MiB."));
+    else if ("whole".equals(c.mode()))
+      Capacity.check(
+          problems, draft, "sizeLimitMib", "The size limit",
+          (c.sizeLimitMib() == null ? DEFAULT_SIZE_MIB : c.sizeLimitMib()) * Sizes.MIB);
     return problems;
   }
 }
