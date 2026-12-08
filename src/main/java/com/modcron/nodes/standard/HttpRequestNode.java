@@ -74,7 +74,19 @@ import tools.jackson.databind.node.ObjectNode;
             + " it may or may not have been carried out. GET and HEAD have no body. Connect either"
             + " the message input or the body stream, not both: each one makes a call. A proxied"
             + " upload is HTTP Stream In (Body as: stream) → HTTP Request (its body from the"
-            + " stream, Answer as: stream) → HTTP Stream In's stream reply. The call really happens"
+            + " stream, Answer as: stream) → HTTP Stream In's stream reply. A proxy that sends on what"
+            + " it was sent, whatever the method: HTTP In or HTTP Stream In (any method) → HTTP"
+            + " Request with Method 'From the message' (payload.method), Path from the message"
+            + " payload.pathRest (which HTTP In and HTTP Stream In fill when their path ends in /*:"
+            + " the rest of the path, with its leading slash), Query from the message payload.query, Headers from the message"
+            + " payload.headers, and Body {{payload.body}} (or HTTP Stream In's body stream) → the"
+            + " reply. The path is not part of the URL template because {{path}} encodes / as %2F;"
+            + " Path from the message takes an already encoded path, keeps what is encoded and the slashes. A method that is not"
+            + " GET, POST, PUT, PATCH, DELETE,"
+            + " HEAD or OPTIONS is refused in words on the error output. Headers from the message"
+            + " leave out the ones that belong to one connection (Connection, Keep-Alive,"
+            + " Transfer-Encoding, TE, Trailer, Upgrade, Proxy-*) and Host, Content-Length, Expect"
+            + " and Accept-Encoding. The call really happens"
             + " even when simulated (with stream, it shows the start of the body and reads no"
             + " more), so this node is not safe to simulate; a body from a stream is never sent"
             + " when simulated.")
@@ -85,9 +97,12 @@ public class HttpRequestNode
       @Field(
               label = "Method",
               kind = FieldKind.SELECT,
-              options = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"},
+              options = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", FROM_MESSAGE},
               defaultValue = "\"GET\"",
-              help = "The HTTP method.")
+              help =
+                  "The HTTP method. 'From the message' takes it from the message, at the path"
+                      + " below (HTTP In and HTTP Stream In put it at payload.method): a proxy"
+                      + " sends what it was sent.")
           String method,
       @Field(
               label = "URL",
@@ -170,7 +185,88 @@ public class HttpRequestNode
                       + " the body as it arrives, any size, on the stream output 'stream'; the"
                       + " time limit is then for the answer to start (its status and headers), and"
                       + " a body that stops moving is ended by the stream's idle time.")
-          String answerAs) {}
+          String answerAs,
+      @Field(
+              label = "Method path",
+              kind = FieldKind.PATH,
+              showWhen = "method=From the message",
+              defaultValue = "\"payload.method\"",
+              help =
+                  "Where the method is read when Method is 'From the message'. A value that is not"
+                      + " GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS is refused in words, on"
+                      + " the error output.")
+          String methodFrom,
+      @Field(
+              label = "Path from the message",
+              kind = FieldKind.PATH,
+              defaultValue = "\"\"",
+              help =
+                  "Empty: none. For a proxy, payload.pathRest, which HTTP In and HTTP Stream In fill when"
+                      + " their path ends in /*: an URL path that is already encoded, as"
+                      + " sent (like /a%20b/c, with its leading slash), added to the end of the URL's"
+                      + " path. What is encoded stays as it is (%20 is never made %2520); only what a"
+                      + " path may not hold (a space, say) is encoded. A part that is . or .. (also as"
+                      + " %2e) is refused, and so is %2F or %5C inside a part, so a request cannot climb"
+                      + " out of the URL's path.")
+          String pathFrom,
+      @Field(
+              label = "Query from the message",
+              kind = FieldKind.PATH,
+              defaultValue = "\"\"",
+              help =
+                  "Empty: none. A path such as payload.query: an object of names and values (a"
+                      + " list gives the name repeated) added to the URL's query, encoded.")
+          String queryFrom,
+      @Field(
+              label = "Headers from the message",
+              kind = FieldKind.PATH,
+              defaultValue = "\"\"",
+              help =
+                  "Empty: none (it is not on by itself: after another HTTP Request, payload.headers"
+                      + " holds the answer's headers). A path such as payload.headers: an object of"
+                      + " names and values, sent as request headers, as HTTP In gives them. Left"
+                      + " out: Connection, Keep-Alive, Transfer-Encoding, TE, Trailer, Upgrade,"
+                      + " Proxy-*, Host, Content-Length, Expect and Accept-Encoding (this node"
+                      + " reads the answer as it is, not compressed). A header set in Headers"
+                      + " above, or the bearer token, replaces the one from the message.")
+          String headersFrom) {
+
+    /** The settings of before the message could say where the method, path, query and headers come from. */
+    public Config(
+        String method,
+        String url,
+        Map<String, String> headers,
+        String body,
+        String bearerSecret,
+        Integer timeoutSeconds,
+        Boolean anyStatusIsNormal,
+        String resultPath,
+        Boolean skipTlsChecks,
+        String answerAs) {
+      this(
+          method,
+          url,
+          headers,
+          body,
+          bearerSecret,
+          timeoutSeconds,
+          anyStatusIsNormal,
+          resultPath,
+          skipTlsChecks,
+          answerAs,
+          null,
+          null,
+          null,
+          null);
+    }
+  }
+
+  /** The Method choice that reads the method from the message. */
+  static final String FROM_MESSAGE = "From the message";
+
+  /** The methods this node sends. */
+  static final List<String> METHODS =
+      List.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS");
 
   /** The largest answer body read, so one call cannot exhaust memory. */
   static final int MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -423,18 +519,58 @@ public class HttpRequestNode
   record Prepared(
       String method, String url, HttpRequest.Builder builder, String body, boolean hasType) {}
 
+  /**
+   * The method: the setting, or with 'From the message' the text at the method path (payload.method
+   * by default). Anything that is not one of {@link #METHODS} is refused in words.
+   */
+  static String methodOf(Message in, Config config) throws NodeError {
+    String chosen = config.method() == null ? "GET" : config.method().strip();
+    if (!chosen.equals(FROM_MESSAGE)) {
+      return chosen.toUpperCase(java.util.Locale.ROOT);
+    }
+    String path =
+        config.methodFrom() == null || config.methodFrom().isBlank()
+            ? "payload.method"
+            : config.methodFrom().strip();
+    JsonNode value;
+    try {
+      value = Path.parse(path).read(in);
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("The method cannot be read from " + path + ": " + Why.of(e), e);
+    }
+    if (value == null || value.isNull() || value.isMissingNode()) {
+      throw new NodeError("The message has no method at " + path + ".");
+    }
+    if (!value.isString()) {
+      throw new NodeError("The method at " + path + " is not text.");
+    }
+    String m = value.asString().strip().toUpperCase(java.util.Locale.ROOT);
+    if (!METHODS.contains(m)) {
+      throw new NodeError(
+          "The method at "
+              + path
+              + " is '"
+              + FromMessage.clip(value.asString())
+              + "', which this node does not send. It sends "
+              + String.join(", ", METHODS)
+              + ".");
+    }
+    return m;
+  }
+
   static Prepared prepare(Message in, Config config, NodeHost<Config> host, boolean streamed)
       throws NodeError {
-    String method = config.method() == null ? "GET" : config.method().toUpperCase();
+    String method = methodOf(in, config);
     HttpRequest.Builder builder;
     String body;
     String renderedUrl;
-    boolean hasType = false;
+    boolean hasType;
     try {
       renderedUrl = Path.renderUrl(config.url() == null ? "" : config.url(), in).strip();
     } catch (IllegalArgumentException e) {
       throw new NodeError("Bad URL: " + e.getMessage(), e);
     }
+    renderedUrl = FromMessage.url(renderedUrl, in, config.pathFrom(), config.queryFrom());
     try {
       URI uri = URI.create(renderedUrl);
       if (uri.getScheme() == null || !uri.getScheme().matches("(?i)https?")) {
@@ -442,16 +578,22 @@ public class HttpRequestNode
       }
       builder = HttpRequest.newBuilder(uri);
       body = streamed || config.body() == null ? "" : Path.render(config.body(), in);
+      // by lower-case name, so what is set here replaces what the message brought
+      Map<String, List<String>> sent = FromMessage.headers(in, config.headersFrom());
+      Map<String, String> names = new java.util.HashMap<>();
       if (config.headers() != null) {
         for (Map.Entry<String, String> h : config.headers().entrySet()) {
-          builder.header(h.getKey(), Path.render(h.getValue(), in));
-          hasType |= h.getKey().equalsIgnoreCase("content-type");
+          String lower = h.getKey().toLowerCase(java.util.Locale.ROOT);
+          names.put(lower, h.getKey());
+          sent.put(lower, new ArrayList<>(List.of(Path.render(h.getValue(), in))));
         }
       }
+      hasType = sent.containsKey("content-type");
       if (!body.isEmpty() && !hasType) {
         String t = body.strip();
         if (t.startsWith("{") || t.startsWith("[")) {
-          builder.header("Content-Type", "application/json");
+          sent.put("content-type", new ArrayList<>(List.of("application/json")));
+          names.put("content-type", "Content-Type");
         }
       }
       if (config.bearerSecret() != null && !config.bearerSecret().isBlank()) {
@@ -459,7 +601,13 @@ public class HttpRequestNode
         if (token == null) {
           throw new NodeError("Secret not found: " + config.bearerSecret());
         }
-        builder.header("Authorization", "Bearer " + token);
+        sent.put("authorization", new ArrayList<>(List.of("Bearer " + token)));
+        names.put("authorization", "Authorization");
+      }
+      for (Map.Entry<String, List<String>> h : sent.entrySet()) {
+        for (String v : h.getValue()) {
+          builder.header(names.getOrDefault(h.getKey(), h.getKey()), v);
+        }
       }
     } catch (IllegalArgumentException e) {
       throw new NodeError("Invalid request: " + e.getMessage(), e);
@@ -709,8 +857,19 @@ public class HttpRequestNode
       config.headers().values().forEach(v -> Paths.checkTemplate("headers", v, problems));
     }
     if (config.method() != null
-        && !List.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD").contains(config.method())) {
+        && !METHODS.contains(config.method())
+        && !FROM_MESSAGE.equals(config.method())) {
       problems.add(Problem.error("method", "Unknown method: " + config.method()));
+    }
+    for (var f :
+        List.of(
+            Map.entry("methodFrom", config.methodFrom() == null ? "" : config.methodFrom()),
+            Map.entry("pathFrom", config.pathFrom() == null ? "" : config.pathFrom()),
+            Map.entry("queryFrom", config.queryFrom() == null ? "" : config.queryFrom()),
+            Map.entry("headersFrom", config.headersFrom() == null ? "" : config.headersFrom()))) {
+      if (!f.getValue().isBlank() && !Path.isValid(f.getValue().strip())) {
+        problems.add(Problem.error(f.getKey(), "Not a valid path."));
+      }
     }
     if (config.answerAs() != null && !List.of("message", "stream").contains(config.answerAs())) {
       problems.add(Problem.error("answerAs", "Choose message or stream."));

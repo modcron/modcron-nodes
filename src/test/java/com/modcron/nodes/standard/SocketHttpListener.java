@@ -53,6 +53,23 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
     return !routes.isEmpty();
   }
 
+  /** The query of a request target, decoded; a name given twice keeps its last value. */
+  static Map<String, String> queryOf(String target) {
+    var query = new java.util.LinkedHashMap<String, String>();
+    int q = target.indexOf('?');
+    if (q < 0) return query;
+    for (String pair : target.substring(q + 1).split("&")) {
+      if (pair.isEmpty()) continue;
+      int eq = pair.indexOf('=');
+      String name = eq < 0 ? pair : pair.substring(0, eq);
+      String value = eq < 0 ? "" : pair.substring(eq + 1);
+      query.put(
+          java.net.URLDecoder.decode(name, java.nio.charset.StandardCharsets.UTF_8),
+          java.net.URLDecoder.decode(value, java.nio.charset.StandardCharsets.UTF_8));
+    }
+    return query;
+  }
+
   boolean hasRoute(String path) {
     return routes.keySet().stream().anyMatch(k -> k.endsWith(" " + path));
   }
@@ -114,7 +131,7 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
         InputStream body = new Bounded(in, length < 0 ? Long.MAX_VALUE : length);
         reply.unread = body;
         streaming.handleStreaming(
-            new HttpRequest(parts[0], path, Map.of(), headers, contentType, null), body, reply);
+            new HttpRequest(parts[0], path, queryOf(target), headers, contentType, null), body, reply);
         return;
       }
       byte[] body = in.readNBytes((int) Math.max(0, length));
@@ -122,7 +139,7 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
         reply.send(HttpReply.text(404, "Not found."));
         return;
       }
-      handler.handle(new HttpRequest(parts[0], path, Map.of(), headers, contentType, body), reply);
+      handler.handle(new HttpRequest(parts[0], path, queryOf(target), headers, contentType, body), reply);
     } catch (IOException | RuntimeException e) {
       try {
         socket.close();

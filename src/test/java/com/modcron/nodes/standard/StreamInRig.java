@@ -154,6 +154,26 @@ final class StreamInRig implements AutoCloseable {
           }
         });
     upstream.createContext(
+        "/seen",
+        ex -> {
+          // answers with what it received: method, path, query, body and the headers as a JSON object
+          var seen = new java.util.TreeMap<String, Object>();
+          seen.put("method", ex.getRequestMethod());
+          seen.put("path", ex.getRequestURI().getRawPath());
+          seen.put("query", String.valueOf(ex.getRequestURI().getRawQuery()));
+          seen.put("body", new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+          var hs = new java.util.TreeMap<String, String>();
+          ex.getRequestHeaders().forEach((k, v) -> hs.put(k.toLowerCase(), String.join(",", v)));
+          seen.put("headers", hs);
+          byte[] answer = Json.MAPPER.writeValueAsBytes(seen);
+          ex.getResponseHeaders().add("Content-Type", "application/json");
+          ex.getResponseHeaders().add("X-Upstream", "yes");
+          ex.sendResponseHeaders(200, answer.length);
+          try (OutputStream out = ex.getResponseBody()) {
+            out.write(answer);
+          }
+        });
+    upstream.createContext(
         "/refuse",
         ex -> {
           long n = ex.getRequestBody().readNBytes(1 << 20).length; // 1 MiB, then no more
