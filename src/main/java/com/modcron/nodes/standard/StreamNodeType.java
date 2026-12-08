@@ -107,7 +107,10 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
               help =
                   "one-per-message: each message is a stream of its own. collect: collect messages"
                       + " into one stream, the first message opening it and a rule below closing"
-                      + " it, such as the end-of-stream tag Stream Buffer puts on its last piece.")
+                      + " it, such as the end-of-stream tag Stream Buffer puts on its last piece."
+                      + " To drop a line, empty the message (its text missing or null, or no"
+                      + " attachment): it writes nothing, not even a separator; never drop the"
+                      + " message itself.")
           String streams,
       @Field(
               label = "Between messages",
