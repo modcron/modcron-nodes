@@ -436,13 +436,38 @@ final class StreamInRig implements AutoCloseable {
           ("POST /up HTTP/1.1\r\nHost: x\r\nx-name: " + name + "\r\nContent-Length: " + n
                   + "\r\nContent-Type: application/octet-stream\r\n\r\n")
               .getBytes(StandardCharsets.ISO_8859_1));
+      // Read while writing, as curl and a browser do: a server that answers early and closes with
+      // the body still unread resets the connection, and a reset throws away what a client has
+      // received but not yet read, so a client that reads only after it has written the whole body
+      // may never see the answer.
+      java.io.ByteArrayOutputStream answer = new java.io.ByteArrayOutputStream();
+      Thread reader =
+          new Thread(
+              () -> {
+                try {
+                  s.getInputStream().transferTo(answer);
+                } catch (IOException e) {
+                  // reset or closed: what came is what there is
+                }
+              },
+              "raw-post-reader");
+      reader.setDaemon(true);
+      reader.start();
       try (InputStream body = randomBytes(n)) {
         body.transferTo(out);
         out.flush();
       } catch (IOException e) {
-        // answered early and closed: read the answer
+        // answered early and closed: the reader has the answer
       }
-      String all = new String(s.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+      try {
+        reader.join(60_000);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      String all;
+      synchronized (answer) {
+        all = new String(answer.toByteArray(), StandardCharsets.ISO_8859_1);
+      }
       String status = all.length() >= 12 ? all.substring(9, 12) : "none";
       int split = all.indexOf("\r\n\r\n");
       return new String[] {status, split < 0 ? "" : all.substring(split + 4)};
