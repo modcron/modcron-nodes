@@ -131,6 +131,37 @@ class HttpRequestTlsTest {
     }
   }
 
+  /**
+   * The shared client is made for one outbound proxy: a node started with another proxy (the
+   * setting changed) gets its own client and its calls go through the new proxy, while the first
+   * node, still started, is not disturbed.
+   */
+  @Test
+  void aChangedOutboundProxyGetsANewClientWhileTheOldOneIsStillHeld() throws Exception {
+    String url = "http://api.example.test:" + plain.getAddress().getPort() + "/x";
+    try (TestProxy first = TestProxy.start().signIn("svc", "pw");
+        TestProxy second = TestProxy.start().signIn("svc", "pw");
+        NodeHarness a =
+            NodeHarness.of(HttpRequestNode.class)
+                .proxy(first.url(), "svc", "pw")
+                .config(config("GET", url, false))
+                .start()) {
+      a.send("{}");
+      assertThat(a.next("out").payload().get("body").get("plain").asBoolean()).isTrue();
+      assertThat(first.asked()).hasSize(1);
+      try (NodeHarness b =
+          NodeHarness.of(HttpRequestNode.class)
+              .proxy(second.url(), "svc", "pw")
+              .config(config("GET", url, false))
+              .start()) {
+        b.send("{}");
+        assertThat(b.next("out").payload().get("body").get("plain").asBoolean()).isTrue();
+        assertThat(second.asked()).as("the new proxy was used").hasSize(1);
+        assertThat(first.asked()).as("not the old one").hasSize(1);
+      }
+    }
+  }
+
   @Test
   void anUnverifiedCallTunnelsThroughTheProxyAndSignsIn() throws Exception {
     try (TestProxy proxy = TestProxy.start().signIn("svc", "pw");

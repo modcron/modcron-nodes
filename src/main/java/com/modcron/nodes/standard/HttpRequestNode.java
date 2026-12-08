@@ -52,7 +52,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " is on. An answer over 10 MB is an error. Network failures, a bad URL, a missing"
             + " secret and the time limit also go to the error output. Calls go through the"
             + " server's outbound proxy, if it has one, signing in to it when the server has a"
-            + " proxy password; a proxy that cannot be reached, refuses the host (403) or wants a"
+            + " proxy password (when the server's proxy is changed, a node already started uses the"
+            + " new one from its next call, within a couple of seconds); a proxy that cannot be reached, refuses the host (403) or wants a"
             + " sign-in it did not get (407) is an error in words, never a 407 answer. An https"
             + " server's certificate is checked; one this server does not trust goes to the error"
             + " output, naming both ways out (see 'Don't check the server's certificate'). Answer as"
@@ -198,22 +199,56 @@ public class HttpRequestNode
    * let go shuts it down and drops it, so a replaced plugin's class loader is not kept alive.
    */
   static final class Pool {
-    final TlsTrust trust;
+    final PoolKey key;
     final HttpClient client;
     int users; // guarded by POOLS
 
-    Pool(TlsTrust trust, HttpClient client) {
-      this.trust = trust;
+    Pool(PoolKey key, HttpClient client) {
+      this.key = key;
       this.client = client;
     }
   }
 
+  /** What a shared client was built for: the trust, and the outbound proxy it was given. */
+  record PoolKey(TlsTrust trust, String proxy) {}
+
   /**
-   * Keyed by trust alone: a server has one engine, so one outbound proxy. A JVM running two engines
-   * with different proxies at once (two test harnesses open together) would share the first one's
-   * client while both hold it.
+   * One client per trust and outbound proxy, shared while any node holds it. A changed proxy gets a
+   * new client; holders of the old one keep it until they let go, and the last one shuts it down.
    */
-  static final java.util.Map<TlsTrust, Pool> POOLS = new java.util.EnumMap<>(TlsTrust.class);
+  static final java.util.Map<PoolKey, Pool> POOLS = new java.util.HashMap<>();
+
+  /** The proxy of the builder, as text, found at most every {@link #PROBE_NANOS} (and at a start). */
+  private static final java.util.Map<TlsTrust, long[]> PROBED_AT = new java.util.EnumMap<>(TlsTrust.class);
+
+  private static final java.util.Map<TlsTrust, String> PROBED = new java.util.EnumMap<>(TlsTrust.class);
+  static final long PROBE_NANOS = 2_000_000_000L;
+
+  /**
+   * Which proxy the host's builder gives: asked of a throwaway client (a builder does not say), for
+   * a made-up address. Cached for a moment, so a call does not build a client to ask.
+   */
+  private static String proxyOf(HttpClient.Builder builder, TlsTrust trust, boolean fresh) {
+    synchronized (PROBED_AT) {
+      long now = System.nanoTime();
+      long[] at = PROBED_AT.get(trust);
+      if (!fresh && at != null && now - at[0] < PROBE_NANOS) return PROBED.get(trust);
+      HttpClient probe = builder.build();
+      String key;
+      try {
+        key =
+            probe
+                .proxy()
+                .map(p -> String.valueOf(p.select(URI.create("http://probe.invalid/"))))
+                .orElse("none");
+      } finally {
+        probe.shutdownNow();
+      }
+      PROBED_AT.put(trust, new long[] {now});
+      PROBED.put(trust, key);
+      return key;
+    }
+  }
 
   /**
    * Takes a hold on the client for this node's trust. The host is asked every time, so a node
@@ -221,19 +256,24 @@ public class HttpRequestNode
    * even when another node's is open.
    */
   static Pool acquire(NodeHost<Config> host) throws NodeError {
+    return acquire(host, false);
+  }
+
+  private static Pool acquire(NodeHost<Config> host, boolean atStart) throws NodeError {
     TlsTrust trust = trust(host.config());
     HttpClient.Builder builder = host.httpClient(trust);
+    PoolKey key = new PoolKey(trust, proxyOf(builder, trust, atStart));
     synchronized (POOLS) {
-      Pool p = POOLS.get(trust);
+      Pool p = POOLS.get(key);
       if (p == null) {
         p =
             new Pool(
-                trust,
+                key,
                 VirtualHttp.build(
                     builder
                         .followRedirects(HttpClient.Redirect.NORMAL)
                         .connectTimeout(Duration.ofSeconds(10))));
-        POOLS.put(trust, p);
+        POOLS.put(key, p);
       }
       p.users++;
       return p;
@@ -246,7 +286,7 @@ public class HttpRequestNode
       if (--p.users > 0) {
         return;
       }
-      POOLS.remove(p.trust, p);
+      POOLS.remove(p.key, p);
     }
     p.client.shutdownNow();
   }
@@ -266,7 +306,7 @@ public class HttpRequestNode
 
   @Override
   public void start(NodeHost<Config> host) throws NodeError {
-    Pool p = acquire(host);
+    Pool p = acquire(host, true);
     Pool before;
     synchronized (this) {
       before = held;
