@@ -697,8 +697,40 @@ public class Csv implements ProcessNode<Csv.Config> {
         }
       };
 
-  private static long quotesIn(String line, int quote) {
-    return quote < 0 ? 0 : line.chars().filter(ch -> ch == quote).count();
+  /**
+   * Whether a quoted field is still open at the end of this line, reading the quotes in order: a
+   * line that starts inside a quoted field ({@code startInside}) is inside until a quote that is
+   * not doubled; a quote opens a field only at the start of a field (after the delimiter or at the
+   * line's start), and one in the middle of an unquoted field or after a closed one is plain text.
+   * With {@code trim} (Trim spaces), spaces before a field are dropped first, as the reader does,
+   * so a quote after them opens the field. Counting the quotes by odd or even gets lines such as {@code x",5" pipe,"y} wrong: three
+   * quotes, but the last one opens a field.
+   */
+  static boolean endsInsideQuotes(
+      String line, int quote, char delimiter, boolean trim, boolean startInside) {
+    if (quote < 0) return false;
+    final int atStart = 0, inField = 1, inQuotes = 2;
+    int state = startInside ? inQuotes : atStart;
+    for (int i = 0; i < line.length(); i++) {
+      char ch = line.charAt(i);
+      switch (state) {
+        case inQuotes -> {
+          if (ch == quote) {
+            if (i + 1 < line.length() && line.charAt(i + 1) == quote) i++; // a doubled quote: text
+            else state = inField; // the field closes; what follows is outside it
+          }
+        }
+        case atStart -> {
+          if (trim && delimiter != ' ' && ch == ' ') continue; // spaces before a field are dropped
+          if (ch == quote) state = inQuotes;
+          else if (ch != delimiter) state = inField;
+        }
+        default -> {
+          if (ch == delimiter) state = atStart;
+        }
+      }
+    }
+    return state == inQuotes;
   }
 
   /**
@@ -737,8 +769,10 @@ public class Csv implements ProcessNode<Csv.Config> {
     synchronized (openQuotes) {
       openedAt = openQuotes.get(in.traceId());
       if (openedAt != null && index >= 0 && index < openedAt) openedAt = null; // a new stream
-      // an odd number of quotes closes the field (doubled quotes come in pairs)
-      if (openedAt == null || quotesIn(line, quote(c)) % 2 == 1) openQuotes.remove(in.traceId());
+      // the field stays open until a line whose quotes, read in order, end outside it
+      if (openedAt == null || !endsInsideQuotes(
+              line, quote(c), delimiter(c), Boolean.TRUE.equals(c.trimSpaces()), true))
+        openQuotes.remove(in.traceId());
     }
     if (openedAt != null)
       throw new NodeError(

@@ -127,6 +127,65 @@ class CsvLineTest {
   }
 
   @Test
+  void aLineThatClosesAQuotedFieldAndOpensAnotherKeepsTheQuoteOpenAndTheNextLineIsLeftOut() throws Exception {
+    // line 3 has three quotes: the first closes the open field, the second is plain text inside an
+    // unquoted field (5" pipe), the third opens a new quoted field: still open at its end
+    Files.writeString(
+        area.resolve("in.csv"), "id,note\n1,\"a\nb\",5\" pipe,\"c\nd\",x\n2,ok\n");
+    f = flow(Map.of());
+    f.deploy();
+    f.fire(Map.of("from", "in.csv"));
+    StreamFlows.awaitCount("error", 3, Duration.ofSeconds(20));
+    StreamFlows.awaitCount("out", 1, Duration.ofSeconds(20));
+    Thread.sleep(200);
+    List<Message> errors = StreamFlows.all("error");
+    assertThat(errors).hasSize(3);
+    assertThat(errors.get(0).error().what()).startsWith("Line 2 opens a quote that is not closed");
+    assertThat(errors.get(1).error().what())
+        .startsWith("Line 3 belongs to the quoted field that line 2 opened and did not close");
+    assertThat(errors.get(2).error().what())
+        .startsWith("Line 4 belongs to the quoted field that line 2 opened and did not close");
+    assertThat(rows()).containsExactly("{\"id\":\"2\",\"note\":\"ok\"}");
+  }
+
+  @Test
+  void withTrimSpacesAQuoteAfterSpacesOpensTheFieldAndTheLinesAreHeldBack() throws Exception {
+    Files.writeString(area.resolve("in.csv"), "id,note\n1, \"a\nb\", \"c\nd\"\n2,ok\n");
+    f = flow(Map.of("trimSpaces", true));
+    f.deploy();
+    f.fire(Map.of("from", "in.csv"));
+    StreamFlows.awaitCount("error", 3, Duration.ofSeconds(20));
+    StreamFlows.awaitCount("out", 1, Duration.ofSeconds(20));
+    Thread.sleep(200);
+    List<Message> errors = StreamFlows.all("error");
+    assertThat(errors).hasSize(3);
+    assertThat(errors.get(1).error().what()).startsWith("Line 3 belongs to the quoted field that line 2 opened");
+    assertThat(errors.get(2).error().what()).startsWith("Line 4 belongs to the quoted field that line 2 opened");
+    assertThat(rows()).containsExactly("{\"id\":\"2\",\"note\":\"ok\"}");
+  }
+
+  @Test
+  void theQuotesOfALineAreReadInOrderNotCountedByOddOrEven() {
+    // starts inside a quoted field
+    assertThat(Csv.endsInsideQuotes("x\",5\" pipe,\"y", '"', ',', false, true)).isTrue(); // three quotes
+    assertThat(Csv.endsInsideQuotes("x\",5\" pipe", '"', ',', false, true)).isFalse(); // two quotes
+    assertThat(Csv.endsInsideQuotes("a\"\"b", '"', ',', false, true)).isTrue(); // doubled: still inside
+    assertThat(Csv.endsInsideQuotes("a\"\"\"", '"', ',', false, true)).isFalse(); // doubled, then closes
+    assertThat(Csv.endsInsideQuotes("end\",\"next\"", '"', ',', false, true)).isFalse();
+    // starts outside
+    assertThat(Csv.endsInsideQuotes("1,\"two", '"', ',', false, false)).isTrue();
+    assertThat(Csv.endsInsideQuotes("1,5\" pipe", '"', ',', false, false)).isFalse();
+    assertThat(Csv.endsInsideQuotes("\"a\",\"b\"", '"', ',', false, false)).isFalse();
+    assertThat(Csv.endsInsideQuotes("a;\"b", '"', ';', false, false)).isTrue();
+    assertThat(Csv.endsInsideQuotes("x\"y", -1, ',', false, true)).isFalse(); // Quote: none
+    // Trim spaces: spaces before a field are dropped, so a quote after them opens it
+    assertThat(Csv.endsInsideQuotes("b\", \"c", '"', ',', true, true)).isTrue();
+    assertThat(Csv.endsInsideQuotes("b\", \"c", '"', ',', false, true)).isFalse(); // else plain text
+    assertThat(Csv.endsInsideQuotes("a, \"b", '"', ',', true, false)).isTrue();
+    assertThat(Csv.endsInsideQuotes("a, \"b\"", '"', ',', true, false)).isFalse();
+  }
+
+  @Test
   void aQuotedFieldOverSeveralLinesLeavesNoRowUntilItsQuoteCloses() throws Exception {
     Files.writeString(area.resolve("in.csv"), "id,note\n1,\"a\n\"\"b\"\"\nc\",x\n2,ok\n");
     f = flow(Map.of());
