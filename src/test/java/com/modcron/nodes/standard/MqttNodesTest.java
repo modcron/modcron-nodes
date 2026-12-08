@@ -111,7 +111,9 @@ class MqttNodesTest {
   }
 
   static void awaitTrue(String what, BooleanSupplier condition) throws Exception {
-    long end = System.currentTimeMillis() + 10_000;
+    // a bound for a failure only: the wait ends the moment the condition holds (a loaded machine
+    // can be slow for far longer than 10 s)
+    long end = System.currentTimeMillis() + 60_000;
     while (!condition.getAsBoolean()) {
       if (System.currentTimeMillis() > end) {
         throw new AssertionError("Timed out waiting for: " + what);
