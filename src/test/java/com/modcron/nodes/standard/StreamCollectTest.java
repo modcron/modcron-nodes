@@ -182,6 +182,26 @@ class StreamCollectTest {
   }
 
   @Test
+  void streamsClosedByIdleAreNotKeptWhenTheirRunNeverComesAgain() throws Exception {
+    f = messages(collect("textPath", "payload.t", "closeOnIdle", true, "idleSeconds", 1));
+    f.deploy();
+    int runs = 0;
+    for (int batch = 0; batch < 10; batch++) {
+      for (int i = 0; i < 100; i++) f.fire(Map.of("n", ++runs, "t", "x"));
+      StreamFlows.awaitCount("out", runs, Duration.ofSeconds(30)); // each closed by idle
+    }
+    // each batch's messages swept the batches before it: at most the last batch is kept
+    assertThat(StreamCollect.newest.openStreams()).isLessThanOrEqualTo(100);
+    Thread.sleep(150);
+    var host = StreamFlows.Start.HOST.get();
+    // a run of one tagged message: opens and closes at once, and the ended ones are swept first
+    host.emit("out", host.newMessage(StreamFlows.JSON.valueToTree(Map.of("n", "last", "t", "y"))).withTags(java.util.Set.of("end-of-stream")));
+    StreamFlows.awaitCount("out", runs + 1, Duration.ofSeconds(20));
+    assertThat(StreamCollect.newest.openStreams()).isZero();
+    assertThat(StreamFlows.all("error")).isEmpty();
+  }
+
+  @Test
   void aRunOfThreeMessagesIsClosedByTheCount() throws Exception {
     f = messages(collect("textPath", "payload.t", "closeOnTag", false, "closeOnCount", true, "count", 3, "keepApartBy", "nothing"));
     f.deploy();

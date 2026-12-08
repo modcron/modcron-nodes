@@ -54,6 +54,25 @@ final class StreamCollect {
 
   private final Map<String, HandOver> open = new HashMap<>();
 
+  /**
+   * A refused group whose messages stop coming is forgotten after this long without one, when no
+   * idle rule says sooner: the stream's own idle time unless the engine setting says otherwise, at
+   * which an open stream would have failed too.
+   */
+  static final long REFUSED_FORGOTTEN_NANOS = TimeUnit.SECONDS.toNanos(120);
+
+  /** How often the groups that have ended are looked for. */
+  private static final long SWEEP_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
+
+  private long lastSweep = System.nanoTime();
+
+  /** The newest instance, for tests that look at its open streams. */
+  static volatile StreamCollect newest;
+
+  StreamCollect() {
+    newest = this;
+  }
+
   /** Groups whose opening message was refused: their later messages are refused too, until the group ends. */
   private final Map<String, Refused> refused = new HashMap<>();
 
@@ -72,6 +91,7 @@ final class StreamCollect {
    */
   Outputs collect(
       Message in, NodeHost<?> host, Rules r, Content content, StreamInfo info) throws NodeError {
+    sweep(r);
     String key = key(in, r);
     boolean tagged = r.onTag() && in.tags().contains(r.tag());
     byte[] piece = content.of(in, tagged);
@@ -145,9 +165,23 @@ final class StreamCollect {
     refused.clear();
   }
 
-  /** The number of streams open now. */
+  /**
+   * Forgets the groups that have ended without a message of their own closing them: a stream
+   * closed by the idle rule or failed, and a refused group quiet for its idle time. With Keep apart
+   * by run their keys never come again, so they must not be kept for the node's life.
+   */
+  private void sweep(Rules r) {
+    long now = System.nanoTime();
+    if (now - lastSweep < SWEEP_NANOS) return;
+    lastSweep = now;
+    open.values().removeIf(HandOver::ended);
+    long quiet = r.idleNanos() > 0 ? r.idleNanos() : REFUSED_FORGOTTEN_NANOS;
+    refused.values().removeIf(g -> now - g.lastNanos() >= quiet);
+  }
+
+  /** The number of groups kept now: streams open, and refused groups not yet ended. */
   int openStreams() {
-    return open.size();
+    return open.size() + refused.size();
   }
 
   private static String key(Message in, Rules r) throws NodeError {
@@ -255,6 +289,16 @@ final class StreamCollect {
     }
 
     /** Waits for the writer to start; false if it did not within {@link #writerStartWait}. */
+    /** Whether the stream has ended (closed by idle, failed, given up or abandoned): it takes no more pieces. */
+    boolean ended() {
+      lock.lock();
+      try {
+        return closed;
+      } finally {
+        lock.unlock();
+      }
+    }
+
     boolean awaitStarted(NodeHost<?> host) {
       long end = System.nanoTime() + writerStartWait.toNanos();
       while (true) {
