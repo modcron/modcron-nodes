@@ -69,9 +69,11 @@ class StreamBufferLimitTest {
             "Piece 1 of the stream in.txt, from byte 11, is longer than Largest piece (1000 bytes)"
                 + " with no delimiter in it: raise Largest piece (at most 16 MiB), or check Delimiter"
                 + " and Encoding. The piece before it was sent; the stream failed here.");
-    assertThat(StreamFlows.all("out")).hasSize(1);
+    // outputs reach their sinks in no set order: wait for the piece sent and for the end
+    StreamFlows.awaitCount("out", 1, Duration.ofSeconds(10));
     assertThat(StreamFlows.await("ended", Duration.ofSeconds(10)).payload().get("status").asString())
         .isEqualTo("failed");
+    assertThat(StreamFlows.all("out")).hasSize(1);
   }
 
   @Test
@@ -79,6 +81,8 @@ class StreamBufferLimitTest {
     run(Map.of(), lines(1 << 20, (1 << 20) + 1));
     Message err = StreamFlows.await("error", Duration.ofSeconds(20));
     assertThat(err.error().what()).startsWith("Piece 1 of the stream in.txt").contains("(1 MiB)");
+    StreamFlows.awaitCount("out", 1, Duration.ofSeconds(10));
+    StreamFlows.await("ended", Duration.ofSeconds(10));
     assertThat(StreamFlows.all("out")).hasSize(1);
   }
 
