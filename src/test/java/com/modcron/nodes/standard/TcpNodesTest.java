@@ -177,16 +177,19 @@ class TcpNodesTest {
       h.next("out");
       assertThat(text(p.awaitBytes(8))).isEqualTo("one\ntwo\n");
       assertThat(p.accepted.get()).as("one connection for both").isEqualTo(1);
-      // the device drops the connection; within a message or two the node has a new one
+      // the device drops the connection. TCP tells a sender only when a write follows the close
+      // (the first write may succeed, the peer's reset comes back after it), so send one message at
+      // a time, give the reset time to arrive, and look for a new connection for up to 10 s
       p.sockets.getFirst().close();
       Thread.sleep(200);
       boolean throughOnNew = false;
-      for (int i = 0; i < 5 && !throughOnNew; i++) {
+      long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      for (int i = 0; !throughOnNew && System.nanoTime() < end; i++) {
         h.send("\"again" + i + "\"");
-        // a write onto a connection the device closed may succeed once, or fail in words
         Message m = h.poll("out", Duration.ofSeconds(2));
         if (m == null) h.nextError();
         else throughOnNew = p.accepted.get() == 2;
+        if (!throughOnNew) Thread.sleep(100);
       }
       assertThat(throughOnNew).isTrue();
       assertThat(p.accepted.get()).isEqualTo(2);
