@@ -83,7 +83,7 @@ public class Dns implements ProcessNode<Dns.Config> {
           String name,
       @Field(
               label = "Record type",
-              kind = FieldKind.SELECT,
+              kind = FieldKind.TEXT,
               options = {"A", "AAAA", "CNAME", "MX", "TXT", "NS", "SRV", "PTR", "SOA", "ANY"},
               defaultValue = "\"A\"",
               help = "The type of record to ask for.")
@@ -111,7 +111,7 @@ public class Dns implements ProcessNode<Dns.Config> {
           Integer timeoutSeconds,
       @Field(
               label = "Protocol",
-              kind = FieldKind.SELECT,
+              kind = FieldKind.TEXT,
               options = {"udp", "tcp"},
               defaultValue = "\"udp\"",
               help =

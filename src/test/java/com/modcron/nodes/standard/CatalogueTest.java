@@ -10,47 +10,51 @@ import org.junit.jupiter.api.Test;
 
 /** What the configuration window and bots see of every node type of this plugin. */
 class CatalogueTest {
+  /** Every node type and service type of this plugin. */
+  static final Class<?>[] TYPES = {
+      HttpIn.class,
+      Schedule.class,
+      HttpRequestNode.class,
+      HttpResponse.class,
+      Change.class,
+      Router.class,
+      JsFunction.class,
+      Transform.class,
+      Hash.class,
+      Filter.class,
+      Split.class,
+      Dns.class,
+      Ping.class,
+      MqttIn.class,
+      MqttOut.class,
+      Llm.class,
+      Delay.class,
+      Batch.class,
+      Join.class,
+      FileRead.class,
+      FileWrite.class,
+      FileWatch.class,
+      Csv.class,
+      Xml.class,
+      Yaml.class,
+      WebSocketIn.class,
+      WebSocketOut.class,
+      MqttBroker.class,
+      TcpOut.class,
+      TcpRequest.class,
+      UdpOut.class,
+      DateTime.class,
+      Zip.class,
+      LlmEndpoint.class,
+      SecretKey.class
+  };
+
   @Test
   void everyNodeTypeIsDescribedAndEveryFieldHasHelp() {
     Engine engine =
         Engine.builder()
             .classPathNodeTypes(false)
-            .nodeTypes(
-                HttpIn.class,
-                Schedule.class,
-                HttpRequestNode.class,
-                HttpResponse.class,
-                Change.class,
-                Router.class,
-                JsFunction.class,
-                Transform.class,
-                Hash.class,
-                Filter.class,
-                Split.class,
-                Dns.class,
-                Ping.class,
-                MqttIn.class,
-                MqttOut.class,
-                Llm.class,
-                Delay.class,
-                Batch.class,
-                Join.class,
-                FileRead.class,
-                FileWrite.class,
-                FileWatch.class,
-                Csv.class,
-                Xml.class,
-                Yaml.class,
-                WebSocketIn.class,
-                WebSocketOut.class,
-                MqttBroker.class,
-                TcpOut.class,
-                TcpRequest.class,
-                UdpOut.class,
-                DateTime.class,
-                Zip.class,
-                LlmEndpoint.class,
-                SecretKey.class)
+            .nodeTypes(TYPES)
             .build();
     engine.start();
     List<NodeTypeInfo> types;

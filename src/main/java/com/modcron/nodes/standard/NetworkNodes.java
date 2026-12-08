@@ -131,7 +131,9 @@ final class NetworkNodes {
       case "Windows-1252" -> Charset.forName("windows-1252");
       case "US-ASCII" -> StandardCharsets.US_ASCII;
       case "UTF-16" -> StandardCharsets.UTF_16BE;
-      default -> throw new IllegalArgumentException(name);
+      default ->
+          throw new IllegalArgumentException(
+              "Unknown encoding '" + name + "': choose one of " + String.join(", ", ENCODINGS) + ".");
     };
   }
 

@@ -46,7 +46,9 @@ final class TextDecoding {
       case WINDOWS_1252 -> Charset.forName("windows-1252");
       case ISO_8859_1 -> StandardCharsets.ISO_8859_1;
       case UTF_16 -> StandardCharsets.UTF_16;
-      default -> throw new IllegalArgumentException(name);
+      default ->
+          throw new IllegalArgumentException(
+              "Unknown encoding '" + name + "': choose one of " + String.join(", ", ENCODINGS) + ".");
     };
   }
 

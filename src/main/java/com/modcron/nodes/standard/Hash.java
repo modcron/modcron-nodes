@@ -114,14 +114,16 @@ public class Hash implements ProcessNode<Hash.Config> {
           String attachmentName,
       @Field(
               label = "Encoding",
-              kind = FieldKind.SELECT,
+              kind = FieldKind.TEXT,
               options = {"UTF-8", "ISO-8859-1", "Windows-1252", "UTF-16BE", "UTF-16LE"},
               defaultValue = "\"UTF-8\"",
               showWhen = HASH_ONLY,
               help =
-                  "How the text at Property is turned into bytes before it is hashed. Not used for"
-                      + " an attachment, whose bytes are taken as they are. A character that the"
-                      + " encoding cannot write is an error.")
+                  "How the text at Property is turned into bytes before it is hashed. The names"
+                      + " offered are common ones: any other character set name Java knows"
+                      + " (such as UTF-32) works too. Not used for an attachment, whose bytes are"
+                      + " taken as they are. A character that the encoding cannot write is an"
+                      + " error.")
           String encoding,
       @Field(
               label = "Output",

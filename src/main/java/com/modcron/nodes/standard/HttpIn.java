@@ -61,10 +61,13 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
           String path,
       @Field(
               label = "Method",
-              kind = FieldKind.SELECT,
+              kind = FieldKind.TEXT,
               options = {"ANY", "GET", "POST", "PUT", "PATCH", "DELETE"},
               defaultValue = "\"POST\"",
-              help = "Only requests with this method are received. ANY receives all methods.")
+              help =
+                  "Only requests with this method are received. ANY receives all methods. The names"
+                      + " offered are the usual ones; another method name can be typed (the listener"
+                      + " reads it in any case, except ANY, which must be in capitals).")
           String method,
       @Field(
               label = "Reply",
