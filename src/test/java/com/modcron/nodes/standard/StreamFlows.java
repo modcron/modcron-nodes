@@ -156,6 +156,7 @@ final class StreamFlows implements AutoCloseable {
                 FileRead.class,
                 FileWrite.class,
                 StreamBuffer.class,
+                StreamNodeType.class,
                 Csv.class)
             .fileAreas(new FileAreas(List.of(new FileAreas.Area("files", area, Set.of())), p -> 0));
     if (more != null) more.accept(b);

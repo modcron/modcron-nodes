@@ -34,6 +34,7 @@ class CatalogueTest {
       FileRead.class,
       FileWrite.class,
       StreamBuffer.class,
+      StreamNodeType.class,
       FileWatch.class,
       Csv.class,
       Xml.class,
@@ -73,7 +74,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(33);
+    assertThat(types).hasSize(34);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
@@ -105,7 +106,7 @@ class CatalogueTest {
   }
 
   @Test
-  void theStreamConnectorsAreFileReadsOutputFileWritesInputAndStreamBuffersInput() {
+  void theStreamConnectorsAreThoseOfFileReadFileWriteStreamBufferAndStream() {
     Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
     engine.start();
     List<NodeTypeInfo> types;
@@ -123,8 +124,11 @@ class CatalogueTest {
     assertThat(buffer.streamInputs()).containsExactly("in");
     assertThat(buffer.streamOutputs()).isEmpty();
     assertThat(buffer.name()).isEqualTo("Stream Buffer");
+    NodeTypeInfo stream = types.stream().filter(t -> t.id().equals("stream")).findFirst().orElseThrow();
+    assertThat(stream.streamOutputs()).containsExactly("stream");
+    assertThat(stream.streamInputs()).isEmpty();
     // the engine adds 'ended' to every type with streams
-    for (NodeTypeInfo t : List.of(read, write, buffer))
+    for (NodeTypeInfo t : List.of(read, write, buffer, stream))
       assertThat(t.outputs()).as(t.id()).contains("ended");
   }
 

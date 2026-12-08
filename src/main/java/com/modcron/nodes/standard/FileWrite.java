@@ -252,12 +252,38 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
           "There is no folder " + folder.text() + " to write " + f.text() + " in, and Make folders is off.");
   }
 
-  /** What is written, and whether it is text (for what simulate shows). */
-  record Content(byte[] bytes, String text) {}
+  /**
+   * What is written (or sent), whether it is text (for what simulate shows), and the attachment it
+   * came from, if any.
+   */
+  record Content(byte[] bytes, String text, Attachment attachment) {
+    Content(byte[] bytes, String text) {
+      this(bytes, text, null);
+    }
+  }
 
   private static Content content(Message in, Config c, String mode) throws NodeError {
-    if ("payload-text".equals(c.contentFrom())) {
-      String path = c.textPath() == null || c.textPath().isBlank() ? "payload" : c.textPath();
+    boolean newline = c.addNewline() == null ? "append".equals(mode) : c.addNewline();
+    return content(
+        in, c.contentFrom(), c.attachmentName(), c.textPath(), newline, c.encoding(), "write");
+  }
+
+  /**
+   * The content a message gives for Content from (attachment or payload-text), refused in words.
+   *
+   * @param verb what is done with it, for the words: "write" or "send"
+   */
+  static Content content(
+      Message in,
+      String contentFrom,
+      String attachmentName,
+      String textPath,
+      boolean newline,
+      String encoding,
+      String verb)
+      throws NodeError {
+    if ("payload-text".equals(contentFrom)) {
+      String path = textPath == null || textPath.isBlank() ? "payload" : textPath;
       JsonNode v;
       try {
         v = Path.parse(path).read(in);
@@ -265,40 +291,44 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
         throw new NodeError("Text path: " + e.getMessage(), e);
       }
       if (v == null || v.isMissingNode())
-        throw new NodeError("There is no text to write at " + path + ".");
+        throw new NodeError("There is no text to " + verb + " at " + path + ".");
       String text = v.isString() ? v.asString() : v.toString();
-      boolean newline = c.addNewline() == null ? "append".equals(mode) : c.addNewline();
       if (newline && !text.endsWith("\n") && !text.endsWith("\r")) text += "\n";
-      return new Content(encode(text, TextDecoding.charset(c.encoding()), c.encoding()), text);
+      return new Content(encode(text, TextDecoding.charset(encoding), encoding, verb), text);
     }
     Map<String, Attachment> all = in.attachments();
     Attachment a;
-    if (c.attachmentName() == null || c.attachmentName().isBlank()) {
+    if (attachmentName == null || attachmentName.isBlank()) {
       if (all.isEmpty())
         throw new NodeError(
-            "The message has no attachment to write: Content from is attachment. Choose"
-                + " payload-text to write text from the payload.");
+            "The message has no attachment to "
+                + verb
+                + ": Content from is attachment. Choose payload-text to "
+                + verb
+                + " text from the payload.");
       if (all.size() > 1)
         throw new NodeError(
             "The message has "
                 + all.size()
                 + " attachments ("
                 + String.join(", ", all.keySet())
-                + "): name the one to write in Attachment name.");
+                + "): name the one to "
+                + verb
+                + " in Attachment name.");
       a = all.values().iterator().next();
     } else {
-      a = all.get(c.attachmentName());
+      a = all.get(attachmentName);
       if (a == null)
         throw new NodeError(
             "The message has no attachment named '"
-                + c.attachmentName()
+                + attachmentName
                 + "'"
                 + (all.isEmpty() ? "; it has none." : "; it has " + String.join(", ", all.keySet()) + "."));
     }
-    return new Content(a.bytesDoNotModify(), null);
+    return new Content(a.bytesDoNotModify(), null, a);
   }
 
-  private static byte[] encode(String text, Charset cs, String name) throws NodeError {
+  private static byte[] encode(String text, Charset cs, String name, String verb) throws NodeError {
     CharsetEncoder enc = TextDecoding.strictEncoder(cs);
     try {
       ByteBuffer b = enc.encode(CharBuffer.wrap(text));
@@ -321,7 +351,9 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
               + Sizes.count(at + 1)
               + "), which "
               + (name == null || name.isBlank() ? "UTF-8" : name)
-              + " cannot encode: choose UTF-8 or UTF-16. Nothing was written.");
+              + " cannot encode: choose UTF-8 or UTF-16. Nothing was "
+              + (verb.equals("write") ? "written" : "sent")
+              + ".");
     }
   }
 
