@@ -445,7 +445,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     try {
       m = build(host, incoming, payloadAs);
     } catch (RuntimeException e) {
-      host.log().warn("A message on " + incoming.topic() + " was dropped: " + e.getMessage());
+      host.log().warn("A message on " + incoming.topic() + " was dropped: " + Why.of(e));
       return MqttShared.Delivery.DROPPED;
     }
     Integer asked = host.config().qos();

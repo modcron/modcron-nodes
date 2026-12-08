@@ -1096,7 +1096,7 @@ final class MqttShared {
         checkPahoInbound(client);
         deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverAll);
       } catch (MqttException e) {
-        refuse("Cannot set up the MQTT client: " + e.getMessage(), e);
+        refuse("Cannot set up the MQTT client: " + Why.of(e), e);
         return;
       }
       while (!closed) {
@@ -1108,7 +1108,7 @@ final class MqttShared {
             // This server, not the broker: never a failure of the node, nor towards "Give up
             // after"; it tries again at the growing wait, with the alarm saying why.
             serverRefused = true;
-            lastWhy = "this server refused it: " + e.getMessage();
+            lastWhy = "this server refused it: " + Why.of(e);
             String why = lastWhy;
             for (Link l : links) {
               safely(() -> l.events.lost(why));
@@ -1461,7 +1461,7 @@ final class MqttShared {
                   byTopic.forEach((t, n) -> safely(() -> l.events.lostAtDrop(t, n))));
         }
       }
-      String why = cause == null ? "unknown reason" : String.valueOf(cause.getMessage());
+      String why = cause == null ? "unknown reason" : Why.of(cause);
       lostWhy = why;
       for (Link l : links) {
         safely(() -> l.events.lost(why));
