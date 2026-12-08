@@ -391,7 +391,6 @@ The **plugin descriptor** says what the jar is: its id, display name, plugin ver
         <Modcron-Plugin-Id>${project.artifactId}</Modcron-Plugin-Id>
         <Modcron-Plugin-Name>${project.name}</Modcron-Plugin-Name>
         <Modcron-Plugin-Version>${project.version}</Modcron-Plugin-Version>
-        <Modcron-Node-API-Version>${modcron.node-api.version}</Modcron-Node-API-Version>
         <Modcron-Plugin-Repository>modcron/modcron-nodes</Modcron-Plugin-Repository>
       </manifestEntries>
     </archive>
@@ -401,7 +400,7 @@ The **plugin descriptor** says what the jar is: its id, display name, plugin ver
 
 - **Id**: lower case, digits, `.` and `-`; the same for every plugin version. A plugin installed from GitHub is kept as `<id>.jar`, and a newer plugin version replaces the plugin with the same id.
 - **Plugin version**: Semantic Versioning (`1.2.0`, `1.3.0-rc.1`). Servers compare plugin versions to find updates and never go back automatically.
-- **Node API version**: the version of `modcron-node-api` you compile against. The annotation processor writes it into the jar as `META-INF/modcron/node-api-version`, and a server reads that first; the manifest entry `Modcron-Node-API-Version` (`${modcron.node-api.version}` here) is kept for older servers and counts only for a jar without that file. A server runs a plugin built for the same major version and a minor version no newer than its own: a 0.3 server runs plugins built for 0.0 to 0.3, not 0.4 or 1.x. An upload or GitHub install of a plugin built for a newer Node API is refused.
+- **Node API version**: the version of `modcron-node-api` you compile against. The annotation processor writes it into the jar as `META-INF/modcron/node-api-version`, and a server reads it from there; the manifest carries no `Modcron-Node-API-Version` line. A server runs a plugin built for the same major version and a minor version no newer than its own: a 0.3 server runs plugins built for 0.0 to 0.3, not 0.4 or 1.x. An upload or GitHub install of a plugin built for a newer Node API is refused.
 - **Repository**: `owner/repo` on GitHub. Optional for uploads; needed to install from GitHub and to get updates. A server refuses a GitHub release whose jar names another repository.
 - `maven-shade-plugin` keeps these entries (the standard nodes jar shows them).
 - A jar without `Modcron-Plugin-Id` has no descriptor: it still installs by upload, with no plugin version and no updates. Plugins from one source file never have one.
