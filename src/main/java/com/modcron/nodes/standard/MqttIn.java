@@ -59,7 +59,14 @@ import tools.jackson.databind.node.ObjectNode;
             + " messages are not held and may overtake them): give a node that"
             + " must not wait its own service with its own client id. Delivery is at least once: a"
             + " message taken just before a stop or a lost connection is sent again by the broker,"
-            + " so it may arrive twice; use the message id to drop a repeat if that matters. At QoS"
+            + " so it may arrive twice; use the message id to drop a repeat if that matters. At most"
+            + " 10 messages (1 MB) wait for the flow on one broker connection: a broker that sends"
+            + " more before the flow takes them (one that lets more than 10 wait unacknowledged)"
+            + " gets the others acknowledged and dropped; the node log says so (one line per 10"
+            + " seconds at most, counting the ones in between) and the node's alarm says how many"
+            + " since when, until 10 minutes after the last such drop. Some brokers send more"
+            + " (EMQX lets 32 wait by default); to avoid such drops, set the broker's in-flight"
+            + " (or receive) window for this client to 10 or less. At QoS"
             + " 0 a message the flow is too busy to take is dropped: the node log says so (one"
             + " line per 10 seconds at most) and the node's alarm says how many were dropped since"
             + " when; it ends when a message is taken again. The broker-connection alarm wins"
@@ -133,6 +140,21 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private int busyDropped;
   private java.time.Instant busySince;
   private java.time.Instant busyAlarmAt;
+
+  /** A drop alarm stands this long after the last overflow drop, whatever is taken meanwhile. */
+  static final java.time.Duration OVERFLOW_ALARM_STANDS = java.time.Duration.ofMinutes(10);
+
+  /** The overflow log line is written at most this often; the ones in between are counted. */
+  static final java.time.Duration OVERFLOW_LOG_EVERY = java.time.Duration.ofSeconds(10);
+
+  // Overflow drops (more waiting than the connection may hold), under busyLock: the busy alarm
+  // says them, and stands until overflowStandsUntil; their own log line, with its own limit.
+  private java.time.Instant overflowStandsUntil;
+  private java.time.Instant overflowLoggedAt;
+  private int overflowUnlogged;
+  private String overflowUnloggedTopic;
+  private com.modcron.node.Registration overflowTimer;
+  private int overflowSaid; // the count the drop alarm says
 
   /**
    * Whether the connection alarm (a flapping broker, or one not reached) is up: it wins over the
@@ -226,6 +248,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   /** A message was taken again: ends the busy alarm (never the connection's). */
   private void recovered(TriggerHost<Config> host) {
+    synchronized (busyLock) {
+      if (overflowStandsUntil != null) {
+        return; // a drop alarm stands its time, taken messages or not (the timer ends it)
+      }
+    }
     if (endBusy()) {
       try {
         host.clearAlarm();
@@ -244,6 +271,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       busyDropped = 0;
       busySince = null;
       busyAlarmAt = null;
+      overflowStandsUntil = null;
       return was;
     }
   }
@@ -323,14 +351,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
               @Override
               public void overflow(String topic) {
-                refused(
-                    host,
-                    new Overloaded(
-                        "MQTT In: more messages are waiting for the flow than the broker"
-                            + " connection may hold (or the server's connections share has no"
-                            + " room); a message on "
-                            + topic
-                            + " was acknowledged and dropped"));
+                overflowed(host, topic);
               }
 
               @Override
@@ -455,6 +476,170 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       link.close();
       link = null;
     }
+    com.modcron.node.Registration timer;
+    synchronized (busyLock) {
+      timer = overflowTimer;
+      overflowTimer = null;
+    }
+    if (timer != null) {
+      timer.close();
+    }
+  }
+
+  /**
+   * A QoS 1/2 message acknowledged and dropped because more waited for the flow than the broker
+   * connection may hold: its own warn line (at most one per {@link #OVERFLOW_LOG_EVERY}, counting
+   * the ones in between, never sharing the refusals' limit), and the drop alarm, which stands until
+   * {@link #OVERFLOW_ALARM_STANDS} after the last such drop.
+   */
+  void overflowed(TriggerHost<Config> host, String topic) {
+    refusedTotal.incrementAndGet();
+    String line = null;
+    String alarm = null;
+    boolean startTimer;
+    synchronized (busyLock) {
+      java.time.Instant now = host.now();
+      if (overflowLoggedAt != null
+          && java.time.Duration.between(overflowLoggedAt, now).compareTo(OVERFLOW_LOG_EVERY) < 0) {
+        overflowUnlogged++;
+        overflowUnloggedTopic = topic;
+      } else {
+        line = overflowLine(topic, overflowUnlogged, overflowLoggedAt);
+        overflowLoggedAt = now;
+        overflowUnlogged = 0;
+        overflowUnloggedTopic = null;
+      }
+      busyActive = true;
+      busyDropped++;
+      if (busySince == null) busySince = now;
+      overflowStandsUntil = now.plus(OVERFLOW_ALARM_STANDS);
+      startTimer = overflowTimer == null;
+      if (!linkAlarmUp
+          && !(busyUp
+              && java.time.Duration.between(busyAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0)) {
+        busyUp = true;
+        busyAlarmAt = now;
+        holdAlarm = null; // a drop is said over the waiting alarm
+        alarm = overflowAlarm(busyDropped, host.config().topic(), busySince);
+        overflowSaid = busyDropped;
+      }
+    }
+    if (line != null) {
+      host.log().warn(line);
+    }
+    if (startTimer) {
+      try {
+        var timer = host.schedule().every(java.time.Duration.ofMinutes(1), run -> overflowTick(host));
+        boolean keep;
+        synchronized (busyLock) {
+          keep = overflowTimer == null;
+          if (keep) overflowTimer = timer;
+        }
+        if (!keep) timer.close();
+      } catch (TriggerDisabled ex) {
+        // A stale host: the node was replaced.
+      }
+    }
+    if (alarm != null) {
+      try {
+        host.alarm(alarm);
+      } catch (TriggerDisabled ex) {
+        // A stale host refuses alarms; the node was replaced.
+      }
+    }
+  }
+
+  /**
+   * Once a minute while overflow drops are said: writes the count of drops the log limit held back,
+   * and ends the drop alarm once it has stood its time (and the timer with it).
+   */
+  void overflowTick(TriggerHost<Config> host) {
+    String line = null;
+    String alarm = null;
+    boolean end = false;
+    com.modcron.node.Registration timer = null;
+    synchronized (busyLock) {
+      java.time.Instant now = host.now();
+      if (overflowUnlogged > 0
+          && java.time.Duration.between(overflowLoggedAt, now).compareTo(OVERFLOW_LOG_EVERY) >= 0) {
+        line =
+            overflowUnlogged
+                + (overflowUnlogged == 1 ? " more message" : " more messages")
+                + " (the last on "
+                + overflowUnloggedTopic
+                + ") acknowledged and dropped since "
+                + utcTime(overflowLoggedAt)
+                + ": more waited for the flow than the broker connection may hold";
+        overflowLoggedAt = now;
+        overflowUnlogged = 0;
+        overflowUnloggedTopic = null;
+      }
+      if (overflowStandsUntil == null || !now.isBefore(overflowStandsUntil)) {
+        overflowStandsUntil = null;
+        if (overflowUnlogged == 0) {
+          timer = overflowTimer;
+          overflowTimer = null;
+        }
+        end = busyUp && !linkAlarmUp;
+      } else if (busyUp && !linkAlarmUp && overflowSaid != busyDropped) {
+        // drops within the alarm's renewal limit: the alarm catches up with the count
+        alarm = overflowAlarm(busyDropped, host.config().topic(), busySince);
+        overflowSaid = busyDropped;
+        busyAlarmAt = now;
+      }
+    }
+    if (line != null) {
+      host.log().warn(line);
+    }
+    if (alarm != null) {
+      try {
+        host.alarm(alarm);
+      } catch (TriggerDisabled ex) {
+        // A stale host refuses alarms; the node was replaced.
+      }
+    }
+    if (timer != null) {
+      timer.close();
+    }
+    if (end && endBusy()) {
+      try {
+        host.clearAlarm();
+      } catch (TriggerDisabled ex) {
+        // A stale host refuses alarms; the node was replaced.
+      }
+    }
+  }
+
+  /** The overflow's warn line: this drop, and those the limit held back since the last line. */
+  static String overflowLine(String topic, int unlogged, java.time.Instant since) {
+    return "A message on "
+        + topic
+        + " was acknowledged and dropped: more messages waited for the flow than the broker"
+        + " connection may hold (or the server's connections share had no room)"
+        + (unlogged == 0
+            ? ""
+            : "; " + unlogged + " more dropped so since " + utcTime(since));
+  }
+
+  private static String utcTime(java.time.Instant t) {
+    return java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")
+            .withZone(java.time.ZoneOffset.UTC)
+            .format(t)
+        + " UTC";
+  }
+
+  /** The drop alarm for overflows: how many, since when. */
+  static String overflowAlarm(int dropped, String topic, java.time.Instant since) {
+    String text =
+        (dropped == 1 ? "1 message on " : dropped + " messages on ")
+            + topic
+            + " dropped since "
+            + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                .withZone(java.time.ZoneOffset.UTC)
+                .format(since)
+            + " UTC: more waited for the flow than the broker connection may hold (see the node"
+            + " log)";
+    return text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
   }
 
   static Message build(TriggerHost<Config> host, MqttShared.Incoming in, String payloadAs) {
