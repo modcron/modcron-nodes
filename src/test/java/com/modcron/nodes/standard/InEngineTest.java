@@ -76,11 +76,13 @@ class InEngineTest {
                     .toString(),
                 "{}");
     assertThat(r.error()).isNull();
-    assertThat(r.logLines()).hasSize(3);
+    // what the script printed; a simulation may add lines of its own ("Simulated: would sleep ...")
+    var printed = r.logLines().stream().filter(l -> !l.text().startsWith("Simulated: ")).toList();
+    assertThat(printed).hasSize(3);
     assertThat(r.logLines()).allSatisfy(l -> assertThat(l.text()).doesNotContain(value));
-    assertThat(r.logLines().get(0).text()).isEqualTo("key *****");
-    assertThat(r.logLines().get(0).level()).isEqualTo(com.modcron.engine.LogLevel.INFO);
-    assertThat(r.logLines().get(2).text()).isEqualTo("{\"k\":\"*****\"}");
-    assertThat(r.logLines().get(2).level()).isEqualTo(com.modcron.engine.LogLevel.ERROR);
+    assertThat(printed.get(0).text()).isEqualTo("key *****");
+    assertThat(printed.get(0).level()).isEqualTo(com.modcron.engine.LogLevel.INFO);
+    assertThat(printed.get(2).text()).isEqualTo("{\"k\":\"*****\"}");
+    assertThat(printed.get(2).level()).isEqualTo(com.modcron.engine.LogLevel.ERROR);
   }
 }
