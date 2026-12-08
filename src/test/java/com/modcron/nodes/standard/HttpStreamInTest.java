@@ -141,6 +141,21 @@ class HttpStreamInTest {
   }
 
   @Test
+  void bodySettingsAreChecked() {
+    var d = draft(Map.of(), false);
+    assertThat(check(new HttpStreamIn.Config("/a", "POST", null, 30, null, null, "stream", 1024), d))
+        .isEmpty();
+    assertThat(check(new HttpStreamIn.Config("/a", "POST", null, 30, null, null, "stream", null), d))
+        .isEmpty(); // empty: no limit
+    assertThat(check(new HttpStreamIn.Config("/a", "POST", null, 30, null, null, "file", null), d))
+        .singleElement()
+        .satisfies(p -> assertThat(p.field()).isEqualTo("bodyAs"));
+    assertThat(check(new HttpStreamIn.Config("/a", "POST", null, 30, null, null, "stream", 0), d))
+        .singleElement()
+        .satisfies(p -> assertThat(p.field()).isEqualTo("maxBodyMib"));
+  }
+
+  @Test
   void settingsAreChecked() {
     var d = draft(Map.of(), false);
     assertThat(check(new HttpStreamIn.Config("", "GET", 30), d)).hasSize(1);

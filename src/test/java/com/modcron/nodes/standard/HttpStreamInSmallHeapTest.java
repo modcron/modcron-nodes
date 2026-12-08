@@ -11,7 +11,8 @@ import org.junit.jupiter.api.Test;
 /**
  * HTTP Stream In on the smallest heap (-Xmx128m, the JVM exiting on running out of memory) with
  * the smallest server's shares: two 2 GiB answers at once arrive byte-identical, and a crowd above
- * the default limits is answered or refused in words; never an exit.
+ * the default limits is answered or refused in words, and two 2 GiB uploads at once reach File
+ * Write byte-identical; never an exit.
  */
 class HttpStreamInSmallHeapTest {
   static List<String> run(String mode) throws Exception {
@@ -46,6 +47,12 @@ class HttpStreamInSmallHeapTest {
   void twoAnswersOf2GiBAtOnceArriveByteIdentical() throws Exception {
     String whole = "answered 200 " + HttpStreamInSmallHeapMain.TWO_GIB + " same";
     assertThat(run("two-2g")).containsExactly(whole, whole);
+  }
+
+  @Test
+  void twoUploadsOf2GiBAtOnceReachFileWriteByteIdentical() throws Exception {
+    String whole = "answered 201 " + HttpStreamInSmallHeapMain.TWO_GIB + " same";
+    assertThat(run("two-upload")).containsExactly(whole, whole);
   }
 
   @Test

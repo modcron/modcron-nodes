@@ -49,6 +49,10 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
     return "http://127.0.0.1:" + port();
   }
 
+  boolean hasAnyRoute() {
+    return !routes.isEmpty();
+  }
+
   boolean hasRoute(String path) {
     return routes.keySet().stream().anyMatch(k -> k.endsWith(" " + path));
   }
@@ -95,28 +99,61 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
             .computeIfAbsent(h.substring(0, c).strip().toLowerCase(Locale.ROOT), k -> new ArrayList<>())
             .add(h.substring(c + 1).strip());
       }
-      int length = Integer.parseInt(headers.getOrDefault("content-length", List.of("0")).getFirst());
-      byte[] body = in.readNBytes(length);
+      List<String> said = headers.get("content-length");
+      long length = said == null ? -1 : Long.parseLong(said.getFirst()); // -1: until the sender closes
       String target = parts[1];
       String path = target.contains("?") ? target.substring(0, target.indexOf('?')) : target;
       HttpHandler handler = routes.get(parts[0] + " " + path);
       if (handler == null) handler = routes.get("* " + path);
       Reply reply = new Reply(socket);
+      List<String> type = headers.get("content-type");
+      String contentType = type == null ? null : type.getFirst();
+      if (handler instanceof com.modcron.engine.spi.StreamingBody streaming) {
+        // the body unread, at the sender's pace: its length, or until the sender shuts its side
+        InputStream body = length < 0 ? in : new Bounded(in, length);
+        reply.unread = body;
+        streaming.handleStreaming(
+            new HttpRequest(parts[0], path, Map.of(), headers, contentType, null), body, reply);
+        return;
+      }
+      byte[] body = in.readNBytes((int) Math.max(0, length));
       if (handler == null) {
         reply.send(HttpReply.text(404, "Not found."));
         return;
       }
-      List<String> type = headers.get("content-type");
-      handler.handle(
-          new HttpRequest(
-              parts[0], path, Map.of(), headers, type == null ? null : type.getFirst(), body),
-          reply);
+      handler.handle(new HttpRequest(parts[0], path, Map.of(), headers, contentType, body), reply);
     } catch (IOException | RuntimeException e) {
       try {
         socket.close();
       } catch (IOException ignored) {
         // gone
       }
+    }
+  }
+
+  /** The first {@code left} bytes of a stream. */
+  static final class Bounded extends InputStream {
+    private final InputStream in;
+    private long left;
+
+    Bounded(InputStream in, long left) {
+      this.in = in;
+      this.left = left;
+    }
+
+    @Override
+    public int read() throws IOException {
+      byte[] one = new byte[1];
+      return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      if (left <= 0) return -1;
+      int r = in.read(b, off, (int) Math.min(len, left));
+      if (r < 0) throw new java.io.EOFException("the sender closed with " + left + " bytes to come");
+      left -= r;
+      return r;
     }
   }
 
@@ -137,6 +174,9 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
     private final Socket socket;
     private final AtomicBoolean answered = new AtomicBoolean();
 
+    /** A body handed on unread: what is left of it is read off before closing, as a listener does. */
+    volatile InputStream unread;
+
     Reply(Socket socket) {
       this.socket = socket;
     }
@@ -153,10 +193,31 @@ final class SocketHttpListener implements HttpListener, AutoCloseable {
         out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
         out.write(body);
         out.flush();
+        drain();
       } catch (IOException e) {
         // the caller went away
       }
       return true;
+    }
+
+    /**
+     * Reads off what is left of an unread body (for a few seconds at most), so the sender gets
+     * the answer rather than a reset.
+     */
+    private void drain() {
+      InputStream b = unread;
+      if (b == null) return;
+      try {
+        socket.shutdownOutput();
+        socket.setSoTimeout(2_000);
+        long until = System.nanoTime() + 5_000_000_000L;
+        byte[] skip = new byte[64 * 1024];
+        while (System.nanoTime() < until && b.read(skip) >= 0) {
+          // dropped
+        }
+      } catch (IOException e) {
+        // gone, or stalled: closed below
+      }
     }
 
     @Override

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.ConnectionsFull;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
@@ -11,6 +12,7 @@ import com.modcron.node.Logger;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
+import com.modcron.node.Outputs;
 import com.modcron.node.Overloaded;
 import com.modcron.node.PendingReply;
 import com.modcron.node.Problem;
@@ -24,6 +26,7 @@ import com.modcron.node.TriggerHost;
 import com.modcron.node.TriggerNode;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -34,6 +37,7 @@ import tools.jackson.databind.JsonNode;
     id = "http-stream-in",
     takesOutsideInput = true,
     streamReply = true,
+    streamOutputs = {"body"},
     name = "HTTP Stream In",
     category = "triggers",
     icon = "world-download",
@@ -43,7 +47,11 @@ import tools.jackson.databind.JsonNode;
             + " stream reply connector (on top) are written to the sender as they come, flushed"
             + " after every read, so server-sent events arrive one by one and a download of any"
             + " size passes through without being held. Each request goes into the flow by 'out'"
-            + " as a message (method, path, query, headers and body, as HTTP In sends it). A"
+            + " as a message (method, path, query, headers and body, as HTTP In sends it); with"
+            + " Body as: stream the message has no body, and the body goes on the stream output"
+            + " 'body' as it arrives, any size, at the sender's pace (an upload to File Write)."
+            + " A body past Largest body (1024 MiB by default) is answered 413;"
+            + " with Body as: stream the wait for the first byte counts from the body's end. A"
             + " proxy is HTTP Stream In → HTTP Request (Answer as: stream) → the stream reply"
             + " connector. To answer with a plain message instead (a refusal, say), send it"
             + " through a Stream node into the stream reply connector: its payload is the body."
@@ -132,12 +140,51 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
                       + " HTTP Request and name them here: once the stream has started its origin"
                       + " is fixed. Empty sends only Content-Type (from the stream when known)."
                       + " Headers that are not an object answer the sender 500.")
-          String headers) {
+          String headers,
+      @Field(
+              label = "Body as",
+              kind = FieldKind.SELECT,
+              options = {"message", "stream"},
+              defaultValue = "\"message\"",
+              help =
+                  "message: the request's body in the message on 'out', as HTTP In puts it (up to"
+                      + " the listener's largest body). stream: the message on 'out' has no body,"
+                      + " and the body goes on the stream output 'body' as it arrives, any size, at"
+                      + " the sender's pace (an upload to File Write, or on to HTTP Request).")
+          String bodyAs,
+      @Field(
+              label = "Largest body (MiB)",
+              kind = FieldKind.NUMBER,
+              defaultValue = "1024",
+              showWhen = "bodyAs=stream",
+              help =
+                  "The largest request body taken as a stream, in MiB, counted as it arrives."
+                      + " Empty: no limit, which the operator chooses knowing that any sender"
+                      + " reaching the path may then send as much as it likes. A body declared larger is answered 413 at once and"
+                      + " nothing goes into the flow; a body that runs past it fails its stream,"
+                      + " and the sender gets 413 unless it was answered already.")
+          Integer maxBodyMib) {
 
     Config(String path, String method, Integer waitSeconds) {
-      this(path, method, null, waitSeconds, null, null);
+      this(path, method, null, waitSeconds, null, null, null, null);
+    }
+
+    Config(
+        String path,
+        String method,
+        String listener,
+        Integer waitSeconds,
+        String status,
+        String headers) {
+      this(path, method, listener, waitSeconds, status, headers, null, null);
+    }
+
+    boolean streamsBody() {
+      return STREAM.equals(bodyAs);
     }
   }
+
+  static final String STREAM = "stream";
 
   static final String DEFAULT_STATUS = "{{payload.status}}";
   static final String DEFAULT_HEADERS = "{{payload.headers}}";
@@ -149,12 +196,14 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
   public void start(TriggerHost<Config> host) {
     Config config = host.config();
     String method = methodOf(config.method());
+    var http = host.http(HttpIn.listenerOf(config.listener()));
+    String m = method.equals("ANY") ? "*" : method;
+    String path = HttpIn.normalise(config.path());
     registration =
-        host.http(HttpIn.listenerOf(config.listener()))
-            .listen(
-                method.equals("ANY") ? "*" : method,
-                HttpIn.normalise(config.path()),
-                (request, reply) -> handle(host, request, reply));
+        config.streamsBody()
+            ? http.listenStreamingBody(
+                m, path, (request, body, reply) -> handleStreaming(host, request, body, reply))
+            : http.listen(m, path, (request, reply) -> handle(host, request, reply));
   }
 
   @Override
@@ -183,6 +232,93 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     } catch (TriggerDisabled e) {
       reply.send(HttpReply.text(503, "Unavailable."));
     }
+  }
+
+  /** A request whose body is handed on unread: the message on 'out', the body on 'body'. */
+  private void handleStreaming(
+      TriggerHost<Config> host, HttpRequest request, InputStream body, PendingReply reply) {
+    Config config = host.config();
+    long limit =
+        config.maxBodyMib() == null || config.maxBodyMib() <= 0
+            ? -1
+            : (long) config.maxBodyMib() << 20;
+    long declared = declaredLength(request);
+    if (limit >= 0 && declared > limit) {
+      reply.send(HttpReply.text(413, tooLarge(limit)));
+      return;
+    }
+    var payload = (tools.jackson.databind.node.ObjectNode) HttpIn.describe(request);
+    payload.remove("body"); // the body goes on 'body'
+    Message message = host.newMessage(payload);
+    Caller caller = new Caller(reply, host.log(), config);
+    String type = request.contentType();
+    var info = new com.modcron.node.StreamInfo(null, type == null || type.isBlank() ? null : type, declared);
+    try {
+      host.emitHeld(
+          "out",
+          message,
+          Duration.ofSeconds(waitOf(config)),
+          caller,
+          new Outputs.Opening("body", message, info, out -> copyBody(body, out, limit, declared, caller)));
+    } catch (ConnectionsFull e) {
+      String why = e.getMessage() == null ? "no room for another stream" : e.getMessage();
+      host.log().info("A request was answered 503: " + why);
+      reply.send(HttpReply.text(503, why));
+    } catch (Overloaded e) {
+      reply.send(busy.answer(host.log(), e));
+    } catch (TriggerDisabled e) {
+      reply.send(HttpReply.text(503, "Unavailable."));
+    }
+  }
+
+  /** The request body onto the stream, counted against the limit, flushed as it comes. */
+  static void copyBody(InputStream body, OutputStream out, long limit, long declared, Caller caller)
+      throws Exception {
+    byte[] b = new byte[READ_BYTES];
+    long n = 0;
+    while (true) {
+      int r;
+      try {
+        r = body.read(b);
+      } catch (IOException e) {
+        throw new NodeError(
+            "The sender stopped sending the body after " + Sizes.bytes(n) + ": " + e.getMessage(), e);
+      }
+      if (r < 0) break;
+      n += r;
+      if (limit >= 0 && n > limit) {
+        caller.tooLarge = tooLarge(limit);
+        throw new NodeError(caller.tooLarge);
+      }
+      out.write(b, 0, r); // waits while the readers are behind: the sender's pace
+    }
+    if (declared >= 0 && n != declared) {
+      throw new NodeError(
+          "The request body ended after "
+              + Sizes.bytes(n)
+              + " of the "
+              + Sizes.bytes(declared)
+              + " it said it had.");
+    }
+  }
+
+  static String tooLarge(long limit) {
+    return "The request body is larger than the limit of " + (limit >> 20) + " MiB.";
+  }
+
+  /** The Content-Length the request declares, or -1. */
+  static long declaredLength(HttpRequest request) {
+    for (var h : request.headers().entrySet()) {
+      if (h.getKey().equalsIgnoreCase("content-length") && !h.getValue().isEmpty()) {
+        try {
+          long v = Long.parseLong(h.getValue().getFirst().strip());
+          return v < 0 ? -1 : v;
+        } catch (NumberFormatException e) {
+          return -1;
+        }
+      }
+    }
+    return -1;
   }
 
   static int waitOf(Config config) {
@@ -215,6 +351,9 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     private final Logger log;
     private final Config config;
 
+    /** Set when the request body ran past the limit: the sender is then told 413. */
+    volatile String tooLarge;
+
     Caller(PendingReply reply, Logger log, Config config) {
       this.reply = reply;
       this.log = log;
@@ -245,8 +384,11 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       try {
         n = body.read(b); // status and headers wait for the first byte
       } catch (StreamTimedOut e) {
-        return words(504, NO_FIRST_BYTE);
+        return tooLarge != null ? words(413, tooLarge) : words(504, NO_FIRST_BYTE);
       } catch (StreamFailed e) {
+        if (tooLarge != null) {
+          return words(413, tooLarge);
+        }
         log.info("A request was answered 502: " + e.getMessage());
         return words(502, FAILED_BEFORE);
       }
@@ -297,11 +439,19 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
 
     @Override
     public Answered timedOut() {
+      String large = tooLarge;
+      if (large != null) {
+        return words(413, large);
+      }
       return words(504, TIMED_OUT);
     }
 
     @Override
     public Answered gone(String why) {
+      String large = tooLarge;
+      if (large != null) {
+        return words(413, large);
+      }
       log.info("A request was answered 503: " + why);
       return words(503, why);
     }
@@ -350,6 +500,12 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       }
     }
     Paths.checkTemplate("headers", config.headers(), problems);
+    if (config.bodyAs() != null && !List.of("message", STREAM).contains(config.bodyAs())) {
+      problems.add(Problem.error("bodyAs", "Choose message or stream."));
+    }
+    if (config.maxBodyMib() != null && config.maxBodyMib() < 1) {
+      problems.add(Problem.error("maxBodyMib", "The largest body is at least 1 MiB, or empty."));
+    }
     if (draft.reachableDownstream("http-response")) {
       problems.add(
           Problem.warning(

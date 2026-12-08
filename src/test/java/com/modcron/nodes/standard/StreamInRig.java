@@ -168,6 +168,7 @@ final class StreamInRig implements AutoCloseable {
                 HttpIn.class,
                 HttpRequestNode.class,
                 StreamNodeType.class,
+                FileWrite.class,
                 FilePagesFlowTest.Sink.class)
             .httpListener(listener);
     if (connections != null) b.connections(connections);
@@ -233,7 +234,87 @@ final class StreamInRig implements AutoCloseable {
     engine.configure().putFlow(flow());
     engine.configure().deploy("test");
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    while (!listener.hasRoute("/p") && System.nanoTime() < end) Thread.sleep(10);
+    while (!listener.hasAnyRoute() && System.nanoTime() < end) Thread.sleep(10);
+  }
+
+  /**
+   * An upload: HTTP Stream In on POST /up, Body as stream (and these settings) → File Write to
+   * files:<the header x-name> → a Stream node with the file's size → the stream reply, answered 201.
+   */
+  StreamInRig upload(Map<String, Object> streamIn) {
+    var in =
+        new java.util.HashMap<String, Object>(
+            Map.of("path", "/up", "method", "POST", "bodyAs", "stream", "status", "201", "headers", ""));
+    in.putAll(streamIn);
+    return node("h", "http-stream-in", in)
+        .node("write", "file-write", Map.of("file", "files:{{payload.headers.x-name}}"))
+        .node("say", "stream", Map.of("contentFrom", "payload-text", "textPath", "payload.file.size"))
+        .sink("got")
+        .sink("done")
+        .sink("error")
+        .wire("h", "out", "got")
+        .wire("h", "done", "done")
+        .wire("write", "out", "say")
+        .wire("write", "error", "error")
+        .pipe("h", "body", "write", "stream")
+        .pipe("say", "stream", "h", "reply");
+  }
+
+  /** POSTs {@code n} random bytes (seeded by n) to /up with their length; [status, answer]. */
+  String[] post(long n) throws Exception {
+    return post(n, "up.bin");
+  }
+
+  /** As {@link #post(long)}, to the file named. */
+  String[] post(long n, String name) throws Exception {
+    var body =
+        java.net.http.HttpRequest.BodyPublishers.fromPublisher(
+            java.net.http.HttpRequest.BodyPublishers.ofInputStream(() -> randomBytes(n)), n);
+    HttpResponse<String> r =
+        client.send(
+            HttpRequest.newBuilder(URI.create(listener.base() + "/up"))
+                .POST(body)
+                .header("Content-Type", "application/octet-stream")
+                .header("x-name", name)
+                .timeout(Duration.ofSeconds(300))
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    return new String[] {Integer.toString(r.statusCode()), r.body()};
+  }
+
+  /** The SHA-256 of what {@link #randomBytes} gives for n. */
+  static String randomSha(long n) throws IOException {
+    return readAll(randomBytes(n))[1];
+  }
+
+  /** n random bytes, the same for the same n. */
+  static InputStream randomBytes(long n) {
+    return new InputStream() {
+      final SplittableRandom r = new SplittableRandom(n);
+      final byte[] block = new byte[64 * 1024];
+      long left = n;
+      int pos = block.length;
+
+      @Override
+      public int read() {
+        byte[] one = new byte[1];
+        return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+      }
+
+      @Override
+      public int read(byte[] b, int off, int len) {
+        if (left <= 0) return -1;
+        if (pos == block.length) {
+          r.nextBytes(block);
+          pos = 0;
+        }
+        int k = (int) Math.min(Math.min(len, block.length - pos), left);
+        System.arraycopy(block, pos, b, off, k);
+        pos += k;
+        left -= k;
+        return k;
+      }
+    };
   }
 
   /** GET /p with {@code x-up} naming the upstream path; the answer as it arrives. */
