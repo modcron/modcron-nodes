@@ -445,4 +445,50 @@ class PluginUnloadTest {
       return "unknown (" + e + ")";
     }
   }
+
+  static List<Thread> warmUpThreads() {
+    return Thread.getAllStackTraces().keySet().stream()
+        .filter(t -> t.getName().equals("modcron-js-warmup"))
+        .toList();
+  }
+
+  /**
+   * Loading the plugin starts the script engine's warm-up in the background. The thread must be a
+   * daemon, end by itself, and leave nothing: no engine, no reference to the plugin's class loader.
+   * No node is started, and the engine is not closed by hand: the warm-up gives it back itself.
+   */
+  @Test
+  void theWarmUpAtPluginLoadEndsByItselfAndLeavesNothingOfThePlugin() throws Exception {
+    // let a warm-up of the test's own loader (and any other) end first, so the threads seen below
+    // are this load's
+    awaitNoWarmUp();
+    WeakReference<ClassLoader> ref = loadAndLetGo();
+    awaitNoWarmUp();
+    assertThat(warmUpThreads()).as("the warm-up thread has ended").isEmpty();
+    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+    while (ref.get() != null && System.nanoTime() < deadline) {
+      System.gc();
+      Thread.sleep(200);
+    }
+    assertThat(ref.get()).as("the plugin's class loader is collectable after the warm-up").isNull();
+  }
+
+  /** In a method of its own, so no local of the test keeps the loader reachable. */
+  private static WeakReference<ClassLoader> loadAndLetGo() throws Exception {
+    var cl = new PluginLoader(pluginClasspath());
+    cl.loadClass("com.modcron.nodes.standard.JsFunction").getDeclaredConstructor().newInstance();
+    for (Thread t : warmUpThreads()) {
+      assertThat(t.isDaemon()).as("the warm-up thread is a daemon").isTrue();
+    }
+    var ref = new WeakReference<ClassLoader>(cl);
+    cl.close();
+    return ref;
+  }
+
+  private static void awaitNoWarmUp() throws InterruptedException {
+    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+    while (!warmUpThreads().isEmpty() && System.nanoTime() < deadline) {
+      Thread.sleep(100);
+    }
+  }
 }
