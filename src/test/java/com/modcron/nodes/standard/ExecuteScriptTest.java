@@ -247,6 +247,7 @@ class ExecuteScriptTest {
     try (ScriptFolders f = ScriptFolders.usual();
         NodeHarness h = node(f, cfg("echo.sh")).start()) {
       assertThat(h.options("folder")).extracting(com.modcron.node.Choice::value).containsExactly("tools");
+      assertThat(h.options("script")).extracting(com.modcron.node.Choice::value).noneMatch(n -> n.contains("/")).contains("echo.sh");
       assertThat(h.options("script")).extracting(com.modcron.node.Choice::value).contains("echo.sh", "cat.sh").doesNotContain("..");
     }
   }

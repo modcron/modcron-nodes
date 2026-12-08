@@ -118,7 +118,8 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
               required = true,
               help =
                   "The script's name in the folder, such as backup.sh. No path, no '/' and no"
-                      + " '..'. It may contain {{path}} templates; the filled-in name is checked"
+                      + " '..' (scripts in a subfolder of the folder are not offered or run: put the"
+                      + " script in the folder itself). It may contain {{path}} templates; the filled-in name is checked"
                       + " against the folder's scripts when it runs, and one that is not there is"
                       + " refused in words.")
           String script,
@@ -240,7 +241,8 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
         "folders".equals(source)
             ? form.scripts().folders()
             : blank(c.folder()) ? List.of() : form.scripts().list(c.folder().strip());
-    return names.stream().map(Choice::of).toList();
+    // a script in a subfolder (db/dump) is not offered: a name here is a plain file name
+    return names.stream().filter(n -> !"folders".equals(source) ? !n.contains("/") : true).map(Choice::of).toList();
   }
 
   @Override

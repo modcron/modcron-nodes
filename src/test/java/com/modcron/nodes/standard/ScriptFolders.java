@@ -35,6 +35,11 @@ final class ScriptFolders implements AutoCloseable {
     f.script("slow.sh", "#!/bin/sh\nsleep 30 &\necho $! > \"$PIDFILE\"\nwait\n");
     f.script("mark.sh", "#!/bin/sh\necho ran >> \"$MARKER\"\n");
     f.script("loud.sh", "#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' 'x'\nhead -c 3000000 /dev/zero | tr '\\0' 'y' >&2\n");
+    Path sub = Files.createDirectories(f.tools.resolve("sub"));
+    Path inner = sub.resolve("inner.sh");
+    Files.writeString(inner, "#!/bin/sh\necho inner\n");
+    Files.setPosixFilePermissions(inner, PosixFilePermissions.fromString("r-xr-xr-x"));
+    Files.setPosixFilePermissions(sub, PosixFilePermissions.fromString("r-xr-xr-x"));
     return f.readOnly();
   }
 
@@ -45,6 +50,8 @@ final class ScriptFolders implements AutoCloseable {
 
   @Override
   public void close() throws IOException {
+    Path sub = tools.resolve("sub");
+    if (Files.isDirectory(sub)) Files.setPosixFilePermissions(sub, PosixFilePermissions.fromString("rwxr-xr-x"));
     Files.setPosixFilePermissions(tools, PosixFilePermissions.fromString("rwxr-xr-x"));
   }
 }
