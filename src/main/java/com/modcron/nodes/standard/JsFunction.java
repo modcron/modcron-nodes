@@ -401,6 +401,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   private static final long WARM_UP_LIMIT_MILLIS = 20_000;
 
+  /** How long a draft check waits for the warm-up at most (the draft lock is held meanwhile). */
+  private static final long CHECK_WARM_UP_WAIT_MILLIS = 5_000;
+
   /** Counted down when the warm-up that the plugin's load started has ended, well or not. */
   private static final java.util.concurrent.CountDownLatch WARMED =
       new java.util.concurrent.CountDownLatch(1);
@@ -475,11 +478,13 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /**
    * Waits for the warm-up if it is still running, so that the time limit of a draft check only
    * counts the script's own time and not the engine's warming up. It would have been paid either
-   * way; this makes it no one's limit.
+   * way; this makes it no one's limit. The wait is short: a draft check holds the draft lock, which
+   * every draft write and deploy waits for. Past it the check runs anyway, and a check that is
+   * still too slow is only a warning.
    */
   private static void awaitWarmUp() {
     try {
-      WARMED.await(WARM_UP_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+      WARMED.await(CHECK_WARM_UP_WAIT_MILLIS, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }

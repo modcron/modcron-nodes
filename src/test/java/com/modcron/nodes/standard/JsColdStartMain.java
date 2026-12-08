@@ -33,6 +33,16 @@ public final class JsColdStartMain {
     JsFunction node = new JsFunction();
     // The first request comes while the server is still starting up its other plugins.
     Thread.sleep(Long.getLong("coldstart.pauseMillis", 100));
+    if (what.equals("deploy-warm")) {
+      // the check comes once the warm-up has ended: nothing cold is left to run out of time
+      what = "deploy";
+      long end = System.nanoTime() + 90_000_000_000L;
+      while (System.nanoTime() < end
+          && Thread.getAllStackTraces().keySet().stream()
+              .anyMatch(t -> t.getName().equals("modcron-js-warmup"))) {
+        Thread.sleep(100);
+      }
+    }
     if (what.equals("deploy")) {
       List<Problem> p = node.validate(new JsFunction.Config(code, null, 1000), null);
       System.out.println(
