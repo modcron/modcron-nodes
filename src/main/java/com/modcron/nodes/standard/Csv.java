@@ -60,7 +60,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " a time: File Read (Read as: stream) → Stream Buffer (split) → CSV, each message"
             + " one line ({text, index} at Text path), each leaving as one row {row, number, line},"
             + " the header taken from the line with index 0 or given in Columns; a quoted field"
-            + " holding a line end goes to the error output (read such a file as one page)."
+            + " holding a line end goes to the error output with the lines up to the one that closes"
+            + " its quote, none of them a row (read such a file as one page)."
             + " 'write' turns payload (an array of objects or arrays,"
             + " or one row) into CSV text at Text path or into an attachment; quotes are written"
             + " only where needed. Goes to the error output in words: a quote that is never"
@@ -174,8 +175,9 @@ public class Csv implements ProcessNode<Csv.Config> {
                       + " stream) → Stream Buffer → CSV. With Header row on and no Columns, the"
                       + " line with index 0 is the header for the lines after it from the same"
                       + " stream (it sends nothing). A quoted field holding a line end cannot be"
-                      + " read a line at a time: read such a file as one page (File Read's"
-                      + " attachment).")
+                      + " read a line at a time: its line and the lines up to the one that closes"
+                      + " the quote go to the error output, none of them a row. Read such a file as"
+                      + " one page (File Read's attachment).")
           String emit,
       @Field(
               label = "From",
@@ -686,6 +688,19 @@ public class Csv implements ProcessNode<Csv.Config> {
         }
       };
 
+  /** The streams whose last quoted field is still open, by trace: the line that opened it. */
+  private final Map<String, Long> openQuotes =
+      new java.util.LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+          return size() > 1_000;
+        }
+      };
+
+  private static long quotesIn(String line, int quote) {
+    return quote < 0 ? 0 : line.chars().filter(ch -> ch == quote).count();
+  }
+
   /**
    * One line of CSV in, one row out. The line is the text at Text path, or that value's 'text'
    * when it is an object (Stream Buffer's {text, index}); its index (from 0) says which line of the
@@ -718,6 +733,20 @@ public class Csv implements ProcessNode<Csv.Config> {
     boolean takesHeader = header && names == null;
     String where = index >= 0 ? "Line " + Sizes.count(index + 1) : "The line";
     int fieldLimit = c.fieldLimit() == null || c.fieldLimit() <= 0 ? DEFAULT_FIELD_LIMIT : c.fieldLimit();
+    Long openedAt;
+    synchronized (openQuotes) {
+      openedAt = openQuotes.get(in.traceId());
+      if (openedAt != null && index >= 0 && index < openedAt) openedAt = null; // a new stream
+      // an odd number of quotes closes the field (doubled quotes come in pairs)
+      if (openedAt == null || quotesIn(line, quote(c)) % 2 == 1) openQuotes.remove(in.traceId());
+    }
+    if (openedAt != null)
+      throw new NodeError(
+          where
+              + " belongs to the quoted field that line "
+              + Sizes.count(openedAt)
+              + " opened and did not close, so it is not a row of its own and is left out with"
+              + " it. Lines go on as a row once the quote is closed.");
     CsvReader.Row row;
     try (Reader r = new java.io.StringReader(line)) {
       CsvReader csv =
@@ -730,12 +759,18 @@ public class Csv implements ProcessNode<Csv.Config> {
                 + " holds more than one row (a line end inside it): line-in-row-out takes one line"
                 + " at a time.");
     } catch (CsvReader.CsvError e) {
-      if (e.getMessage().contains("never closed"))
+      if (e.getMessage().contains("never closed")) {
+        if (index >= 0)
+          synchronized (openQuotes) {
+            openQuotes.put(in.traceId(), index + 1);
+          }
         throw new NodeError(
             where
                 + " opens a quote that is not closed on the line. A quoted field holding a line"
                 + " end cannot be read a line at a time: read this file as one page (File Read's"
-                + " attachment, then CSV), or check the line's quotes, or choose Quote: none.");
+                + " attachment, then CSV), or check the line's quotes, or choose Quote: none."
+                + " The lines after it, up to the one that closes the quote, are left out with it.");
+      }
       throw new NodeError(where + ": " + e.getMessage());
     }
     if (takesHeader && index == 0) {

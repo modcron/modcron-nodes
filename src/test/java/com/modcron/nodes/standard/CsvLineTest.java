@@ -107,14 +107,36 @@ class CsvLineTest {
     f = flow(Map.of());
     f.deploy();
     f.fire(Map.of("from", "in.csv"));
-    Message err = StreamFlows.await("error", Duration.ofSeconds(20));
-    assertThat(err.error().what())
+    StreamFlows.awaitCount("error", 2, Duration.ofSeconds(20));
+    StreamFlows.awaitCount("out", 1, Duration.ofSeconds(20));
+    Thread.sleep(200);
+    List<Message> errors = StreamFlows.all("error");
+    assertThat(errors.get(0).error().what())
         .isEqualTo(
             "Line 2 opens a quote that is not closed on the line. A quoted field holding a line end"
                 + " cannot be read a line at a time: read this file as one page (File Read's"
-                + " attachment, then CSV), or check the line's quotes, or choose Quote: none.");
+                + " attachment, then CSV), or check the line's quotes, or choose Quote: none."
+                + " The lines after it, up to the one that closes the quote, are left out with it.");
+    assertThat(errors.get(1).error().what())
+        .isEqualTo(
+            "Line 3 belongs to the quoted field that line 2 opened and did not close, so it is not a"
+                + " row of its own and is left out with it. Lines go on as a row once the quote is"
+                + " closed.");
+    assertThat(errors).hasSize(2);
+    assertThat(rows()).containsExactly("{\"id\":\"2\",\"note\":\"ok\"}");
+  }
+
+  @Test
+  void aQuotedFieldOverSeveralLinesLeavesNoRowUntilItsQuoteCloses() throws Exception {
+    Files.writeString(area.resolve("in.csv"), "id,note\n1,\"a\n\"\"b\"\"\nc\",x\n2,ok\n");
+    f = flow(Map.of());
+    f.deploy();
+    f.fire(Map.of("from", "in.csv"));
+    StreamFlows.awaitCount("error", 3, Duration.ofSeconds(20));
     StreamFlows.awaitCount("out", 1, Duration.ofSeconds(20));
-    assertThat(rows()).contains("{\"id\":\"2\",\"note\":\"ok\"}");
+    Thread.sleep(200);
+    assertThat(StreamFlows.all("error")).hasSize(3);
+    assertThat(rows()).containsExactly("{\"id\":\"2\",\"note\":\"ok\"}");
   }
 
   @Test
