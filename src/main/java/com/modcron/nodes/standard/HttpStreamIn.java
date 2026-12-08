@@ -378,19 +378,12 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       String statusTemplate = config.status() == null ? DEFAULT_STATUS : config.status();
       String headersTemplate = config.headers() == null ? DEFAULT_HEADERS : config.headers();
       InputStream body = stream.body();
-      StreamedHead head;
-      try {
-        head = StreamedHead.of(origin, statusTemplate, headersTemplate, stream.info());
-      } catch (NodeError e) {
-        // in words, with no value from the flow: the path may be public
-        log.warn("A request was answered 500: " + e.getMessage());
-        body.close();
-        return words(500, NOT_ANSWERABLE);
-      }
+      // status and headers wait for the first byte: a stream that fails before it is a 502 (or 504
+      // when none comes), whatever its origin message could or could not say about a status
       byte[] b = new byte[READ_BYTES];
       int n;
       try {
-        n = body.read(b); // status and headers wait for the first byte
+        n = body.read(b);
       } catch (StreamTimedOut e) {
         return tooLarge != null ? words(413, tooLarge) : words(504, NO_FIRST_BYTE);
       } catch (StreamFailed e) {
@@ -399,6 +392,15 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
         }
         log.info("A request was answered 502: " + e.getMessage());
         return words(502, FAILED_BEFORE);
+      }
+      StreamedHead head;
+      try {
+        head = StreamedHead.of(origin, statusTemplate, headersTemplate, stream.info());
+      } catch (NodeError e) {
+        // in words, with no value from the flow: the path may be public
+        log.warn("A request was answered 500: " + e.getMessage());
+        body.close();
+        return words(500, NOT_ANSWERABLE);
       }
       ReplyBody out;
       try {

@@ -129,6 +129,27 @@ class HttpStreamInFlowTest {
     assertThat(text(r)).isEqualTo(HttpStreamIn.FAILED_BEFORE);
   }
 
+  /**
+   * The node feeding the reply failed before it made a stream (the upstream refused the
+   * connection): the caller is told 502 at once, not 500 for a head it could not make nor 504 after
+   * the whole wait.
+   */
+  @Test
+  void anUpstreamThatRefusesTheConnectionIs502AtOnceNotA504AfterTheWait() throws Exception {
+    int closed;
+    try (java.net.ServerSocket s = new java.net.ServerSocket(0)) {
+      closed = s.getLocalPort();
+    }
+    rig()
+        .proxy(Map.of(), Map.of("url", "http://127.0.0.1:" + closed + "/x"))
+        .deploy();
+    long t0 = System.nanoTime();
+    HttpResponse<InputStream> r = rig.get("/refused");
+    assertThat(r.statusCode()).isEqualTo(502);
+    assertThat(text(r)).isEqualTo(HttpStreamIn.FAILED_BEFORE);
+    assertThat((System.nanoTime() - t0) / 1_000_000).as("not the 30 s wait").isLessThan(10_000);
+  }
+
   @Test
   void noRoomForAnotherStreamIs503InWords() throws Exception {
     // a connections share whose half (the pipes' part) is under one stream's charge
