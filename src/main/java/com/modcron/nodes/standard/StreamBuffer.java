@@ -53,7 +53,11 @@ import tools.jackson.databind.node.ObjectNode;
             + " how it ended, with the bytes read and the messages sent. A piece longer than Largest"
             + " piece, or a stream over the size limit in 'whole', fails the stream, in words, to the"
             + " error output: never cut short, and the pieces before it have gone on. A message"
-            + " sent to it (not a stream) goes to the error output. It changes nothing outside, so"
+            + " sent to it (not a stream) goes to the error output. The last message made of a"
+            + " stream carries the tag end-of-stream (Mark the end: on the last piece by default, or"
+            + " an empty message after it for a stream that arrives slowly), and"
+            + " delimiter-at-end too when the stream ended with the delimiter, so a Stream node"
+            + " collecting the messages back into a stream knows where it ends. It changes nothing outside, so"
             + " it is safe to simulate (simulating opens no stream)."
             + WorkWait.HELP)
 public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNode<StreamBuffer.Config> {
@@ -61,6 +65,15 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
   static final int MAX_LARGEST_PIECE = (int) (16 * Sizes.MIB);
   static final int DEFAULT_SIZE_MIB = 4;
   static final int MAX_SIZE_MIB = 256;
+
+  /** The tag on the last message made of a stream, for Stream's Collect mode to close on. */
+  static final String END_TAG = "end-of-stream";
+
+  /**
+   * The second tag on the last piece, when the stream ended with the delimiter: Stream's Collect
+   * mode then writes its separator after the last message too, so a file passes through unchanged.
+   */
+  static final String DELIMITER_AT_END_TAG = "delimiter-at-end";
 
   public record Config(
       @Field(
@@ -144,7 +157,30 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
                       + " ISO-8859-1 for older Latin-1 files; UTF-16 for files with a UTF-16 byte"
                       + " order mark (big-endian without one). A byte order mark at the start is"
                       + " dropped from text. Bytes not valid in the encoding become �.")
-          String encoding) {}
+          String encoding,
+      @Field(
+              label = "Mark the end",
+              kind = FieldKind.SELECT,
+              options = {"last-piece", "empty-message", "no"},
+              defaultValue = "\"last-piece\"",
+              help =
+                  "Puts the tag end-of-stream at the end of the messages made of a stream, so a"
+                      + " Stream node collecting them back into one stream knows where it ends."
+                      + " last-piece (the default): the last message carries the tag. On the last"
+                      + " piece: each piece leaves when the next one arrives, so choose the empty"
+                      + " message for a stream that arrives slowly. empty-message: each piece"
+                      + " leaves at once, and one message with no text ({index}) carries the tag"
+                      + " after the last piece, for event streams and other slow sources. no: no"
+                      + " tag. When the stream ended with the delimiter (a file whose last line"
+                      + " ends in a line end), the tagged message also gets the tag"
+                      + " delimiter-at-end, and Stream writes its separator after the last line, so"
+                      + " a file passes through unchanged. Other messages never carry these tags.")
+          String markEnd) {
+    /** How the end is marked: last-piece (also for a node saved before), empty-message or no. */
+    String endMark() {
+      return markEnd == null || markEnd.isBlank() ? "last-piece" : markEnd;
+    }
+  }
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -229,8 +265,13 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
     String name = name(in);
     String type = contentType(in);
     long index = 0;
+    String mark = c.endMark();
+    boolean hold = mark.equals("last-piece");
+    Message held = null; // on the last piece: the piece sent once the next is found, or tagged at the end
+    boolean delimitedAtEnd = false; // whether the last piece read was ended by the delimiter
     try {
       while (sp.next()) {
+        delimitedAtEnd = sp.delimited();
         int n = sp.length();
         if (n == 0 && skipEmpty) {
           index++;
@@ -247,10 +288,22 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
           p.put("size", n);
           m = origin.withPayload(p).withAttachment(name, type, Arrays.copyOf(sp.bytes(), n));
         }
-        host.send("out", m);
+        if (hold) {
+          if (held != null) host.send("out", held);
+          held = tagged(m, false);
+        } else host.send("out", mark.equals("no") ? m : tagged(m, false));
         index++;
       }
+      Message last = null;
+      if (held != null) last = tagged(held, true);
+      else if (mark.equals("empty-message"))
+        last = tagged(origin.withPayload(host.json().objectNode().put("index", index)), true);
+      if (last != null) {
+        if (delimitedAtEnd) last = withTag(last, DELIMITER_AT_END_TAG);
+        host.send("out", last);
+      }
     } catch (PieceSplitter.TooLong e) {
+      if (held != null) host.send("out", held); // the stream failed: no piece is the last
       throw new NodeError(
           "Piece "
               + Sizes.count(index)
@@ -314,7 +367,31 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
       p.put("name", name(in));
       m = in.origin().withPayload(p).withAttachment(lease.attachment(name(in), contentType(in), bytes));
     }
-    host.send("out", m);
+    switch (c.endMark()) {
+      case "no" -> host.send("out", m);
+      case "empty-message" -> {
+        host.send("out", tagged(m, false));
+        host.send("out", tagged(in.origin().withPayload(host.json().objectNode()), true));
+      }
+      default -> host.send("out", tagged(m, true));
+    }
+  }
+
+  /**
+   * The message with the end tag, or without it and without the delimiter-at-end tag: tags the
+   * origin carried are not this stream's end.
+   */
+  static Message tagged(Message m, boolean last) {
+    java.util.Set<String> tags = new java.util.LinkedHashSet<>(m.tags());
+    boolean changed = tags.remove(DELIMITER_AT_END_TAG);
+    changed |= last ? tags.add(END_TAG) : tags.remove(END_TAG);
+    return changed ? m.withTags(tags) : m;
+  }
+
+  private static Message withTag(Message m, String tag) {
+    java.util.Set<String> tags = new java.util.LinkedHashSet<>(m.tags());
+    tags.add(tag);
+    return m.withTags(tags);
   }
 
   private static NodeError tooLong(StreamIn in, long limit, long known) {
@@ -335,6 +412,8 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
       problems.add(Problem.error("mode", "Choose split or whole."));
     if (c.sendAs() != null && !List.of("text", "attachment").contains(c.sendAs()))
       problems.add(Problem.error("sendAs", "Choose text or attachment."));
+    if (c.markEnd() != null && !List.of("last-piece", "empty-message", "no").contains(c.markEnd()))
+      problems.add(Problem.error("markEnd", "Choose last-piece, empty-message or no."));
     if (c.delimiterAs() != null && !List.of("text", "hex").contains(c.delimiterAs()))
       problems.add(Problem.error("delimiterAs", "Choose text or hex."));
     String enc = TextDecoding.problem(c.encoding());

@@ -143,7 +143,8 @@ class HttpRequestStreamTest {
     f =
         new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
             .node("get", "http-request", Map.of("url", base + "/drip", "answerAs", "stream"))
-            .node("buffer", "stream-buffer", Map.of())
+            // on the last piece, each line would wait for the next: with an empty message it leaves at once
+            .node("buffer", "stream-buffer", Map.of("markEnd", "empty-message"))
             .sink("out")
             .sink("error")
             .wire("start", "out", "get")
@@ -157,9 +158,14 @@ class HttpRequestStreamTest {
     Message first = StreamFlows.await("out", Duration.ofSeconds(20));
     assertThat(first.payload().get("text").asString()).isEqualTo("first");
     firstLineSeen.countDown();
-    StreamFlows.awaitCount("out", 3, Duration.ofSeconds(20));
-    assertThat(StreamFlows.all("out").stream().map(m -> m.payload().get("text").asString()))
+    StreamFlows.awaitCount("out", 4, Duration.ofSeconds(20));
+    var rest = StreamFlows.all("out");
+    assertThat(rest.subList(0, 2).stream().map(m -> m.payload().get("text").asString()))
         .containsExactly("second", "third");
+    assertThat(rest.subList(0, 2)).allSatisfy(m -> assertThat(m.tags()).isEmpty());
+    // the end: an empty message with the tag, after the last line
+    assertThat(rest.get(2).payload().has("text")).isFalse();
+    assertThat(rest.get(2).tags()).contains("end-of-stream");
   }
 
   @Test

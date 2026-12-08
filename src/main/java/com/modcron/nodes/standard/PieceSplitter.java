@@ -35,6 +35,7 @@ final class PieceSplitter {
   private int pieceLength;
   private long consumed; // bytes of the stream taken into pieces and delimiters so far
   private long pieceStart; // the byte the current piece starts at
+  private boolean delimited; // whether the current piece was ended by the delimiter
 
   /**
    * @param delimiter the bytes that end a piece (at least one, a whole number of units)
@@ -61,6 +62,11 @@ final class PieceSplitter {
   /** The current piece's length in bytes. */
   int length() {
     return pieceLength;
+  }
+
+  /** Whether the current piece was ended by the delimiter (false for a last piece without one). */
+  boolean delimited() {
+    return delimited;
   }
 
   /** The byte of the stream the current piece starts at. */
@@ -121,6 +127,7 @@ final class PieceSplitter {
   boolean next() throws IOException, TooLong {
     pieceLength = 0;
     pieceStart = consumed;
+    delimited = false;
     if (!fill()) return false;
     byte lastByte = delimiter[delimiter.length - 1];
     while (fill()) {
@@ -163,6 +170,7 @@ final class PieceSplitter {
 
   /** A piece ended by the delimiter: its CR left out if asked, and its length checked. */
   private boolean ended() throws TooLong {
+    delimited = true;
     dropCr();
     if (pieceLength > largest) throw new TooLong();
     return true;

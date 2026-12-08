@@ -178,14 +178,14 @@ class StreamBufferTest {
   @Test
   void theDraftCheckRefusesAWrongDelimiterAndLimits() throws Exception {
     var sb = new StreamBuffer();
-    assertThat(sb.validate(new StreamBuffer.Config("split", "0g", "hex", null, null, null, null, null), null))
+    assertThat(sb.validate(new StreamBuffer.Config("split", "0g", "hex", null, null, null, null, null, null), null))
         .anyMatch(p -> p.field().equals("delimiter") && p.message().contains("Hex is pairs of digits"));
-    assertThat(sb.validate(new StreamBuffer.Config("split", "a\\q", "text", null, null, null, null, null), null))
+    assertThat(sb.validate(new StreamBuffer.Config("split", "a\\q", "text", null, null, null, null, null, null), null))
         .anyMatch(p -> p.field().equals("delimiter"));
-    assertThat(sb.validate(new StreamBuffer.Config("split", null, null, 0, null, null, null, null), null))
+    assertThat(sb.validate(new StreamBuffer.Config("split", null, null, 0, null, null, null, null, null), null))
         .anyMatch(p -> p.field().equals("largestPiece"));
-    assertThat(sb.validate(new StreamBuffer.Config("whole", null, null, null, null, 257, null, null), null))
+    assertThat(sb.validate(new StreamBuffer.Config("whole", null, null, null, null, 257, null, null, null), null))
         .anyMatch(p -> p.field().equals("sizeLimitMib"));
-    assertThat(sb.validate(new StreamBuffer.Config(null, null, null, null, null, null, null, null), null)).isEmpty();
+    assertThat(sb.validate(new StreamBuffer.Config(null, null, null, null, null, null, null, null, null), null)).isEmpty();
   }
 }
