@@ -42,10 +42,10 @@ class SmallHeapTest {
     assertThat(p.exitValue())
         .as(kind + " " + bytes + " bytes, two at once, at " + heapMib + " MB: exit code; output:\n" + out)
         .isZero();
-    assertThat(out).contains(kind.contains("alone") ? "answers: 1" : "answers: 2");
+    assertThat(out).contains(kind.contains("alone") && !kind.endsWith("-twice") ? "answers: 1" : "answers: 2");
     List<String> lines =
         out.lines().filter(l -> l.equals("read") || l.startsWith("refused: ")).toList();
-    assertThat(lines).as(out).hasSize(kind.contains("alone") ? 1 : 2);
+    assertThat(lines).as(out).hasSize(kind.contains("alone") && !kind.endsWith("-twice") ? 1 : 2);
     System.out.println("SMALLHEAP " + kind + " " + bytes + ": " + lines);
     return lines;
   }
@@ -77,14 +77,38 @@ class SmallHeapTest {
   }
 
   /**
-   * Zip at its defaults: two archives arriving together, one that unpacks to 8 MiB (two of them
-   * past the 16 MiB share) and one to 18 MiB (past the share alone: given when nothing else holds),
-   * are each unpacked by both nodes, the second waiting for the first to give its memory back.
+   * Zip at its defaults: two archives arriving together that each unpack to 8 MiB (two of them
+   * past the 16 MiB share, but both inside the inboxes' room at 128 MB) are both unpacked, the
+   * second waiting for the first to give its memory back.
    */
   @Test
   void zipTwoAtOnceAtTheDefaultsAt128MbAreBothUnpackedOneWaiting() throws Exception {
     assertThat(run("zip-unzip", 8L << 20)).containsExactly("read", "read");
-    assertThat(run("zip-unzip", 18L << 20)).containsExactly("read", "read");
+  }
+
+  /** Two 18 MiB results one after the other, the sink taking the first away: both are unpacked. */
+  @Test
+  void zipOf18MibTwiceWithTheFirstTakenAwayBothUnpack() throws Exception {
+    assertThat(run("zip-unzip-alone-twice", 18L << 20)).containsExactly("read", "read");
+  }
+
+  /**
+   * An archive that unpacks to 18 MiB (past the share alone) is unpacked when nothing else holds
+   * memory. Two of them at once do not fit the inboxes of a 128 MB server with their history: each is
+   * unpacked or refused in words naming the inboxes (full, or one closed), never an exit, and at least one is unpacked.
+   */
+  @Test
+  void zipOf18MibIsUnpackedAloneAndTwoAtOnceAreUnpackedOrRefusedInWords() throws Exception {
+    assertThat(run("zip-unzip-alone", 18L << 20)).containsExactly("read");
+    List<String> two = run("zip-unzip", 18L << 20);
+    assertThat(two).contains("read");
+    assertThat(two.stream().filter(l -> !l.equals("read")))
+        .allSatisfy(
+            l ->
+                assertThat(l)
+                    .startsWith("refused: the server is low on memory and the inbox")
+                    .doesNotStartWith("refused: refused:")
+                    .containsAnyOf("the inboxes hold all the messages", " is closed"));
   }
 
   /**

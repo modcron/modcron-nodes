@@ -54,7 +54,8 @@ public final class SmallHeapMain {
     nodes.add(FilePagesFlowTest.node("start", "pages-test-start", Map.of()));
     nodes.add(FilePagesFlowTest.node("a", type(kind), config(kind)));
     boolean alone = kind.contains("alone"); // one node, nothing else using the working memory
-    int expected = alone ? 1 : 2;
+    boolean twice = kind.endsWith("-twice"); // one node, a second message only after the first answer
+    int expected = alone && !twice ? 1 : 2;
     if (!alone) nodes.add(FilePagesFlowTest.node("b", type(kind), config(kind)));
     for (String k : List.of("out", "error"))
       nodes.add(FilePagesFlowTest.node("sink-" + k, "pages-test-sink", Map.of("key", k)));
@@ -95,17 +96,27 @@ public final class SmallHeapMain {
     }
     if (kind.startsWith("html-table")) message = host.newMessage(json.valueToTree(htmlTable(bytes)));
     if (kind.equals("html-dense")) message = host.newMessage(json.valueToTree(htmlDense(bytes)));
+    int answers = 0;
     try {
       host.emit("out", message);
+      if (twice) {
+        // the sink takes the first result away before the second message is sent
+        Message first = FilePagesFlowTest.Sink.of("out").poll(100, TimeUnit.SECONDS);
+        if (first != null) {
+          System.out.println("read");
+          answers++;
+          host.emit("out", message);
+        }
+      }
     } catch (com.modcron.node.Overloaded refused) {
       // the server's inboxes cannot take a message this large at this heap: refused at the door, in words
-      System.out.println("refused: " + refused.getMessage());
-      if (!alone) System.out.println("refused: " + refused.getMessage());
+      String said = words(refused.getMessage());
+      System.out.println("refused: " + said);
+      if (!alone) System.out.println("refused: " + said);
       System.out.println("answers: " + expected);
       engine.close();
       return;
     }
-    int answers = 0;
     long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(150);
     while (answers < expected && System.nanoTime() < until) {
       Message ok = FilePagesFlowTest.Sink.of("out").poll(100, TimeUnit.MILLISECONDS);
@@ -115,12 +126,17 @@ public final class SmallHeapMain {
       }
       Message err = FilePagesFlowTest.Sink.of("error").poll(100, TimeUnit.MILLISECONDS);
       if (err != null) {
-        System.out.println("refused: " + err.error().what());
+        System.out.println("refused: " + words(err.error().what()));
         answers++;
       }
     }
     System.out.println("answers: " + answers);
     engine.close();
+  }
+
+  /** The engine's own refusals already begin with "refused: ": the line adds it once. */
+  static String words(String said) {
+    return said.startsWith("refused: ") ? said.substring("refused: ".length()) : said;
   }
 
   static String type(String kind) {

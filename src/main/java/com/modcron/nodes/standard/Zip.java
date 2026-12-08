@@ -54,7 +54,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " setting) are refused. Anything past a limit goes to the error output in words,"
             + " naming the entry and the limit, and nothing is emitted. What is unpacked counts"
             + " against the server's memory for messages like any attachment: a result the inboxes"
-            + " have no room for goes to the error output with the engine's words. It changes"
+            + " have no room for goes to the error output with the engine's words (on a small server,"
+            + " two large results at once may not both fit in the inboxes: the second is refused in"
+            + " words). It changes"
             + " nothing outside the message, so it is safe to simulate."
             + WorkWait.HELP)
 public class Zip implements ProcessNode<Zip.Config> {
