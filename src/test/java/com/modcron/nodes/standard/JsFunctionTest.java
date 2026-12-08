@@ -334,6 +334,68 @@ class JsFunctionTest {
     assertThat(out.get("b").toString()).isEqualTo("1234567890123456800");
   }
 
+  /**
+   * Restoring numbers after a script mapped or filtered 1 MB of rows allocates little: before,
+   * a projection string was built for every element (33 MiB for a map, 52 MiB for a filter).
+   */
+  @Test
+  void restoringAMappedOrFilteredMegabyteOfRowsAllocatesLittle() throws Exception {
+    var json = tools.jackson.databind.json.JsonMapper.builder().build();
+    StringBuilder b = new StringBuilder("[");
+    for (int i = 0; b.length() < 1_000_000; i++) {
+      if (i > 0) b.append(',');
+      b.append("{\"id\":").append(i).append(",\"name\":\"item-").append(i)
+          .append("\",\"value\":").append(i * 7919 % 1000)
+          .append(",\"tags\":[\"a\",\"b\"],\"note\":\"").append("x".repeat(20)).append("\"}");
+    }
+    String rows = b.append("]").toString();
+    var mx = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+    assertThat(Thread.currentThread().isVirtual()).isFalse();
+    var host = new TestHost<>(cfg("return message;"));
+    for (String kind : List.of("map", "filter")) {
+      long best = Long.MAX_VALUE;
+      for (int k = 0; k < 3; k++) {
+        JsonNode in = json.readTree(rows);
+        var out = json.createArrayNode();
+        for (JsonNode x : in) {
+          if (kind.equals("map")) {
+            var o = out.addObject();
+            o.put("id", x.get("id").asDouble());
+            o.put("v", x.get("value").asDouble() * 2);
+          } else if (x.get("value").asInt() > 500) {
+            out.add(json.readTree(x.toString()));
+          }
+        }
+        long before = mx.getCurrentThreadAllocatedBytes();
+        new JsFunction.Restorer(host.log()).restore(out, in);
+        best = Math.min(best, mx.getCurrentThreadAllocatedBytes() - before);
+      }
+      assertThat(best).as(kind).isLessThan(8L * 1024 * 1024);
+    }
+  }
+
+  @Test
+  void projectionsCompareNumbersByTheirDoubleValueAndNothingElse() {
+    var json = tools.jackson.databind.json.JsonMapper.builder().build();
+    var a = json.readTree("{\"id\":1,\"v\":[1.5,\"x\",true,null]}");
+    var same = json.readTree("{\"id\":1.0,\"v\":[1.50,\"x\",true,null]}");
+    assertThat(JsFunction.Restorer.projectionHash(a))
+        .isEqualTo(JsFunction.Restorer.projectionHash(same));
+    assertThat(JsFunction.Restorer.sameProjection(a, same)).isTrue();
+    for (String other :
+        List.of(
+            "{\"v\":[1.5,\"x\",true,null],\"id\":1}",
+            "{\"id\":2,\"v\":[1.5,\"x\",true,null]}",
+            "{\"id\":1,\"v\":[1.5,\"y\",true,null]}",
+            "{\"id\":\"1\",\"v\":[1.5,\"x\",true,null]}",
+            "{\"id\":1,\"v\":[1.5,\"x\",true]}",
+            "{\"id\":-0.0,\"v\":[1.5,\"x\",true,null]}")) {
+      assertThat(JsFunction.Restorer.sameProjection(a, json.readTree(other))).as(other).isFalse();
+    }
+    assertThat(JsFunction.Restorer.sameProjection(json.readTree("0.0"), json.readTree("-0.0")))
+        .isFalse();
+  }
+
   @Test
   void everyPairOfAMultiOutputResultIsRestored() throws Exception {
     var config =

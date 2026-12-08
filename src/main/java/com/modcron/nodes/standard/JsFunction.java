@@ -936,17 +936,21 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      * in the input array and in the output array; else nothing is restored. An object or array the
      * script edited has no projection match: if the length is unchanged and the input element at
      * the same index was not taken by another element, it is matched by index.
+     *
+     * <p>Projections are compared by a 64-bit hash, then confirmed node by node ({@link
+     * #sameProjection}); nothing is built per element. Two different projections with one hash
+     * count as a repeat, so neither is restored by projection: the safe side.
      */
     private void walkArray(ArrayNode a, JsonNode in) {
-      java.util.Map<String, Integer> inputs = projections(in);
-      java.util.Map<String, Integer> outputs = projections(a);
+      java.util.Map<Long, Integer> inputs = projections(in);
+      java.util.Map<Long, Integer> outputs = projections(a);
       int[] from = new int[a.size()];
       java.util.Set<Integer> taken = new java.util.HashSet<>();
       for (int j = 0; j < a.size(); j++) {
         from[j] = -1;
-        String p = projection(a.get(j));
+        long p = projectionHash(a.get(j));
         Integer i = inputs.get(p);
-        if (i != null && i >= 0 && outputs.get(p) >= 0) {
+        if (i != null && i >= 0 && outputs.get(p) >= 0 && sameProjection(a.get(j), in.get(i))) {
           from[j] = i;
           taken.add(i);
         }
@@ -970,44 +974,84 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
     }
 
-    /** Each element's projection and its index, or -1 if another element has the same one. */
-    private static java.util.Map<String, Integer> projections(JsonNode array) {
-      java.util.Map<String, Integer> map = new java.util.HashMap<>();
+    /** Each element's projection hash and its index, or -1 if another element has the same one. */
+    private static java.util.Map<Long, Integer> projections(JsonNode array) {
+      java.util.Map<Long, Integer> map = new java.util.HashMap<>();
       int i = 0;
       for (JsonNode element : array) {
-        map.merge(projection(element), i++, (x, y) -> -1);
+        map.merge(projectionHash(element), i++, (x, y) -> -1);
       }
       return map;
     }
 
-    /** The node as text with every number written as its double value. */
-    static String projection(JsonNode node) {
-      StringBuilder b = new StringBuilder();
-      project(node, b);
-      return b.toString();
+    /**
+     * A hash of the node's double projection: numbers by their double value (bit for bit, so -0.0
+     * and 0.0 differ), objects by their keys
+     * in order, arrays in order, anything else by its JSON value.
+     */
+    static long projectionHash(JsonNode n) {
+      if (n.isNumber()) {
+        return mix(1, Double.doubleToLongBits(n.doubleValue()));
+      }
+      if (n.isObject()) {
+        long h = 2;
+        for (var e : n.properties()) {
+          h = mix(mix(h, e.getKey().hashCode()), projectionHash(e.getValue()));
+        }
+        return mix(h, n.size());
+      }
+      if (n.isArray()) {
+        long h = 3;
+        for (JsonNode c : n) {
+          h = mix(h, projectionHash(c));
+        }
+        return mix(h, n.size());
+      }
+      if (n.isString()) {
+        return mix(4, n.asString().hashCode());
+      }
+      return mix(5, n.hashCode());
     }
 
-    private static void project(JsonNode n, StringBuilder b) {
-      if (n.isNumber()) {
-        b.append('n').append(n.doubleValue());
-      } else if (n.isObject()) {
-        b.append('{');
-        for (var e : n.properties()) {
-          b.append(e.getKey().length()).append(':').append(e.getKey());
-          project(e.getValue(), b);
-          b.append(',');
-        }
-        b.append('}');
-      } else if (n.isArray()) {
-        b.append('[');
-        for (JsonNode c : n) {
-          project(c, b);
-          b.append(',');
-        }
-        b.append(']');
-      } else {
-        b.append(n.toString());
+    private static long mix(long h, long v) {
+      long x = (h ^ v) * 0x9E3779B97F4A7C15L;
+      return x ^ (x >>> 31);
+    }
+
+    /** Whether two nodes have the same double projection (see {@link #projectionHash}). */
+    static boolean sameProjection(JsonNode a, JsonNode b) {
+      if (a.isNumber() || b.isNumber()) {
+        return a.isNumber()
+            && b.isNumber()
+            && Double.doubleToLongBits(a.doubleValue()) == Double.doubleToLongBits(b.doubleValue());
       }
+      if (a.isObject()) {
+        if (!b.isObject() || a.size() != b.size()) {
+          return false;
+        }
+        var ia = a.properties().iterator();
+        var ib = b.properties().iterator();
+        while (ia.hasNext()) {
+          var ea = ia.next();
+          var eb = ib.next();
+          if (!ea.getKey().equals(eb.getKey()) || !sameProjection(ea.getValue(), eb.getValue())) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (a.isArray()) {
+        if (!b.isArray() || a.size() != b.size()) {
+          return false;
+        }
+        for (int k = 0; k < a.size(); k++) {
+          if (!sameProjection(a.get(k), b.get(k))) {
+            return false;
+          }
+        }
+        return true;
+      }
+      return a.equals(b);
     }
 
     private String pathText() {
