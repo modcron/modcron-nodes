@@ -243,6 +243,24 @@ class ExecuteScriptTest {
   }
 
   @Test
+  void folderAndScriptAreLiveChoices() throws Exception {
+    try (ScriptFolders f = ScriptFolders.usual();
+        NodeHarness h = node(f, cfg("echo.sh")).start()) {
+      assertThat(h.options("folder")).extracting(com.modcron.node.Choice::value).containsExactly("tools");
+      assertThat(h.options("script")).extracting(com.modcron.node.Choice::value).contains("echo.sh", "cat.sh").doesNotContain("..");
+    }
+  }
+
+  @Test
+  void aTemplatedScriptNameStillRuns() throws Exception {
+    try (ScriptFolders f = ScriptFolders.usual();
+        NodeHarness h = node(f, cfg("{{payload.s}}", "arguments", List.of("z"))).start()) {
+      h.send("{\"s\":\"echo.sh\"}");
+      assertThat(h.next("out").payload().get("stdout").asString()).isEqualTo("[z]\n");
+    }
+  }
+
+  @Test
   void theHelpSaysPlainlyWhoRunsTheScript() {
     var info = ExecuteScript.class.getAnnotation(com.modcron.node.NodeType.class);
     assertThat(info.description())

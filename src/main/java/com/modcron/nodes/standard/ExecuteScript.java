@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.Choice;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.FormView;
 import com.modcron.node.MemoryEstimate;
 import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
@@ -100,7 +102,8 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
   public record Config(
       @Field(
               label = "Folder",
-              kind = FieldKind.TEXT,
+              kind = FieldKind.SELECT,
+              optionsFrom = "folders",
               required = true,
               help =
                   "The name of one of the server's script folders, as the server's operator wrote"
@@ -109,9 +112,10 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
           String folder,
       @Field(
               label = "Script",
-              kind = FieldKind.TEXT,
+              kind = FieldKind.SELECT,
+              optionsFrom = "scripts",
+              optionsDependOn = {"folder"},
               required = true,
-              templates = true,
               help =
                   "The script's name in the folder, such as backup.sh. No path, no '/' and no"
                       + " '..'. It may contain {{path}} templates; the filled-in name is checked"
@@ -228,6 +232,16 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
                       + " with its exitCode, and goes on by 'out'. On: it goes to the error output"
                       + " with the exit code and the last lines of its stderr.")
           Boolean nonZeroIsError) {}
+
+  /** The live choices of Folder and of Script (the scripts of the chosen folder): names only. */
+  @Override
+  public List<Choice> options(String source, Config c, FormView form) throws NodeError {
+    List<String> names =
+        "folders".equals(source)
+            ? form.scripts().folders()
+            : blank(c.folder()) ? List.of() : form.scripts().list(c.folder().strip());
+    return names.stream().map(Choice::of).toList();
+  }
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
