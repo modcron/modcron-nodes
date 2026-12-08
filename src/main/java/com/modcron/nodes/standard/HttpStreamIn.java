@@ -56,7 +56,9 @@ import tools.jackson.databind.JsonNode;
             + " otherwise: 504 when no byte comes within the wait for the first byte; 502 when"
             + " the stream fails before its first byte; 503 when the server has no room for"
             + " another streamed answer (the words say how many it holds; the server setting"
-            + " modcron.connections.memory raises it). After the first byte a stream that stops"
+            + " modcron.connections.memory raises it); 500 when the status is not a number from"
+            + " 200 to 599 or the headers are not an object, as HTTP In answers (the node log"
+            + " says why). After the first byte a stream that stops"
             + " moving is ended by the stream idle time (the server setting streamIdleSeconds),"
             + " and a stream that fails cuts the connection with no clean end, so the sender"
             + " never takes a part for the whole. A sender that hangs up takes the stream down,"
@@ -128,7 +130,8 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
                       + " result path, payload). A value that is a list is sent as that header"
                       + " repeated (Set-Cookie). To change them, set fields on the message before"
                       + " HTTP Request and name them here: once the stream has started its origin"
-                      + " is fixed. Empty sends only Content-Type (from the stream when known).")
+                      + " is fixed. Empty sends only Content-Type (from the stream when known)."
+                      + " Headers that are not an object answer the sender 500.")
           String headers) {
 
     Config(String path, String method, Integer waitSeconds) {
