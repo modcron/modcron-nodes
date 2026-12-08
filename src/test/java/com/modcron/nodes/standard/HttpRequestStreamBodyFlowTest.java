@@ -103,9 +103,6 @@ class HttpRequestStreamBodyFlowTest {
     assertThat(rig.received).singleElement().satisfies(l -> assertThat(l).endsWith(" cut"));
   }
 
-  @org.junit.jupiter.api.Disabled(
-      "Under load, a body stream that fails very early is sometimes answered by the first-byte timer"
-          + " (504) instead of 502; being fixed in the engine")
   @Test
   void aGetWithAStreamedBodyIsRefusedInWords() throws Exception {
     rig = new StreamInRig(null, null);
