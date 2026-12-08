@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -55,6 +56,20 @@ class HttpRequestTlsTest {
 
   static Map<String, Object> config(String method, String url, boolean skip) {
     return Map.of("method", method, "url", url, "timeoutSeconds", 5, "skipTlsChecks", skip);
+  }
+
+  /**
+   * The plugin shares one client per trust while any node holds it, built with the outbound proxy
+   * of the engine that made it. A node an earlier test in this JVM left started keeps that client
+   * (and its proxy, closed by now) alive, so these tests, which use a proxy of their own, start from
+   * no shared client.
+   */
+  @BeforeEach
+  void noSharedClientFromAnEarlierTest() {
+    synchronized (HttpRequestNode.POOLS) {
+      HttpRequestNode.POOLS.values().forEach(p -> p.client.shutdownNow());
+      HttpRequestNode.POOLS.clear();
+    }
   }
 
   @Test

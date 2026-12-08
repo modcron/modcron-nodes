@@ -356,7 +356,7 @@ public class HttpRequestNode
       boolean notArrived = e instanceof java.net.ConnectException || handshakeFailed(e);
       throw new NodeError(
           "The call failed: "
-              + e.getMessage()
+              + Why.of(e)
               + (safeToRepeat(method) || notArrived ? "" : MAY_HAVE_HAPPENED),
           e);
     } catch (InterruptedException e) {
@@ -460,7 +460,7 @@ public class HttpRequestNode
     try {
       out = Path.parse(resultPath).write(in, result);
     } catch (IllegalArgumentException e) {
-      throw new NodeError("Cannot write the answer: " + e.getMessage(), e);
+      throw new NodeError("Cannot write the answer: " + Why.of(e), e);
     }
     return out;
   }
@@ -551,7 +551,7 @@ public class HttpRequestNode
     } catch (IllegalArgumentException e) {
       closeQuietly(response.body());
       release(pool);
-      throw new NodeError("Cannot write the answer: " + e.getMessage(), e);
+      throw new NodeError("Cannot write the answer: " + Why.of(e), e);
     }
     long length = response.headers().firstValueAsLong("content-length").orElse(-1);
     String type = response.headers().firstValue("content-type").orElse(null);
@@ -630,7 +630,7 @@ public class HttpRequestNode
                     r = body.read(b);
                   } catch (IOException e) {
                     throw new NodeError(
-                        "The answer broke off after " + Sizes.bytes(n) + ": " + e.getMessage(), e);
+                        "The answer broke off after " + Sizes.bytes(n) + ": " + Why.of(e), e);
                   }
                   if (r < 0) break;
                   out.write(b, 0, r); // waits while the readers are behind

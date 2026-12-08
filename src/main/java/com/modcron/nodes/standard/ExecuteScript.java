@@ -317,7 +317,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     } catch (NotWhenSimulating e) {
       return Outputs.to("out", target.write(in, preview(host, folder, script, args, env, c, seconds, kib, stdin)));
     } catch (Overloaded e) {
-      throw new NodeError("The script " + folder + "/" + script + " did not start: " + e.getMessage(), e);
+      throw new NodeError("The script " + folder + "/" + script + " did not start: " + Why.of(e), e);
     }
     String ref = folder + "/" + script;
     if (r.timedOut())

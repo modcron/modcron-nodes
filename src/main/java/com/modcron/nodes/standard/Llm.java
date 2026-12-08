@@ -541,7 +541,7 @@ public class Llm implements ProcessNode<Llm.Config> {
       } catch (java.net.http.HttpTimeoutException e) {
         throw new NodeError("The call took longer than " + timeout + " seconds", e);
       } catch (IOException e) {
-        throw new NodeError("The call failed: " + e.getMessage(), e);
+        throw new NodeError("The call failed: " + Why.of(e), e);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         throw new NodeError("The call was interrupted", e);

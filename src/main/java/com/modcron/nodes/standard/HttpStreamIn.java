@@ -404,7 +404,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       try {
         out = reply.open(head.status(), head.headers(), head.length());
       } catch (IOException e) {
-        throw new NodeError("The caller went away before the answer started: " + e.getMessage(), e);
+        throw new NodeError("The caller went away before the answer started: " + Why.of(e), e);
       }
       long written = 0;
       boolean clean = false;

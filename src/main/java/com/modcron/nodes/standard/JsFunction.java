@@ -776,9 +776,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         throw new NodeError("Syntax error in the script: " + e.getMessage(), e);
       }
       if (e.isGuestException()) {
-        throw new NodeError("The script failed: " + e.getMessage(), e);
+        throw new NodeError("The script failed: " + Why.of(e), e);
       }
-      throw new NodeError("The script could not run: " + e.getMessage(), e);
+      throw new NodeError("The script could not run: " + Why.of(e), e);
     } catch (IllegalStateException e) {
       // The watchdog closed the context while the script was between steps.
       throw new NodeError("The script ran longer than the time limit of " + limit + " ms", e);

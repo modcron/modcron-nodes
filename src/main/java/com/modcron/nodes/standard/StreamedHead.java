@@ -102,7 +102,7 @@ record StreamedHead(int status, Map<String, List<String>> headers, long length) 
         value = text.isBlank() ? null : Json.MAPPER.readTree(text);
       }
     } catch (IllegalArgumentException e) {
-      throw new NodeError("The answer headers cannot be read: " + e.getMessage(), e);
+      throw new NodeError("The answer headers cannot be read: " + Why.of(e), e);
     } catch (RuntimeException e) {
       throw new NodeError("The answer headers are not a JSON object", e);
     }
