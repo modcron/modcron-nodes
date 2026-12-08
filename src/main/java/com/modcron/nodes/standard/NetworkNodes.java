@@ -50,6 +50,13 @@ final class NetworkNodes {
 
   static final int DEFAULT_MAX_FRAME_KIB = 1024;
   static final int MAX_FRAME_KIB = 16 * 1024;
+
+  /**
+   * A listening node's default largest frame, and what a socket allows unless the operator raised
+   * it.
+   */
+  static final int SOCKET_FRAME_KIB = 64;
+
   static final double DEFAULT_CONNECT_SECONDS = 10;
   static final double DEFAULT_READ_SECONDS = 30;
   static final double DEFAULT_WRITE_SECONDS = 30;
@@ -116,8 +123,7 @@ final class NetworkNodes {
   static final String CONNECT_HELP = "How long making the connection may take, in seconds.";
   static final String READ_HELP =
       "How long to wait for a whole frame, in seconds, from the start of the request.";
-  static final String WRITE_HELP =
-      "How long writing may wait for a slow device, in seconds.";
+  static final String WRITE_HELP = "How long writing may wait for a slow device, in seconds.";
 
   private NetworkNodes() {}
 
@@ -133,7 +139,11 @@ final class NetworkNodes {
       case "UTF-16" -> StandardCharsets.UTF_16BE;
       default ->
           throw new IllegalArgumentException(
-              "Unknown encoding '" + name + "': choose one of " + String.join(", ", ENCODINGS) + ".");
+              "Unknown encoding '"
+                  + name
+                  + "': choose one of "
+                  + String.join(", ", ENCODINGS)
+                  + ".");
     };
   }
 
@@ -296,7 +306,9 @@ final class NetworkNodes {
     /** For a simulated run's line: "", " with TLS", or " with TLS, not checking its certificate". */
     String tlsWords() {
       if (!tlsOn()) return "";
-      return trust() == TlsTrust.UNVERIFIED ? " with TLS, not checking its certificate" : " with TLS";
+      return trust() == TlsTrust.UNVERIFIED
+          ? " with TLS, not checking its certificate"
+          : " with TLS";
     }
 
     /** Whether the device's certificate is checked: unless the option is on, with TLS. */
@@ -321,10 +333,16 @@ final class NetworkNodes {
     void check(List<Problem> problems, boolean reads) {
       checkHost(host, problems);
       checkPort(port, problems);
+      checkFraming(problems, reads);
+    }
+
+    /** The encoding, the framing and the largest frame, without the device. */
+    void checkFraming(List<Problem> problems, boolean reads) {
       String e = encodingProblem(encoding);
       if (e != null) problems.add(Problem.error("encoding", e));
       if (!FRAMINGS.contains(framingName())) {
-        problems.add(Problem.error("framing", "Choose one of " + String.join(", ", FRAMINGS) + "."));
+        problems.add(
+            Problem.error("framing", "Choose one of " + String.join(", ", FRAMINGS) + "."));
       }
       if (maxFrameKib != null && (maxFrameKib < 1 || maxFrameKib > MAX_FRAME_KIB)) {
         problems.add(
@@ -340,10 +358,12 @@ final class NetworkNodes {
         }
         case FRAMING_FIXED -> {
           if (fixedBytes == null || fixedBytes < 1) {
-            problems.add(Problem.error("fixedBytes", "A frame length of at least 1 byte is required."));
+            problems.add(
+                Problem.error("fixedBytes", "A frame length of at least 1 byte is required."));
           } else if (fixedBytes > maxFrameBytes()) {
             problems.add(
-                Problem.error("fixedBytes", "A fixed frame cannot be larger than the largest frame."));
+                Problem.error(
+                    "fixedBytes", "A fixed frame cannot be larger than the largest frame."));
           }
         }
         case FRAMING_PREFIX -> {
@@ -472,7 +492,8 @@ final class NetworkNodes {
                     + (p.headerBytes() == 1 ? " byte" : " bytes")
                     + ".");
           }
-          for (int i = p.headerBytes() - 1; i >= 0; i--) out.write((int) (length >> (8 * i)) & 0xFF);
+          for (int i = p.headerBytes() - 1; i >= 0; i--)
+            out.write((int) (length >> (8 * i)) & 0xFF);
           out.writeBytes(body);
         }
         case Framing.WhateverArrives w -> out.writeBytes(body);
@@ -492,7 +513,8 @@ final class NetworkNodes {
                   + p.headerBytes()
                   + (p.headerBytes() == 1 ? " byte" : " bytes")
                   + (p.includesHeader() ? ", counting itself" : "");
-          case Framing.WhateverArrives w -> "whatever arrives, quiet for " + w.idle().toMillis() + " ms";
+          case Framing.WhateverArrives w ->
+              "whatever arrives, quiet for " + w.idle().toMillis() + " ms";
         };
       } catch (IllegalArgumentException e) {
         return framingName();
@@ -627,7 +649,8 @@ final class NetworkNodes {
         sb.append(c);
         continue;
       }
-      if (i + 1 >= s.length()) throw new IllegalArgumentException("A delimiter cannot end in a backslash.");
+      if (i + 1 >= s.length())
+        throw new IllegalArgumentException("A delimiter cannot end in a backslash.");
       char n = s.charAt(++i);
       switch (n) {
         case 'r' -> sb.append('\r');
@@ -650,7 +673,8 @@ final class NetworkNodes {
           "Hex is pairs of digits, such as 03 or 0d 0a; this is not: " + s);
     }
     byte[] b = new byte[t.length() / 2];
-    for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(t.substring(2 * i, 2 * i + 2), 16);
+    for (int i = 0; i < b.length; i++)
+      b[i] = (byte) Integer.parseInt(t.substring(2 * i, 2 * i + 2), 16);
     return b;
   }
 }

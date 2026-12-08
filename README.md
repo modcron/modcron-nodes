@@ -39,6 +39,9 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | UDP Out | `udp-out` | processing node | Sends the message's data to a device as one UDP datagram |
 | Date/Time | `date-time` | processing node | Reads, writes, adds to, compares and converts dates and times (ISO-8601, patterns, epoch), by the calendar of a time zone |
 | Zip | `zip` | processing node | Packs attachments or text into a zip or gzip, or unpacks a zip or gzip into attachments, in memory, within limits |
+| TCP In | `tcp-in` | trigger | Receives frames over TCP on a socket the server's operator has named (lines, delimiter, fixed length, length prefix or as it arrives) |
+| TCP Response | `tcp-response` | processing node | Answers the sender TCP In or UDP In received a message from, on the same connection |
+| UDP In | `udp-in` | trigger | Receives UDP datagrams on a socket the server's operator has named, one message each |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
 
@@ -78,6 +81,18 @@ One node on `java.time` alone, with an *Operation*: `now`, `parse`, `format`, `a
 - **Clock changes.** A local time that does not exist (the clock goes forward) moves to the later valid time: 01:30 on 29 March 2026 in `Europe/London` becomes 02:30 +01:00. A local time that happens twice (the clock goes back) takes the earlier offset: 01:30 on 25 October 2026 in `Europe/London` is +01:00, or +00:00 when *Local time that happens twice* is `later`.
 - **Errors.** A value that cannot be read goes to the error output with the value and the format expected, with an example.
 - **Tests** (`DateTimeTest`) run on a fixed clock, with the server's zone set, and cover leap years, month ends, both clock changes of 2026 in `Europe/London` and `America/New_York`, and every unit.
+### Listening: TCP In and UDP In
+
+TCP In and UDP In never open a port. The server's operator names the sockets flows may listen on (a port, TCP or UDP, which namespaces may use it, and for TCP how many connections it holds at once and how large a frame), and the node's *Socket* field picks one of them. One node at a time listens on a socket.
+
+- **Message.** The payload is `{payload, peer: {address, port}, connection}`; for TCP also `sequence`, which counts the frames of that connection from 1. `payload` is the frame (or datagram) as text in *Encoding* (default UTF-8; bytes that are not valid in it become U+FFFD and are logged); with *As bytes* it is an attachment named `payload` and the payload has `size` instead. Tagged `tcp-in` or `udp-in`.
+- **Socket field.** TCP In offers and accepts only TCP sockets, UDP In only UDP ones: the draft check refuses the other kind.
+- **TCP framing** is the same choice as TCP Request: lines (default), delimiter, fixed length, length prefix or whatever arrives.
+- **Limits (TCP).** *Max frame size* (64 KiB), *Max connections* (16) and *Idle close* (5 minutes, 0 for never) are the node's own, and the first two can only tighten the socket's (the operator's `max-frame-bytes`, 64 KiB unless raised, at most 1 MiB; `max-connections`, 100 unless changed): a value above it stops the node from starting, in words that name what the socket allows. A sender that goes past the frame size is cut off and its connection closed; a connection past Max connections is closed as it is accepted, and counted in the server's status. The server also charges each open connection 32 KiB and the frame size against its memory for connections, and turns one away, counted, when that has run out. A connection stays open until the sender closes it, is idle for *Idle close* or the node stops. *Report connections* adds the outputs `opened` and `closed`.
+- **Workers.** Neither trigger sets `oneWorker`: a trigger has no workers (the draft check refuses more than one on it). TCP Response keeps no state between messages (the engine writes to one connection one at a time), so it runs as several workers too.
+- **When the flow is behind.** TCP waits: that connection is not read until the flow takes the frame, so the sender is slowed and nothing is lost. UDP has no way to slow a sender: datagrams that arrive while the flow has no room are dropped and counted, and the node's alarm says so.
+- **A simulated run** does not run a trigger.
+- **TCP Response** answers the sender of a message TCP In or UDP In made, on the connection its `connection` names (`{{payload.connection}}` by default), framed as *Framing* says for TCP and as one datagram for UDP. A connection that is closed or gone gives the error output in words. *Close after reply* closes the TCP connection once the answer is written. A simulated run sends and closes nothing.
 
 ## How Split marks its parts (for Join)
 

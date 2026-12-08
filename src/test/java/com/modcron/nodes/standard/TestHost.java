@@ -350,6 +350,15 @@ class TestHost<C extends Record> implements TriggerHost<C> {
   java.net.URI wsConnectUrl;
   Map<String, String> wsConnectHeaders;
   com.modcron.node.WebSocketHandler wsHandler;
+
+  /** What {@code sockets()} gives: a stand-in that keeps the node's handler. */
+  com.modcron.node.SocketSource sockets;
+
+  @Override
+  public com.modcron.node.SocketSource sockets() {
+    if (sockets == null) throw new UnsupportedOperationException("No sockets in this test");
+    return sockets;
+  }
   int wsConnects;
   boolean wsRegistrationClosed;
 
