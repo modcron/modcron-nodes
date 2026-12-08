@@ -37,6 +37,9 @@ final class UndeclaredAssignments {
           "throw", "true", "try", "typeof", "var", "void", "while", "with", "yield", "await",
           "async", "of", "static", "get", "set");
 
+  /** The names a script reaches the global object by. */
+  private static final Set<String> GLOBAL_OBJECT = Set.of("globalThis", "window", "self");
+
   private static final Set<String> ASSIGNMENTS =
       Set.of(
           "=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "&&=",
@@ -55,6 +58,15 @@ final class UndeclaredAssignments {
    * Empty when the script cannot be scanned (an unclosed string or comment: the parse reports it).
    */
   static List<String> in(String code) {
+    return in(code, Set.of());
+  }
+
+  /**
+   * As {@link #in(String)}, and also a new name set on the global object ({@code globalThis.total =
+   * 0}, {@code window.} or {@code self.} likewise): one that is not among {@code builtIns}, the
+   * names the global object has.
+   */
+  static List<String> in(String code, Set<String> builtIns) {
     List<Token> tokens;
     try {
       tokens = tokens(code);
@@ -71,7 +83,20 @@ final class UndeclaredAssignments {
       }
       Token before = i > 0 ? tokens.get(i - 1) : null;
       if (before != null && (is(before, ".") || is(before, "?."))) {
-        continue; // a property
+        // a property, unless it is a new name set on the global object (globalThis.total = 0)
+        Token owner = i > 1 ? tokens.get(i - 2) : null;
+        Token ownerBefore = i > 2 ? tokens.get(i - 3) : null;
+        boolean onGlobal =
+            is(before, ".")
+                && owner != null
+                && owner.kind() == Kind.NAME
+                && GLOBAL_OBJECT.contains(owner.text())
+                && !declared.contains(owner.text())
+                && (ownerBefore == null
+                    || !(is(ownerBefore, ".") || is(ownerBefore, "?.")));
+        if (!onGlobal || builtIns.contains(t.text())) {
+          continue;
+        }
       }
       Token after = i + 1 < tokens.size() ? tokens.get(i + 1) : null;
       boolean assigned = after != null && after.kind() == Kind.PUNCT
@@ -115,6 +140,12 @@ final class UndeclaredAssignments {
       Token before = i > 0 ? tokens.get(i - 1) : null;
       if (before != null && (is(before, ".") || is(before, "?."))) {
         continue; // a property of something else
+      }
+      if (GLOBAL_OBJECT.contains(t.text())
+          && i + 2 < tokens.size() && is(tokens.get(i + 1), ".")
+          && tokens.get(i + 2).kind() == Kind.NAME
+          && !globals.contains(tokens.get(i + 2).text())) {
+        continue; // a new global, not a built-in: in() names it
       }
       StringBuilder path = new StringBuilder(t.text());
       int j = i + 1;

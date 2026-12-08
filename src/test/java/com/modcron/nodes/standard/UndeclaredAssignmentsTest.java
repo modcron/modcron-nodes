@@ -77,6 +77,23 @@ class UndeclaredAssignmentsTest {
   }
 
   @Test
+  void aNewNameSetOnTheGlobalObjectIsUndeclaredNotABuiltIn() {
+    var globals = java.util.Set.of("globalThis", "Math", "JSON");
+    assertThat(UndeclaredAssignments.in("globalThis.gx = 1; window.wx++; return message;", globals))
+        .containsExactly("gx", "wx");
+    assertThat(UndeclaredAssignments.builtInWrites("globalThis.gx = 1; return message;", globals))
+        .isEmpty();
+    // a built-in reached through it is a built-in write, and o.globalThis.x a plain property
+    assertThat(UndeclaredAssignments.in("globalThis.Math = 1; o.globalThis.y = 2;", globals))
+        .isEmpty();
+    assertThat(UndeclaredAssignments.builtInWrites("globalThis.Math = 1;", globals))
+        .containsExactly("globalThis.Math");
+    // a declared globalThis is the script's own
+    assertThat(UndeclaredAssignments.in("var globalThis = {}; globalThis.z = 1;", globals))
+        .isEmpty();
+  }
+
+  @Test
   void codeThatCannotBeScannedGivesNothing() {
     assertThat(in("var s = 'open; total = 1;")).isEmpty();
     assertThat(in("/* open total = 1;")).isEmpty();

@@ -790,6 +790,13 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           }
         }
         own(Promise.prototype, 'Promise.prototype', ['constructor']);
+        // The symbol registry is the engine's, shared by every realm and never emptied: a key given
+        // to Symbol.for stays for the life of the server, so new keys would grow it without end.
+        __define(Symbol, 'for', { writable: false, enumerable: false, configurable: false,
+          value: function(){
+            throw new __TypeError('Symbol.for keeps every key for the life of the server, so a JS'
+              + ' Function cannot use it: use a local Symbol() or a string key.');
+          } });
         // A name that is not a global cannot become one, also in a script that is not in strict
         // mode: `total = 0` with no declaration would set a global, and says so instead.
         var g = globalThis;
@@ -867,8 +874,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * A realm is replaced after a message when the heap the server holds after its latest garbage
    * collection is above this part of its largest heap. The polyglot library cannot say how much of
    * the heap one realm holds, so the server's own figure stands in for it: when the heap is that
-   * full, a realm that has handled {@link #heapRealmMessages} messages gives back whatever it holds
-   * (a frozen realm can still grow: the symbol registry, Symbol.for, keeps every key it is given).
+   * full, a realm that has handled {@link #heapRealmMessages} messages gives back whatever it holds.
    * Not a setting; a test changes it.
    */
   static volatile double heapBound = 0.75;
@@ -885,6 +891,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * (one holds about 100 KB). Not a setting; a test shortens it.
    */
   static volatile long realmIdleMillis = 60_000;
+
+  /** Run when a realm has been built, before any message uses it: a test makes it slow. */
+  static volatile Runnable realmBuilt;
 
   /** How many realms were made since the plugin loaded (for tests). */
   static final java.util.concurrent.atomic.AtomicLong realmsMade =
@@ -939,6 +948,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       } catch (RuntimeException e) {
         close();
         throw e;
+      }
+      Runnable slow = realmBuilt;
+      if (slow != null) {
+        slow.run();
       }
       realmsMade.incrementAndGet();
     }
@@ -1798,7 +1811,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           globals.addAll(Set.of("console", "print", "printErr"));
           problems.addAll(
               undeclared(
-                  UndeclaredAssignments.in(config.code()),
+                  UndeclaredAssignments.in(config.code(), globals),
                   UndeclaredAssignments.builtInWrites(config.code(), globals),
                   globals));
         }

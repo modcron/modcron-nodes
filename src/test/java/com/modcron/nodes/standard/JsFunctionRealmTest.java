@@ -17,6 +17,7 @@ class JsFunctionRealmTest {
   void bounds() {
     JsFunction.realmMessages = 10_000;
     JsFunction.realmIdleMillis = 60_000;
+    JsFunction.realmBuilt = null;
   }
 
   JsFunction.Config cfg(String code) {
@@ -99,6 +100,12 @@ class JsFunctionRealmTest {
                 + " use context.flow or context.node.)");
     assertThat(problems.get(1).message()).startsWith("`JSON` is a global, and globals cannot");
     assertThat(node.validate(cfg("let total = 0; total++; return message;"), null)).isEmpty();
+    // a new name on the global object gets the run time's words, not a built-in's
+    assertThat(node.validate(cfg("globalThis.gx = 1; return message;"), null))
+        .extracting(com.modcron.node.Problem::message)
+        .containsExactly(
+            "`gx` is not declared: write `let gx = …`. (To keep a value between messages use"
+                + " context.flow or context.node.)");
     // at most five names, then one line for the rest
     var many = node.validate(cfg("a=1; b=1; c=1; d=1; e=1; f=1; g=1; return message;"), null);
     assertThat(many).hasSize(6);
@@ -135,6 +142,21 @@ class JsFunctionRealmTest {
                     + " message.payload.JSON = 1; return message;"),
                 null))
         .isEmpty();
+  }
+
+  @Test
+  void symbolForIsRefusedInWordsAndSymbolsOtherwiseWork() throws Exception {
+    assertThat(error("Symbol.for('k'); return message;").getMessage())
+        .isEqualTo(
+            "The script failed: TypeError: Symbol.for keeps every key for the life of the server,"
+                + " so a JS Function cannot use it: use a local Symbol() or a string key.");
+    assertThat(
+            payload(
+                    "var s = Symbol('k'); var o = {}; o[s] = 1;"
+                        + " return {payload: [Symbol.keyFor(s) === undefined, o[s],"
+                        + " typeof Symbol.iterator]};")
+                .toString())
+        .isEqualTo("[true,1,\"symbol\"]");
   }
 
   @Test
@@ -324,6 +346,42 @@ class JsFunctionRealmTest {
     assertThat(payload("return {payload: {ok: true}};").get("ok").asBoolean()).isTrue();
     assertThat(made()).isEqualTo(before + 1);
     assertThat(JsFunction.watchdogQueued()).isZero();
+  }
+
+  /**
+   * Building and freezing a realm (the first message, or the first after the idle release) can take
+   * a second on a small board: the script's time limit starts only once the realm is there.
+   */
+  @Test
+  void buildingTheRealmIsNotCountedAgainstTheTimeLimit() throws Exception {
+    JsFunction.realmIdleMillis = 100;
+    JsFunction.realmBuilt =
+        () -> {
+          try {
+            Thread.sleep(400);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    var host = new TestHost<>(new JsFunction.Config("return {payload: 1};", null, 50));
+    var n = new JsFunction();
+    n.start(host);
+    try {
+      long before = made();
+      assertThat(n.onMessage(TestMessage.of("{}"), host).emissions()).hasSize(1); // first
+      for (int i = 0; i < 100 && n.hasRealm(); i++) {
+        Thread.sleep(50);
+      }
+      assertThat(n.hasRealm()).isFalse();
+      assertThat(n.onMessage(TestMessage.of("{}"), host).emissions()).hasSize(1); // after idle
+      assertThat(made()).isEqualTo(before + 2);
+      // the limit still stops the script itself
+      var runaway = new TestHost<>(new JsFunction.Config("while(true){}", null, 50));
+      assertThatThrownBy(() -> n.onMessage(TestMessage.of("{}"), runaway))
+          .hasMessageContaining("time limit of 50 ms");
+    } finally {
+      n.stop(host);
+    }
   }
 
   @Test
