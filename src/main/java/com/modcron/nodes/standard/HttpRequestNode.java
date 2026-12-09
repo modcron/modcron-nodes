@@ -191,7 +191,10 @@ public class HttpRequestNode
                   "message: the whole answer in the message (at most 10 MB), by 'out'. stream:"
                       + " the body as it arrives, any size, on the stream output 'stream'; the"
                       + " time limit is then for the answer to start (its status and headers), and"
-                      + " a body that stops moving is ended by the stream's idle time.")
+                      + " a body that stops moving is ended by the stream's idle time. When the"
+                      + " body breaks off, the error output's copy carries the answer's status and"
+                      + " headers at the result path, not the request: to reconnect from the error"
+                      + " output, keep the request elsewhere first (a Change node before this one).")
           String answerAs,
       @Field(
               label = "Method path",
