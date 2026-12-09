@@ -321,7 +321,6 @@ class HttpInAndScheduleTest {
     assertThat(late.answer.status()).isEqualTo(504);
   }
 
-  /** Only a body read as JSON reserves working memory for its tree (a CSV or XML upload none). */
   @Test
   void theListenerIsToldWhatALargeJsonBodyWillNeedBeforeItIsRead() {
     long large = 2L << 20;
@@ -333,6 +332,7 @@ class HttpInAndScheduleTest {
     assertThat(HttpIn.bodyNeed("application/json", 1000)).isZero();
   }
 
+  /** Only a body read as JSON reserves working memory for its tree (a CSV or XML upload none). */
   @Test
   void onlyABodyReadAsJsonReservesForItsTree() {
     assertThat(HttpIn.parsesAsJson(request("{}", "application/json"), "{}")).isTrue();
