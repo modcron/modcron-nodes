@@ -207,7 +207,8 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
             .listen(
                 method.equals("ANY") ? "*" : method,
                 normalise(config.path()),
-                (request, reply) -> handle(host, request, reply));
+                (request, reply) -> handle(host, request, reply),
+                HttpIn::bodyNeed);
   }
 
   @Override
@@ -245,7 +246,13 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
         text.length() < PARSE_RESERVE_FROM || !parsesAsJson(request, text)
             ? 0
             : MemoryEstimate.jsonText(text.length());
-    try (MemoryLease parse = WorkWait.reserve(host.memory(), parsed, PARSE_HINT)) {
+    // a body sent without a Content-Length could not be told before it was read: its memory is
+    // asked for without waiting, so it never holds the listener's room while it waits
+    boolean chunked = request.header("Content-Length") == null;
+    try (MemoryLease parse =
+        chunked && parsed > 0
+            ? WorkWait.now(host.memory(), parsed, CHUNKED_HINT)
+            : WorkWait.reserve(host.memory(), parsed, PARSE_HINT)) {
       message = host.newMessage(describe(request, text));
     } catch (Json.TooDeepException e) {
       reply.send(HttpReply.text(400, "The body is " + Json.TOO_DEEP_TEXT + "."));
@@ -472,6 +479,19 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
   static JsonNode describe(HttpRequest request) {
     return describe(request, request.bodyText());
   }
+
+  /**
+   * What a body will need of working memory, told to the listener before it is read: its
+   * parse, for a JSON body of 64 KiB or more, as {@link #parsesAsJson} reads it.
+   */
+  static long bodyNeed(String contentType, long length) {
+    String type = contentType == null ? "" : contentType.toLowerCase();
+    if (length < PARSE_RESERVE_FROM || !(type.contains("json") || type.isEmpty())) return 0;
+    return MemoryEstimate.jsonText(length);
+  }
+
+  private static final String CHUNKED_HINT =
+      "Send the body with a Content-Length to be told before it is sent.";
 
   /** Whether a body is read as JSON (a JSON type, or none), as {@link #describe} reads it. */
   static boolean parsesAsJson(HttpRequest request, String text) {

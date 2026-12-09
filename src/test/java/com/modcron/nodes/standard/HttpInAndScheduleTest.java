@@ -323,6 +323,17 @@ class HttpInAndScheduleTest {
 
   /** Only a body read as JSON reserves working memory for its tree (a CSV or XML upload none). */
   @Test
+  void theListenerIsToldWhatALargeJsonBodyWillNeedBeforeItIsRead() {
+    long large = 2L << 20;
+    assertThat(HttpIn.bodyNeed("application/json", large))
+        .isEqualTo(com.modcron.node.MemoryEstimate.jsonText(large));
+    assertThat(HttpIn.bodyNeed(null, large))
+        .isEqualTo(com.modcron.node.MemoryEstimate.jsonText(large));
+    assertThat(HttpIn.bodyNeed("text/csv", large)).isZero();
+    assertThat(HttpIn.bodyNeed("application/json", 1000)).isZero();
+  }
+
+  @Test
   void onlyABodyReadAsJsonReservesForItsTree() {
     assertThat(HttpIn.parsesAsJson(request("{}", "application/json"), "{}")).isTrue();
     assertThat(HttpIn.parsesAsJson(request("{}", "application/vnd.x+json"), "{}")).isTrue();

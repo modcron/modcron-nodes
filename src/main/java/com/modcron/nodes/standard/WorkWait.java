@@ -51,6 +51,16 @@ final class WorkWait {
     }
   }
 
+  /** Reserves without waiting, with the same words as {@link #reserve}. */
+  static MemoryLease now(NodeMemory memory, long bytes, String hint) throws Overloaded {
+    long began = System.nanoTime();
+    try {
+      return memory.reserve(bytes);
+    } catch (Overloaded e) {
+      throw said(e, began, hint);
+    }
+  }
+
   /** Grows a lease, waiting for room, with the same words as {@link #reserve}. */
   static void grow(MemoryLease lease, long more, String hint) throws Overloaded {
     long began = System.nanoTime();
