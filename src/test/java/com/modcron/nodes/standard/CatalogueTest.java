@@ -50,6 +50,8 @@ class CatalogueTest {
       UdpIn.class,
       DateTime.class,
       Zip.class,
+      Encrypt.class,
+      AgeKeyPair.class,
       Sign.class,
       SigningKey.class,
       ExecuteScript.class,
@@ -71,7 +73,7 @@ class CatalogueTest {
     try {
       var services = engine.monitor().serviceTypes();
       assertThat(services.stream().map(t -> t.id()).toList())
-          .containsExactlyInAnyOrder("mqtt-broker", "llm-endpoint", "secret-key", "script-secret", "signing-key");
+          .containsExactlyInAnyOrder("mqtt-broker", "llm-endpoint", "secret-key", "script-secret", "age-key-pair", "signing-key");
       for (var st : services) {
         assertThat(st.fields())
             .as(st.id())
@@ -82,7 +84,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(40);
+    assertThat(types).hasSize(41);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();

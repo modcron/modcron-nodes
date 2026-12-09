@@ -358,14 +358,19 @@ final class Unpacking {
    * growing by doubling, each time asking first. Hands them over without a copy when they fill the
    * array exactly.
    */
-  private static final class Bytes extends ByteArrayOutputStream {
+  static final class Bytes extends ByteArrayOutputStream {
     private final MemoryLease lease;
     private long reserved;
 
     Bytes(long declared, MemoryLease lease) throws NodeError {
+      this(declared, MAX_ENTRY_BYTES, lease);
+    }
+
+    /** Sized from {@code declared} when it is known and at most {@code cap}. */
+    Bytes(long declared, long cap, MemoryLease lease) throws NodeError {
       super(0);
       this.lease = lease;
-      int size = declared >= 0 && declared <= MAX_ENTRY_BYTES ? (int) declared : 8 * 1024;
+      int size = declared >= 0 && declared <= cap ? (int) declared : 8 * 1024;
       reserve(MemoryEstimate.bytes(size));
       buf = new byte[size];
     }
@@ -397,7 +402,7 @@ final class Unpacking {
   }
 
   /** A refusal of working memory while the bytes were being written. */
-  private static final class GrowRefused extends RuntimeException {
+  static final class GrowRefused extends RuntimeException {
     private static final long serialVersionUID = 1L;
     final NodeError error;
 
