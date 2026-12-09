@@ -686,7 +686,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           // message with its texts emptied) keep that, not the whole message.
           var __first = __names == null ? null : __parse(__names);
           var message = __parse(__msg);
-          if (__first === message) { return null; } // never: it keeps the first parse until here
+          // Read after the message's parse, so the shape's parse stays reachable until then (a call
+          // to a function that does nothing could be dropped by a compiler; a comparison cannot).
+          if (__first === message) { return null; }
           if (message.error !== null && message.error !== undefined) { __frozen(message.error); }
           var __lookup = function(kind, arg){
             var r = __hop(kind, arg);
@@ -1339,7 +1341,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   /**
    * From this many characters of message text a message's property names are met first in its
-   * shape ({@link #names}): below it, what a name keeps is small anyway.
+   * shape ({@link #names}). Below it a new name may keep the text of the message it came in, at
+   * most this many characters a name, and the engine lets those go as it meets other names: 100,000
+   * messages of 10 KiB, each with a new name, stayed within 17 MiB at 128 MB.
    */
   static final int NAMES_FROM = 64 * 1024;
 
