@@ -51,26 +51,17 @@ final class XmlReader {
       InputSource source, Options options, String words, WorkBudget budget)
       throws NodeError {
     Handler handler = new Handler(options, budget);
+    Held p = null;
+    boolean clean = false;
     try {
-      SAXParserFactory f = SAXParserFactory.newDefaultInstance(); // the JDK's, never one from a jar
-      f.setNamespaceAware(false); // prefixes are kept as written
-      f.setValidating(false);
-      f.setXIncludeAware(false);
-      f.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-      f.setFeature("http://xml.org/sax/features/external-general-entities", false);
-      f.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-      f.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
-      SAXParser p = f.newSAXParser();
-      p.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
-      p.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
-      // secure processing caps the depth at 100; the depth limit of this node is the one that counts
-      p.setProperty("jdk.xml.maxElementDepth", "0");
-      XMLReader r = p.getXMLReader();
+      p = borrow();
+      XMLReader r = p.parser.getXMLReader();
       r.setProperty("http://xml.org/sax/properties/lexical-handler", handler);
       r.setContentHandler(handler);
       r.setErrorHandler(handler);
       r.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("")));
       r.parse(source);
+      clean = true;
     } catch (SAXParseException e) {
       throw new NodeError(
           "The XML in "
@@ -89,8 +80,104 @@ final class XmlReader {
       throw new NodeError("The XML in " + words + " cannot be read: " + FileNodes.words(e), e);
     } catch (ParserConfigurationException e) {
       throw new NodeError("The JDK's XML parser cannot be set up safely: " + e.getMessage(), e);
+    } finally {
+      // only a parser that finished a document is kept; one that stopped part-way is dropped
+      if (p != null && clean) giveBack(p, handler.names.size());
     }
     return handler.result;
+  }
+
+  /** Parsers kept between documents: set up once, so a message does not pay for building one. */
+  private static final java.util.concurrent.ConcurrentLinkedQueue<Held> IDLE =
+      new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+  /**
+   * A kept parser and the names its symbol table has taken in all the documents it has read: a reset
+   * does not empty the table, so it grows over the parser's whole life, and a parser that has taken
+   * more than {@link #MANY_NAMES} is dropped, not kept.
+   */
+  private static final class Held {
+    final SAXParser parser;
+    int names;
+
+    Held(SAXParser parser) {
+      this.parser = parser;
+    }
+  }
+
+  private static final java.util.concurrent.atomic.AtomicInteger IDLE_COUNT =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  /** The most parsers kept; more than the workers at work at once only hold memory. */
+  static final int KEPT = 16;
+
+  /**
+   * A parser that has seen more distinct names than this, in all its documents together (each
+   * document's count is added, so a name repeated across documents is counted again: it errs towards
+   * dropping), is not kept: its symbol table, which a reset does not shrink, holds every element and
+   * attribute name it has read, about 0.14 MiB for 1,000 names and over 5 MiB for 50,000, and a kept
+   * parser's memory is outside any lease.
+   */
+  static final int MANY_NAMES = 1_000;
+
+  /** Lets go of every kept parser: for tests. */
+  static void clearKept() {
+    IDLE.clear();
+    IDLE_COUNT.set(0);
+  }
+
+  /** How many parsers are kept now: for tests. */
+  static int kept() {
+    return IDLE_COUNT.get();
+  }
+
+  /**
+   * A parser with the secure settings: a kept one, reset, or a new one. What is set on the parser
+   * itself is set again each time: a reset parser is only promised to be as the factory made it.
+   */
+  private static Held borrow() throws ParserConfigurationException, SAXException {
+    Held held = IDLE.poll();
+    SAXParser p;
+    if (held != null) {
+      IDLE_COUNT.decrementAndGet();
+      p = held.parser;
+      p.reset();
+    } else {
+      SAXParserFactory f = SAXParserFactory.newDefaultInstance(); // the JDK's, never one from a jar
+      f.setNamespaceAware(false); // prefixes are kept as written
+      f.setValidating(false);
+      f.setXIncludeAware(false);
+      f.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+      f.setFeature("http://xml.org/sax/features/external-general-entities", false);
+      f.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+      f.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+      p = f.newSAXParser();
+      held = new Held(p);
+    }
+    p.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+    p.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+    // secure processing caps the depth at 100; the depth limit of this node is the one that counts
+    p.setProperty("jdk.xml.maxElementDepth", "0");
+    return held;
+  }
+
+  /**
+   * Keeps a parser that finished a document, unless its symbol table has taken too many names in all
+   * (this document's {@code names} are added); it lets go of the document's handler first.
+   */
+  private static void giveBack(Held held, int names) {
+    held.names += names;
+    if (held.names > MANY_NAMES) return;
+    try {
+      held.parser.reset(); // drops the handlers, so a kept parser holds nothing of the document
+    } catch (RuntimeException e) {
+      return; // a parser that cannot be reset is not kept (and its result is not hidden by the failure)
+    }
+    if (IDLE_COUNT.incrementAndGet() > KEPT) {
+      IDLE_COUNT.decrementAndGet();
+      return;
+    }
+    IDLE.add(held);
   }
 
   private static String at(int line, int column) {
@@ -119,6 +206,8 @@ final class XmlReader {
     final List<Frame> stack = new ArrayList<>();
     Locator locator;
     long elements;
+    /** The distinct element and attribute names seen, counted up to {@link #MANY_NAMES}: the parser's symbol table holds them. */
+    final Set<String> names = new HashSet<>();
     JsonNode result;
     final WorkBudget budget;
 
@@ -151,6 +240,10 @@ final class XmlReader {
       return c < 0 ? qName : qName.substring(c + 1);
     }
 
+    private void noteName(String name) {
+      if (names.size() <= MANY_NAMES) names.add(name);
+    }
+
     @Override
     public void startElement(String uri, String localName, String qName, Attributes atts)
         throws SAXException {
@@ -172,9 +265,11 @@ final class XmlReader {
                 + where()
                 + ".");
       budget.add(200 + 120L * atts.getLength());
+      noteName(qName);
       Frame f = new Frame(local(qName));
       for (int i = 0; i < atts.getLength(); i++) {
         String an = atts.getQName(i);
+        noteName(an);
         if (o.stripNamespaces() && (an.equals("xmlns") || an.startsWith("xmlns:"))) continue;
         String key = o.attributePrefix() + local(an);
         if (f.object == null) f.object = j.objectNode();
