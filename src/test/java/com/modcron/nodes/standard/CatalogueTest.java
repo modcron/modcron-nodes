@@ -17,6 +17,7 @@ class CatalogueTest {
       HttpRequestNode.class,
       HttpResponse.class,
       Change.class,
+      Template.class,
       Router.class,
       JsFunction.class,
       Transform.class,
@@ -83,7 +84,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(41);
+    assertThat(types).hasSize(42);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
@@ -112,6 +113,32 @@ class CatalogueTest {
                 .orElseThrow()
                 .shortName())
         .isEqualTo("JS f()");
+  }
+
+  @Test
+  void templatesTextGetsThePathPickerOfOtherTemplateFields() {
+    Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
+    engine.start();
+    List<NodeTypeInfo> types;
+    try {
+      types = engine.monitor().nodeTypes();
+    } finally {
+      engine.shutdown(java.time.Duration.ZERO);
+    }
+    NodeTypeInfo template = types.stream().filter(t -> t.id().equals("template")).findFirst().orElseThrow();
+    NodeTypeInfo http = types.stream().filter(t -> t.id().equals("http-request")).findFirst().orElseThrow();
+    var text = template.fields().stream().filter(f -> f.name().equals("text")).findFirst().orElseThrow();
+    var body = http.fields().stream().filter(f -> f.name().equals("body")).findFirst().orElseThrow();
+    assertThat(text.kind()).isEqualTo(body.kind());
+    assertThat(text.templates()).isTrue().isEqualTo(body.templates());
+    var writeTo = template.fields().stream().filter(f -> f.name().equals("writeTo")).findFirst().orElseThrow();
+    assertThat(writeTo.kind()).isEqualTo("path");
+    assertThat(writeTo.defaultValue().asString()).isEqualTo("payload");
+    var result = template.fields().stream().filter(f -> f.name().equals("result")).findFirst().orElseThrow();
+    assertThat(result.options()).containsExactly("Text", "JSON");
+    assertThat(result.defaultValue().asString()).isEqualTo("Text");
+    assertThat(template.category()).isEqualTo("logic");
+    assertThat(template.simulateSafe()).isTrue();
   }
 
   @Test

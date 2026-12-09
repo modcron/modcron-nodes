@@ -10,6 +10,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | HTTP Request | `http-request` | processing node | Calls an HTTP(S) endpoint and puts the answer in the message, or sends its body on as a stream as it arrives |
 | HTTP Response | `http-response` | processing node | Answers the HTTP request a message came from (status, headers, body) |
 | Change | `change` | processing node | Sets or removes values, tags and priority by rules, without code |
+| Template | `template` | processing node | Makes a text from the message with `{{path}}`, written as text or read as JSON |
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
 | JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit |
 | Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on) |
@@ -50,6 +51,17 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | Regex | `regex` | processing node | Tests, extracts, replaces or splits the text at a path with a Java regular expression, checked when the flow is deployed and stopped at a time limit when a pattern backtracks without end |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
+
+## Template
+
+Template makes a text from the message, without a Change node or a JS Function: *Text* (several lines) with `{{path}}` where a value goes, written at *Write to* (`payload` by default).
+
+- **The rules of every `{{path}}` field.** A text value is inserted as it is, any other value as JSON (`["tea","cake"]`, `{"a":1}`), and `\{{` writes `{{` itself. **A path that is not in the message, or holds null, is inserted as nothing**, without a warning: check the result with Simulate.
+- **A text message.** Text `Hello {{payload.name}}, your order of {{payload.items}} is on its way.` on `{"name": "Ada", "items": ["tea", "cake"]}` gives `Hello Ada, your order of ["tea","cake"] is on its way.`
+- **A JSON body.** With *Result* `JSON` the rendered text is read as JSON and the value is written. Template (Result `JSON`, Text `{"order": {{payload.id}}, "items": {{payload.items}}}`) → HTTP Request with Body `{{payload}}` sends that JSON. A text value is inserted without quotes and nothing in it is escaped: put a text in quotes yourself (`"name": "{{payload.name}}"`), and know that a quote, backslash or line break in it makes JSON that is not valid. Text that is not valid JSON goes to the error output saying where: the line, the column and the text around it, with `[here]` at the place.
+- **Limits.** The rendered text is at most 1 MiB in UTF-8. Its size is worked out from the message before anything is built, so a large value inserted many times is refused in words without being made; the server reserves working memory for the text (and, with JSON, its value) first, and says so in words when it has none. Two at once at the limit, as text and as JSON, are checked at `-Xmx128m` (`TemplateSmallHeapTest`).
+- **The draft check** names a path in *Text* that is not valid, a `{{` that is not closed, and a *Write to* that is not a path or cannot be written (only payload, tags and priority can).
+- **Simulate** runs normally, as the node changes only the message: the result shows the value, and the node log has the rendered text (also when it is not valid JSON).
 
 ## Regex
 
