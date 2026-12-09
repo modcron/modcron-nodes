@@ -163,16 +163,18 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
               kind = FieldKind.SELECT,
               options = {"last-piece", "empty-message", "no"},
               defaultValue = "\"last-piece\"",
+              newNodeValue = "\"empty-message\"",
               help =
                   "Puts the tag end-of-stream at the end of the messages made of a stream, so a"
                       + " Stream node collecting them back into one stream knows where it ends."
-                      + " last-piece (the default): the last message carries the tag. On the last"
-                      + " piece: each piece leaves when the next one arrives, so choose the empty"
-                      + " message for a stream that arrives slowly. empty-message: each piece"
-                      + " leaves at once, and one message with no text ({index}) carries the tag"
-                      + " after the last piece, for event streams and other slow sources. no: no"
-                      + " tag. When the stream ended with the delimiter (a file whose last line"
-                      + " ends in a line end), the tagged message also gets the tag"
+                      + " empty-message (new nodes start with it): each piece leaves at once, and"
+                      + " one message with no text ({index}) carries the tag after the last piece,"
+                      + " for event streams and other slow sources. last-piece (nodes saved before"
+                      + " keep it): the last message carries the tag. Each piece waits for the next"
+                      + " one, so a slow stream delivers a piece late; choose 'empty-message' or"
+                      + " 'no' to get pieces at once. If the stream fails, the piece being held is"
+                      + " not sent. no: no tag. When the stream ended with the delimiter (a file"
+                      + " whose last line ends in a line end), the tagged message also gets the tag"
                       + " delimiter-at-end, and Stream writes its separator after the last line, so"
                       + " a file passes through unchanged. Other messages never carry these tags.")
           String markEnd) {
