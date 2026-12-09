@@ -278,7 +278,16 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     }
   }
 
+  /** Generate and Replace read, make and keep a key as one step: two clicks at once make one key. */
+  private static final Object KEY_ACTIONS = new Object();
+
   private void keyAction(boolean replace) {
+    synchronized (KEY_ACTIONS) {
+      keyActionLocked(replace);
+    }
+  }
+
+  private void keyActionLocked(boolean replace) {
     NodeHost<Config> h = host;
     if (h == null || h.simulating()) return;
     String name = h.config().keyPair();

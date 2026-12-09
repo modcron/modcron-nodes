@@ -267,6 +267,20 @@ class EncryptTest {
   }
 
   @Test
+  void twoGenerateKeyClicksAtOnceMakeOneKeyAndLogIt() throws Exception {
+    try (var h = harness(config("keyPair", "empty"))) {
+      List<Throwable> refused = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+      Thread a = Thread.ofPlatform().start(() -> { try { h.action("generate-key"); } catch (Throwable t) { refused.add(t); } });
+      Thread b = Thread.ofPlatform().start(() -> { try { h.action("generate-key"); } catch (Throwable t) { refused.add(t); } });
+      a.join();
+      b.join();
+      assertThat(refused).hasSize(1);
+      String kept = h.ownSecrets("empty").get(AgeKeyPair.NAME);
+      assertThat(String.join("\n", h.log())).contains(publicOf(kept));
+    }
+  }
+
+  @Test
   void generateKeyIsRefusedForAnImportedKey() {
     try (var h = harness(config("keyPair", "imported"))) {
       assertThatThrownBy(() -> h.action("generate-key")).hasMessageContaining("uses an imported key");
