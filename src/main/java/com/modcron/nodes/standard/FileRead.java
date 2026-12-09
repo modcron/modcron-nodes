@@ -803,4 +803,9 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     Paging.check("from", c.from(), problems);
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

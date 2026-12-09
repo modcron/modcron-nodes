@@ -570,4 +570,9 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     }
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

@@ -948,4 +948,9 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
     }
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return "connect".equals(c.mode()) ? com.modcron.node.Facts.of(com.modcron.node.Fact.callsOut()) : com.modcron.node.Facts.none();
+  }
 }

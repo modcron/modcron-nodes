@@ -256,4 +256,10 @@ public class Router implements ProcessNode<Router.Config> {
     }
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    // with Otherwise output off, a message that matches no rule is dropped
+    return Boolean.FALSE.equals(c.otherwise()) ? com.modcron.node.Facts.of(com.modcron.node.Fact.mayDrop()) : com.modcron.node.Facts.none();
+  }
 }

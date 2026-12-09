@@ -426,4 +426,15 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
     if (enc != null) problems.add(Problem.error("encoding", enc));
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    String mode = c.write() == null ? "replace" : c.write();
+    if ("append".equals(mode)) return com.modcron.node.Facts.of(com.modcron.node.Fact.needsOrder());
+    // replace with one fixed file: of several streams only the last one's content stays; a path
+    // taken from the message may be a different file each time, so nothing is said then
+    if ("replace".equals(mode) && c.file() != null && !c.file().isBlank() && !c.file().contains("{{"))
+      return com.modcron.node.Facts.of(com.modcron.node.Fact.keepsLastStreamOnly());
+    return com.modcron.node.Facts.none();
+  }
 }

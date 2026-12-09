@@ -539,4 +539,9 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
   static String clash(Config config, DraftView draft) {
     return ListenPaths.clash(config.listener(), config.path(), methodOf(config.method()), draft);
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

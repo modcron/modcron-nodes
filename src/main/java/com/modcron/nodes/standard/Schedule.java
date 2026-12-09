@@ -764,4 +764,14 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
       problems.add(Problem.error("offsetMinutes", "The offset is at most a day: -1440 to 1440 minutes."));
     }
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    // a sun schedule tags each message with its event (sunrise, sunset, ...); the others add none
+    if (!"sun".equals(c.mode())) return com.modcron.node.Facts.none();
+    java.util.List<com.modcron.node.Fact> adds = new java.util.ArrayList<>();
+    for (String id : eventIds(c))
+      SunEvent.byId(id).ifPresent(e -> adds.add(com.modcron.node.Fact.addsTag(e.id())));
+    return com.modcron.node.Facts.of(adds);
+  }
 }

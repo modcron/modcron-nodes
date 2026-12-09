@@ -415,4 +415,9 @@ public class FileOps implements ProcessNode<FileOps.Config> {
           Problem.error("maxEntries", "Most entries is 1 to " + Sizes.count(MAX_ENTRIES) + "."));
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

@@ -120,4 +120,9 @@ public class UdpIn implements TriggerNode<UdpIn.Config> {
     if (e != null) problems.add(Problem.error("encoding", e));
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.of(com.modcron.node.Fact.addsTag(TAG));
+  }
 }

@@ -696,4 +696,9 @@ public class Regex implements ProcessNode<Regex.Config> {
           (c.maxKib() == null ? DEFAULT_MAX_KIB : c.maxKib()) * Sizes.KIB);
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

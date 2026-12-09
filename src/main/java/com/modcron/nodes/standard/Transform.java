@@ -299,4 +299,9 @@ public class Transform implements ProcessNode<Transform.Config> {
       problems.add(Problem.error(field, "Only payload, tags and priority can be written: " + path));
     }
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

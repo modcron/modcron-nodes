@@ -437,4 +437,9 @@ public class Sign implements ProcessNode<Sign.Config> {
         problems.add(Problem.error(f.getKey(), "Only payload, tags and priority can be written: " + f.getValue()));
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

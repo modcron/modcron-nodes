@@ -438,4 +438,11 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
           (c.sizeLimitMib() == null ? DEFAULT_SIZE_MIB : c.sizeLimitMib()) * Sizes.MIB);
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return "no".equals(c.endMark())
+        ? com.modcron.node.Facts.none()
+        : com.modcron.node.Facts.of(com.modcron.node.Fact.addsTag(END_TAG));
+  }
 }

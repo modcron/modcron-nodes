@@ -783,4 +783,9 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
           Problem.error(field, label + " '" + selector + "' is not a selector jsoup reads: " + e.getMessage()));
     }
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

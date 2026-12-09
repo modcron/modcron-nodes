@@ -346,4 +346,9 @@ public class TcpIn implements TriggerNode<TcpIn.Config> {
     }
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.of(com.modcron.node.Fact.addsTag(TAG));
+  }
 }

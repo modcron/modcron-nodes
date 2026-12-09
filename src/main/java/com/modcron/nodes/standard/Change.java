@@ -129,4 +129,14 @@ public class Change implements ProcessNode<Change.Config> {
     }
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    // the tags it adds are fixed by its config (one with a {{ }} may differ per message)
+    java.util.List<com.modcron.node.Fact> adds = new java.util.ArrayList<>();
+    if (c.addTags() != null)
+      for (String t : c.addTags())
+        if (t != null && !t.isBlank() && !t.contains("{{")) adds.add(com.modcron.node.Fact.addsTag(t));
+    return com.modcron.node.Facts.of(adds);
+  }
 }

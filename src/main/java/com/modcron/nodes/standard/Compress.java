@@ -511,4 +511,9 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
       Capacity.check(problems, draft, "largestResultMib", "Largest result", largest(c) * Sizes.MIB);
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

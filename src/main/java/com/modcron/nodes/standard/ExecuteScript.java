@@ -520,4 +520,9 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
   private static boolean hasTemplate(String s) {
     return s != null && s.contains("{{");
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.script();
+  }
 }

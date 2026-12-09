@@ -720,4 +720,9 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     }
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

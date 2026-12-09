@@ -289,4 +289,9 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
     }
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.of(com.modcron.node.Fact.callsOut());
+  }
 }

@@ -382,4 +382,19 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
     } else if (c.keepApartBy() != null && !List.of("run", "nothing").contains(c.keepApartBy()))
       problems.add(Problem.error("keepApartBy", "Choose run, value or nothing."));
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    if (!"collect".equals(c.streams())) return com.modcron.node.Facts.of(com.modcron.node.Fact.streamPerMessage());
+    // a collecting Stream needs messages in order; it needs the end tag only when that tag is the
+    // one way it closes (with an idle time or a count set, it can close without it)
+    boolean onlyTag =
+        !Boolean.FALSE.equals(c.closeOnTag())
+            && !Boolean.TRUE.equals(c.closeOnIdle())
+            && !Boolean.TRUE.equals(c.closeOnCount());
+    String tag = c.endTag() == null || c.endTag().isBlank() ? StreamBuffer.END_TAG : c.endTag().trim();
+    return onlyTag
+        ? com.modcron.node.Facts.of(com.modcron.node.Fact.needsTag(tag), com.modcron.node.Fact.needsOrder())
+        : com.modcron.node.Facts.of(com.modcron.node.Fact.needsOrder());
+  }
 }

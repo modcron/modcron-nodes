@@ -94,4 +94,9 @@ public class UdpOut implements ProcessNode<UdpOut.Config> {
     NetworkNodes.checkSend(c.send(), problems);
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.of(com.modcron.node.Fact.callsOut());
+  }
 }

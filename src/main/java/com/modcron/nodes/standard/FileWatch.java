@@ -287,4 +287,12 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
       problems.add(Problem.error("pollSeconds", "Poll every is at least 1 second."));
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    // each message carries the kind of change it tells of, among those reported
+    java.util.List<com.modcron.node.Fact> adds = new java.util.ArrayList<>();
+    for (String kind : reported(c)) adds.add(com.modcron.node.Fact.addsTag(kind));
+    return com.modcron.node.Facts.of(adds);
+  }
 }

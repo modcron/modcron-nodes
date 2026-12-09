@@ -221,4 +221,9 @@ public class Yaml implements ProcessNode<Yaml.Config> {
       problems.add(Problem.error("outputTo", "Choose payload-text or attachment."));
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }

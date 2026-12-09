@@ -185,4 +185,9 @@ public class TcpResponse implements ProcessNode<TcpResponse.Config> {
     NetworkNodes.checkSend(c.send(), problems);
     return problems;
   }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
 }
