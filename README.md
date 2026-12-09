@@ -42,6 +42,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | Date/Time | `date-time` | processing node | Reads, writes, adds to, compares and converts dates and times (ISO-8601, patterns, epoch), by the calendar of a time zone |
 | Zip | `zip` | processing node | Packs attachments or text into a zip or gzip, or unpacks a zip or gzip into attachments, in memory, within limits |
 | Compress | `compress` | processing node | Compresses data with gzip or decompresses it, on messages (an attachment or text) and on streams of any size |
+| Sign | `sign` | processing node | Signs data or checks a signature (Ed25519 or RSA; raw, or SSH signatures that ssh-keygen checks), with keys from a Signing key service |
 | TCP In | `tcp-in` | trigger | Receives frames over TCP on a socket the server's operator has named (lines, delimiter, fixed length, length prefix or as it arrives) |
 | TCP Response | `tcp-response` | processing node | Answers the sender TCP In or UDP In received a message from, on the same connection |
 | UDP In | `udp-in` | trigger | Receives UDP datagrams on a socket the server's operator has named, one message each |
@@ -94,6 +95,21 @@ One node, two operations (*Operation*): `compress` (gzip) and `decompress`, with
 - **Working memory.** A message's result is asked for first from the server's working memory (from the size gzip declares, when it is believable), and stays counted until the message has been sent. Proven at the smallest heap (`CompressSmallHeapTest`: 128 MiB, `-XX:+ExitOnOutOfMemoryError`, a result just under the default limit, two at once, compressing 20 MiB, and two streams at once compressed and decompressed byte for byte: a result or words, never an exit; 64 MiB streams by default, 2 GiB each with `-Dcompress.small-heap.bytes=2147483648`, about 45 s).
 - **Tests of wrong content** (`CompressTest`, `CompressStreamTest`): data that is not gzip, a gzip cut short, a gzip whose check value does not match its data, a result just past *Largest result* (and one just inside it), and a ratio past 1,000 times; each is refused in words.
 - Simulating works as a real run on messages, since it changes nothing outside; it opens no stream.
+
+## Sign
+
+One node, two operations (*Operation*): `sign` and `verify`, with detached signatures, on messages: text at *Property* (as UTF-8) or an attachment. It uses the JDK alone, and it is safe to simulate.
+
+- **Keys.** A **Signing key** service: Ed25519 (the default) or RSA. To check, the public key may instead be given in *Public key*, as text or `{{path}}`: an OpenSSH line (`ssh-ed25519 AAAA…`, `ssh-rsa AAAA…`) or a PEM `PUBLIC KEY`.
+- **Format** `raw`: the signature's bytes as base64: Ed25519, or RSA-PSS with SHA-256 (MGF1 SHA-256, 32-byte salt). **Format** `ssh`: an SSH signature (`-----BEGIN SSH SIGNATURE-----`, OpenSSH's sshsig, SHA-512) for a *Namespace* (default `file`), which `ssh-keygen -Y verify` checks and `ssh-keygen -Y sign` makes. SSH signatures with an RSA key use rsa-sha2-512 (PKCS#1 v1.5), as ssh-keygen does; raw signatures use RSA-PSS.
+- **sign** writes the signature at *Result path* (default `payload.signature`). **verify** reads it at *Signature* and writes `{valid, reason}` at *Verdict path* (default `payload.verified`). A signature that does not match the data or the key, or is for another namespace, is a verdict (`valid: false`, with the reason in words), never an error; a signature or a public key that cannot be read is an error in words.
+- **Working memory.** Ed25519 on the data itself (raw format) reads it twice, so the JDK holds a copy while it signs or checks: asked for first (SSH signatures sign a hash and RSA-PSS hashes as it goes, so neither does). Proven at the smallest heap (`SignSmallHeapTest`: 16 MiB signed and checked, and two at once: a result or words, never an exit).
+- **Streams** are not offered yet: signing a stream and checking one give their result when the stream ends, which needs the stream's `ended` to carry a node's own values (a later Node API).
+- **Tests.** `Ed25519KnownAnswerTest` has the RFC 8032 vectors (the public key, the signature and its check). `SshSignatureInteropTest` runs the real `ssh-keygen` both ways with Ed25519 and RSA keys, and reads the private key files it makes (skipped, with the reason, where it is not on the PATH). `SignTest` holds the tests of wrong content: a signature for other data, by another key, for another namespace, one that cannot be read, a public key that is not one.
+
+### Signing key service
+
+The service type `signing-key` holds an Ed25519 or RSA key pair. Make its key in Operate: right-click a Sign node that uses it › **Generate key** (of the service's *Algorithm*: Ed25519, or RSA of 3072 bits; refused if it has one; **Replace key** makes a new one). The private key is kept, as PKCS#8 PEM, in the service's own secrets in the server's encrypted secrets store; the node log shows the public key as an OpenSSH line and as PEM, and **Show public key** shows it again. An existing private key may be put in *Import private key* instead: PEM (PKCS#8 or PKCS#1) or an OpenSSH private key file, without a passphrase; it is never shown again. An RSA key under 2048 bits is refused for signing; checking with one works, and the verdict's reason says the key is small. Until it has a key, a node that needs it raises an alarm that says to generate one.
 
 ## Date/Time
 
