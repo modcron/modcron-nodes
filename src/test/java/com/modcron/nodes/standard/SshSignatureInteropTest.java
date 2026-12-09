@@ -2,7 +2,6 @@
 package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -45,7 +44,7 @@ class SshSignatureInteropTest {
   }
 
   static void need() {
-    assumeTrue(sshKeygen != null, "ssh-keygen is not on the PATH");
+    RequiredTools.need("ssh-keygen is", sshKeygen != null, "ssh-keygen is not on the PATH");
   }
 
   /** Runs ssh-keygen; its exit code and what it said. */

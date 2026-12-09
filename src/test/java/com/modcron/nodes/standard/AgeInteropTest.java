@@ -2,7 +2,6 @@
 package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -41,7 +40,8 @@ class AgeInteropTest {
   }
 
   static void needAge() {
-    assumeTrue(age != null && ageKeygen != null, "the age and age-keygen tools are not on the PATH");
+    String gone = age == null && ageKeygen == null ? "age and age-keygen are" : age == null ? "age is" : "age-keygen is";
+    RequiredTools.need(gone, age != null && ageKeygen != null, "the age and age-keygen tools are not on the PATH");
   }
 
   /** Runs a command; its standard output, or the test fails with what it said. */
