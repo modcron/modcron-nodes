@@ -114,6 +114,21 @@ class HttpRequestStreamTest {
           out.flush();
           ex.close();
         });
+    server.createContext(
+        "/three-lines",
+        ex -> {
+          ex.sendResponseHeaders(200, 1000); // says 1000 bytes, sends three lines, then hangs up
+          OutputStream out = ex.getResponseBody();
+          out.write("one\ntwo\nthree\n".getBytes(StandardCharsets.UTF_8));
+          out.flush();
+          // a moment later, as on a slow stream: the lines have been read before it breaks
+          try {
+            Thread.sleep(500);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          ex.close();
+        });
     server.start();
     base = "http://127.0.0.1:" + server.getAddress().getPort();
   }
@@ -394,5 +409,32 @@ class HttpRequestStreamTest {
     f.fire(Map.of());
     StreamFlows.await("error", Duration.ofSeconds(20));
     assertThat(HttpRequestNode.open("get")).isZero();
+  }
+
+  @Test
+  void aStreamThatFailsStillSendsTheLineHeldForTheLastPieceAndNoPieceIsTheLast() throws Exception {
+    f =
+        new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
+            .node("get", "http-request", Map.of("url", base + "/three-lines", "answerAs", "stream"))
+            .node("buffer", "stream-buffer", Map.of("markEnd", "last-piece"))
+            .sink("out")
+            .sink("ended")
+            .sink("error")
+            .wire("start", "out", "get")
+            .pipe("get", "stream", "buffer", "in")
+            .wire("buffer", "out", "out")
+            .wire("buffer", "ended", "ended")
+            .wire("get", "error", "error")
+            .wire("buffer", "error", "error");
+    f.deploy();
+    f.fire(Map.of());
+    assertThat(StreamFlows.await("ended", Duration.ofSeconds(30)).payload().get("status").asString())
+        .isEqualTo("failed");
+    StreamFlows.awaitCount("out", 3, Duration.ofSeconds(10));
+    var lines = StreamFlows.all("out");
+    assertThat(lines.stream().map(m -> m.payload().get("text").asString()))
+        .containsExactly("one", "two", "three");
+    // the stream did not end cleanly: no line is marked as the last
+    assertThat(lines).allSatisfy(m -> assertThat(m.tags()).doesNotContain("end-of-stream"));
   }
 }

@@ -173,7 +173,8 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
                       + " keep it): the last message carries the tag. Each piece waits for the next"
                       + " one, so a slow stream delivers a piece late; choose 'empty-message' or"
                       + " 'no' to get pieces at once. If the stream fails, the piece being held is"
-                      + " not sent. no: no tag. When the stream ended with the delimiter (a file"
+                      + " sent first, without the tag (the stream did not end cleanly), and then"
+                      + " the failure. no: no tag. When the stream ended with the delimiter (a file"
                       + " whose last line ends in a line end), the tagged message also gets the tag"
                       + " delimiter-at-end, and Stream writes its separator after the last line, so"
                       + " a file passes through unchanged. Other messages never carry these tags.")
@@ -323,6 +324,18 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
                       ? "The piece before it was sent"
                       : "The " + Sizes.count(index) + " pieces before it were sent")
               + "; the stream failed here.");
+    } catch (Exception e) {
+      // the stream failed (the sender broke off, or the connection went): the piece held for the next
+      // is complete, so it goes on (not as the last: the stream did not end cleanly), then the failure
+      Message h = held;
+      held = null;
+      if (h != null) {
+        try {
+          host.send("out", h);
+        } catch (Exception again) {
+        }
+      }
+      throw e;
     }
   }
 
