@@ -249,7 +249,9 @@ class TcpNodesTest {
       h.next("out");
       h.send("\"two\"");
       h.next("out");
-      assertThat(text(p.awaitBytes(8))).isEqualTo("one\ntwo\n");
+      // each message has a connection of its own, read on its own thread by the peer, so the order in
+      // which the peer notes the two is not the order they were sent: compare them as a set
+      assertThat(text(p.awaitBytes(8)).lines()).containsExactlyInAnyOrder("one", "two");
       assertThat(p.accepted.get()).isEqualTo(2);
     }
   }
