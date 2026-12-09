@@ -214,13 +214,6 @@ class PluginUnloadTest {
       http.stop(host);
     }
 
-    // LLM: a started node holds its client; a stopped one holds nothing.
-    ProcessNode llm =
-        (ProcessNode) cl.loadClass(pkg + "Llm").getDeclaredConstructor().newInstance();
-    var llmHost = new TestHost<>(null);
-    llm.start(llmHost);
-    llm.stop(llmHost);
-
     // HTTP In: a waiting request is queued on the timer, and stopping answers it.
     TriggerNode httpIn =
         (TriggerNode) cl.loadClass(pkg + "HttpIn").getDeclaredConstructor().newInstance();

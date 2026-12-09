@@ -57,7 +57,7 @@ The config is a Java record; its components with `@Field` are the schema. `Field
 | `LIST` | list of plain values | Mail `to`, `attach` |
 | `KEY_VALUE` | headers, query | Graph Request `headers` |
 | `ROWS` | list of records | Change `set` |
-| `JSON` | a JSON value | LLM `jsonSchema` |
+| `JSON` | a JSON value | Router `value` |
 
 Things to know:
 
@@ -65,7 +65,7 @@ Things to know:
 - **`showWhen`** shows a field only in some cases: `showWhen = "mode=string"`, with several values `"operation=send|reply|forward"`, or `"operation!=list|delete"` for "unless". If the other field has no value its default counts. A hidden field keeps its value. The Microsoft nodes use it so each operation shows only its own fields; the catalogue tests check that a `showWhen` names a real field and, for a select, real options.
 - **Help on every field** is required by convention and by test. Say what it does, in what unit, what empty means, and whether `{{path}}` works.
 - **Share help text** between node types with a `static final String` constant (annotation values must be compile-time constants): see `MqttHelp` and the Microsoft `Help`.
-- **Adding a component to a record changes its constructor**, and with it every test that builds one by hand. Put new fields last, and where a record is built in many tests add a second constructor with the old arity that passes `null` (done in `MqttIn.Config`, `Llm.Config`).
+- **Adding a component to a record changes its constructor**, and with it every test that builds one by hand. Put new fields last, and where a record is built in many tests add a second constructor with the old arity that passes `null` (done in `MqttIn.Config`).
 - **Groups.** A record-typed component is a group of fields in the form (`FieldKind.GROUP`), bound as a nested object; its problems are named `group.field`. This repo kept MQTT's broker fields flat before groups existed and gathers them again in one record (`MqttBroker`) in code; with services (section 8) they move out of the nodes altogether.
 - **Times** in config are plain numbers of seconds in the standard nodes (a decision, not a rule of the API; `FieldKind.DURATION` exists).
 
@@ -242,7 +242,7 @@ return Outputs.to("out", first.withPayload(array).withTags(tags).withSources(gro
 
 Never `Thread.sleep`, `Object.wait`, `TimeUnit.sleep` or a `CountDownLatch.await` in `onMessage`, and never in a client or helper that `onMessage` calls. **Why:** the time limit per message counts running time, and a `Thread.sleep` is running time, so a wait longer than the limit (10 minutes by default) is cut off as a crash, and three in a row hard-fail the node (Buffer did this with a gap over 10 minutes). `host.sleep` does not count, and the engine can end it: a reset, deploy or stop cannot interrupt a `Thread.sleep` until the grace period is over. Let `WaitCancelled` propagate.
 
-- **Shared clients** (Graph, GOWA, LLM retries) are called from processing nodes and sometimes from triggers. Give the client a sleeper the caller supplies: `host::sleep` from `onMessage` (`GowaClients.of` does this and keeps a test override that is `null` in production). Never a client that sleeps on its own.
+- **Shared clients** (Graph, GOWA) are called from processing nodes and sometimes from triggers. Give the client a sleeper the caller supplies: `host::sleep` from `onMessage` (`GowaClients.of` does this and keeps a test override that is `null` in production). Never a client that sleeps on its own.
 - **Keep a deadline or a rate across a restart of the instance** (a crash, a reset): in node context, as a time on `host.now()`, not in a field (Buffer keeps `buffer.nextAllowed` there).
 - **A wait that must happen at a time** is carried by a handed-back message's recall (`Outputs.notYet(first, recallAfter)`), not by waiting or by hoping something else arrives to offer it again.
 
@@ -278,7 +278,7 @@ Things to know: the inbox view only has the payload, tags and arrival time of th
 - the answer is a 429 (the provider says it did nothing); or
 - the call carries a provider idempotency key, so a repeat is harmless.
 
-Anything else goes to the error output with the message unchanged, in words like "The request may or may not have been carried out (not repeated, as it is not safe to repeat)", so the flow author decides. **Safe to repeat is about effects, not the method:** a POST that only computes (an LLM completion, a search) may be retried; a POST that sends, creates or changes something may not. Reads (GET, HEAD) and PUT/DELETE of a known resource may be repeated. The standard nodes: HTTP Request does not retry at all; LLM retries 429 and 5xx (a completion only computes); MQTT Out leaves QoS retransmits to the protocol; WebSocket Out sends once. Test it with a fake server that counts calls and hangs or answers 5xx.
+Anything else goes to the error output with the message unchanged, in words like "The request may or may not have been carried out (not repeated, as it is not safe to repeat)", so the flow author decides. **Safe to repeat is about effects, not the method:** a POST that only computes (an LLM completion, a search) may be retried; a POST that sends, creates or changes something may not. Reads (GET, HEAD) and PUT/DELETE of a known resource may be repeated. The standard nodes: HTTP Request does not retry at all; MQTT Out leaves QoS retransmits to the protocol; WebSocket Out sends once. Test it with a fake server that counts calls and hangs or answers 5xx.
 
 ### Nothing static may outlive the last node (replacing a plugin)
 
@@ -291,27 +291,27 @@ When a plugin is replaced, the server stops its nodes and drops its class loader
 
 ## 8. Services and access tokens
 
-A **service** is a named, typed set of settings and credentials that nodes share (an LLM endpoint, an MQTT broker, a signed-in Microsoft 365 account). It belongs to the server or a namespace. A plugin defines a **service type** as a public record next to its node types; the annotation processor indexes both in the same file.
+A **service** is a named, typed set of settings and credentials that nodes share (an MQTT broker, an API's address and key, a signed-in Microsoft 365 account). It belongs to the server or a namespace. A plugin defines a **service type** as a public record next to its node types; the annotation processor indexes both in the same file.
 
 ```java
-@ServiceType(id = "llm-endpoint", name = "LLM endpoint", icon = "sparkles")
-public record LlmEndpoint(
-    @Field(label = "API style", kind = FieldKind.SELECT, options = {"openai", "claude"}, ...) String style,
-    @Field(label = "Base URL", ...) String baseUrl,
-    @Field(label = "API key", kind = FieldKind.SECRET, ...) String apiKey) {}   // kept in the secrets store
+@ServiceType(id = "mqtt-broker", name = "MQTT broker", icon = "router")
+public record MqttBroker(
+    @Field(label = "Broker address", kind = FieldKind.TEXT, ...) String url,
+    @Field(label = "User name", ...) String username,
+    @Field(label = "Password", kind = FieldKind.SECRET, ...) String password, ...) {}   // kept in the secrets store
 
 // in the node's config
-@Field(label = "Endpoint", kind = FieldKind.SERVICE, serviceType = "llm-endpoint", required = true, help = "...")
-String endpoint
+@Field(label = "Broker", kind = FieldKind.SERVICE, serviceType = "mqtt-broker", help = "...")
+String broker
 
 // in the node: settings with the secret filled in; works in start(), in handlers and on a trigger's own threads
-LlmEndpoint e = host.service(host.config().endpoint(), LlmEndpoint.class);
+MqttBroker b = host.service(host.config().broker(), MqttBroker.class);
 ```
 
 - **The service record must be public**; a non-public one is refused when the plugin loads. Fields of kind `SECRET` are never in the configuration, never returned by the Server API and never exported.
 - **Equal settings give equal records**, so a plugin can share one resource per distinct service: MQTT keeps one broker connection for every node whose service has the same settings (`MqttShared`).
 - **OAuth.** A service type with `@OAuth(authorizationUrl, tokenUrl, scopes, scopesField, clientIdField, clientSecretField, pkce)` signs in with OAuth 2 (the server runs the sign-in and keeps the tokens). A node calls `host.accessToken(serviceName)`; it never sees the refresh token. `scopesField` names a field whose value replaces the default scopes, so the owner can trim or extend the consent. URLs may use `{{field}}` of the service, such as a tenant.
-- **A node that predates services** (a draft made when MQTT and LLM nodes had their own address and key) has a service field that names no service. The nodes here say so in `validate`: "This node now takes its broker from a service: add an MQTT broker service and choose it here."
+- **A node that predates services** (a draft made when MQTT nodes had their own address and key) has a service field that names no service. The nodes here say so in `validate`: "This node now takes its broker from a service: add an MQTT broker service and choose it here."
 - **Testing** needs a host that answers `service(...)`; the `TestHost` here has a `services` map and answers `accessToken` from its secrets.
 - **Plugins do not read `modcron.*` system properties.** The server refuses a `modcron.*` name it does not know at start. What a person may set goes in the service's or the node's fields. A test hook uses a name outside `modcron.*` (the Microsoft plugin's Graph address is `modcron-test.microsoft.graph-base`) or goes through the test harness.
 
@@ -334,7 +334,7 @@ public List<Problem> validate(Config c, DraftView draft) {
 
 ## 10. `simulateSafe`
 
-Simulate runs a node type on a message without delivering anything onward or keeping context changes, **but side effects outside Modcron still happen**. So `simulateSafe = true` only if handling a message has no effect outside Modcron and writes no context. Safe here: Change, Router, Transform, Split, Join, Batch, Delay (its waits return at once when simulated). Not safe: anything that calls out (HTTP Request, DNS, Ping, LLM, MQTT, Microsoft, WebSocket Out) and Filter (context). Say it in the description; the catalogue test of the Microsoft plugin checks the words "not safe to simulate".
+Simulate runs a node type on a message without delivering anything onward or keeping context changes, **but side effects outside Modcron still happen**. So `simulateSafe = true` only if handling a message has no effect outside Modcron and writes no context. Safe here: Change, Router, Transform, Split, Join, Batch, Delay (its waits return at once when simulated). Not safe: anything that calls out (HTTP Request, DNS, Ping, MQTT, Microsoft, WebSocket Out) and Filter (context). Say it in the description; the catalogue test of the Microsoft plugin checks the words "not safe to simulate".
 
 ## 11. Testing
 
@@ -352,7 +352,7 @@ It simulates, so waits return at once and nodes that are not safe to simulate ar
 
 **Directly**, in older tests: build the config record by hand and call `onMessage`/`start` with a fake host. This repo's `TestHost` (in `src/test`) records log lines, emitted messages, context, secrets, schedule ticks, WebSocket registrations, and has a scripted inbox for `awaitNext` and a list of `sleep`s, and a `clock` that `host.now()` reads (real time unless the test sets it, `advance(duration)` fixes it later); `TestMessage` is a minimal message. Copy both.
 
-**Network nodes talk to something local, never the internet**: `com.sun.net.httpserver.HttpServer` for HTTP (HTTP Request, LLM, `FakeGraph` in the Microsoft plugin), a small UDP/TCP name server for DNS, an embedded Moquette broker for MQTT, a fake `ping` script for Ping. Run the retry paths with a stubbed sleeper so tests do not wait.
+**Network nodes talk to something local, never the internet**: `com.sun.net.httpserver.HttpServer` for HTTP (HTTP Request, `FakeGraph` in the Microsoft plugin), a small UDP/TCP name server for DNS, an embedded Moquette broker for MQTT, a fake `ping` script for Ping. Run the retry paths with a stubbed sleeper so tests do not wait.
 
 **A catalogue test** loads all your node types into an `Engine` and checks what the form will show:
 

@@ -20,7 +20,6 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | Ping | `ping` | processing node | Sends ICMP echo requests to a host and reports what came back |
 | MQTT In | `mqtt-in` | trigger | Subscribes to a topic on an MQTT broker and sends each message into the flow |
 | MQTT Out | `mqtt-out` | processing node | Publishes a value from the message to an MQTT topic |
-| LLM | `llm` | processing node | Makes one call to a chat model (OpenAI-style or Claude API) and puts the reply in the message |
 | Delay | `delay` | processing node | Delays each message by a fixed or message-given time |
 | Batch | `batch` | processing node | Groups messages and sends each group on as one message |
 | Join | `join` | processing node | Puts several messages back together as one (reverses Split, or every n messages, or by key) |
@@ -255,7 +254,7 @@ The two flows: **File Read (stream) → File Write (stream)** copies a file of a
 
 ## Services
 
-MQTT In and MQTT Out pick an **MQTT broker** service (`mqtt-broker`: address, client id, user, password, TLS, *Don't check the server's certificate*, *Keep messages while away*); LLM picks an **LLM endpoint** service (`llm-endpoint`: API style, base URL, API key). Passwords and keys are secret fields, kept in the secrets store. MQTT nodes whose services have the same settings share one connection.
+MQTT In and MQTT Out pick an **MQTT broker** service (`mqtt-broker`: address, client id, user, password, TLS, *Don't check the server's certificate*, *Keep messages while away*). Passwords and keys are secret fields, kept in the secrets store. MQTT nodes whose services have the same settings share one connection.
 
 ## Writing node types
 
@@ -272,6 +271,20 @@ On a machine that has the Node API and Modcron's engine and test harness, `mvn p
 Copy the jar into the server's plugins folder, `<dataDir>/plugins`, and start the server. Plugins are loaded at start-up.
 
 ## Notes
+
+- **The LLM node has moved out.** Release note: "The LLM node has moved to its own plugin, LLM (node: LLM Completion). If a flow uses the LLM node, install LLM from Browse plugins and replace the node before updating."
+  - **What a saved flow sees** (tried on a server, its standard nodes updated under a running flow with an LLM node):
+    - The server starts, and the rest of the flow runs.
+    - The event log says "Ask the model was not started: node type 'llm' is not installed", and nothing reaches that node.
+    - The draft check refuses the next deploy in words until the node is replaced: "Node type 'llm' is not installed", and for its service "Service 'old-llm': service type 'llm-endpoint' is not installed". Delete the old service too.
+  - **Moving a flow over:** add an **LLM provider** service (`llm-provider`) and put an **LLM Completion** node (`llm-completion`) where the LLM node was, with the same wires (`out` and `error`).
+    - **Service:** the `openai` style becomes the preset *OpenAI*, or *custom* with the `openai` style for LiteLLM and local servers. The `claude` style becomes *Anthropic*. The base URL now includes `/v1`, but an address typed without any path still gets it added. The API key is entered again.
+    - **Settings:** model, system prompt, user prompt, messages path, temperature, max tokens, JSON schema, result path, keep the raw answer and time limit keep their names. *JSON output* on becomes *Reply format* `json`, or `json-schema` with a schema. *Token limit field* gains `auto`.
+    - **The result** has the same shape (`content`, `model`, `stopReason`, `usage`), plus `thinking` where the provider returns it.
+    - **Differences in behaviour:**
+      - *Retries* is gone. A 429 is still waited out, but a 5xx or a time-out is no longer sent again, because the request may have reached the provider.
+      - LLM Completion sends no temperature, top P or top K to Anthropic; *Other parameters* can still send them.
+      - Attachments sent to the model are left off the result unless *Keep sent attachments* is on.
 
 - **Stream runs one worker** (since Collect). Release note: "Stream now runs one worker; a saved Stream with Workers above 1 is refused at deploy until Workers is 1." **Stream Buffer marks the end** (`end-of-stream`, and `delimiter-at-end` when the stream ended with the delimiter). Release note: "Stream Buffer now puts the tag end-of-stream on the last message it makes of a stream (Mark the end). Saved nodes get 'on the last piece': the tag changes nothing downstream unless a node looks for it, but each piece is now held until the next one is found, so a saved Stream Buffer on a slow stream (a live answer, an event stream) now delays each piece by one: switch it to 'with an empty message'."
 
