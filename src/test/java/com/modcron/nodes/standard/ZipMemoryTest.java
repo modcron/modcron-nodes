@@ -164,7 +164,7 @@ class ZipMemoryTest {
   /**
    * The server gives a reservation past its working-memory share only to a node that holds nothing
    * else. Unzip asks for the entry's size first, so alone it is given; it is never refused for the
-   * few bytes it held itself (the reviewer's 16 MiB entry at 128m).
+   * few bytes it held itself (the 16 MiB entry at 128m).
    */
   @Test
   void anUnzipPastTheWorkingMemoryShareIsGivenItAloneAndIsNotRefusedForItsOwnBytes()
