@@ -41,6 +41,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | UDP Out | `udp-out` | processing node | Sends the message's data to a device as one UDP datagram |
 | Date/Time | `date-time` | processing node | Reads, writes, adds to, compares and converts dates and times (ISO-8601, patterns, epoch), by the calendar of a time zone |
 | Zip | `zip` | processing node | Packs attachments or text into a zip or gzip, or unpacks a zip or gzip into attachments, in memory, within limits |
+| Compress | `compress` | processing node | Compresses data with gzip or decompresses it, on messages (an attachment or text) and on streams of any size |
 | TCP In | `tcp-in` | trigger | Receives frames over TCP on a socket the server's operator has named (lines, delimiter, fixed length, length prefix or as it arrives) |
 | TCP Response | `tcp-response` | processing node | Answers the sender TCP In or UDP In received a message from, on the same connection |
 | UDP In | `udp-in` | trigger | Receives UDP datagrams on a socket the server's operator has named, one message each |
@@ -81,6 +82,18 @@ One node, four operations (*Operation*): `zip`, `unzip`, `gzip` and `gunzip`, on
 - **Working memory.** Everything built is asked for first from the server's working memory (`host.memory()`): each entry's bytes from its declared size (growing as they unpack), the packed bytes of `zip` and `gzip` before they are made. What cannot be had now goes to the error output in the server's words, naming who holds the memory; the unpacked entries leave as attachments without a copy. The defaults are proven at the smallest heap (`ZipSmallHeapTest`: 128 MiB, `-XX:+ExitOnOutOfMemoryError`, one unzip, two at once, packing, gunzip: a result or words, never an exit).
 - **Memory.** Unpacked content is an attachment like any other and counts against the server's memory for messages. A result the inboxes have no room for goes to the error output with the engine's words (`ZipMemoryTest` runs it with the inboxes' share at its smallest, 1 MiB).
 - **Limit tests.** `ZipLimitTest` holds the limit tests: each is a small, plain archive just past one limit, refused in words; the same archive just inside the limit is read.
+
+## Compress
+
+One node, two operations (*Operation*): `compress` (gzip) and `decompress`, with the JDK's `Deflater` and `Inflater` (through `java.util.zip`). It works on messages and on streams. For zip archives, use Zip.
+
+- **Messages.** *Input* is an attachment (*Attachment*, or the message's only one) or text at *Property*; *Output* is an attachment (*Result name*; by default `a.csv` becomes `a.csv.gz` and back) or text at *Result path*. Compressed data as text is base64; decompressed data as text must be valid UTF-8. The attachment read leaves the message.
+- **Streams.** What reaches the stream input `in` leaves compressed or decompressed on the stream output `stream`, read and written in 64 KiB pieces, so a stream of any size goes through at the pipe's pace. The stream's name gets `.gz` added, or taken off. Data that is not gzip, is cut short or is damaged fails the stream in words, so File Write after it keeps no file.
+- **Level** is 1 (fastest) to 9 (smallest), default 6. A gzip of several members is read as one.
+- **Limits** (decompressing). A message's result stops at *Largest result* (64 MiB by default, 1 to 256); a stream has none. Both refuse data that decompresses to more than 1,000 times its compressed size (no real data does; zeros reach about 1,030). Past a limit the message goes to the error output in words, naming the limit, and nothing is emitted; a stream fails.
+- **Working memory.** A message's result is asked for first from the server's working memory (from the size gzip declares, when it is believable), and stays counted until the message has been sent. Proven at the smallest heap (`CompressSmallHeapTest`: 128 MiB, `-XX:+ExitOnOutOfMemoryError`, a result just under the default limit, two at once, compressing 20 MiB, and two streams at once compressed and decompressed byte for byte: a result or words, never an exit; 64 MiB streams by default, 2 GiB each with `-Dcompress.small-heap.bytes=2147483648`, about 45 s).
+- **Tests of wrong content** (`CompressTest`, `CompressStreamTest`): data that is not gzip, a gzip cut short, a gzip whose check value does not match its data, a result just past *Largest result* (and one just inside it), and a ratio past 1,000 times; each is refused in words.
+- Simulating works as a real run on messages, since it changes nothing outside; it opens no stream.
 
 ## Date/Time
 
