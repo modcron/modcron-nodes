@@ -677,11 +677,16 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         globalThis.print = line('info');
         globalThis.printErr = line('error');
 
-        var run = function(__fn, __msg, __hop, __ctx, __log, __refusal){
+        var run = function(__fn, __msg, __hop, __ctx, __log, __refusal, __names){
           __sink = __log;
           counts = {};
           timers = {};
+          // The engine keeps every property name it has met for as long as the server runs, as
+          // the text it was read from: names met first in the small text of the same shape (the
+          // message with its texts emptied) keep that, not the whole message.
+          var __first = __names == null ? null : __parse(__names);
           var message = __parse(__msg);
+          if (__first === message) { return null; } // never: it keeps the first parse until here
           if (message.error !== null && message.error !== undefined) { __frozen(message.error); }
           var __lookup = function(kind, arg){
             var r = __hop(kind, arg);
@@ -1234,6 +1239,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           return null;
         };
 
+    String text;
+    try {
+      text = capped(view.toString(), "The message");
+    } catch (TooLarge e) {
+      throw new NodeError(e.getMessage(), e);
+    }
     String json;
     Object token = new Object();
     Realm r;
@@ -1252,7 +1263,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       r.err.to(output.stream("warn"));
       Value result =
           r.run.execute(
-              r.function(code), capped(view.toString(), "The message"), hop, ctx, log, refusal);
+              r.function(code), text, hop, ctx, log, refusal, names(view, text));
       json = result.isNull() ? null : capped(result.asString(), "The returned message");
       keep = true;
     } catch (TooLarge e) {
@@ -1314,6 +1325,80 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       throw new NodeError("The script returned something that is not JSON", e);
     }
     return toOutputs(in, returned, outputNames, new Restorer(host.log()));
+  }
+
+  /**
+   * From this many characters of message text a message's property names are met first in its
+   * shape ({@link #names}): below it, what a name keeps is small anyway.
+   */
+  static final int NAMES_FROM = 64 * 1024;
+
+  /**
+   * The message's shape: the same JSON with every text empty and every number 0 (or 0.5), and of
+   * the elements of a list one of each shape, so the same property names in the same order and
+   * nesting, in a text the size of its names. Null for a small message.
+   */
+  static String names(JsonNode view, String text) {
+    if (text.length() < NAMES_FROM) {
+      return null;
+    }
+    return emptied(view).toString();
+  }
+
+  private static JsonNode emptied(JsonNode v) {
+    if (v.isObject()) {
+      ObjectNode o = JSON.createObjectNode();
+      for (var e : v.properties()) {
+        o.set(e.getKey(), emptied(e.getValue()));
+      }
+      return o;
+    }
+    if (v.isArray()) {
+      // one element of each shape: the elements of a list of records mostly share theirs
+      ArrayNode a = JSON.createArrayNode();
+      Set<String> seen = new java.util.HashSet<>();
+      StringBuilder key = new StringBuilder();
+      for (JsonNode x : v) {
+        key.setLength(0);
+        shape(x, key);
+        if (seen.add(key.toString())) {
+          a.add(emptied(x));
+        }
+      }
+      return a;
+    }
+    if (v.isString()) {
+      return JSON.getNodeFactory().textNode("");
+    }
+    if (v.isIntegralNumber()) {
+      return JSON.getNodeFactory().numberNode(0);
+    }
+    if (v.isNumber()) {
+      return JSON.getNodeFactory().numberNode(0.5);
+    }
+    return v;
+  }
+
+  /** A value's shape as text: its property names and kinds, in order and nesting, no values. */
+  private static void shape(JsonNode v, StringBuilder to) {
+    if (v.isObject()) {
+      to.append('{');
+      for (var e : v.properties()) {
+        to.append(e.getKey()).append(':');
+        shape(e.getValue(), to);
+        to.append(',');
+      }
+      to.append('}');
+    } else if (v.isArray()) {
+      to.append('[');
+      for (JsonNode x : v) {
+        shape(x, to);
+        to.append(',');
+      }
+      to.append(']');
+    } else {
+      to.append(v.isString() ? 's' : v.isIntegralNumber() ? 'i' : v.isNumber() ? 'd' : v.isBoolean() ? 'b' : 'n');
+    }
   }
 
   private static Outputs toOutputs(
