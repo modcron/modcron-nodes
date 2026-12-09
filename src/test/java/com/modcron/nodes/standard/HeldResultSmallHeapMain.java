@@ -114,8 +114,21 @@ public final class HeldResultSmallHeapMain {
     if (!Hold.REACHED.await(30, TimeUnit.SECONDS)) throw new IllegalStateException("hold never reached");
     // 2. the first result, as large as the default allows, waits in its inbox
     send("go-a", mode.equals("zip") ? "{}" : "{\"file\":\"files:a.bin\"}", archive, "application/zip");
-    Thread.sleep(4_000); // the work of the first takes well under a second; it has delivered
-    System.out.println("first delivered; held at " + Runtime.getRuntime().totalMemory() / (1 << 20) + " MiB of heap");
+    // wait until the first result is in the inboxes (the engine's own count of what they hold), not
+    // for a fixed time: a slow run must not weaken what the test proves. It fails if never reached.
+    long resultBytes = mode.equals("zip") ? Unpacking.DEFAULT_TOTAL_MIB * Sizes.MIB : FileRead.DEFAULT_SIZE_MIB * Sizes.MIB;
+    long needed = resultBytes * 9 / 10; // the engine estimates by shape: a little under the data itself
+    long used = 0;
+    for (long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(120); System.nanoTime() < end; ) {
+      used = f.engine.monitor().inboxBytes().usedBytes();
+      if (used >= needed) break;
+      Thread.sleep(20);
+    }
+    if (used < needed) {
+      throw new IllegalStateException(
+          "the first result never reached the inboxes: they hold " + used + " bytes, expected at least " + needed);
+    }
+    System.out.println("first delivered; the inboxes hold " + (used >> 20) + " MiB");
     // 3. the second does the same work
     send("go-b", mode.equals("zip") ? "{}" : "{\"file\":\"files:b.bin\"}", archive, "application/zip");
     String said = "second refused: nothing came out within 90 s";
