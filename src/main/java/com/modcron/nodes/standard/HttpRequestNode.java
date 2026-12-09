@@ -335,8 +335,10 @@ public class HttpRequestNode
         key =
             probe
                 .proxy()
-                .map(p -> String.valueOf(p.select(URI.create("http://probe.invalid/"))))
-                .orElse("none");
+                .map(p -> p.select(URI.create("http://probe.invalid/")))
+                .filter(l -> !l.stream().allMatch(x -> x.type() == java.net.Proxy.Type.DIRECT))
+                .map(String::valueOf)
+                .orElse("none"); // a selector that only ever says DIRECT is no proxy: one key
       } finally {
         probe.shutdownNow();
       }

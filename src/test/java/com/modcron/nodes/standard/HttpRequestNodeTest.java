@@ -474,6 +474,42 @@ class HttpRequestNodeTest {
   }
 
   @Test
+  void aNodeProbedAsDirectAndOneWithNoProxyShareAClient() throws Exception {
+    var a = new HttpRequestNode();
+    var ha = new TestHost<>(config("GET", base + "/json", null, null, null, 10, null));
+    var b = new HttpRequestNode();
+    // a host whose builder has a proxy selector that only ever says DIRECT (as a server's can)
+    var hb =
+        new TestHost<>(config("GET", base + "/json", null, null, null, 10, null)) {
+          @Override
+          public java.net.http.HttpClient.Builder httpClient(com.modcron.node.TlsTrust trust) {
+            return super.httpClient(trust)
+                .proxy(
+                    new java.net.ProxySelector() {
+                      @Override
+                      public java.util.List<java.net.Proxy> select(java.net.URI uri) {
+                        return java.util.List.of(java.net.Proxy.NO_PROXY);
+                      }
+
+                      @Override
+                      public void connectFailed(
+                          java.net.URI uri, java.net.SocketAddress sa, java.io.IOException e) {}
+                    });
+          }
+        };
+    try {
+      a.start(ha); // no proxy: probed as "none"
+      b.start(hb); // a selector that says DIRECT: the same, one key
+      synchronized (HttpRequestNode.POOLS) {
+        assertThat(HttpRequestNode.POOLS).as("DIRECT and no proxy are one key").hasSize(1);
+      }
+    } finally {
+      b.stop(hb);
+      a.stop(ha);
+    }
+  }
+
+  @Test
   void fiftyStartedNodesShareAClientPerTrustAndItIsGoneAfterTheyStop() throws Exception {
     long before = selectorThreads();
     var https = selfSignedServer();
