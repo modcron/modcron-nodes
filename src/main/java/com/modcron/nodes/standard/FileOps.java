@@ -39,8 +39,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " with things in it; 'list' lists a folder's names, sizes and times, at most 'Most"
             + " entries' (up to 1,000) from 'After'. If the target exists: 'fail' (the default)"
             + " changes nothing and goes to the error output, saying so; 'number' keeps both,"
-            + " naming the new file 'a (1).csv', 'a (2).csv'. Nothing is ever replaced, and a folder"
-            + " is not copied. A file a stream is writing cannot be moved, copied or deleted, and"
+            + " naming the new file 'a (1).csv', 'a (2).csv'; 'replace' puts the new file in place of the old,"
+            + " whole or not at all (the old one comes back if it fails), never onto the same file."
+            + " A folder is not copied. A file a stream is writing cannot be moved, copied or deleted, and"
             + " nothing is copied onto it: it fails in words, naming the writer; wait for the"
             + " writer's 'ended'. A copy is whole or not at all. The message goes on by 'out'"
             + " with payload.file = {area, path, size, operation, from}: the file as it is"
@@ -57,7 +58,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
   static final int DEFAULT_ENTRIES = 100;
   static final int NUMBER_TRIES = 1_000;
   private static final List<String> OPERATIONS = List.of("move", "copy", "delete", "list");
-  private static final List<String> IF_EXISTS = List.of("fail", "number");
+  private static final List<String> IF_EXISTS = List.of("fail", "number", "replace");
 
   public record Config(
       @Field(
@@ -95,13 +96,16 @@ public class FileOps implements ProcessNode<FileOps.Config> {
       @Field(
               label = "If the target exists",
               kind = FieldKind.SELECT,
-              options = {"fail", "number"},
+              options = {"fail", "number", "replace"},
               defaultValue = "\"fail\"",
               showWhen = "operation=move|copy",
               help =
                   "fail: nothing is changed and the message goes to the error output. number:"
                       + " keep both; the new file is called 'a (1).csv', or the next number free."
-                      + " The payload says the path used. Nothing is ever replaced.")
+                      + " The payload says the path used. replace: the file there is replaced by"
+                      + " the new one, whole or not at all: if the move or copy fails, the old file"
+                      + " is put back. Never onto the same file, and not onto a folder or a file a"
+                      + " stream is writing.")
           String ifExists,
       @Field(
               label = "Make folders",
@@ -205,9 +209,15 @@ public class FileOps implements ProcessNode<FileOps.Config> {
 
     // the name to use, and whether it takes the place of a file
     FileRef target = to;
+    boolean replace = false;
     if (to.exists()) {
       if ("number".equals(ifExists)) target = nextFree(host, to);
-      else
+      else if ("replace".equals(ifExists)) {
+        if (to.isDirectory())
+          throw new NodeError(
+              to.text() + " is a folder, so " + src.text() + " cannot replace it. Nothing was changed.");
+        replace = true;
+      } else
         throw new NodeError(
             "A file named "
                 + to.text()
@@ -224,7 +234,9 @@ public class FileOps implements ProcessNode<FileOps.Config> {
     ObjectNode from = host.json().objectNode();
     FileNodes.where(from, src);
     try {
-      if (move) {
+      if (replace) {
+        replaceTarget(host, src, to, move);
+      } else if (move) {
         FileRef used = doMove(host, src, target, to, "number".equals(ifExists));
         target = used;
       } else {
@@ -248,6 +260,49 @@ public class FileOps implements ProcessNode<FileOps.Config> {
     result.put("size", size);
     result.set("from", from);
     return Outputs.to("out", withKey(in, "file", result, host));
+  }
+
+  /**
+   * Puts src in place of the file at to, whole or not at all: the old file is moved aside first
+   * (refused in words while a stream writes it), the new one moved or copied in, and the old one
+   * put back if that fails. Simulating stops at the first step, before anything is changed.
+   */
+  private static void replaceTarget(
+      NodeHost<Config> host, FileRef src, FileRef to, boolean move) throws NodeError {
+    String path = to.path();
+    int slash = path.lastIndexOf('/');
+    String folder = slash < 0 ? "" : path.substring(0, slash + 1);
+    FileRef aside =
+        host.files()
+            .file(
+                to.area(),
+                folder + "." + path.substring(slash + 1) + "." + Long.toHexString(System.nanoTime())
+                    + ".replaced");
+    to.moveTo(aside); // refused while a stream writes the old file; NotWhenSimulating stops here
+    try {
+      if (move) src.moveTo(to);
+      else src.copyTo(to);
+    } catch (NodeError e) {
+      try {
+        aside.moveTo(to);
+      } catch (NodeError back) {
+        throw new NodeError(
+            e.getMessage()
+                + " The file that was at "
+                + to.text()
+                + " could not be put back ("
+                + back.getMessage()
+                + "); it is kept as "
+                + aside.text()
+                + ".");
+      }
+      throw new NodeError(e.getMessage() + " The old file is as it was.");
+    }
+    try {
+      aside.delete();
+    } catch (NodeError e) {
+      host.log().warn("The replaced file is kept as " + aside.text() + ": " + e.getMessage());
+    }
   }
 
   private static FileRef doMove(
@@ -395,7 +450,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
     if ((op.equals("move") || op.equals("copy")) && (c.to() == null || c.to().isBlank()))
       problems.add(Problem.error("to", "Say where the file goes."));
     if (c.ifExists() != null && !IF_EXISTS.contains(c.ifExists()))
-      problems.add(Problem.error("ifExists", "Choose fail or number."));
+      problems.add(Problem.error("ifExists", "Choose fail, number or replace."));
     if (c.maxEntries() != null && (c.maxEntries() < 1 || c.maxEntries() > MAX_ENTRIES))
       problems.add(
           Problem.error("maxEntries", "Most entries is 1 to " + Sizes.count(MAX_ENTRIES) + "."));

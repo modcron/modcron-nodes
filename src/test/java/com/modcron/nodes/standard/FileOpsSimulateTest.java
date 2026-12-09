@@ -77,4 +77,24 @@ class FileOpsSimulateTest {
     assertThat(r.error()).isNull();
     assertThat(r.outputs().getFirst().message().payload().get("list").get("entries")).hasSize(1);
   }
+
+  @Test
+  void replaceSimulatedChangesNothingAndSaysWhatItWouldDo() throws Exception {
+    Files.writeString(area.resolve("new.txt"), "new");
+    Files.writeString(area.resolve("old.txt"), "old");
+    for (String op : List.of("move", "copy")) {
+      var r =
+          simulate(
+              "{\"operation\":\"" + op + "\",\"file\":\"files:new.txt\",\"to\":\"files:old.txt\",\"ifExists\":\"replace\"}");
+      assertThat(r.error()).isNull();
+      var f = r.outputs().getFirst().message().payload().get("file");
+      assertThat(f.get("simulated").asBoolean()).isTrue();
+      assertThat(f.get("operation").asString()).isEqualTo(op);
+      assertThat(f.get("path").asString()).isEqualTo("old.txt");
+    }
+    assertThat(Files.readString(area.resolve("old.txt"))).isEqualTo("old");
+    try (var s = Files.list(area)) {
+      assertThat(s.map(p -> p.getFileName().toString())).containsExactlyInAnyOrder("new.txt", "old.txt");
+    }
+  }
 }

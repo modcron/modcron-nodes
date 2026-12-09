@@ -484,4 +484,84 @@ class FileOpsTest {
     }
     assertThat(Files.readString(area.resolve("busy2.log"))).isEqualTo("x");
   }
+
+  // ---------------------------------------------------------------- replace
+
+  private static List<String> names(Path dir) throws Exception {
+    try (var l = Files.list(dir)) {
+      return l.map(f -> f.getFileName().toString()).sorted().toList();
+    }
+  }
+
+  @Test
+  void replaceMovesOrCopiesOverTheOldFileAndLeavesNothingBehind() throws Exception {
+    put(area, "new.txt", "new");
+    put(area, "old.txt", "old");
+    try (var h = harness(config("operation", "copy", "file", "files:new.txt", "to", "files:old.txt", "ifExists", "replace"))) {
+      h.send("{}");
+      var file = h.next("out").payload().get("file");
+      assertThat(file.get("path").asString()).isEqualTo("old.txt");
+      assertThat(file.get("operation").asString()).isEqualTo("copied");
+    }
+    assertThat(Files.readString(area.resolve("old.txt"))).isEqualTo("new");
+    put(area, "new.txt", "newer"); // already there: copy left it
+    try (var h = harness(config("operation", "move", "file", "files:new.txt", "to", "files:old.txt", "ifExists", "replace"))) {
+      h.send("{}");
+      assertThat(h.next("out").payload().get("file").get("operation").asString()).isEqualTo("moved");
+    }
+    assertThat(Files.readString(area.resolve("old.txt"))).isEqualTo("newer");
+    assertThat(names(area)).containsExactly("old.txt");
+    // no file there: it is a plain move
+    put(area, "x.txt", "x");
+    try (var h = harness(config("operation", "move", "file", "files:x.txt", "to", "files:y.txt", "ifExists", "replace"))) {
+      h.send("{}");
+      h.next("out");
+    }
+    assertThat(names(area)).containsExactly("old.txt", "y.txt");
+  }
+
+  @Test
+  void replaceNeverGoesOntoTheSameFileOrAFolderAndChangesNothing() throws Exception {
+    put(area, "a.csv", "data");
+    Files.createLink(area.resolve("hard.csv"), area.resolve("a.csv"));
+    Files.createDirectory(area.resolve("dir"));
+    for (String op : List.of("move", "copy")) {
+      for (String to : List.of("files:hard.csv", "files:a.csv")) {
+        try (var h = harness(config("operation", op, "file", "files:a.csv", "to", to, "ifExists", "replace"))) {
+          h.send("{}");
+          assertThat(h.nextError().error().what()).contains("same file").endsWith("Nothing was changed.");
+        }
+      }
+      try (var h = harness(config("operation", op, "file", "files:a.csv", "to", "files:dir", "ifExists", "replace"))) {
+        h.send("{}");
+        assertThat(h.nextError().error().what()).contains("is a folder").endsWith("Nothing was changed.");
+      }
+    }
+    assertThat(Files.readString(area.resolve("a.csv"))).isEqualTo("data");
+    assertThat(Files.readString(area.resolve("hard.csv"))).isEqualTo("data");
+    assertThat(names(area)).containsExactly("a.csv", "dir", "hard.csv");
+  }
+
+  /** A file a stream writes is not replaced, nor is one copied from it: the old file stays. */
+  @Test
+  void replaceIsRefusedWhileAStreamWritesTheTargetOrTheSourceAndTheOldFileStays() throws Exception {
+    put(area, "new.txt", "new");
+    put(area, "old.txt", "old");
+    try (var onto = harness(config("operation", "copy", "file", "files:new.txt", "to", "files:old.txt", "ifExists", "replace"));
+        var hold = onto.holdFile("files:old.txt")) {
+      onto.send("{}");
+      assertThat(onto.nextError().error().what()).contains("files:old.txt is being written by a stream");
+    }
+    assertThat(Files.readString(area.resolve("old.txt"))).isEqualTo("old");
+    try (var from = harness(config("operation", "copy", "file", "files:new.txt", "to", "files:old.txt", "ifExists", "replace"));
+        var hold = from.holdFile("files:new.txt")) {
+      from.send("{}");
+      assertThat(from.nextError().error().what())
+          .contains("files:new.txt is being written by a stream")
+          .endsWith("The old file is as it was.");
+    }
+    assertThat(Files.readString(area.resolve("old.txt"))).isEqualTo("old");
+    assertThat(Files.readString(area.resolve("new.txt"))).isEqualTo("new");
+    assertThat(names(area)).containsExactly("new.txt", "old.txt");
+  }
 }

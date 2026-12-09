@@ -44,8 +44,18 @@ public final class FileOpsSmallHeapMain {
       var m = move.poll("out", java.time.Duration.ofMinutes(5));
       System.out.println(m != null ? "numbered 1" : "refused: " + move.nextError().error().what());
     }
+    // a copy that replaces a taken name: the big file goes over the old one, whole
+    Files.writeString(area.resolve("old.bin"), "old");
+    var replace = harness(area, "copy", "files:big.bin", "files:old.bin", "replace");
+    try (replace) {
+      replace.send("{}");
+      var m = replace.poll("out", java.time.Duration.ofMinutes(5));
+      System.out.println(m != null ? "replaced" : "refused: " + replace.nextError().error().what());
+    }
     boolean ok =
-        Files.size(area.resolve("one.bin")) == bytes
+        Files.size(area.resolve("old.bin")) == bytes
+            && Files.list(area).noneMatch(f -> f.getFileName().toString().endsWith(".replaced"))
+            && Files.size(area.resolve("one.bin")) == bytes
             && Files.size(area.resolve("one (1).bin")) == bytes
             && Files.size(area.resolve("big.bin")) == bytes
             && !Files.exists(area.resolve("two.bin"));
