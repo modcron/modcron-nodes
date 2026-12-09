@@ -473,8 +473,62 @@ class HttpRequestNodeTest {
         .count();
   }
 
+  /**
+   * The users of each pool now. The pools are static and shared by every test in the JVM, so a test
+   * looks at what its own nodes changed (before and after), never at the whole map.
+   */
+  static java.util.Map<HttpRequestNode.PoolKey, Integer> usersNow() {
+    synchronized (HttpRequestNode.POOLS) {
+      var m = new java.util.HashMap<HttpRequestNode.PoolKey, Integer>();
+      HttpRequestNode.POOLS.forEach((k, p) -> m.put(k, p.users));
+      return m;
+    }
+  }
+
+  /** What this test's nodes added to each pool: users now less users before, for the pools that grew. */
+  static java.util.Map<HttpRequestNode.PoolKey, Integer> added(
+      java.util.Map<HttpRequestNode.PoolKey, Integer> before) {
+    var now = usersNow();
+    var m = new java.util.HashMap<HttpRequestNode.PoolKey, Integer>();
+    now.forEach(
+        (k, u) -> {
+          int d = u - before.getOrDefault(k, 0);
+          if (d != 0) m.put(k, d);
+        });
+    return m;
+  }
+
+  /**
+   * The pool objects this test's nodes MADE: those whose key was not in the map before. A pool of a
+   * key that was there before may be held by another test too, and rightly stays; for those the
+   * users check ({@link #added}) is the one. A known limit: a leak of a pool whose key another test
+   * already held cannot be seen by either.
+   */
+  static java.util.List<HttpRequestNode.Pool> mine(java.util.Map<HttpRequestNode.PoolKey, Integer> before) {
+    synchronized (HttpRequestNode.POOLS) {
+      var out = new java.util.ArrayList<HttpRequestNode.Pool>();
+      HttpRequestNode.POOLS.forEach(
+          (k, p) -> {
+            if (!before.containsKey(k)) out.add(p);
+          });
+      return out;
+    }
+  }
+
+  /** Whether any of these very pool objects is still in the map (another test may hold the same key, never the same object once it was let go). */
+  static boolean stillThere(java.util.List<HttpRequestNode.Pool> pools) {
+    synchronized (HttpRequestNode.POOLS) {
+      for (var held : HttpRequestNode.POOLS.values()) {
+        for (var p : pools) if (held == p) return true;
+      }
+      return false;
+    }
+  }
+
   @Test
   void aNodeProbedAsDirectAndOneWithNoProxyShareAClient() throws Exception {
+    var usersBefore = usersNow();
+    java.util.List<HttpRequestNode.Pool> held = java.util.List.of();
     var a = new HttpRequestNode();
     var ha = new TestHost<>(config("GET", base + "/json", null, null, null, 10, null));
     var b = new HttpRequestNode();
@@ -500,18 +554,22 @@ class HttpRequestNodeTest {
     try {
       a.start(ha); // no proxy: probed as "none"
       b.start(hb); // a selector that says DIRECT: the same, one key
-      synchronized (HttpRequestNode.POOLS) {
-        assertThat(HttpRequestNode.POOLS).as("DIRECT and no proxy are one key").hasSize(1);
-      }
+      assertThat(added(usersBefore).values()).as("DIRECT and no proxy are one key: both nodes on one pool").containsExactly(2);
+      held = mine(usersBefore);
     } finally {
       b.stop(hb);
       a.stop(ha);
     }
+    assertThat(added(usersBefore)).as("the pool is let go of").isEmpty();
+    assertThat(held).hasSizeLessThanOrEqualTo(1); // made by this test, unless another test already held the key
+    assertThat(stillThere(held)).as("and the pool itself is gone from the map").isFalse();
   }
 
   @Test
   void fiftyStartedNodesShareAClientPerTrustAndItIsGoneAfterTheyStop() throws Exception {
     long before = selectorThreads();
+    var usersBefore = usersNow();
+    java.util.List<HttpRequestNode.Pool> held = java.util.List.of();
     var https = selfSignedServer();
     var nodes = new java.util.ArrayList<HttpRequestNode>();
     var hosts = new java.util.ArrayList<TestHost<HttpRequestNode.Config>>();
@@ -532,17 +590,17 @@ class HttpRequestNodeTest {
         assertThat(nodes.get(i).onMessage(TestMessage.of("{\"id\":1}"), hosts.get(i)).isError())
             .isFalse();
       }
-      synchronized (HttpRequestNode.POOLS) {
-        assertThat(HttpRequestNode.POOLS).hasSize(2); // one checking, one not
-      }
+      // 25 nodes checking the certificate, 25 not: two pools of this test's own, whatever others hold
+      assertThat(added(usersBefore).values()).containsExactlyInAnyOrder(25, 25);
+      held = mine(usersBefore);
       assertThat(selectorThreads()).isLessThanOrEqualTo(before + 2);
     } finally {
       for (int i = 0; i < nodes.size(); i++) nodes.get(i).stop(hosts.get(i));
       https.stop(0);
     }
-    synchronized (HttpRequestNode.POOLS) {
-      assertThat(HttpRequestNode.POOLS).isEmpty();
-    }
+    assertThat(added(usersBefore)).as("this test's nodes have let go of every pool they took").isEmpty();
+    assertThat(held).hasSizeLessThanOrEqualTo(2); // made by this test, unless another test already held a key
+    assertThat(stillThere(held)).as("and the pools they made are gone from the map").isFalse();
     long end = System.currentTimeMillis() + 5000;
     while (selectorThreads() > before && System.currentTimeMillis() < end) Thread.sleep(20);
     assertThat(selectorThreads()).isLessThanOrEqualTo(before);
