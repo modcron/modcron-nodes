@@ -537,9 +537,18 @@ class FileOpsTest {
         assertThat(h.nextError().error().what()).contains("is a folder").endsWith("Nothing was changed.");
       }
     }
+    // a folder never replaces a file
+    put(area, "taken.txt", "keep");
+    try (var h = harness(config("file", "files:dir", "to", "files:taken.txt", "ifExists", "replace"))) {
+      h.send("{}");
+      assertThat(h.nextError().error().what())
+          .startsWith("The folder files:dir does not replace files:taken.txt")
+          .endsWith("Nothing was changed.");
+    }
+    assertThat(Files.readString(area.resolve("taken.txt"))).isEqualTo("keep");
     assertThat(Files.readString(area.resolve("a.csv"))).isEqualTo("data");
     assertThat(Files.readString(area.resolve("hard.csv"))).isEqualTo("data");
-    assertThat(names(area)).containsExactly("a.csv", "dir", "hard.csv");
+    assertThat(names(area)).containsExactly("a.csv", "dir", "hard.csv", "taken.txt");
   }
 
   /** A file a stream writes is not replaced, nor is one copied from it: the old file stays. */

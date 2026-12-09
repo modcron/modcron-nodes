@@ -39,8 +39,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " with things in it; 'list' lists a folder's names, sizes and times, at most 'Most"
             + " entries' (up to 1,000) from 'After'. If the target exists: 'fail' (the default)"
             + " changes nothing and goes to the error output, saying so; 'number' keeps both,"
-            + " naming the new file 'a (1).csv', 'a (2).csv'; 'replace' puts the new file in place of the old,"
-            + " whole or not at all (the old one comes back if it fails), never onto the same file."
+            + " naming the new file 'a (1).csv', 'a (2).csv'; 'replace' puts the new file in place of the old"
+            + " (the old one is moved aside first and comes back if it fails; see its help), never"
+            + " onto the same file."
             + " A folder is not copied. A file a stream is writing cannot be moved, copied or deleted, and"
             + " nothing is copied onto it: it fails in words, naming the writer; wait for the"
             + " writer's 'ended'. A copy is whole or not at all. The message goes on by 'out'"
@@ -103,9 +104,13 @@ public class FileOps implements ProcessNode<FileOps.Config> {
                   "fail: nothing is changed and the message goes to the error output. number:"
                       + " keep both; the new file is called 'a (1).csv', or the next number free."
                       + " The payload says the path used. replace: the file there is replaced by"
-                      + " the new one, whole or not at all: if the move or copy fails, the old file"
-                      + " is put back. Never onto the same file, and not onto a folder or a file a"
-                      + " stream is writing.")
+                      + " the new one. The old file is moved aside first, then the new one comes in;"
+                      + " if that fails the old one is put back. For a moment there is no file at"
+                      + " the name, so a reader then finds none; if something takes the name in that"
+                      + " moment, or the server stops, the old file is kept beside it as"
+                      + " '.name.(number).replaced' (a failure names it). Never onto the same file,"
+                      + " a folder or a file a stream is writing, and a folder never replaces a"
+                      + " file.")
           String ifExists,
       @Field(
               label = "Make folders",
@@ -216,6 +221,13 @@ public class FileOps implements ProcessNode<FileOps.Config> {
         if (to.isDirectory())
           throw new NodeError(
               to.text() + " is a folder, so " + src.text() + " cannot replace it. Nothing was changed.");
+        if (folder)
+          throw new NodeError(
+              "The folder "
+                  + src.text()
+                  + " does not replace "
+                  + to.text()
+                  + ", which is a file. Nothing was changed.");
         replace = true;
       } else
         throw new NodeError(
