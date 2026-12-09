@@ -14,8 +14,6 @@ import com.modcron.node.NotWhenSimulating;
 import com.modcron.node.Outputs;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
-import com.modcron.node.WriteMode;
-import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -42,9 +40,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " entries' (up to 1,000) from 'After'. If the target exists: 'fail' (the default)"
             + " changes nothing and goes to the error output, saying so; 'number' keeps both,"
             + " naming the new file 'a (1).csv', 'a (2).csv'. Nothing is ever replaced, and a folder"
-            + " is not copied. A file a stream is writing cannot be moved or deleted: it fails in"
-            + " words, naming the writer. A file that a stream is still writing is copied as far"
-            + " as it has been written: wait for the writer's 'ended'. The message goes on by 'out'"
+            + " is not copied. A file a stream is writing cannot be moved, copied or deleted, and"
+            + " nothing is copied onto it: it fails in words, naming the writer; wait for the"
+            + " writer's 'ended'. A copy is whole or not at all. The message goes on by 'out'"
             + " with payload.file = {area, path, size, operation, from}: the file as it is"
             + " afterwards (for delete, the one removed), operation 'moved', 'copied' or 'deleted'"
             + " and, for move and copy, 'from' the file it was; for list, payload.list = {area,"
@@ -195,11 +193,11 @@ public class FileOps implements ProcessNode<FileOps.Config> {
           src.text()
               + " is a folder: this node copies files, not folders. Copy its files one by one"
               + " (list the folder first), or move the folder.");
-    boolean same = src.text().equals(to.text());
+    boolean same = src.sameFile(to); // also through a link, or areas that overlap
     if (same && !(!move && "number".equals(ifExists)))
       throw new NodeError(
           "From and To are the same file, " + src.text() + ": it is not " + verb + (move ? "d" : "ied")
-              + " onto itself.");
+              + " onto itself. Nothing was changed.");
     if (move && folder && to.text().startsWith(src.text() + "/"))
       throw new NodeError("The folder " + src.text() + " is not moved into itself (" + to.text() + ").");
     if (Boolean.FALSE.equals(c.makeFolders())) checkFolder(host, to);
@@ -230,7 +228,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
         FileRef used = doMove(host, src, target, to, "number".equals(ifExists));
         target = used;
       } else {
-        target = doCopy(host, src, target, to, WriteMode.CREATE_NEW, "number".equals(ifExists));
+        target = doCopy(host, src, target, to, "number".equals(ifExists));
       }
       result.put("operation", move ? "moved" : "copied");
     } catch (NotWhenSimulating e) {
@@ -279,16 +277,16 @@ public class FileOps implements ProcessNode<FileOps.Config> {
   }
 
   private static FileRef doCopy(
-      NodeHost<Config> host, FileRef src, FileRef to, FileRef named, WriteMode mode, boolean number)
+      NodeHost<Config> host, FileRef src, FileRef to, FileRef named, boolean number)
       throws NodeError {
     if (!number) {
-      copyContent(src, to, mode);
+      src.copyTo(to);
       return to;
     }
     FileRef at = to;
     for (int i = 0; i < NUMBER_TRIES; i++) {
       try {
-        copyContent(src, at, WriteMode.CREATE_NEW);
+        src.copyTo(at);
         return at;
       } catch (NotWhenSimulating e) {
         throw e;
@@ -298,18 +296,6 @@ public class FileOps implements ProcessNode<FileOps.Config> {
       }
     }
     throw tooMany(to);
-  }
-
-  /** Streams the source into the target in pieces, so memory never depends on the file's size. */
-  private static void copyContent(FileRef src, FileRef to, WriteMode mode) throws NodeError {
-    to.write(
-        mode,
-        out -> {
-          try (InputStream body = src.read()) {
-            byte[] b = new byte[64 * 1024];
-            for (int n; (n = body.read(b)) >= 0; ) out.write(b, 0, n);
-          }
-        });
   }
 
   private static FileRef nextFree(NodeHost<Config> host, FileRef to) throws NodeError {

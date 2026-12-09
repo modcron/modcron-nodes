@@ -124,7 +124,7 @@ class FileOpsTest {
     try (var h = harness(config("file", "files:a.txt", "to", "files:a.txt"))) {
       h.send("{}");
       assertThat(h.nextError().error().what())
-          .isEqualTo("From and To are the same file, files:a.txt: it is not moved onto itself.");
+          .isEqualTo("From and To are the same file, files:a.txt: it is not moved onto itself. Nothing was changed.");
     }
     assertThat(Files.readString(area.resolve("a.txt"))).isEqualTo("1");
   }
@@ -335,9 +335,9 @@ class FileOpsTest {
   void twoCopiesToTheSameNameAtOnceWithNumberKeepBoth() throws Exception {
     put(area, "a.txt", "data");
     var h1 = harness(config("operation", "copy", "file", "files:a.txt", "to", "files:t.txt", "ifExists", "number"));
-    var h2 = harness(config("operation", "copy", "file", "files:a.txt", "to", "files:t.txt", "ifExists", "number"));
-    try (h1;
-        h2) {
+    // one harness, so one engine and one lock table, as on a server
+    var h2 = h1;
+    try (h1) {
       CountDownLatch go = new CountDownLatch(1);
       Thread a = new Thread(() -> { await(go); h1.send("{}"); });
       Thread b = new Thread(() -> { await(go); h2.send("{}"); });
@@ -459,5 +459,29 @@ class FileOpsTest {
       del.next("out");
     }
     assertThat(area.resolve("busy.log")).doesNotExist();
+  }
+
+  /** Core's copy takes the lock too: a file a stream appends to is not copied, nor copied onto. */
+  @Test
+  void aFileAStreamIsWritingIsNotCopiedFromOrOntoAndNothingIsCopied() throws Exception {
+    put(area, "busy.log", "so far");
+    put(area, "other.txt", "other");
+    try (var from = harness(config("operation", "copy", "file", "files:busy.log", "to", "files:c.log"));
+        var onto = harness(config("operation", "copy", "file", "files:other.txt", "to", "files:busy2.log"));
+        var hold = from.holdFile("files:busy.log")) {
+      from.send("{}");
+      assertThat(from.nextError().error().what())
+          .contains("files:busy.log is being written by a stream")
+          .endsWith("nothing was copied.");
+    }
+    assertThat(area.resolve("c.log")).doesNotExist();
+    put(area, "busy2.log", "x");
+    try (var onto = harness(config("operation", "copy", "file", "files:other.txt", "to", "files:busy2.log", "ifExists", "number"));
+        var hold = onto.holdFile("files:busy2.log")) {
+      onto.send("{}");
+      // the number path takes a free name, so the held target is not touched
+      assertThat(onto.next("out").payload().get("file").get("path").asString()).isEqualTo("busy2 (1).log");
+    }
+    assertThat(Files.readString(area.resolve("busy2.log"))).isEqualTo("x");
   }
 }
