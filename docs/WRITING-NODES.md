@@ -376,6 +376,20 @@ mvn package
 - **Install** by copying the jar into `<dataDir>/plugins` and starting the server; plugins load at start-up, each in its own class loader (parent first, so the server's slf4j wins over a shaded copy). On a running server, upload it in the Plugins tab (`PUT /plugins/{name}`), or install it from its GitHub release (below).
 - **Format** with google-java-format (2.0.0 works on JDK 27).
 
+### Carrying a library of your own (`lib/`)
+
+A plugin jar may carry other jars under `lib/`. Use it for a library that must stay **unmodified and replaceable**, such as a driver under the LGPL, instead of shading and relocating it into your jar.
+
+- Only top-level `lib/<name>.jar` is taken. The name has letters, digits and `.` `_` `+` `-`, and never two dots in a row, a slash, a backslash or a space. Any other entry under `lib/` refuses the plugin, in words.
+- At load, the server unpacks them into `<plugins folder>/.lib/plugin-<name>-<n>/`, puts them on your plugin's class loader **after** your own classes, and deletes them when your plugin is replaced or removed or the server stops. A class or file in both is yours.
+- One plugin never sees another plugin's `lib/` jars.
+- Limits: 32 jars, 64 MiB each, 128 MiB together (bytes unpacked).
+- Your jar's checksum, node type index and contract check cover the outer jar only. `GET /plugins/{name}.jar` lists the jars a plugin carries (`libraries`: name and size).
+- A library's own `META-INF/services` files work, since it is on your class loader. Do not leave its `java.sql.Driver` service file reachable through DriverManager: use the driver directly (see the databases plugin's README, "no DriverManager").
+- In Maven: put the dependency at `provided` scope for compiling, and copy the jar unmodified into `target/classes/lib/` before the jar is packed (maven-dependency-plugin `copy`, phase `prepare-package`). Test that the copy is byte-identical to the published jar.
+- A plugin with `lib/` jars needs a server of Node API 0.7 or newer; an older server does not read them. Declare Node API 0.7 in the descriptor, so an older server refuses the plugin in words instead of loading it and failing on the first class that lives in a `lib/` jar.
+- Name the library, its version and its licence in NOTICE and the README.
+
 ### The plugin descriptor
 
 The **plugin descriptor** says what the jar is: its id, display name, plugin version, the Node API version it was built for, and the GitHub repository it is released from. It is five entries in the jar's manifest (`META-INF/MANIFEST.MF`), which the server reads without loading any class. Write them from the pom, so the plugin version is typed once (in `<version>`), and they are rewritten at every build:
