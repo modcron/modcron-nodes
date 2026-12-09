@@ -54,7 +54,7 @@ public final class FileOpsSmallHeapMain {
     }
     boolean ok =
         Files.size(area.resolve("old.bin")) == bytes
-            && Files.list(area).noneMatch(f -> f.getFileName().toString().endsWith(".replaced"))
+            && Files.list(area).noneMatch(f -> f.getFileName().toString().startsWith(".")) // nothing left beside it
             && Files.size(area.resolve("one.bin")) == bytes
             && Files.size(area.resolve("one (1).bin")) == bytes
             && Files.size(area.resolve("big.bin")) == bytes

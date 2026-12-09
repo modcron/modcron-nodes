@@ -6,6 +6,7 @@ import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
 import com.modcron.node.FilePage;
 import com.modcron.node.FileRef;
+import com.modcron.node.IfExists;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
@@ -40,8 +41,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " entries' (up to 1,000) from 'After'. If the target exists: 'fail' (the default)"
             + " changes nothing and goes to the error output, saying so; 'number' keeps both,"
             + " naming the new file 'a (1).csv', 'a (2).csv'; 'replace' puts the new file in place of the old"
-            + " (the old one is moved aside first and comes back if it fails; see its help), never"
-            + " onto the same file."
+            + " in one step (the old one stays whole until the new one is complete; see its help),"
+            + " never onto the same file."
             + " A folder is not copied. A file a stream is writing cannot be moved, copied or deleted, and"
             + " nothing is copied onto it: it fails in words, naming the writer; wait for the"
             + " writer's 'ended'. A copy is whole or not at all. The message goes on by 'out'"
@@ -104,13 +105,14 @@ public class FileOps implements ProcessNode<FileOps.Config> {
                   "fail: nothing is changed and the message goes to the error output. number:"
                       + " keep both; the new file is called 'a (1).csv', or the next number free."
                       + " The payload says the path used. replace: the file there is replaced by"
-                      + " the new one. The old file is moved aside first, then the new one comes in;"
-                      + " if that fails the old one is put back. For a moment there is no file at"
-                      + " the name, so a reader then finds none; if something takes the name in that"
-                      + " moment, or the server stops, the old file is kept beside it as"
-                      + " '.name.(number).replaced' (a failure names it). Never onto the same file,"
-                      + " a folder or a file a stream is writing, and a folder never replaces a"
-                      + " file.")
+                      + " the new one in one step: the new file is written beside the old one and"
+                      + " renamed over it, so the old file stays whole until the new one is complete"
+                      + " and a reader finds one or the other, never none. If it fails, the old file"
+                      + " is as it was. Never onto the same file, a folder or a file a stream is"
+                      + " writing, and a folder never replaces a file. On a disk without hard links"
+                      + " (some network or FAT disks) a move or copy to a new name checks that the"
+                      + " name is free and then renames; only two servers sharing the folder could"
+                      + " race that.")
           String ifExists,
       @Field(
               label = "Make folders",
@@ -218,9 +220,6 @@ public class FileOps implements ProcessNode<FileOps.Config> {
     if (to.exists()) {
       if ("number".equals(ifExists)) target = nextFree(host, to);
       else if ("replace".equals(ifExists)) {
-        if (to.isDirectory())
-          throw new NodeError(
-              to.text() + " is a folder, so " + src.text() + " cannot replace it. Nothing was changed.");
         if (folder)
           throw new NodeError(
               "The folder "
@@ -247,7 +246,8 @@ public class FileOps implements ProcessNode<FileOps.Config> {
     FileNodes.where(from, src);
     try {
       if (replace) {
-        replaceTarget(host, src, to, move);
+        if (move) src.moveTo(to, IfExists.REPLACE);
+        else src.copyTo(to, IfExists.REPLACE);
       } else if (move) {
         FileRef used = doMove(host, src, target, to, "number".equals(ifExists));
         target = used;
@@ -272,49 +272,6 @@ public class FileOps implements ProcessNode<FileOps.Config> {
     result.put("size", size);
     result.set("from", from);
     return Outputs.to("out", withKey(in, "file", result, host));
-  }
-
-  /**
-   * Puts src in place of the file at to, whole or not at all: the old file is moved aside first
-   * (refused in words while a stream writes it), the new one moved or copied in, and the old one
-   * put back if that fails. Simulating stops at the first step, before anything is changed.
-   */
-  private static void replaceTarget(
-      NodeHost<Config> host, FileRef src, FileRef to, boolean move) throws NodeError {
-    String path = to.path();
-    int slash = path.lastIndexOf('/');
-    String folder = slash < 0 ? "" : path.substring(0, slash + 1);
-    FileRef aside =
-        host.files()
-            .file(
-                to.area(),
-                folder + "." + path.substring(slash + 1) + "." + Long.toHexString(System.nanoTime())
-                    + ".replaced");
-    to.moveTo(aside); // refused while a stream writes the old file; NotWhenSimulating stops here
-    try {
-      if (move) src.moveTo(to);
-      else src.copyTo(to);
-    } catch (NodeError e) {
-      try {
-        aside.moveTo(to);
-      } catch (NodeError back) {
-        throw new NodeError(
-            e.getMessage()
-                + " The file that was at "
-                + to.text()
-                + " could not be put back ("
-                + back.getMessage()
-                + "); it is kept as "
-                + aside.text()
-                + ".");
-      }
-      throw new NodeError(e.getMessage() + " The old file is as it was.");
-    }
-    try {
-      aside.delete();
-    } catch (NodeError e) {
-      host.log().warn("The replaced file is kept as " + aside.text() + ": " + e.getMessage());
-    }
   }
 
   private static FileRef doMove(

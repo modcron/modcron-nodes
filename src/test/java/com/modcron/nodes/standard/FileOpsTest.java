@@ -520,6 +520,47 @@ class FileOpsTest {
     assertThat(names(area)).containsExactly("old.txt", "y.txt");
   }
 
+  /** A reader of the name finds the old file or the new one while it is replaced, never none. */
+  @Test
+  void aReaderFindsTheOldFileOrTheNewOneWhileItIsReplacedNeverNone() throws Exception {
+    put(area, "old.txt", "old");
+    var stop = new java.util.concurrent.atomic.AtomicBoolean();
+    var missing = new java.util.concurrent.atomic.AtomicInteger();
+    var seen = new java.util.concurrent.atomic.AtomicInteger();
+    Thread reader =
+        new Thread(
+            () -> {
+              while (!stop.get()) {
+                try {
+                  String t = Files.readString(area.resolve("old.txt"));
+                  if (!t.startsWith("old") && !t.startsWith("new")) missing.incrementAndGet();
+                  seen.incrementAndGet();
+                } catch (java.nio.file.NoSuchFileException e) {
+                  missing.incrementAndGet();
+                } catch (Exception e) {
+                  // a read that raced the rename: not a missing file
+                }
+              }
+            });
+    reader.start();
+    try {
+      for (int i = 0; i < 40; i++) {
+        put(area, "new.txt", "new" + i);
+        try (var h = harness(config("operation", "copy", "file", "files:new.txt", "to", "files:old.txt", "ifExists", "replace"))) {
+          h.send("{}");
+          h.next("out");
+        }
+      }
+    } finally {
+      stop.set(true);
+      reader.join();
+    }
+    assertThat(missing.get()).as("times the file was not there or not whole").isZero();
+    assertThat(seen.get()).isPositive();
+    assertThat(Files.readString(area.resolve("old.txt"))).isEqualTo("new39");
+    assertThat(names(area)).containsExactly("new.txt", "old.txt");
+  }
+
   @Test
   void replaceNeverGoesOntoTheSameFileOrAFolderAndChangesNothing() throws Exception {
     put(area, "a.csv", "data");
@@ -534,7 +575,9 @@ class FileOpsTest {
       }
       try (var h = harness(config("operation", op, "file", "files:a.csv", "to", "files:dir", "ifExists", "replace"))) {
         h.send("{}");
-        assertThat(h.nextError().error().what()).contains("is a folder").endsWith("Nothing was changed.");
+        assertThat(h.nextError().error().what())
+            .contains("files:dir is a folder, so it is not replaced")
+            .endsWith(op.equals("move") ? "nothing was moved." : "nothing was copied.");
       }
     }
     // a folder never replaces a file
@@ -567,7 +610,7 @@ class FileOpsTest {
       from.send("{}");
       assertThat(from.nextError().error().what())
           .contains("files:new.txt is being written by a stream")
-          .endsWith("The old file is as it was.");
+          .endsWith("nothing was copied.");
     }
     assertThat(Files.readString(area.resolve("old.txt"))).isEqualTo("old");
     assertThat(Files.readString(area.resolve("new.txt"))).isEqualTo("new");
