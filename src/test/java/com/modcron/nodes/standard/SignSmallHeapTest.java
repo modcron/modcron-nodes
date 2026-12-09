@@ -16,6 +16,15 @@ import org.junit.jupiter.api.Test;
  * once and twice at once: a result or a refusal in words about memory, never an exit.
  */
 class SignSmallHeapTest {
+  /** The whole output of the last forked run, for the words of a failed assertion. */
+  static final ThreadLocal<String> LAST_OUTPUT = new ThreadLocal<>();
+
+  /** A result, or words about memory. */
+  static void resultOrWords(String line) {
+    if (line.startsWith("done")) return;
+    assertThat(line).as(LAST_OUTPUT.get()).startsWith("refused: ").containsIgnoringCase("memory");
+  }
+
   static List<String> run(String mode) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd =
@@ -30,18 +39,18 @@ class SignSmallHeapTest {
     String what = mode + ", exit " + p.exitValue() + ": " + out;
     assertThat(p.exitValue()).as(what).isZero();
     assertThat(lines).as(what).isNotEmpty().noneMatch(l -> l.startsWith("out of memory"));
-    CompressSmallHeapTest.LAST_OUTPUT.set(what);
+    LAST_OUTPUT.set(what);
     return lines;
   }
 
   @Test
   void signingA16MibAttachmentIsAResultOrWords() throws Exception {
-    CompressSmallHeapTest.resultOrWords(run("sign").getFirst());
+    resultOrWords(run("sign").getFirst());
   }
 
   @Test
   void checkingA16MibAttachmentIsAResultOrWords() throws Exception {
-    CompressSmallHeapTest.resultOrWords(run("verify").getFirst());
+    resultOrWords(run("verify").getFirst());
   }
 
   @Test
@@ -49,6 +58,6 @@ class SignSmallHeapTest {
     List<String> lines = run("sign-two");
     assertThat(lines.getFirst()).isEqualTo("two");
     assertThat(lines).hasSize(3);
-    lines.stream().skip(1).forEach(CompressSmallHeapTest::resultOrWords);
+    lines.stream().skip(1).forEach(SignSmallHeapTest::resultOrWords);
   }
 }

@@ -124,7 +124,7 @@ class SignTest {
 
   @Test
   void anAttachmentIsSignedAsItsBytes() {
-    byte[] data = CompressSmallHeapMain.random(100_000);
+    byte[] data = SignSmallHeapMain.random(100_000);
     try (var h = harness(config("input", "attachment"))) {
       h.send(h.message("{}").withAttachment("a.bin", "application/octet-stream", data));
       String sig = h.next("out").payload().get("signature").asString();

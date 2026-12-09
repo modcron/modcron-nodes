@@ -50,7 +50,6 @@ class CatalogueTest {
       UdpIn.class,
       DateTime.class,
       Zip.class,
-      Compress.class,
       Sign.class,
       SigningKey.class,
       ExecuteScript.class,
@@ -83,7 +82,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(41);
+    assertThat(types).hasSize(40);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();

@@ -24,7 +24,7 @@ public final class SignSmallHeapMain {
 
   public static void main(String[] args) throws Exception {
     try {
-      byte[] data = CompressSmallHeapMain.random(16 << 20);
+      byte[] data = random(16 << 20);
       switch (args[0]) {
         case "sign" -> System.out.println(one(SIGN, h -> h.message("{}").withAttachment("in.bin", "application/octet-stream", data)));
         case "verify" -> {
@@ -40,6 +40,13 @@ public final class SignSmallHeapMain {
     } catch (OutOfMemoryError e) {
       System.out.println("out of memory");
     }
+  }
+
+  /** {@code n} random bytes, the same every run. */
+  static byte[] random(int n) {
+    byte[] b = new byte[n];
+    new java.util.Random(7).nextBytes(b);
+    return b;
   }
 
   static String one(Map<String, Object> config, java.util.function.Function<NodeHarness, Message> message) {

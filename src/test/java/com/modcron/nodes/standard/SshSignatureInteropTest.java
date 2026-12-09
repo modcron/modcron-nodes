@@ -37,6 +37,13 @@ class SshSignatureInteropTest {
     return null;
   }
 
+  /** {@code n} other random bytes than {@link SignSmallHeapMain#random}'s. */
+  static byte[] otherBytes(int n) {
+    byte[] b = new byte[n];
+    new java.util.Random(11).nextBytes(b);
+    return b;
+  }
+
   static void need() {
     assumeTrue(sshKeygen != null, "ssh-keygen is not on the PATH");
   }
@@ -83,7 +90,7 @@ class SshSignatureInteropTest {
     Object[] made = run(gen, null);
     assertThat((int) made[0]).as((String) made[1]).isZero();
     Path data = dir.resolve("data.bin");
-    Files.write(data, CompressSmallHeapMain.random(5000));
+    Files.write(data, SignSmallHeapMain.random(5000));
     Object[] signed = run(List.of(sshKeygen, "-Y", "sign", "-f", key.toString(), "-n", "file", data.toString()), null);
     assertThat((int) signed[0]).as((String) signed[1]).isZero();
     String sig = Files.readString(dir.resolve("data.bin.sig"));
@@ -93,6 +100,6 @@ class SshSignatureInteropTest {
     assertThat(SigningKeys.openSshPublic(pair.publicKey(), "test")).isEqualTo(pub);
     var verdict = Signatures.verifySsh(SigningKeys.readPublic(pub, "k"), Files.readAllBytes(data), sig, "file");
     assertThat(verdict.valid()).as(verdict.reason()).isTrue();
-    assertThat(Signatures.verifySsh(pair.publicKey(), CompressStreamTest.random(5000), sig, "file").valid()).isFalse();
+    assertThat(Signatures.verifySsh(pair.publicKey(), otherBytes(5000), sig, "file").valid()).isFalse();
   }
 }
