@@ -195,6 +195,48 @@ class HttpRequestStreamTest {
   }
 
   @Test
+  void aFarEndThatDropsTheConnectionMidAnswerIsSaidToHaveClosedItInWords() throws Exception {
+    // a far end on a plain socket: an endless answer of lines with no length (chunked), dropped
+    // after three lines without the last chunk, as a far end or a proxy before it may
+    java.net.ServerSocket ss =
+        new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+    Thread far =
+        Thread.ofVirtual()
+            .start(
+                () -> {
+                  try (ss;
+                      java.net.Socket s = ss.accept()) {
+                    var in =
+                        new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream()));
+                    for (String l; (l = in.readLine()) != null && !l.isEmpty(); ) {}
+                    OutputStream o = s.getOutputStream();
+                    o.write(("HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n"
+                            + "Transfer-Encoding: chunked\r\n\r\n").getBytes());
+                    for (int i = 0; i < 3; i++) {
+                      byte[] line = ("{\"type\":\"heartbeat\",\"n\":" + i + "}\n").getBytes();
+                      o.write((Integer.toHexString(line.length) + "\r\n").getBytes());
+                      o.write(line);
+                      o.write("\r\n".getBytes());
+                      o.flush();
+                    }
+                  } catch (java.io.IOException e) {
+                    // the test sees what the node says
+                  }
+                });
+    base = "http://127.0.0.1:" + ss.getLocalPort();
+    f = toFile("/stream");
+    f.deploy();
+    f.fire(Map.of());
+    Message err = StreamFlows.await("error", Duration.ofSeconds(30));
+    assertThat(err.error().what())
+        .startsWith("The answer broke off after ")
+        .contains(" s: the far end (or something between it and this server, such as a proxy)"
+            + " closed the connection before the answer ended");
+    assertThat(StreamFlows.await("ended", Duration.ofSeconds(10)).payload().get("status").asString())
+        .isEqualTo("failed");
+  }
+
+  @Test
   void anAnswerThatBreaksOffFailsTheStreamInWordsAndLeavesNoFile() throws Exception {
     f = toFile("/broken");
     f.deploy();

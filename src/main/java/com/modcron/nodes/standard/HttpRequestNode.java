@@ -822,6 +822,7 @@ public class HttpRequestNode
                         + " of " + seconds + " seconds.");
               giveUp.interrupt();
               long n = 0;
+              long started = System.nanoTime();
               try (java.io.InputStream body = response.body()) {
                 byte[] b = new byte[64 * 1024];
                 while (true) {
@@ -829,8 +830,7 @@ public class HttpRequestNode
                   try {
                     r = body.read(b);
                   } catch (IOException e) {
-                    throw new NodeError(
-                        "The answer broke off after " + Sizes.bytes(n) + ": " + Why.of(e), e);
+                    throw new NodeError(brokeOff(n, System.nanoTime() - started, e), e);
                   }
                   if (r < 0) break;
                   out.write(b, 0, r); // waits while the readers are behind
@@ -844,6 +844,35 @@ public class HttpRequestNode
                     "The answer ended after " + Sizes.bytes(n) + " of the " + Sizes.bytes(length)
                         + " it said it had.");
             });
+  }
+
+  /**
+   * Why an answer's body ended before its end, in words. The JDK says only "closed" (or "EOF
+   * reached") when the connection ends without the answer's end (no last chunk, fewer bytes than
+   * its length): that is the far end, or something between it and this server, closing it, not
+   * this server's own limits (which end a stream as "stopped" in its ended message).
+   */
+  static String brokeOff(long bytes, long nanos, IOException e) {
+    String why = Why.of(e);
+    String after =
+        "The answer broke off after "
+            + Sizes.bytes(bytes)
+            + " and "
+            + seconds(nanos)
+            + ": ";
+    String low = why == null ? "" : why.toLowerCase(java.util.Locale.ROOT);
+    if (low.equals("closed") || low.contains("eof") || low.contains("connection reset"))
+      return after
+          + "the far end (or something between it and this server, such as a proxy) closed the"
+          + " connection before the answer ended ("
+          + why
+          + ")";
+    return after + why;
+  }
+
+  private static String seconds(long nanos) {
+    double s = nanos / 1e9;
+    return s < 10 ? String.format(java.util.Locale.ROOT, "%.1f s", s) : Math.round(s) + " s";
   }
 
   static void closeQuietly(java.io.InputStream s) {
