@@ -433,4 +433,31 @@ class FileOpsTest {
     assertThat(Files.readString(area.resolve("in/hard.csv"))).isEqualTo("data");
     assertThat(Files.isSymbolicLink(area.resolve("in/sym.csv"))).isTrue();
   }
+
+  /** A file a stream is writing is not deleted or moved from under it; core says who writes it. */
+  @Test
+  void aFileAStreamIsWritingIsNotDeletedOrMovedAndCoreSaysWhoWritesIt() throws Exception {
+    put(area, "busy.log", "so far");
+    try (var del = harness(config("operation", "delete", "file", "files:busy.log"));
+        var mv = harness(config("file", "files:busy.log", "to", "files:moved.log"));
+        var hold = del.holdFile("files:busy.log");
+        var holdToo = mv.holdFile("files:busy.log")) {
+      del.send("{}");
+      assertThat(del.nextError().error().what())
+          .contains("files:busy.log is being written by a stream")
+          .endsWith("nothing was deleted.");
+      mv.send("{}");
+      assertThat(mv.nextError().error().what())
+          .contains("files:busy.log is being written by a stream")
+          .endsWith("nothing was moved.");
+    }
+    assertThat(Files.readString(area.resolve("busy.log"))).isEqualTo("so far");
+    assertThat(area.resolve("moved.log")).doesNotExist();
+    // once the stream has ended, the file goes
+    try (var del = harness(config("operation", "delete", "file", "files:busy.log"))) {
+      del.send("{}");
+      del.next("out");
+    }
+    assertThat(area.resolve("busy.log")).doesNotExist();
+  }
 }
