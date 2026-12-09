@@ -11,6 +11,7 @@ import com.modcron.node.FieldKind;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
+import com.modcron.node.Overloaded;
 import com.modcron.node.Problem;
 import com.modcron.node.Registration;
 import com.modcron.node.ScheduledRun;
@@ -52,7 +53,14 @@ import tools.jackson.databind.node.ObjectNode;
             + " deploys do not hold it back: after one, the next run is one interval after the"
             + " last, or at once if that has passed. If the node's context is full and the time of"
             + " a run cannot be saved, the run still happens and the node's alarm says so until a"
-            + " run can be saved again; only a restart before then may run a time again. On a"
+            + " run can be saved again; only a restart before then may run a time again. When the"
+            + " server is short of memory and the flow cannot take the run's message, the run waits"
+            + " for room, at most a minute and at most half its period (in mode sun, each event"
+            + " on its own), and then runs, late (its"
+            + " startedAt says when); if it still cannot, it is a missed run: the node's alarm (and"
+            + " the event log) says which run and why until a run starts again. A scheduled time"
+            + " runs at most once: if the server stops while a run's message is being sent, the"
+            + " next start does not run it again and its alarm says that run may have run. On a"
             + " calendar schedule, runs missed while the"
             + " server was down are skipped, unless 'Run a missed run at start' is on. A deploy"
             + " that changes the schedule (the interval, the cron expression or the time zone)"
@@ -95,6 +103,13 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
    * zone, or interval): when the config changes it, the last run no longer counts.
    */
   static final String LAST_RUN_SCHEDULE = "lastRunSchedule";
+
+  /**
+   * The scheduled time of a run whose message is being sent: written before the emit, removed once
+   * the run's last run is saved (or it was missed). A start that finds it does not know whether the
+   * message went out, and neither runs it again nor stays quiet: it takes it as run and says so.
+   */
+  static final String FIRING = "firing";
 
   public record Config(
       @Field(
@@ -253,6 +268,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
   @Override
   public void start(TriggerHost<Config> host) {
     Config config = host.config();
+    unfinishedRun(host, config);
     Instant lastRun = lastRunOfThisSchedule(host, config);
     if ("sun".equals(config.mode())) {
       try {
@@ -414,21 +430,260 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
   private volatile boolean lastRunAlarm;
 
   private void tick(TriggerHost<Config> host, ScheduledRun run) {
-    if (!keepLastRun(host, run)) {
+    Config config = host.config();
+    Duration bound = waitBound(config, run.scheduledAt(), previousScheduled);
+    previousScheduled = run.scheduledAt();
+    Sent sent =
+        emitWaiting(
+            host,
+            bound,
+            run.scheduledAt(),
+            new java.util.function.Supplier<>() {
+              boolean again;
+
+              @Override
+              public Message get() {
+                // a try after waiting for room says when it started
+                ScheduledRun r = again ? new ScheduledRun(run.scheduledAt(), host.now()) : run;
+                again = true;
+                return host.newMessage(payload(r));
+              }
+            });
+    if (sent == Sent.STALE) return; // a disabled or replaced listener skips its runs
+    if (sent == Sent.MISSED) {
+      missed(host, run.scheduledAt(), zoneOf(host, config), bound, "");
+      return; // its last run stays the one before: a restart does not hide the miss
+    }
+    // kept once the run was emitted (never before: a run refused for want of room would be
+    // recorded as done)
+    if (!keepLastRun(host, run)) return; // a stale listener: the new one goes on
+    fired(host);
+    ran(host);
+  }
+
+  /**
+   * Notes that the run of {@code at} is being sent; false if this listener is stale. A full
+   * context does not stop the run: only the note is missing (a stop while it is sent then cannot
+   * be told apart, as before this note).
+   */
+  private static boolean firing(TriggerHost<Config> host, Instant at) {
+    try {
+      host.context(Context.Level.NODE).set(FIRING, JSON.getNodeFactory().stringNode(at.toString()));
+    } catch (ContextFull e) {
+      host.log().warn(contextFullText("the time of the run being sent", e));
+    } catch (TriggerDisabled e) {
+      return false;
+    }
+    return true;
+  }
+
+  /** The run being sent is done with (sent and saved, or missed). */
+  private static void fired(TriggerHost<Config> host) {
+    try {
+      host.context(Context.Level.NODE).delete(FIRING);
+    } catch (RuntimeException stale) {
+      // best effort: a stale listener (TriggerDisabled) cannot write; the note then says "may
+      // have run" at the next start, the safe side
+    }
+  }
+
+  /**
+   * A start that finds a run noted as being sent and not finished: the server stopped between
+   * sending it and saving it, so its message may or may not have gone out. Taken as run (never a
+   * second message for one scheduled time), and said in words: a warn line and the node's alarm,
+   * with its event, until a run starts.
+   */
+  // An accepted edge: at a redeploy the new listener's start may find the old listener's note
+  // while that one is mid-try (the note does not say which listener wrote it); it then says "may
+  // have run" of a run that may well go out once, which is what the words say.
+  private void unfinishedRun(TriggerHost<Config> host, Config config) {
+    Context context = host.context(Context.Level.NODE);
+    JsonNode v = context.get(FIRING);
+    if (v == null || !v.isString()) return;
+    Instant at;
+    try {
+      at = Instant.parse(v.asString());
+    } catch (DateTimeException e) {
+      context.delete(FIRING);
       return;
     }
-    try {
-      host.emit("out", host.newMessage(payload(run)));
-    } catch (TriggerDisabled e) {
-      // A disabled trigger skips its runs.
+    Instant last = lastRun(host);
+    if (last == null || last.isBefore(at)) {
+      try {
+        context.set(LAST_RUN, JSON.getNodeFactory().stringNode(at.toString()));
+      } catch (ContextFull e) {
+        host.log().warn(contextFullText("the time of the last run", e));
+      }
     }
+    context.delete(FIRING);
+    ZoneId zone;
+    try {
+      zone = "sun".equals(config.mode()) ? ZoneOffset.UTC : zoneOf(host, config);
+    } catch (DateTimeException e) {
+      zone = ZoneOffset.UTC;
+    }
+    String text =
+        "The "
+            + DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", java.util.Locale.ROOT)
+                .format(at.atZone(zone))
+            + " run may have run: the server stopped while its message was being sent, so"
+            + " whether it went out is not known. It is not run again (a scheduled time runs at"
+            + " most once); check its flow if the run matters.";
+    host.log().warn(text);
+    try {
+      host.alarm(text);
+      missedAlarm = true;
+    } catch (TriggerDisabled stale) {
+      // a stale listener: the new one says it
+    }
+  }
+
+  /** How an emit that waits for room ended. */
+  enum Sent {
+    EMITTED,
+    MISSED,
+    STALE
+  }
+
+  /**
+   * The longest a run waits for room in the inboxes (the server short of memory): the lesser of a
+   * minute and half the schedule's period, so a run never runs into the next one.
+   */
+  static final Duration MOST_WAIT = Duration.ofMinutes(1);
+
+  /** {@link #MOST_WAIT}; tests shorten it. */
+  Duration mostWait = MOST_WAIT;
+
+  /** The previous run's scheduled time, for a cron schedule's period. */
+  private volatile Instant previousScheduled;
+
+  /**
+   * @param before the previous run's scheduled time (a cron schedule's period), or null
+   */
+  Duration waitBound(Config config, Instant scheduledAt, Instant before) {
+    Duration half;
+    if ("interval".equals(config.mode()) || config.mode() == null || config.mode().isBlank()) {
+      half = Duration.ofSeconds(intervalSeconds(config)).dividedBy(2);
+    } else {
+      // a cron expression runs at most once a minute: until a period is seen, half a minute
+      half =
+          before == null || !before.isBefore(scheduledAt)
+              ? Duration.ofSeconds(30)
+              : Duration.between(before, scheduledAt).dividedBy(2);
+    }
+    return half.compareTo(mostWait) < 0 ? half : mostWait;
+  }
+
+  /**
+   * Emits, waiting for room while the inboxes refuse it (Overloaded: the server holds as many
+   * message bytes as its memory allows), at most {@code bound}. Each try is a new message, so its
+   * startedAt says when it ran. The run is noted as being sent ({@link #FIRING}) around each try
+   * only, never while it waits: a stop while it waits leaves no note (the run certainly did not go
+   * out, and is not taken as run), a stop during a try leaves one ("may have run"). EMITTED leaves
+   * the note for the caller to clear once the last run is saved.
+   */
+  static Sent emitWaiting(
+      TriggerHost<Config> host,
+      Duration bound,
+      Instant at,
+      java.util.function.Supplier<Message> message) {
+    long end = System.nanoTime() + bound.toNanos();
+    while (true) {
+      if (!firing(host, at)) return Sent.STALE;
+      try {
+        host.emit("out", message.get());
+        return Sent.EMITTED;
+      } catch (Overloaded busy) {
+        fired(host); // refused: nothing went out
+        long left = end - System.nanoTime();
+        if (left <= 0) return Sent.MISSED;
+        try {
+          Thread.sleep(Math.max(1, Math.min(200, left / 1_000_000)));
+        } catch (InterruptedException stopping) {
+          Thread.currentThread().interrupt();
+          return Sent.STALE;
+        }
+      } catch (TriggerDisabled e) {
+        fired(host); // refused: nothing went out
+        return Sent.STALE;
+      }
+    }
+  }
+
+  /** The node's alarm says runs were missed; ended by the next run that starts. */
+  private volatile boolean missedAlarm;
+
+  private int missedRuns;
+  private Instant firstMissed;
+
+  /**
+   * A run that could not start within its wait: counted, in the node log, and the node's alarm (its
+   * event) until a run starts. Never quiet: "the 02:00 job didn't run and nothing says why" is what
+   * an operator would otherwise find a week later.
+   */
+  private void missed(
+      TriggerHost<Config> host, Instant at, ZoneId zone, Duration waited, String event) {
+    DateTimeFormatter hm = DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT);
+    String text;
+    synchronized (this) {
+      missedRuns++;
+      if (firstMissed == null) firstMissed = at;
+      text =
+          "The "
+              + hm.format(at.atZone(zone))
+              + " "
+              + event
+              + "run did not start: the server was busy (its inboxes held as many messages as"
+              + " its memory allows) and the run waited "
+              + seconds(waited)
+              + " for room"
+              + (missedRuns > 1
+                  ? "; "
+                      + missedRuns
+                      + " runs missed since the "
+                      + hm.format(firstMissed.atZone(zone))
+                      + " run"
+                  : "")
+              + ". The schedule goes on with its next run.";
+    }
+    host.log().warn(text);
+    try {
+      host.alarm(text);
+      missedAlarm = true;
+    } catch (TriggerDisabled stale) {
+      // a stale listener: the new one runs
+    }
+  }
+
+  /** A run started: a missed-run alarm ends. */
+  private void ran(TriggerHost<Config> host) {
+    if (!missedAlarm) return;
+    synchronized (this) {
+      missedRuns = 0;
+      firstMissed = null;
+    }
+    missedAlarm = false;
+    if (!lastRunAlarm) {
+      try {
+        host.clearAlarm();
+      } catch (TriggerDisabled stale) {
+        // a stale listener
+      }
+    }
+  }
+
+  private static String seconds(Duration d) {
+    if (d.toMillis() < 1000)
+      return String.format(java.util.Locale.ROOT, "%.1f s", d.toMillis() / 1000.0);
+    return Math.round(d.toMillis() / 1000.0) + " s";
   }
 
   /** Keeps the scheduled time of a run; false if this listener is stale and must not run it. */
   private boolean keepLastRun(TriggerHost<Config> host, ScheduledRun run) {
-    // Kept before the emit, so a restart right after it cannot run this time again. If the context
-    // refuses it (full), the run still happens, with the node's alarm and a warn line: the run is
-    // never skipped for it.
+    // Kept once the run was emitted, so a run refused for want of room is never recorded as done
+    // (a restart then does not hide it); a stop between the emit and this leaves the run noted as
+    // being sent (FIRING), which the next start takes as run and says so. If the context refuses
+    // it (full), the run has happened, with the node's alarm and a warn line.
     try {
       host.context(Context.Level.NODE)
           .set(LAST_RUN, JSON.getNodeFactory().stringNode(run.scheduledAt().toString()));
@@ -637,28 +892,27 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
 
   private void sunTick(TriggerHost<Config> host, List<SunSchedule.Occurrence> due) {
     Instant at = due.getFirst().at();
-    if (!keepLastRun(host, new ScheduledRun(at, host.now()))) {
-      return;
-    }
-    // Each message on its own: one refused (the flow is full: Overloaded, a kind of TriggerDisabled)
-    // skips that message only, and the schedule goes on with the next run. A disabled trigger is
-    // stopped, which makes arm do nothing.
+    // Each message on its own: one the inboxes refuse (the server short of memory) waits for room
+    // up to a minute, then is a missed run, said by the node's alarm; the schedule goes on with the
+    // next. A disabled trigger is stopped, which makes arm do nothing.
+    boolean any = false;
     for (SunSchedule.Occurrence o : due) {
-      try {
-        host.emit("out", sunMessage(host, host.config(), place, o, o.at()));
-      } catch (TriggerDisabled e) {
-        host.log()
-            .warn(
-                "The "
-                    + o.event().words()
-                    + " run at "
-                    + DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT)
-                        .format(o.at().atZone(sunZone != null ? sunZone : ZoneOffset.UTC))
-                    + " skipped: the flow is full ("
-                    + e.getMessage()
-                    + ").");
+      Sent sent =
+          emitWaiting(host, mostWait, at, () -> sunMessage(host, host.config(), place, o, o.at()));
+      if (sent == Sent.STALE) return;
+      if (sent == Sent.EMITTED) {
+        // saved at the first event sent (a scheduled time runs at most once), the note cleared
+        if (!any && !keepLastRun(host, new ScheduledRun(at, host.now()))) return; // stale
+        fired(host);
+      }
+      if (sent == Sent.MISSED) {
+        missed(
+            host, o.at(), sunZone != null ? sunZone : ZoneOffset.UTC, mostWait, o.event().words() + " ");
+      } else {
+        any = true;
       }
     }
+    if (any) ran(host);
     arm(host, at, false);
   }
 

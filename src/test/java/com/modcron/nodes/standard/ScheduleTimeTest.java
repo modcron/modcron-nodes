@@ -307,4 +307,75 @@ class ScheduleTimeTest {
                   + " Europe/London.");
     }
   }
+
+  /**
+   * A scheduled time runs at most once and never quietly: a stop while a run's message is being
+   * sent (noted before the emit, cleared after its last run is saved) is found by the next start,
+   * which takes the run as run (it does not send it again) and says it may have run.
+   */
+  @Test
+  void aRunCutShortByAStopIsNotRunAgainAndIsSaidToHaveMaybeRun() throws Exception {
+    var config = new Schedule.Config("cron", null, "0 2 * * *", "UTC", true);
+    var host = new TestHost<>(config);
+    host.context(Context.Level.NODE)
+        .set(Schedule.LAST_RUN_SCHEDULE, host.json().stringNode("cron 0 2 * * * in UTC"));
+    host.context(Context.Level.NODE)
+        .set(Schedule.LAST_RUN, host.json().stringNode("2027-01-03T02:00:00Z"));
+    host.context(Context.Level.NODE)
+        .set(Schedule.FIRING, host.json().stringNode("2027-01-04T02:00:00Z"));
+    new Schedule().start(host);
+    assertThat(host.lastRun).isEqualTo(Instant.parse("2027-01-04T02:00:00Z")); // taken as run
+    assertThat(host.contexts.get(Context.Level.NODE)).doesNotContainKey(Schedule.FIRING);
+    assertThat(host.alarms)
+        .anyMatch(a -> a.startsWith("The 2027-01-04 02:00 run may have run: the server stopped"));
+    assertThat(host.emitted).isEmpty();
+
+    // the next run that goes out saves its time, leaves no note, and ends the alarm
+    host.tick.accept(
+        new com.modcron.node.ScheduledRun(
+            Instant.parse("2027-01-05T02:00:00Z"), Instant.parse("2027-01-05T02:00:00Z")));
+    assertThat(host.emitted).hasSize(1);
+    assertThat(host.contexts.get(Context.Level.NODE).get(Schedule.LAST_RUN).asString())
+        .isEqualTo("2027-01-05T02:00:00Z");
+    assertThat(host.contexts.get(Context.Level.NODE)).doesNotContainKey(Schedule.FIRING);
+    assertThat(host.alarmsCleared.get()).isPositive();
+  }
+
+  /**
+   * A stop while a run waits for room (every try refused) leaves no note: the run certainly did not
+   * go out, so the next start neither takes it as run nor says "may have run"; with missed runs on,
+   * the start is given the last run before it, so the engine runs it as missed.
+   */
+  @Test
+  void aStopWhileARunWaitsForRoomLeavesItUnrunForTheNextStart() throws Exception {
+    var config = new Schedule.Config("cron", null, "0 2 * * *", "UTC", true);
+    var host = new TestHost<>(config);
+    host.context(Context.Level.NODE)
+        .set(Schedule.LAST_RUN_SCHEDULE, host.json().stringNode("cron 0 2 * * * in UTC"));
+    host.context(Context.Level.NODE)
+        .set(Schedule.LAST_RUN, host.json().stringNode("2027-01-03T02:00:00Z"));
+    new Schedule().start(host);
+    host.emitRefusal = new com.modcron.node.Overloaded("the inbox of 'g' is closed");
+    var tick = host.tick;
+    Thread waiting =
+        Thread.ofVirtual()
+            .start(
+                () ->
+                    tick.accept(
+                        new com.modcron.node.ScheduledRun(
+                            Instant.parse("2027-01-04T02:00:00Z"),
+                            Instant.parse("2027-01-04T02:00:00Z"))));
+    Thread.sleep(300); // it waits for room (half a minute until a period is seen)
+    waiting.interrupt(); // the server stops
+    waiting.join(5_000);
+    assertThat(waiting.isAlive()).isFalse();
+    assertThat(host.contexts.get(Context.Level.NODE)).doesNotContainKey(Schedule.FIRING);
+
+    var after = new TestHost<>(config);
+    after.contexts.putAll(host.contexts);
+    new Schedule().start(after);
+    assertThat(after.lastRun).isEqualTo(Instant.parse("2027-01-03T02:00:00Z")); // 01-04 still due
+    assertThat(after.runMissed).isTrue();
+    assertThat(after.alarms).noneMatch(a -> a.contains("may have run"));
+  }
 }

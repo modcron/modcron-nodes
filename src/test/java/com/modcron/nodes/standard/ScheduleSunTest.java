@@ -267,24 +267,29 @@ class ScheduleSunTest {
   }
 
   /**
-   * An emit the flow refuses for want of memory (Overloaded, a kind of TriggerDisabled) skips that
-   * run only: the next one is armed all the same, and the others of the same group still go.
+   * An emit the flow refuses for want of memory (Overloaded, a kind of TriggerDisabled) waits for
+   * room, then is a missed run said by the node's alarm: the next one is armed all the same, the
+   * others of the same group still go, and the next run that starts ends the alarm.
    */
   @Test
-  void aRunRefusedForWantOfMemorySkipsOnlyThatRun() {
+  void aRunRefusedForWantOfMemoryIsAMissedRunAndTheNextGoes() {
     var host = new TestHost<>(configOf(Map.of("mode", "sun", "latitude", 51.5074, "longitude", -0.1278)));
     host.clock = java.time.Clock.fixed(Instant.parse("2027-06-21T00:00:00Z"), java.time.ZoneOffset.UTC);
-    new Schedule().start(host);
+    Schedule schedule = new Schedule();
+    schedule.mostWait = java.time.Duration.ofMillis(100);
+    schedule.start(host);
     String first = host.cronExpression; // the sunrise
     var tick = host.tick;
     host.emitRefusal = new com.modcron.node.Overloaded("the flow is full");
     tick.accept(new com.modcron.node.ScheduledRun(Instant.parse("2027-06-21T03:43:00Z"), Instant.parse("2027-06-21T03:43:00Z")));
     assertThat(host.emitted).isEmpty();
-    assertThat(host.logLines).anyMatch(l -> l.contains("sunrise run at")  && l.contains("skipped: the flow is full"));
+    assertThat(host.logLines).anyMatch(l -> l.contains("The 03:43 sunrise run did not start: the server was busy"));
+    assertThat(host.alarms).anyMatch(l -> l.contains("run did not start"));
     assertThat(host.cronExpression).as("the next run is armed").isNotEqualTo(first);
     host.emitRefusal = null;
     host.tick.accept(new com.modcron.node.ScheduledRun(Instant.parse("2027-06-21T20:21:00Z"), Instant.parse("2027-06-21T20:21:00Z")));
     assertThat(host.emitted).hasSize(1);
+    assertThat(host.alarmsCleared.get()).as("the run that started ends the alarm").isPositive();
   }
 
   // ---------------------------------------------------------------- the draft check
