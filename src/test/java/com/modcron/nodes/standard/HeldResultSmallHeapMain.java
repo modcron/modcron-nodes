@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.node.Message;
+import com.modcron.node.NoConfig;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.Outputs;
+import com.modcron.node.ProcessNode;
+import com.modcron.node.TriggerHost;
+import com.modcron.node.TriggerNode;
+import java.io.RandomAccessFile;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Run in a JVM of its own with a small heap by {@link HeldResultSmallHeapTest}, with the node at its
+ * default settings on the smallest server's shares: one node's result, as large as its default
+ * limit allows, is held in the next node's inbox on purpose (that node is busy with an earlier
+ * message and does not take it), and then a second node does the same work. It says on its lines
+ * what happened to the second: {@code second done} (a result) or {@code second refused: <words>}.
+ * Modes: {@code zip} (Zip unpacking an archive of the whole default total, twice) and {@code
+ * file-read} (File Read reading a file of the whole default size limit as an attachment, twice).
+ */
+public final class HeldResultSmallHeapMain {
+  private HeldResultSmallHeapMain() {}
+
+  /** A trigger with several instances in one flow, each started by its node id. */
+  @NodeType(id = "held-test-start", name = "Start", category = "triggers")
+  public static class Starts implements TriggerNode<NoConfig> {
+    static final Map<String, TriggerHost<NoConfig>> HOSTS = new ConcurrentHashMap<>();
+
+    @Override
+    public void start(TriggerHost<NoConfig> host) {
+      HOSTS.put(host.node().id(), host);
+    }
+  }
+
+  /** Busy with its first message until the test opens the gate; takes nothing else meanwhile. */
+  @NodeType(id = "held-test-hold", name = "Hold", outputs = {})
+  public static class Hold implements ProcessNode<NoConfig> {
+    static final CountDownLatch REACHED = new CountDownLatch(1);
+    static final CountDownLatch OPEN = new CountDownLatch(1);
+
+    @Override
+    public Outputs onMessage(Message in, NodeHost<NoConfig> host) throws Exception {
+      REACHED.countDown();
+      OPEN.await();
+      return Outputs.none();
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    String mode = args[0];
+    Path area = Files.createTempDirectory("held-result");
+    try {
+      byte[] archive = null;
+      String type;
+      if (mode.equals("zip")) {
+        archive = ZipArchives.zip("big.bin", ZipArchives.plain(Unpacking.DEFAULT_TOTAL_MIB * Sizes.MIB));
+        type = "zip";
+      } else {
+        for (String n : new String[] {"a.bin", "b.bin"}) {
+          byte[] b = new byte[(int) (FileRead.DEFAULT_SIZE_MIB * Sizes.MIB)];
+          new Random(n.hashCode()).nextBytes(b);
+          Files.write(area.resolve(n), b);
+        }
+        type = "file-read";
+      }
+      run(mode, type, archive, area);
+    } catch (OutOfMemoryError e) {
+      System.out.println("out of memory");
+    }
+  }
+
+  static void run(String mode, String type, byte[] archive, Path area) throws Exception {
+    // the smallest server's shares, as the other small-heap runs
+    StreamFlows f =
+        new StreamFlows(
+            area,
+            b ->
+                b.inboxBytes(35_441_868L)
+                    .workBytes(16L << 20, 16L << 20)
+                    .contextBytes(4L << 20)
+                    .nodeTypes(Zip.class, Starts.class, Hold.class));
+    f.sink("out").sink("error");
+    Map<String, Object> config = mode.equals("zip") ? Map.of("operation", "unzip") : Map.of();
+    f.node("plug", "held-test-start", Map.of())
+        .node("go-a", "held-test-start", Map.of())
+        .node("go-b", "held-test-start", Map.of())
+        .node("hold", "held-test-hold", Map.of())
+        .node("a", type, config)
+        .node("b", type, config)
+        .wire("plug", "out", "hold")
+        .wire("go-a", "out", "a")
+        .wire("a", "out", "hold")
+        .wire("go-b", "out", "b")
+        .wire("b", "out", "out")
+        .wire("a", "error", "error")
+        .wire("b", "error", "error");
+    f.deploy();
+    for (long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        Starts.HOSTS.size() < 3 && System.nanoTime() < end; )
+      Thread.sleep(10);
+    // 1. the next node takes a small message and stays busy with it
+    send("plug", "{}", null, null);
+    if (!Hold.REACHED.await(30, TimeUnit.SECONDS)) throw new IllegalStateException("hold never reached");
+    // 2. the first result, as large as the default allows, waits in its inbox
+    send("go-a", mode.equals("zip") ? "{}" : "{\"file\":\"files:a.bin\"}", archive, "application/zip");
+    Thread.sleep(4_000); // the work of the first takes well under a second; it has delivered
+    System.out.println("first delivered; held at " + Runtime.getRuntime().totalMemory() / (1 << 20) + " MiB of heap");
+    // 3. the second does the same work
+    send("go-b", mode.equals("zip") ? "{}" : "{\"file\":\"files:b.bin\"}", archive, "application/zip");
+    String said = "second refused: nothing came out within 90 s";
+    for (long end = System.nanoTime() + Duration.ofSeconds(90).toNanos(); System.nanoTime() < end; ) {
+      Message out = StreamFlows.Sink.of("out").poll(100, TimeUnit.MILLISECONDS);
+      if (out != null) {
+        said = "second done";
+        break;
+      }
+      Message err = StreamFlows.Sink.of("error").poll(100, TimeUnit.MILLISECONDS);
+      if (err != null) {
+        said = "second refused: " + err.error().what();
+        break;
+      }
+    }
+    System.out.println(said);
+    Hold.OPEN.countDown();
+    f.close();
+    System.out.println("finished");
+  }
+
+  static void send(String start, String payload, byte[] attachment, String type) throws Exception {
+    TriggerHost<NoConfig> host = Starts.HOSTS.get(start);
+    Message m = host.newMessage((ObjectNode) StreamFlows.JSON.readTree(payload));
+    if (attachment != null) m = m.withAttachment("in", type, attachment);
+    host.emit("out", m);
+  }
+}
