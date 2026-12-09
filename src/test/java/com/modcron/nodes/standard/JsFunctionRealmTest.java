@@ -18,6 +18,7 @@ class JsFunctionRealmTest {
     JsFunction.realmMessages = 10_000;
     JsFunction.realmIdleMillis = 60_000;
     JsFunction.realmBuilt = null;
+    JsFunction.realmKept = null;
   }
 
   JsFunction.Config cfg(String code) {
@@ -481,6 +482,61 @@ class JsFunctionRealmTest {
       m.stop(host);
     }
     assertThat(m.hasRealm()).isFalse();
+  }
+
+  @Test
+  void aScriptEndedByTheNodeStoppingSaysSoNotTheTimeLimit() throws Exception {
+    var host =
+        new TestHost<>(cfg("if (message.payload.spin) { while (true) {} } return message;"));
+    var n = new JsFunction();
+    n.start(host);
+    n.onMessage(TestMessage.of("{}"), host); // warmed up, and the realm made
+    var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+    Thread t =
+        Thread.ofPlatform()
+            .start(
+                () -> {
+                  try {
+                    n.onMessage(TestMessage.of("{\"spin\":true}"), host);
+                  } catch (Exception e) {
+                    failure.set(e);
+                  }
+                });
+    Thread.sleep(300);
+    n.stop(host);
+    t.join(10_000);
+    assertThat(failure.get())
+        .isInstanceOf(com.modcron.node.NodeError.class)
+        .hasMessage("The script was stopped: the node stopped while it ran.");
+  }
+
+  @Test
+  void aNewRealmIsTheMessagesFromTheStartAndNeverReleasedUnderIt() throws Exception {
+    // The release looks 1 ms after a realm is made; the message that asked for the realm comes to
+    // it only 20 ms later. It must still have it: the release may not close a realm no message has
+    // used yet.
+    JsFunction.realmIdleMillis = 1;
+    JsFunction.realmKept = () -> {
+      try {
+        Thread.sleep(20);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    };
+    var host = new TestHost<>(cfg("message.payload.n = message.payload.n + 1; return message;"));
+    var m = new JsFunction();
+    m.start(host);
+    try {
+      for (int i = 0; i < 10; i++) {
+        var out = m.onMessage(TestMessage.of("{\"n\":" + i + "}"), host);
+        assertThat(out.emissions().getFirst().message().payload().get("n").asInt())
+            .isEqualTo(i + 1);
+        Thread.sleep(10); // idle: the release closes the realm, so the next message makes one
+      }
+    } finally {
+      JsFunction.realmKept = null;
+      m.stop(host);
+    }
   }
 
   @Test

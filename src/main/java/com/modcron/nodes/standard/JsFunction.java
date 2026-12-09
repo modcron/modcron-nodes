@@ -900,6 +900,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /** Run when a realm has been built, before any message uses it: a test makes it slow. */
   static volatile Runnable realmBuilt;
 
+  /**
+   * Run when a new realm has become this worker's and its idle release is scheduled, before the
+   * message that asked for it runs: a test makes it slow.
+   */
+  static volatile Runnable realmKept;
+
   /** How many realms were made since the plugin loaded (for tests). */
   static final java.util.concurrent.atomic.AtomicLong realmsMade =
       new java.util.concurrent.atomic.AtomicLong();
@@ -1075,35 +1081,32 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   }
 
   /**
-   * This worker's realm, or a new one when there is none or it cannot serve this message (another
-   * engine, another time zone, closed).
-   */
-  private Realm realm(Scripting scripting, java.time.ZoneId zone) {
-    Realm r = realm.get();
-    if (r != null
-        && (r.scripting != scripting || !r.zone.equals(zone) || r.call.get() != null)) {
-      r.close();
-      r = null;
-    }
-    if (r == null) {
-      r = new Realm(scripting, zone);
-      realm.set(r);
-      idleCheck(r, realmIdleMillis);
-    }
-    return r;
-  }
-
-  /**
    * This worker's realm, taken for one call ({@code token}): the idle release can no longer close
-   * it until the call gives it back. If the idle release closed it first, a new one.
+   * it until the call gives it back. A new one when there is none, when it cannot serve this
+   * message (another engine, another time zone) or when the idle release took it first; a new one
+   * is the call's from the start, before the release can look at it, and counts as used from then.
    */
   private Realm claim(Scripting scripting, java.time.ZoneId zone, Object token) {
-    Realm r = realm(scripting, zone);
-    if (!r.call.compareAndSet(null, token)) {
-      r = realm(scripting, zone); // closed by the idle release since the look: a new one
-      r.call.set(token); // nobody else has seen it yet
+    Realm r = realm.get();
+    if (r != null
+        && r.scripting == scripting
+        && r.zone.equals(zone)
+        && r.call.compareAndSet(null, token)) {
+      r.used = System.nanoTime();
+      return r;
     }
+    if (r != null) {
+      r.close(); // another engine or time zone, or closed by the idle release
+    }
+    r = new Realm(scripting, zone);
+    r.call.set(token); // nobody else has seen it yet
     r.used = System.nanoTime();
+    realm.set(r);
+    idleCheck(r, realmIdleMillis);
+    Runnable slow = realmKept;
+    if (slow != null) {
+      slow.run();
+    }
     return r;
   }
 
@@ -1270,8 +1273,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       keep = FREEZE; // refused in words: nothing ran, or the script has returned
       throw new NodeError(e.getMessage(), e);
     } catch (PolyglotException e) {
-      if (e.isCancelled() || e.isInterrupted() || r.call.get() == Realm.ENDED) {
+      if (r.call.get() == Realm.ENDED) {
         throw new NodeError("The script ran longer than the time limit of " + limit + " ms");
+      }
+      if (e.isCancelled() || e.isInterrupted()) {
+        throw new NodeError(closedWords());
       }
       if (e.isHostException() && e.asHostException() instanceof TooLarge big) {
         keep = FREEZE;
@@ -1290,8 +1296,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
       throw new NodeError("The script could not run: " + Why.of(e), e);
     } catch (IllegalStateException e) {
-      // The watchdog closed the realm while the script was between steps.
-      throw new NodeError("The script ran longer than the time limit of " + limit + " ms", e);
+      // The realm was closed while the script was between steps: by the watchdog (the time
+      // limit), or by something else, which must not be called the time limit.
+      if (r.call.get() == Realm.ENDED) {
+        throw new NodeError("The script ran longer than the time limit of " + limit + " ms", e);
+      }
+      throw new NodeError(closedWords(), e);
     } finally {
       cut.cancel(false);
       // Ended by the watchdog unless this call is still the realm's own.
@@ -1399,6 +1409,14 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     } else {
       to.append(v.isString() ? 's' : v.isIntegralNumber() ? 'i' : v.isNumber() ? 'd' : v.isBoolean() ? 'b' : 'n');
     }
+  }
+
+  /** Words for a script whose realm was closed under it by anything but the time limit. */
+  private String closedWords() {
+    return stopped
+        ? "The script was stopped: the node stopped while it ran."
+        : "The script could not run: its JavaScript realm was closed while the message was being"
+            + " handled (not by the time limit).";
   }
 
   private static Outputs toOutputs(
