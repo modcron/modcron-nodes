@@ -384,9 +384,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
       throw new NodeError(
           "The message already has an attachment named '" + Unpacking.shown(name) + "': set Result name to another name.");
     String type = decrypting(c) ? FileNodes.contentType(name) : armored(c) ? ARMOR_TYPE : AGE_TYPE;
-    // the result leaves without a copy and the lease shrinks by its length: what it holds besides
-    // stays counted until the engine has sent the message
-    lease.grow(MemoryEstimate.bytes(result.length));
+    // the result leaves without a copy: the engine counts it as held until the message is sent
     return Outputs.to("out", m.withAttachment(lease.attachment(name, type, result)));
   }
 

@@ -197,10 +197,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
           "The message already has an attachment named '"
               + Unpacking.shown(name)
               + "': set Result name to another name.");
-    // the result leaves without a copy and the lease shrinks by its length: what it holds besides
-    // stays counted until the engine has sent the message, so another node is not given the same
-    // memory alone meanwhile (compress asked for it with the packed bytes)
-    if (decompressing(c)) lease.grow(MemoryEstimate.bytes(result.length));
+    // the result leaves without a copy: the engine counts it as held until the message is sent
     return Outputs.to("out", out.withAttachment(lease.attachment(name, type, result)));
   }
 
