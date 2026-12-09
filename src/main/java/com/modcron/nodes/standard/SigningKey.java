@@ -89,7 +89,7 @@ public record SigningKey(
     SigningKeys.Pair p = SigningKeys.readPrivate(text, what);
     int bits = SigningKeys.rsaBits(p.publicKey());
     if (bits > 0 && bits < MIN_RSA_BITS)
-      throw new NodeError(what + " is an RSA key of " + bits + " bits; at least " + MIN_RSA_BITS + " are needed to sign. Import a larger key, or use Ed25519.");
+      throw new NodeError(what + " is an RSA key of " + bits + " bits; at least " + MIN_RSA_BITS + " are needed to sign or check with this service. Import a larger key, or use Ed25519; to check a signature made with a small key, give its public key in Public key.");
     return p;
   }
 

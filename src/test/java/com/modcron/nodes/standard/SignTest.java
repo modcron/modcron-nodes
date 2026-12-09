@@ -186,8 +186,9 @@ class SignTest {
       h.send(h.message("{\"text\":\"x\"}"));
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "The imported key of Signing key 'small' is an RSA key of 1024 bits; at least 2048 are needed to sign."
-                  + " Import a larger key, or use Ed25519.");
+              "The imported key of Signing key 'small' is an RSA key of 1024 bits; at least 2048 are needed to sign"
+                  + " or check with this service. Import a larger key, or use Ed25519; to check a signature made with"
+                  + " a small key, give its public key in Public key.");
     }
   }
 
