@@ -50,7 +50,12 @@ import tools.jackson.databind.node.ObjectNode;
             + " comma and a space); the body is parsed as JSON when it is JSON. A reply with a status outside 200 to 299 goes to"
             + " the error output with the answer attached, unless 'Treat other statuses as normal'"
             + " is on. An answer over 10 MB is an error. Network failures, a bad URL, a missing"
-            + " secret and the time limit also go to the error output. Calls go through the"
+            + " secret and the time limit also go to the error output. If the server drops the"
+            + " connection before any answer, a GET or a HEAD is sent again by Java's own client,"
+            + " up to 5 attempts within moments (it only reads, and the setting is Java's, not"
+            + " this node's); POST, PUT, PATCH, DELETE and OPTIONS are never sent again by anything"
+            + " in this node, and a failure after one was sent says it may or may not have been"
+            + " carried out. Calls go through the"
             + " server's outbound proxy, if it has one, signing in to it when the server has a"
             + " proxy password (when the server's proxy is changed, a node already started uses the"
             + " new one from its next call, within a couple of seconds); a proxy that cannot be reached, refuses the host (403) or wants a"
@@ -273,7 +278,10 @@ public class HttpRequestNode
 
   /**
    * Added to the error of a request that is not safe to repeat when the server may have received
-   * it. This node never repeats a request by itself.
+   * it. This node never repeats a request by itself. Java's HTTP client repeats a GET or a HEAD
+   * whose connection is dropped before any answer (up to 5 attempts, within moments; the setting
+   * is the JVM's and also bounds redirects, so it is not switched off here) and no other method;
+   * {@code HttpRequestSendOnceTest} holds both.
    */
   static final String MAY_HAVE_HAPPENED =
       ". The request may or may not have been carried out (not repeated, as it is not safe to"
