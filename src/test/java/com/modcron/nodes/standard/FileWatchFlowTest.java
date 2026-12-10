@@ -114,14 +114,39 @@ class FileWatchFlowTest {
     assertThat(problems.stream().filter(p -> p.severity().name().equals("ERROR")).toList())
         .isEmpty();
     engine.configure().deploy("test");
-    Thread.sleep(500); // the watch is open
+    awaitTheWatchIsOpen();
+  }
+
+  /**
+   * The watch takes its baseline some time after the deploy, and a file that exists by then is not
+   * news. So new files are put in until one is reported: a reported file was new after the
+   * baseline, so the watch is open. (A plain wait is a guess that a busy machine breaks.)
+   */
+  void awaitTheWatchIsOpen() throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    for (int i = 0; System.nanoTime() < end; i++) {
+      Files.writeString(area.resolve("in/ready-" + i + ".txt"), "x");
+      if (Sink.of("read").poll(200, TimeUnit.MILLISECONDS) != null) return;
+    }
+    throw new AssertionError(
+        "the File Watch did not report a new file in 30 s: it is not open; error: " + Sink.of("error"));
+  }
+
+  /** The next message about a file that is not one of the ready-files. */
+  static Message nextReal(long seconds) throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+    while (System.nanoTime() < end) {
+      Message m = Sink.of("read").poll(200, TimeUnit.MILLISECONDS);
+      if (m != null && !m.payload().get("path").asString().startsWith("in/ready-")) return m;
+    }
+    return null;
   }
 
   @Test
   void fileReadWithNoSettingsReadsTheChangesFile() throws Exception {
     run(Map.of());
     Files.writeString(area.resolve("in/orders.csv"), "a,b\n1,2\n");
-    Message m = Sink.of("read").poll(10, TimeUnit.SECONDS);
+    Message m = nextReal(10);
     assertThat(m).as("File Read's message; error: " + Sink.of("error")).isNotNull();
     assertThat(m.payload().get("path").asString()).isEqualTo("in/orders.csv");
     var a = m.attachments().get("orders.csv");
