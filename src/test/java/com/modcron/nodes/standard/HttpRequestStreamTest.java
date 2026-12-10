@@ -34,6 +34,12 @@ class HttpRequestStreamTest {
   StreamFlows f;
   static final long BIG = 24L << 20;
   final CountDownLatch firstLineSeen = new CountDownLatch(1);
+
+  /** Calls of /hold, and the gate that ends their answers. */
+  final java.util.concurrent.atomic.AtomicInteger holdCalls =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  final CountDownLatch holdEnd = new CountDownLatch(1);
   volatile String bigSha;
 
   @BeforeEach
@@ -73,6 +79,20 @@ class HttpRequestStreamTest {
             // the rest only once the first line has reached the end of the flow
             if (!firstLineSeen.await(20, TimeUnit.SECONDS)) return;
             out.write("second\nthird\n".getBytes(StandardCharsets.UTF_8));
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+    server.createContext(
+        "/hold",
+        ex -> {
+          int n = holdCalls.incrementAndGet();
+          ex.getResponseHeaders().add("Content-Type", "text/plain");
+          ex.sendResponseHeaders(200, 0);
+          try (OutputStream out = ex.getResponseBody()) {
+            out.write(("call " + n + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            holdEnd.await(20, TimeUnit.SECONDS); // a far end that keeps the answer open
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
           }
@@ -251,5 +271,80 @@ class HttpRequestStreamTest {
     try (var s = Files.list(area)) {
       assertThat(s.toList()).isEmpty();
     }
+  }
+
+  StreamFlows holding(String whileOpen) {
+    var config = new java.util.HashMap<String, Object>();
+    config.put("url", base + "/hold");
+    config.put("answerAs", "stream");
+    if (whileOpen != null) config.put("whileOpen", whileOpen);
+    return new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
+        .node("get", "http-request", config)
+        .node("buffer", "stream-buffer", Map.of("markEnd", "no"))
+        .sink("out")
+        .sink("error")
+        .wire("start", "out", "get")
+        .pipe("get", "stream", "buffer", "in")
+        .wire("buffer", "out", "out")
+        .wire("get", "error", "error")
+        .wire("buffer", "error", "error");
+  }
+
+  @Test
+  void byDefaultANewMessageOpensAnotherStreamBesideTheOpenOne() throws Exception {
+    f = holding(null);
+    f.deploy();
+    f.fire(Map.of());
+    StreamFlows.await("out", Duration.ofSeconds(20));
+    f.fire(Map.of());
+    StreamFlows.awaitCount("out", 2, Duration.ofSeconds(20)); // and the second's first line
+    assertThat(holdCalls.get()).isEqualTo(2);
+    holdEnd.countDown();
+  }
+
+  @Test
+  void aMessageThatWaitsCallsOnlyOnceTheOpenStreamHasEnded() throws Exception {
+    f = holding("waits");
+    f.deploy();
+    f.fire(Map.of());
+    assertThat(StreamFlows.await("out", Duration.ofSeconds(20)).payload().get("text").asString())
+        .isEqualTo("call 1");
+    f.fire(Map.of());
+    Thread.sleep(2500); // more than one look again
+    assertThat(holdCalls.get()).isEqualTo(1);
+    holdEnd.countDown(); // the first answer ends
+    Message second = StreamFlows.await("out", Duration.ofSeconds(20));
+    assertThat(second.payload().get("text").asString()).isEqualTo("call 2");
+    assertThat(holdCalls.get()).isEqualTo(2);
+  }
+
+  @Test
+  void aMessageThatIsIgnoredIsDroppedWithoutAnErrorAndTheNextStreamOpensAfter() throws Exception {
+    f = holding("is ignored");
+    f.deploy();
+    f.fire(Map.of());
+    StreamFlows.await("out", Duration.ofSeconds(20));
+    f.fire(Map.of());
+    f.fire(Map.of());
+    Thread.sleep(1500);
+    assertThat(holdCalls.get()).isEqualTo(1);
+    assertThat(StreamFlows.all("error")).isEmpty();
+    holdEnd.countDown();
+    // once the open stream has ended, a message opens one again
+    long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (HttpRequestNode.open("get") > 0 && System.nanoTime() < until) Thread.sleep(20);
+    f.fire(Map.of());
+    assertThat(StreamFlows.await("out", Duration.ofSeconds(20)).payload().get("text").asString())
+        .isEqualTo("call 2");
+  }
+
+  @Test
+  void anUnknownChoiceIsRefusedInWords() {
+    var c =
+        new HttpRequestNode.Config(
+            "GET", base, null, null, null, null, null, null, null, "stream", null, null, null, null,
+            "maybe");
+    assertThat(new HttpRequestNode().validate(c, null).stream().map(p -> p.message()))
+        .contains("Choose opens another, waits or is ignored.");
   }
 }

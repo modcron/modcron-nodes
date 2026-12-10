@@ -239,7 +239,55 @@ public class HttpRequestNode
                       + " Proxy-*, Host, Content-Length, Expect and Accept-Encoding (this node"
                       + " reads the answer as it is, not compressed). A header set in Headers"
                       + " above, or the bearer token, replaces the one from the message.")
-          String headersFrom) {
+          String headersFrom,
+      @Field(
+              label = "While a stream is open, a new message",
+              kind = FieldKind.SELECT,
+              options = {OPENS_ANOTHER, WAITS, IS_IGNORED},
+              showWhen = "answerAs=stream",
+              defaultValue = "\"opens another\"",
+              help =
+                  "What a message does while an answer this node streams is still open. opens"
+                      + " another: it calls again, and both streams run. waits: it waits in the"
+                      + " inbox until the open stream has ended (looked at every second), then"
+                      + " calls. is ignored: it is dropped and counted in the node's log, not"
+                      + " an error. For a far end that allows one connection per key, or to keep a"
+                      + " reconnect loop from opening a second stream.")
+          String whileOpen) {
+
+    /** The settings of before a message could wait for an open stream. */
+    public Config(
+        String method,
+        String url,
+        Map<String, String> headers,
+        String body,
+        String bearerSecret,
+        Integer timeoutSeconds,
+        Boolean anyStatusIsNormal,
+        String resultPath,
+        Boolean skipTlsChecks,
+        String answerAs,
+        String methodFrom,
+        String pathFrom,
+        String queryFrom,
+        String headersFrom) {
+      this(
+          method,
+          url,
+          headers,
+          body,
+          bearerSecret,
+          timeoutSeconds,
+          anyStatusIsNormal,
+          resultPath,
+          skipTlsChecks,
+          answerAs,
+          methodFrom,
+          pathFrom,
+          queryFrom,
+          headersFrom,
+          null);
+    }
 
     /** The settings of before the message could say where the method, path, query and headers come from. */
     public Config(
@@ -267,8 +315,42 @@ public class HttpRequestNode
           null,
           null,
           null,
+          null,
           null);
     }
+  }
+
+  static final String OPENS_ANOTHER = "opens another";
+  static final String WAITS = "waits";
+  static final String IS_IGNORED = "is ignored";
+
+  /** How often a waiting message looks again whether the open stream has ended. */
+  static final Duration WAIT_RECALL = Duration.ofSeconds(1);
+
+  /** The answers each node is streaming now, by node id: across its workers. */
+  static final java.util.concurrent.ConcurrentHashMap<
+          String, java.util.concurrent.atomic.AtomicInteger>
+      OPEN = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /** The messages each node ignored since its open stream began, by node id. */
+  static final java.util.concurrent.ConcurrentHashMap<
+          String, java.util.concurrent.atomic.AtomicLong>
+      IGNORED = new java.util.concurrent.ConcurrentHashMap<>();
+
+  static int open(String nodeId) {
+    var n = OPEN.get(nodeId);
+    return n == null ? 0 : n.get();
+  }
+
+  /** A stream of this node's opens: counted until {@link #closed}. */
+  static void opened(String nodeId) {
+    if (OPEN.computeIfAbsent(nodeId, k -> new java.util.concurrent.atomic.AtomicInteger())
+            .getAndIncrement()
+        == 0) IGNORED.remove(nodeId);
+  }
+
+  static void closed(String nodeId) {
+    OPEN.computeIfPresent(nodeId, (k, n) -> n.decrementAndGet() <= 0 ? null : n);
   }
 
   /** The Method choice that reads the method from the message. */
@@ -453,6 +535,23 @@ public class HttpRequestNode
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config config = host.config();
+    if ("stream".equals(config.answerAs()) && !host.simulating()) {
+      String nodeId = host.node().id();
+      int open = open(nodeId);
+      if (open > 0 && WAITS.equals(config.whileOpen())) return Outputs.notYet(in, WAIT_RECALL);
+      if (open > 0 && IS_IGNORED.equals(config.whileOpen())) {
+        long n =
+            IGNORED
+                .computeIfAbsent(nodeId, k -> new java.util.concurrent.atomic.AtomicLong())
+                .incrementAndGet();
+        host.log()
+            .info(
+                "Ignored: an answer this node streams is still open ("
+                    + n
+                    + " ignored since it opened).");
+        return Outputs.none();
+      }
+    }
     Prepared prepared = prepare(in, config, host, false);
     String method = prepared.method();
     HttpRequest.Builder builder = prepared.builder();
@@ -789,19 +888,28 @@ public class HttpRequestNode
       return Outputs.none()
           .andStream("stream", origin, new com.modcron.node.StreamInfo(name, type, length < -1 ? -1 : length), out -> {});
     }
+    String nodeId = host.node().id();
+    java.util.concurrent.atomic.AtomicBoolean counted =
+        new java.util.concurrent.atomic.AtomicBoolean(true);
+    Runnable done =
+        () -> {
+          if (counted.compareAndSet(true, false)) closed(nodeId);
+        };
+    opened(nodeId);
     java.util.concurrent.atomic.AtomicBoolean taken = new java.util.concurrent.atomic.AtomicBoolean();
     Thread giveUp =
         Thread.ofVirtual()
-            .start(
-            () -> {
+            .start(() -> {
               try {
                 Thread.sleep(Duration.ofSeconds(seconds));
               } catch (InterruptedException e) {
                 // given up below all the same
               }
-              if (taken.compareAndSet(false, true)) { // the writer never ran: no room, nothing connected
+              if (taken.compareAndSet(
+                  false, true)) { // the writer never ran: no room, nothing connected
                 closeQuietly(response.body());
                 release(pool);
+                done.run();
               }
             });
     host.log()
@@ -822,7 +930,9 @@ public class HttpRequestNode
               if (!taken.compareAndSet(false, true))
                 throw new NodeError(
                     "The answer's body was given up: the stream did not start within the time limit"
-                        + " of " + seconds + " seconds.");
+                        + " of "
+                        + seconds
+                        + " seconds.");
               giveUp.interrupt();
               long n = 0;
               long started = System.nanoTime();
@@ -841,10 +951,14 @@ public class HttpRequestNode
                 }
               } finally {
                 release(pool);
+                done.run();
               }
               if (length >= 0 && n != length)
                 throw new NodeError(
-                    "The answer ended after " + Sizes.bytes(n) + " of the " + Sizes.bytes(length)
+                    "The answer ended after "
+                        + Sizes.bytes(n)
+                        + " of the "
+                        + Sizes.bytes(length)
                         + " it said it had.");
             });
   }
@@ -914,6 +1028,10 @@ public class HttpRequestNode
       if (!f.getValue().isBlank() && !Path.isValid(f.getValue().strip())) {
         problems.add(Problem.error(f.getKey(), "Not a valid path."));
       }
+    }
+    if (config.whileOpen() != null
+        && !List.of(OPENS_ANOTHER, WAITS, IS_IGNORED).contains(config.whileOpen())) {
+      problems.add(Problem.error("whileOpen", "Choose opens another, waits or is ignored."));
     }
     if (config.answerAs() != null && !List.of("message", "stream").contains(config.answerAs())) {
       problems.add(Problem.error("answerAs", "Choose message or stream."));
