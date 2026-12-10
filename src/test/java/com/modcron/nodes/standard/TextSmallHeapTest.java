@@ -72,6 +72,7 @@ class TextSmallHeapTest {
     "encrypt-decrypt-attachment, random, 15.9",
     "sign-text, ascii, 15.9",
     "sign-text, wide, 12",
+    "hash-text, wide, 16.5",
   })
   void aResult(String kase, String content, String mib) throws Exception {
     assertThat(run(kase, content, mib)).as(LAST_OUTPUT.get()).isEqualTo("done");

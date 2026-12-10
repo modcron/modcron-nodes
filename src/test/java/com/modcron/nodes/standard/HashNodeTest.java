@@ -30,6 +30,37 @@ class HashNodeTest {
         .isEqualTo("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
   }
 
+  /**
+   * A large text is hashed as its bytes in the encoding, fed a piece at a time: the same digest and
+   * HMAC as of the whole array, with UTF-16's byte order mark once; a character the encoding cannot
+   * hold is refused in words.
+   */
+  @Test
+  void aLargeTextIsHashedAsItsBytesInTheEncoding() throws Exception {
+    String text = "caf\u00e9 \u20ac \uD83D\uDE00 \n".repeat(50_000);
+    var f = StreamFlows.JSON.getNodeFactory();
+    String message = f.objectNode().put("text", text).toString();
+    for (String encoding : List.of("UTF-8", "UTF-16")) {
+      byte[] bytes = text.getBytes(java.nio.charset.Charset.forName(encoding));
+      var r = NodeTester.run(Hash.class, "{\"property\":\"payload.text\",\"encoding\":\"" + encoding + "\"}", message);
+      assertThat(r.error()).isNull();
+      assertThat(r.outputs().getFirst().message().payload().asString())
+          .isEqualTo(java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes)));
+    }
+    try (NodeHarness h =
+        NodeHarness.of(Hash.class)
+            .config(Map.of("operation", "hmac", "property", "payload.text", "secretKey", "k"))
+            .service("k", new SecretKey("text", "a-secret-for-this-test-of-32-bytes!"))
+            .start()) {
+      h.send(message);
+      byte[] secret = "a-secret-for-this-test-of-32-bytes!".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+      assertThat(h.next("out").payload().asString())
+          .isEqualTo(java.util.HexFormat.of().formatHex(Jws.mac("HmacSHA256", secret, text.getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+    }
+    var r = NodeTester.run(Hash.class, "{\"property\":\"payload.text\",\"encoding\":\"ISO-8859-1\"}", message);
+    assertThat(r.error()).isEqualTo("The text at payload.text cannot be written in ISO-8859-1");
+  }
+
   @Test
   void aValueThatIsNotTextGoesToTheErrorOutputInWords() {
     var r = NodeTester.run(Hash.class, "{}", "{\"a\":1}");

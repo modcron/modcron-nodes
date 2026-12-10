@@ -13,10 +13,8 @@ import com.modcron.node.Outputs;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
-import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
-import java.nio.charset.CodingErrorAction;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -25,6 +23,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
@@ -259,25 +259,58 @@ public class Hash implements ProcessNode<Hash.Config> {
   // ---- hash and HMAC
 
   private static JsonNode digest(Message in, Config c, String property) throws NodeError {
-    byte[] input = inputBytes(in, c, property);
+    Signatures.Data input = input(in, c, property);
     String name = DIGESTS.get(algorithm(c));
+    MessageDigest d;
     try {
-      return text(encode(MessageDigest.getInstance(name).digest(input), c));
+      d = MessageDigest.getInstance(name);
     } catch (GeneralSecurityException e) {
       throw new NodeError("This server cannot compute " + name);
+    }
+    feed(input, d::update, in, c, property);
+    return text(encode(d.digest(), c));
+  }
+
+  /** What takes the input's bytes a piece at a time: a digest or a MAC. */
+  private interface Sink {
+    void update(byte[] b, int off, int len);
+  }
+
+  /** Feeds the input to a digest or MAC; a text the encoding cannot hold is refused in words. */
+  private static void feed(Signatures.Data input, Sink sink, Message in, Config c, String property) throws NodeError {
+    try {
+      input.writeTo(
+          new java.io.OutputStream() {
+            @Override
+            public void write(int b) {
+              sink.update(new byte[] {(byte) b}, 0, 1);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+              sink.update(b, off, len);
+            }
+          });
+    } catch (CharacterCodingException e) {
+      throw new NodeError("The text at " + property + " cannot be written in " + encodingName(c));
+    } catch (java.io.IOException e) {
+      throw new NodeError("The text at " + property + " could not be read: " + Why.of(e), e);
     }
   }
 
   private static JsonNode hmac(Message in, Config c, String property, SecretKey key)
       throws NodeError {
-    byte[] input = inputBytes(in, c, property);
+    Signatures.Data input = input(in, c, property);
     String name = MACS.get(algorithm(c));
-    byte[] mac;
+    Mac m;
     try {
-      mac = Jws.mac(name, key.sharedSecret(), input);
+      m = Mac.getInstance(name);
+      m.init(new SecretKeySpec(key.sharedSecret(), name));
     } catch (GeneralSecurityException e) {
       throw new NodeError("This server cannot compute " + name + " with this key");
     }
+    feed(input, m::update, in, c, property);
+    byte[] mac = m.doFinal();
     if (blank(c.compareWith())) {
       return text(encode(mac, c));
     }
@@ -302,13 +335,17 @@ public class Hash implements ProcessNode<Hash.Config> {
     return a;
   }
 
-  private static byte[] inputBytes(Message in, Config c, String property) throws NodeError {
+  /**
+   * The bytes hashed: an attachment's, or a text's in the encoding, turned into bytes a piece at a
+   * time as they are hashed, so no copy of the text is made.
+   */
+  private static Signatures.Data input(Message in, Config c, String property) throws NodeError {
     if (!blank(c.attachmentName())) {
       Attachment a = in.attachments().get(c.attachmentName());
       if (a == null) {
         throw new NodeError("The message has no attachment named " + c.attachmentName());
       }
-      return a.bytesDoNotModify();
+      return Signatures.Data.of(a.bytesDoNotModify());
     }
     JsonNode value = Path.parse(property).read(in);
     if (value == null || value.isNull()) {
@@ -317,26 +354,19 @@ public class Hash implements ProcessNode<Hash.Config> {
     if (!value.isString()) {
       throw new NodeError("The value at " + property + " is not text (it is " + kind(value) + ")");
     }
-    String name = blank(c.encoding()) ? "UTF-8" : c.encoding();
+    String name = encodingName(c);
     Charset charset;
     try {
       charset = Charset.forName(name);
     } catch (IllegalArgumentException e) {
       throw new NodeError("Unknown encoding: " + name);
     }
-    try {
-      ByteBuffer b =
-          charset
-              .newEncoder()
-              .onMalformedInput(CodingErrorAction.REPORT)
-              .onUnmappableCharacter(CodingErrorAction.REPORT)
-              .encode(java.nio.CharBuffer.wrap(value.asString()));
-      byte[] bytes = new byte[b.remaining()];
-      b.get(bytes);
-      return bytes;
-    } catch (CharacterCodingException e) {
-      throw new NodeError("The text at " + property + " cannot be written in " + name);
-    }
+    String text = value.asString();
+    return out -> LargeText.write(text, charset, true, out);
+  }
+
+  private static String encodingName(Config c) {
+    return blank(c.encoding()) ? "UTF-8" : c.encoding();
   }
 
   private static String encode(byte[] bytes, Config c) {
