@@ -292,6 +292,50 @@ class CompressTest {
     }
   }
 
+  /**
+   * Asked for as text, the gzip is decompressed twice (to count, then to build) with the same
+   * limits and words as for bytes, and the text is the same as from its bytes.
+   */
+  @Test
+  void asTextTheSameLimitsAndWordsApplyAndTheTextIsTheSame() throws Exception {
+    String text = "caf\u00e9 \u20ac \uD83D\uDE00 line\n".repeat(40_000);
+    try (var h = harness(config("operation", "decompress", "output", "text", "resultPath", "payload.text"))) {
+      h.send(h.message("{}").withAttachment("t.gz", "application/gzip", gzip(utf8(text))));
+      assertThat(h.next("out").payload().get("text").asString()).isEqualTo(text);
+    }
+    String latin1 = "caf\u00e9 line\n".repeat(40_000);
+    try (var h = harness(config("operation", "decompress", "output", "text", "resultPath", "payload.text"))) {
+      h.send(h.message("{}").withAttachment("l.gz", "application/gzip", gzip(utf8(latin1))));
+      assertThat(h.next("out").payload().get("text").asString()).isEqualTo(latin1);
+    }
+    try (var h = harness(config("operation", "decompress", "output", "text", "largestResultMib", 1))) {
+      h.send(h.message("{}").withAttachment("over.gz", "application/gzip", gzip(utf8("x".repeat((int) Sizes.MIB + 1)))));
+      assertThat(h.nextError().error().what())
+          .isEqualTo(
+              "The gzip data in the attachment over.gz decompresses to more than 1 MiB, the limit set"
+                  + " by Largest result (MiB); nothing was decompressed.");
+    }
+    ByteArrayOutputStream b = new ByteArrayOutputStream();
+    try (GZIPOutputStream z = new GZIPOutputStream(b) {
+          {
+            def.setLevel(9);
+          }
+        }) {
+      z.write(new byte[8 * (int) Sizes.MIB]);
+    }
+    try (var h = harness(config("operation", "decompress", "output", "text"))) {
+      h.send(h.message("{}").withAttachment("z.gz", "application/gzip", b.toByteArray()));
+      assertThat(h.nextError().error().what()).startsWith("The gzip data in the attachment z.gz decompresses to more than 1,000 times");
+    }
+    byte[] gz = gzip(utf8("the data as it was"));
+    gz[gz.length - 8] ^= 1;
+    try (var h = harness(config("operation", "decompress", "output", "text"))) {
+      h.send(h.message("{}").withAttachment("a.gz", "application/gzip", gz));
+      assertThat(h.nextError().error().what())
+          .startsWith("The gzip data in the attachment a.gz is damaged and cannot be decompressed (");
+    }
+  }
+
   @Test
   void dataThatIsNotUtf8AskedForAsTextIsRefusedInWords() throws Exception {
     try (var h = harness(config("operation", "decompress", "output", "text"))) {

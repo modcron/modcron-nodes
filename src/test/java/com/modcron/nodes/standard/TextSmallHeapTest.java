@@ -57,11 +57,15 @@ class TextSmallHeapTest {
     "encrypt-attachment, random, 32",
     "encrypt-decrypt-attachment, random, 32",
     "sign-text, wide, 15.9",
+    "compress-text, wide, 15.9",
+    "decompress-to-text, wide, 15.9",
+    "decompress-to-text, wide, 20",
   })
-  void aResultOrWordsAboutMemory(String kase, String content, String mib) throws Exception {
+  void aResultOrWords(String kase, String content, String mib) throws Exception {
     String line = run(kase, content, mib);
     if (line.equals("done")) return;
-    assertThat(line).as(LAST_OUTPUT.get()).startsWith("refused: ").containsIgnoringCase("memory");
+    // words: about memory, or a limit of the node's own; never the node crashing
+    assertThat(line).as(LAST_OUTPUT.get()).startsWith("refused: ").doesNotContain("OutOfMemoryError").doesNotContain("crashed");
   }
 
   /** Sizes the smallest server holds: no needless refusal. */
@@ -73,6 +77,8 @@ class TextSmallHeapTest {
     "sign-text, ascii, 15.9",
     "sign-text, wide, 12",
     "hash-text, wide, 16.5",
+    "compress-text, ascii, 15.9",
+    "decompress-to-text, ascii, 15.9",
   })
   void aResult(String kase, String content, String mib) throws Exception {
     assertThat(run(kase, content, mib)).as(LAST_OUTPUT.get()).isEqualTo("done");

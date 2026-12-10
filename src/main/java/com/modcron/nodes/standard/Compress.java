@@ -27,7 +27,6 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -171,18 +170,22 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
             host.memory(),
             decompressing(c) ? "A lower Largest result (MiB) asks for less." : "A smaller input asks for less.");
     Input input = input(in, c, lease);
-    byte[] result = decompressing(c) ? decompress(input, c, lease) : compress(input.bytes(), c, lease);
     Message out = input.attachment() == null ? in : in.withoutAttachment(input.attachment().name());
+    if (decompressing(c) && text(c.output())) {
+      String path = blank(c.resultPath()) ? "payload" : c.resultPath().strip();
+      String value = decompressText(input, c, lease);
+      try {
+        return Outputs.to("out", Path.parse(path).write(out, host.json().stringNode(value)));
+      } catch (IllegalArgumentException e) {
+        throw new NodeError("Cannot write the result to " + path + ": " + e.getMessage(), e);
+      }
+    }
+    byte[] result = decompressing(c) ? decompress(input, c, lease) : compress(input, c, lease);
     if (text(c.output())) {
       String path = blank(c.resultPath()) ? "payload" : c.resultPath().strip();
-      String value;
-      if (decompressing(c)) {
-        lease.grow(MemoryEstimate.text(result.length));
-        value = utf8(result, input);
-      } else {
-        lease.grow(MemoryEstimate.text(4L * ((result.length + 2) / 3)));
-        value = Base64.getEncoder().encodeToString(result);
-      }
+      // base64 is made as bytes, then copied into the text: both one byte a character
+      lease.grow(MemoryEstimate.text(4L * ((result.length + 2) / 3)));
+      String value = Base64.getEncoder().encodeToString(result);
       try {
         return Outputs.to("out", Path.parse(path).write(out, host.json().stringNode(value)));
       } catch (IllegalArgumentException e) {
@@ -200,8 +203,15 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
     return Outputs.to("out", out.withAttachment(lease.attachment(name, type, result)));
   }
 
-  /** What a message's data is: its bytes, and the attachment or the path they came from. */
-  record Input(byte[] bytes, Attachment attachment, String path) {
+  /**
+   * What a message's data is: its bytes (or, for text to compress, the text, turned into UTF-8 as
+   * it is packed), and the attachment or the path they came from.
+   */
+  record Input(byte[] bytes, String text, Attachment attachment, String path) {
+    Input(byte[] bytes, Attachment attachment, String path) {
+      this(bytes, null, attachment, path);
+    }
+
     String what() {
       return attachment != null ? "the attachment " + Unpacking.shown(attachment.name()) : "the text at " + path;
     }
@@ -224,10 +234,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
     if (!v.isString())
       throw new NodeError(path + " is not text (it is " + v.getNodeType().name().toLowerCase() + ").");
     String s = v.asString();
-    if (!decompressing(c)) {
-      lease.grow(MemoryEstimate.bytes(3L * s.length()));
-      return new Input(s.getBytes(StandardCharsets.UTF_8), null, path);
-    }
+    if (!decompressing(c)) return new Input(null, s, null, path);
     lease.grow(MemoryEstimate.bytes(3L * s.length() / 4 + 3));
     try {
       return new Input(Base64.getDecoder().decode(s.strip()), null, path);
@@ -265,8 +272,16 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
     return all.values().iterator().next();
   }
 
-  private static byte[] compress(byte[] data, Config c, MemoryLease lease) throws NodeError {
-    long bound = Zip.packedBound(data.length, 1);
+  private static byte[] compress(Input input, Config c, MemoryLease lease) throws NodeError {
+    byte[] data = input.bytes();
+    String text = input.text();
+    long length;
+    try {
+      length = text != null ? LargeText.encodedLength(text, StandardCharsets.UTF_8, false) : data.length;
+    } catch (IOException e) {
+      throw new NodeError("The text could not be turned into UTF-8: " + FileNodes.words(e), e);
+    }
+    long bound = Zip.packedBound(length, 1);
     // the packed bytes while they are made and the copy that leaves (one copy, above
     // Packing.TWO_PASSES_FROM), in one go
     lease.grow(Packing.copies(bound) * MemoryEstimate.bytes(bound));
@@ -276,7 +291,9 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
           bound,
           out -> {
             try (OutputStream z = gzip(out, level)) {
-              z.write(data);
+              // a text is turned into UTF-8 as it is packed (each pass), with no copy of it
+              if (text != null) LargeText.write(text, StandardCharsets.UTF_8, false, z);
+              else z.write(data);
             }
           });
     } catch (IOException e) {
@@ -324,21 +341,84 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
     return out.take();
   }
 
-  private static String utf8(byte[] data, Input input) throws NodeError {
+  /**
+   * Gzip data as text: decompressed twice, once to count the characters, once into a builder of
+   * that size (see {@link LargeText}), so the decompressed bytes are never held whole; the same
+   * limits as for bytes apply to each pass.
+   */
+  private static String decompressText(Input input, Config c, MemoryLease lease) throws NodeError {
+    byte[] gz = input.bytes();
+    if (gz.length < 2 || (gz[0] & 0xFF) != 0x1f || (gz[1] & 0xFF) != 0x8b)
+      throw new NodeError(notGzip(input.what(), gz.length == 0));
+    long limit = largest(c) * Sizes.MIB;
+    long ratioLimit = (long) MAX_RATIO * gz.length;
     try {
-      return StandardCharsets.UTF_8
-          .newDecoder()
-          .onMalformedInput(CodingErrorAction.REPORT)
-          .onUnmappableCharacter(CodingErrorAction.REPORT)
-          .decode(ByteBuffer.wrap(data))
-          .toString();
+      LargeText.Measure m = LargeText.measure(utf8(inflated(gz, limit, ratioLimit, input)));
+      lease.grow(m.building());
+      return LargeText.build(utf8(inflated(gz, limit, ratioLimit, input)), m);
+    } catch (Refused e) {
+      throw e.error;
     } catch (CharacterCodingException e) {
       throw new NodeError(
           "The decompressed data of "
               + input.what()
               + " is not valid UTF-8 text: set Output to attachment to get it as it is.",
           e);
+    } catch (IOException e) {
+      throw new NodeError(damaged(input.what(), e), e);
     }
+  }
+
+  /** A limit passed while decompressing, in words. */
+  private static final class Refused extends IOException {
+    private static final long serialVersionUID = 1L;
+    final transient NodeError error;
+
+    Refused(NodeError error) {
+      super(error.getMessage());
+      this.error = error;
+    }
+  }
+
+  /** The decompressed bytes, refused in words past Largest result or the 1,000 times guard. */
+  private static InputStream inflated(byte[] gz, long limit, long ratioLimit, Input input) throws IOException {
+    InputStream z = new GZIPInputStream(new ByteArrayInputStream(gz), PIECE);
+    return new FilterInputStream(z) {
+      long size;
+
+      @Override
+      public int read() throws IOException {
+        byte[] one = new byte[1];
+        return read(one, 0, 1) < 0 ? -1 : one[0] & 0xFF;
+      }
+
+      @Override
+      public int read(byte[] b, int off, int len) throws IOException {
+        int r = super.read(b, off, len);
+        if (r > 0) {
+          size += r;
+          if (size > limit)
+            throw new Refused(
+                new NodeError(
+                    "The gzip data in "
+                        + input.what()
+                        + " decompresses to more than "
+                        + Sizes.bytes(limit)
+                        + ", the limit set by Largest result (MiB); nothing was decompressed."));
+          if (size > ratioLimit) throw new Refused(new NodeError(ratioWords(input.what())));
+        }
+        return r;
+      }
+    };
+  }
+
+  private static java.io.Reader utf8(InputStream in) {
+    return new java.io.InputStreamReader(
+        in,
+        StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT));
   }
 
   private static String resultName(Config c, Input input) {
