@@ -58,7 +58,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " for room, at most a minute and at most half its period (in mode sun, each event"
             + " on its own), and then runs, late (its"
             + " startedAt says when); if it still cannot, it is a missed run: the node's alarm (and"
-            + " the event log) says which run and why until a run starts again. A scheduled time"
+            + " the event log) says which run and why until a run starts again; so is a run that finds"
+            + " the one before it still waiting to be taken, by a node whose inbox is at its limit."
+            + " A scheduled time"
             + " runs at most once: if the server stops while a run's message is being sent, the"
             + " next start does not run it again and its alarm says that run may have run. On a"
             + " calendar schedule, runs missed while the"
@@ -433,22 +435,42 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     Config config = host.config();
     Duration bound = waitBound(config, run.scheduledAt(), previousScheduled);
     previousScheduled = run.scheduledAt();
-    Sent sent =
-        emitWaiting(
-            host,
-            bound,
-            run.scheduledAt(),
-            new java.util.function.Supplier<>() {
-              boolean again;
+    // One run at a time is handed on. A node whose inbox is at its limit makes the sender wait
+    // inside the engine, where it can neither be told nor stopped: the runs after the first would
+    // pile up there, not run and not counted. So a run that finds the one before it still being
+    // handed on waits for it, as long as it would wait for room, and is then a missed run.
+    boolean mine;
+    try {
+      mine = handing.tryLock(bound.toNanos(), java.util.concurrent.TimeUnit.NANOSECONDS);
+    } catch (InterruptedException stopping) {
+      Thread.currentThread().interrupt();
+      return;
+    }
+    if (!mine) {
+      missed(host, run.scheduledAt(), zoneOf(host, config), bound, "", STILL_SENDING);
+      return; // its last run stays the one before: a restart does not hide the miss
+    }
+    Sent sent;
+    try {
+      sent =
+          emitWaiting(
+              host,
+              bound,
+              run.scheduledAt(),
+              new java.util.function.Supplier<>() {
+                boolean again;
 
-              @Override
-              public Message get() {
-                // a try after waiting for room says when it started
-                ScheduledRun r = again ? new ScheduledRun(run.scheduledAt(), host.now()) : run;
-                again = true;
-                return host.newMessage(payload(r));
-              }
-            });
+                @Override
+                public Message get() {
+                  // a try after waiting for room says when it started
+                  ScheduledRun r = again ? new ScheduledRun(run.scheduledAt(), host.now()) : run;
+                  again = true;
+                  return host.newMessage(payload(r));
+                }
+              });
+    } finally {
+      handing.unlock();
+    }
     if (sent == Sent.STALE) return; // a disabled or replaced listener skips its runs
     if (sent == Sent.MISSED) {
       missed(host, run.scheduledAt(), zoneOf(host, config), bound, "");
@@ -623,6 +645,29 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
    */
   private void missed(
       TriggerHost<Config> host, Instant at, ZoneId zone, Duration waited, String event) {
+    missed(host, at, zone, waited, event, NO_ROOM);
+  }
+
+  /** Why a run could not be handed on: the server's memory. */
+  private static final String NO_ROOM =
+      "the server was busy (its inboxes held as many messages as its memory allows)";
+
+  /** Why a run could not be handed on: the run before it still has not been taken. */
+  private static final String STILL_SENDING =
+      "the run before it was still waiting to be taken (a node it sends to has as many messages"
+          + " waiting as its inbox limit allows)";
+
+  /** The run before this one is being handed on (or waits for room). */
+  private final java.util.concurrent.locks.ReentrantLock handing =
+      new java.util.concurrent.locks.ReentrantLock();
+
+  private void missed(
+      TriggerHost<Config> host,
+      Instant at,
+      ZoneId zone,
+      Duration waited,
+      String event,
+      String why) {
     DateTimeFormatter hm = DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT);
     String text;
     synchronized (this) {
@@ -633,8 +678,9 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               + hm.format(at.atZone(zone))
               + " "
               + event
-              + "run did not start: the server was busy (its inboxes held as many messages as"
-              + " its memory allows) and the run waited "
+              + "run did not start: "
+              + why
+              + " and the run waited "
               + seconds(waited)
               + " for room"
               + (missedRuns > 1
