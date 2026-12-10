@@ -57,6 +57,28 @@ class SignTest {
     }
   }
 
+  /**
+   * A large text, beyond Latin-1 and with pairs of surrogates, is signed as its UTF-8 (fed a piece
+   * at a time, or for Ed25519 raw made in an exact array): each signature checks against the UTF-8
+   * bytes, and the node checks it back.
+   */
+  @Test
+  void aLargeTextIsSignedAsItsUtf8InEveryFormat() throws Exception {
+    String text = "caf\u00e9 \u20ac \uD83D\uDE00 \n".repeat(Sign.SMALL);
+    byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+    for (String key : List.of("ed", "rsa"))
+      for (String format : List.of("raw", "ssh")) {
+        String sig = signed(config("signingKey", key, "format", format), text).payload().get("signature").asString();
+        var pub = (key.equals("ed") ? ED : RSA).publicKey();
+        Signatures.Verdict direct =
+            format.equals("ssh") ? Signatures.verifySsh(pub, utf8, sig, "file") : Signatures.verifyRaw(pub, utf8, sig);
+        assertThat(direct.valid()).as(key + " " + format).isTrue();
+        assertThat(verdict(config("signingKey", key, "format", format, "operation", "verify"), text, sig).get("valid").asBoolean())
+            .as(key + " " + format)
+            .isTrue();
+      }
+  }
+
   @Test
   void anEd25519RawSignatureIsBase64Of64BytesAndChecks() {
     String sig = signed(config(), "pay 100 to Ann").payload().get("signature").asString();

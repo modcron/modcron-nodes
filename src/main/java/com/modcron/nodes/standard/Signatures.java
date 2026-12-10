@@ -36,6 +36,43 @@ final class Signatures {
   static final String MATCHES = "the signature matches the data and the key";
   static final String NO_MATCH = "the signature does not match the data, or was made with another key";
 
+  /**
+   * What is signed or checked, written a piece at a time (a large text is turned into UTF-8 as it
+   * goes, with no copy of it): an array is written whole, in one piece.
+   */
+  interface Data {
+    void writeTo(java.io.OutputStream out) throws IOException;
+
+    static Data of(byte[] bytes) {
+      return out -> out.write(bytes);
+    }
+  }
+
+  /** Writes to a signature, as it signs or checks. */
+  private static void update(Signature s, Data data) throws SignatureException {
+    try {
+      data.writeTo(
+          new java.io.OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+              write(new byte[] {(byte) b}, 0, 1);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) throws IOException {
+              try {
+                s.update(b, off, len);
+              } catch (SignatureException e) {
+                throw new IOException(e);
+              }
+            }
+          });
+    } catch (IOException e) {
+      if (e.getCause() instanceof SignatureException se) throw se;
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
   // ------------------------------------------------------------------ raw
 
   private static Signature raw(String algorithm) throws GeneralSecurityException {
@@ -48,10 +85,14 @@ final class Signatures {
   }
 
   static String signRaw(SigningKeys.Pair key, byte[] data) {
+    return signRaw(key, Data.of(data));
+  }
+
+  static String signRaw(SigningKeys.Pair key, Data data) {
     try {
       Signature s = raw(key.algorithm());
       s.initSign(key.privateKey());
-      s.update(data);
+      update(s, data);
       return Base64.getEncoder().encodeToString(s.sign());
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException("This Java cannot sign with " + key.algorithm(), e);
@@ -59,6 +100,10 @@ final class Signatures {
   }
 
   static Verdict verifyRaw(PublicKey key, byte[] data, String signature) throws NodeError {
+    return verifyRaw(key, Data.of(data), signature);
+  }
+
+  static Verdict verifyRaw(PublicKey key, Data data, String signature) throws NodeError {
     byte[] sig;
     try {
       sig = Base64.getMimeDecoder().decode(signature.strip());
@@ -73,7 +118,7 @@ final class Signatures {
     try {
       Signature s = raw(algorithm);
       s.initVerify(key);
-      s.update(data);
+      update(s, data);
       return s.verify(sig) ? new Verdict(true, MATCHES) : new Verdict(false, NO_MATCH);
     } catch (SignatureException e) {
       return new Verdict(false, NO_MATCH);
@@ -89,15 +134,37 @@ final class Signatures {
     return new SigningKeys.Ssh.Writer().raw(MAGIC).string(namespace).string("").string(hash).string(digest).bytes();
   }
 
-  private static byte[] digest(String hash, byte[] data) {
+  private static byte[] digest(String hash, Data data) {
+    MessageDigest d;
     try {
-      return MessageDigest.getInstance(hash.equals("sha256") ? "SHA-256" : "SHA-512").digest(data);
+      d = MessageDigest.getInstance(hash.equals("sha256") ? "SHA-256" : "SHA-512");
     } catch (GeneralSecurityException e) {
       throw new IllegalStateException(e);
     }
+    try {
+      data.writeTo(
+          new java.io.OutputStream() {
+            @Override
+            public void write(int b) {
+              d.update((byte) b);
+            }
+
+            @Override
+            public void write(byte[] b, int off, int len) {
+              d.update(b, off, len);
+            }
+          });
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+    return d.digest();
   }
 
   static String signSsh(SigningKeys.Pair key, String namespace, byte[] data) {
+    return signSsh(key, namespace, Data.of(data));
+  }
+
+  static String signSsh(SigningKeys.Pair key, String namespace, Data data) {
     String hash = "sha512";
     byte[] signed = toSign(namespace, hash, digest(hash, data));
     boolean rsa = SigningKeys.RSA.equals(key.algorithm());
@@ -132,6 +199,10 @@ final class Signatures {
   }
 
   static Verdict verifySsh(PublicKey key, byte[] data, String signature, String namespace) throws NodeError {
+    return verifySsh(key, Data.of(data), signature, namespace);
+  }
+
+  static Verdict verifySsh(PublicKey key, Data data, String signature, String namespace) throws NodeError {
     Matcher m = SSH_ARMOR.matcher(signature);
     if (!m.matches()) throw new NodeError("The SSH signature is not valid: it is not one " + SSH_BEGIN + " block.");
     byte[] blob;

@@ -56,6 +56,7 @@ class TextSmallHeapTest {
     "encrypt-text, ascii, 15.9",
     "encrypt-attachment, random, 32",
     "encrypt-decrypt-attachment, random, 32",
+    "sign-text, wide, 15.9",
   })
   void aResultOrWordsAboutMemory(String kase, String content, String mib) throws Exception {
     String line = run(kase, content, mib);
@@ -69,6 +70,8 @@ class TextSmallHeapTest {
     "encrypt-text, wide, 8",
     "encrypt-attachment, random, 15.9",
     "encrypt-decrypt-attachment, random, 15.9",
+    "sign-text, ascii, 15.9",
+    "sign-text, wide, 12",
   })
   void aResult(String kase, String content, String mib) throws Exception {
     assertThat(run(kase, content, mib)).as(LAST_OUTPUT.get()).isEqualTo("done");

@@ -17,6 +17,7 @@ import com.modcron.node.Outputs;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.PublicKey;
 import java.util.ArrayList;
@@ -271,7 +272,7 @@ public class Sign implements ProcessNode<Sign.Config> {
     // what is held besides the message, asked for first in one lease (left open: given back when
     // the handler returns)
     MemoryLease lease = new FirstReserve(host.memory(), "A smaller input, or Format ssh (which signs a hash), asks for less.");
-    byte[] data = data(in, c, lease);
+    Input data = data(in, c);
     boolean ssh = "ssh".equals(c.format());
     String namespace = blank(c.namespace()) ? "file" : c.namespace().strip();
     JsonNode result;
@@ -279,8 +280,8 @@ public class Sign implements ProcessNode<Sign.Config> {
     if (!verifying(c)) {
       if (blank(c.signingKey())) throw new NodeError("Choose the Signing key whose private key signs.");
       SigningKeys.Pair pair = pair(host, c.signingKey());
-      reserve(lease, ssh, pair.algorithm(), data.length);
-      String sig = ssh ? Signatures.signSsh(pair, namespace, data) : Signatures.signRaw(pair, data);
+      Signatures.Data d = data.of(lease, ssh, pair.algorithm());
+      String sig = ssh ? Signatures.signSsh(pair, namespace, d) : Signatures.signRaw(pair, d);
       result = host.json().stringNode(sig);
       to = blank(c.resultPath()) ? "payload.signature" : c.resultPath().strip();
     } else {
@@ -290,13 +291,12 @@ public class Sign implements ProcessNode<Sign.Config> {
       if (!s.isString()) throw new NodeError("The signature at " + sigPath + " is not text.");
       PublicKey key = publicKey(in, c, host);
       String sig = s.asString();
-      reserve(lease, ssh || Signatures.isSsh(sig), SigningKeys.algorithmOf(key), data.length);
       Signatures.Verdict v;
       if (ssh || Signatures.isSsh(sig)) {
         if (!Signatures.isSsh(sig)) throw new NodeError("The signature at " + sigPath + " is not an SSH signature: it does not start with " + Signatures.SSH_BEGIN + ".");
-        v = Signatures.verifySsh(key, data, sig, namespace);
+        v = Signatures.verifySsh(key, data.of(lease, true, SigningKeys.algorithmOf(key)), sig, namespace);
       } else {
-        v = Signatures.verifyRaw(key, data, sig);
+        v = Signatures.verifyRaw(key, data.of(lease, false, SigningKeys.algorithmOf(key)), sig);
       }
       ObjectNode o = host.json().objectNode();
       o.put("valid", v.valid());
@@ -317,13 +317,32 @@ public class Sign implements ProcessNode<Sign.Config> {
   }
 
   /**
-   * Ed25519 on the data itself (raw format) reads it twice, so the JDK holds a copy of it while it
-   * signs or checks: asked for first from working memory. SSH signatures sign a hash, and RSA-PSS
-   * hashes as it goes: neither holds a copy.
+   * What is signed or checked: an attachment's bytes, or a text, turned into UTF-8 a piece at a
+   * time as it is signed (no copy of it).
    */
-  private static void reserve(MemoryLease lease, boolean ssh, String algorithm, long bytes) throws NodeError {
-    if (ssh || !SigningKeys.ED25519.equals(algorithm) || bytes < SMALL) return;
-    lease.grow(2 * MemoryEstimate.bytes(bytes));
+  private record Input(byte[] bytes, String text) {
+    /**
+     * The data, for this format and key, after asking for what is held besides the message.
+     * Ed25519 on the data itself (raw format) reads it twice, so the JDK holds a copy of it while it
+     * signs or checks, and a copy to make it from: a text is turned into UTF-8 in an array of its
+     * exact size first. SSH signatures sign a hash, and RSA-PSS hashes as it goes: neither holds a
+     * copy, and a text is fed to them a piece at a time.
+     */
+    Signatures.Data of(MemoryLease lease, boolean ssh, String algorithm) throws NodeError {
+      boolean copied = !ssh && SigningKeys.ED25519.equals(algorithm);
+      if (bytes != null) {
+        if (copied && bytes.length >= SMALL) lease.grow(2 * MemoryEstimate.bytes(bytes.length));
+        return Signatures.Data.of(bytes);
+      }
+      if (!copied) return out -> LargeText.write(text, StandardCharsets.UTF_8, false, out);
+      try {
+        long length = LargeText.encodedLength(text, StandardCharsets.UTF_8, false);
+        if (length >= SMALL) lease.grow(3 * MemoryEstimate.bytes(length));
+        return Signatures.Data.of(LargeText.encode(text, StandardCharsets.UTF_8, false, length));
+      } catch (IOException e) {
+        throw new NodeError("The text could not be turned into UTF-8: " + Why.of(e), e);
+      }
+    }
   }
 
   /** Under this, what a node holds besides the message is not asked for. */
@@ -364,26 +383,24 @@ public class Sign implements ProcessNode<Sign.Config> {
     return pair(host, c.signingKey()).publicKey();
   }
 
-  private static byte[] data(Message in, Config c, MemoryLease lease) throws NodeError {
+  private static Input data(Message in, Config c) throws NodeError {
     if ("attachment".equals(c.input())) {
       Map<String, Attachment> all = in.attachments();
       if (!blank(c.attachmentName())) {
         Attachment a = all.get(c.attachmentName().strip());
         if (a == null) throw new NodeError("The message has no attachment named '" + Unpacking.shown(c.attachmentName().strip()) + "'.");
-        return a.bytesDoNotModify();
+        return new Input(a.bytesDoNotModify(), null);
       }
       if (all.isEmpty()) throw new NodeError("The message has no attachment to " + (verifying(c) ? "verify" : "sign") + ".");
       if (all.size() > 1)
         throw new NodeError("The message has " + all.size() + " attachments (" + String.join(", ", all.keySet()) + "): name the one in Attachment.");
-      return all.values().iterator().next().bytesDoNotModify();
+      return new Input(all.values().iterator().next().bytesDoNotModify(), null);
     }
     String path = blank(c.property()) ? "payload.text" : c.property().strip();
     JsonNode v = read(in, path, "Property");
     if (v == null || v.isMissingNode() || v.isNull()) throw new NodeError("There is no text at " + path + " in the message.");
     if (!v.isString()) throw new NodeError(path + " is not text (it is " + v.getNodeType().name().toLowerCase() + ").");
-    String text = v.asString();
-    if (text.length() >= SMALL) lease.grow(MemoryEstimate.bytes(3L * text.length())); // UTF-8 at most
-    return text.getBytes(StandardCharsets.UTF_8);
+    return new Input(null, v.asString());
   }
 
   private static JsonNode read(Message in, String path, String field) throws NodeError {
