@@ -53,6 +53,48 @@ class AgeTest {
     }
   }
 
+  /** Keeps what it is written, and the size it was told to expect. */
+  static final class SizedOut extends ByteArrayOutputStream implements Age.Sized {
+    long expected = -1;
+
+    @Override
+    public void expect(long bytes) {
+      assertThat(size()).as("told before the first byte").isZero();
+      expected = bytes;
+    }
+  }
+
+  /**
+   * Told the exact size before the first byte, for every size around the chunk edges, armored or
+   * not, to keys or to a passphrase; and a binary file says exactly how much plaintext it holds once
+   * its header is read.
+   */
+  @Test
+  void theExactSizeIsKnownBeforeTheFirstByte() throws Exception {
+    byte[][] k = pair();
+    byte[][] k2 = pair();
+    List<List<Age.Recipient>> tos =
+        List.of(
+            List.of(new Age.X25519Recipient(k[1])),
+            List.of(new Age.X25519Recipient(k[1]), new Age.X25519Recipient(k2[1])),
+            List.of(new Age.ScryptRecipient("pw".getBytes(StandardCharsets.UTF_8), 10, NO_COUNT)));
+    for (List<Age.Recipient> to : tos)
+      for (int size : new int[] {0, 1, 2, 3, 47, 48, 49, Age.CHUNK - 1, Age.CHUNK, Age.CHUNK + 1, 3 * Age.CHUNK, 3 * Age.CHUNK + 17}) {
+        byte[] plain = random(size, size);
+        for (boolean armor : new boolean[] {false, true}) {
+          SizedOut out = new SizedOut();
+          try (OutputStream s = Age.encrypt(out, to, armor, size)) {
+            s.write(plain);
+          }
+          assertThat(out.expected).as(size + " armor " + armor).isEqualTo(out.size());
+          if (!armor && to.size() == 1 && to.getFirst() instanceof Age.X25519Recipient)
+            try (InputStream in = Age.decrypt(new ByteArrayInputStream(out.toByteArray()), List.of(new Age.X25519Identity(k[0])))) {
+              assertThat(Age.plainLeft(in)).as("plaintext of " + size).isEqualTo(size);
+            }
+        }
+      }
+  }
+
   @Test
   void everySizeAroundTheChunkEdgesComesBackTheSame() throws Exception {
     byte[][] k = pair();

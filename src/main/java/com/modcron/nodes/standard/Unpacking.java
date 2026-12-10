@@ -393,6 +393,11 @@ final class Unpacking {
       super.write(b, off, len);
     }
 
+    /** What was written, read from the array as it is. */
+    synchronized java.io.InputStream read() {
+      return new java.io.ByteArrayInputStream(buf, 0, count);
+    }
+
     /** The bytes, copied only if the array is larger than what was written. */
     byte[] take() throws NodeError {
       if (count == buf.length) return buf;

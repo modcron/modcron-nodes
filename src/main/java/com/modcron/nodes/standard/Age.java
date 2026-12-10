@@ -348,6 +348,23 @@ final class Age {
    */
   static OutputStream encrypt(OutputStream out, List<Recipient> recipients, boolean armor)
       throws IOException, NodeError {
+    return encrypt(out, recipients, armor, -1);
+  }
+
+  /**
+   * Where an encrypted result goes, told its exact size before the first byte when the plaintext's
+   * length is known: an array of exactly that size needs no copy at the end.
+   */
+  interface Sized {
+    void expect(long bytes);
+  }
+
+  /**
+   * As {@link #encrypt(OutputStream, List, boolean)}, for {@code plain} bytes of plaintext (-1:
+   * not known); an {@code out} that is {@link Sized} is told the result's exact size first.
+   */
+  static OutputStream encrypt(OutputStream out, List<Recipient> recipients, boolean armor, long plain)
+      throws IOException, NodeError {
     if (recipients.isEmpty()) throw new NodeError("There is nobody to encrypt to: give a key, a passphrase or a public key.");
     boolean passphrase = recipients.stream().anyMatch(r -> r instanceof ScryptRecipient);
     if (passphrase && recipients.size() > 1)
@@ -359,17 +376,54 @@ final class Age {
     for (Recipient r : recipients) stanzas.addAll(wrap(r, fileKey));
     byte[] text = headerText(stanzas);
     byte[] mac = headerMac(fileKey, text);
+    byte[] macLine = (" " + RAW.encodeToString(mac) + "\n").getBytes(StandardCharsets.US_ASCII);
+    if (plain >= 0 && out instanceof Sized s) s.expect(size(text.length + macLine.length + 16, plain, armor));
     OutputStream target = out;
     if (armor) {
       out.write((ARMOR_BEGIN + "\n").getBytes(StandardCharsets.US_ASCII));
       target = Base64.getMimeEncoder(64, new byte[] {'\n'}).wrap(new KeepOpen(out));
     }
     target.write(text);
-    target.write((" " + RAW.encodeToString(mac) + "\n").getBytes(StandardCharsets.US_ASCII));
+    target.write(macLine);
     byte[] nonce = new byte[16];
     RANDOM.nextBytes(nonce);
     target.write(nonce);
     return new Sealer(target, hkdf(fileKey, nonce, "payload", 32), armor ? out : null);
+  }
+
+  /**
+   * The exact size of an age file: a header (with its MAC line and the payload's nonce) of {@code
+   * header} bytes, then {@code plain} bytes sealed in chunks of {@link #CHUNK} (one, if empty),
+   * each with its {@link #TAG}; in ASCII armor, its first line, the base64 in lines of 64 joined by
+   * line feeds, and a line feed and the end line.
+   */
+  static long size(long header, long plain, boolean armor) {
+    long chunks = Math.max(1, (plain + CHUNK - 1) / CHUNK);
+    long binary = header + plain + chunks * TAG;
+    if (!armor) return binary;
+    long chars = 4 * ((binary + 2) / 3);
+    long lines = (chars + 63) / 64;
+    return ARMOR_BEGIN.length() + 1 + chars + Math.max(0, lines - 1) + 1 + ARMOR_END.length() + 1;
+  }
+
+  /**
+   * The plaintext of a binary age payload of {@code sealed} bytes (after the header and nonce),
+   * or -1 if no payload is that long.
+   */
+  static long plainSize(long sealed) {
+    long whole = CHUNK + TAG;
+    long chunks = (sealed + whole - 1) / whole;
+    long plain = sealed - chunks * TAG;
+    return chunks == 0 || plain < 0 ? -1 : plain;
+  }
+
+  /**
+   * The plaintext still to come from {@code opened} (from {@link #decrypt}) when its source is
+   * binary and says how much it has left (an array does), or -1.
+   */
+  static long plainLeft(InputStream opened) throws IOException {
+    if (!(opened instanceof Opener o) || o.in instanceof Armor.Reader || o.counter > 0) return -1;
+    return plainSize(o.in.available());
   }
 
   /** Keeps the stream under the armor's encoder open when the encoder is closed. */

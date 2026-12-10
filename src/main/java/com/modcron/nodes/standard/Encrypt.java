@@ -6,7 +6,6 @@ import com.modcron.node.ControlAction;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
-import com.modcron.node.MemoryEstimate;
 import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
@@ -28,7 +27,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -339,19 +337,28 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     Attachment a = text ? null : attachment(in, c);
     String path = blank(c.property()) ? "payload" : c.property().strip();
     String what = a != null ? "the attachment " + Unpacking.shown(a.name()) : "the text at " + path;
-    byte[] data = a != null ? a.bytesDoNotModify() : textAt(in, path);
+    // text is encrypted as it is turned into UTF-8, a piece at a time: no copy of it is made
+    String plainText = a == null ? textAt(in, path) : null;
+    byte[] data = a != null ? a.bytesDoNotModify() : null;
     // the result is asked for once scrypt (if any) is done with its own memory: see Buffer
     MemoryLease lease =
         new FirstReserve(host.memory(), "A smaller input asks for less.");
-    Buffer out = new Buffer(lease, decrypting(c) ? data.length : sealedSize(data.length, text || armored(c)));
+    Buffer out;
     try {
       if (decrypting(c)) {
-        try (InputStream plain = Age.decrypt(new ByteArrayInputStream(data), identities(c, host))) {
+        InputStream sealed = data != null ? new ByteArrayInputStream(data) : new Latin1(plainText);
+        out = new Buffer(lease, data != null ? data.length : plainText.length());
+        try (InputStream plain = Age.decrypt(sealed, identities(c, host))) {
+          // a binary file's plaintext is known exactly once its header is read: no copy at the end
+          out.expect(Age.plainLeft(plain));
           plain.transferTo(out);
         }
       } else {
-        try (OutputStream sealer = Age.encrypt(out, recipients(in, c, host), text || armored(c))) {
-          sealer.write(data);
+        long plainBytes = plainText != null ? LargeText.encodedLength(plainText, StandardCharsets.UTF_8, false) : data.length;
+        out = new Buffer(lease, sealedSize(plainBytes, text || armored(c)));
+        try (OutputStream sealer = Age.encrypt(out, recipients(in, c, host), text || armored(c), plainBytes)) {
+          if (plainText != null) LargeText.write(plainText, StandardCharsets.UTF_8, false, sealer);
+          else sealer.write(data);
         }
       }
     } catch (Age.Failed e) {
@@ -361,15 +368,14 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     } catch (IOException e) {
       throw new NodeError("The data could not be read: " + Why.of(e) + " (" + what + ")", e);
     }
-    byte[] result = out.take();
     if (text) {
       String value;
       if (decrypting(c)) {
-        lease.grow(MemoryEstimate.text(result.length));
-        value = utf8(result, what);
+        value = utf8(out, what, lease);
       } else {
-        lease.grow(MemoryEstimate.text(result.length));
-        value = new String(result, StandardCharsets.US_ASCII);
+        // the armor is ASCII: one byte a character, made from the result's bytes in place
+        lease.grow(LargeText.held(out.size(), false));
+        value = out.ascii();
       }
       String to = blank(c.resultPath()) ? "payload" : c.resultPath().strip();
       try {
@@ -378,6 +384,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
         throw new NodeError("Cannot write the result to " + to + ": " + e.getMessage(), e);
       }
     }
+    byte[] result = out.take();
     String name = !blank(c.resultName()) ? c.resultName().strip() : resultName(a.name(), decrypting(c));
     Message m = in.withoutAttachment(a.name());
     if (m.attachments().containsKey(name))
@@ -397,16 +404,22 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
 
   /**
    * The result's bytes, asked for from working memory on the first write (so scrypt, which runs
-   * before, is alone), sized from the estimate and growing by doubling.
+   * before, is alone), sized from the exact size when it is known by then ({@link Age.Sized}), else
+   * from the estimate, growing by doubling.
    */
-  private static final class Buffer extends OutputStream {
+  private static final class Buffer extends OutputStream implements Age.Sized {
     private final MemoryLease lease;
-    private final long estimate;
+    private long estimate;
     private Unpacking.Bytes bytes;
 
     Buffer(MemoryLease lease, long estimate) {
       this.lease = lease;
       this.estimate = estimate;
+    }
+
+    @Override
+    public void expect(long exact) {
+      if (bytes == null && exact >= 0) estimate = exact;
     }
 
     @Override
@@ -424,27 +437,87 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
       bytes.write(b, off, len);
     }
 
+    int size() {
+      return bytes == null ? 0 : bytes.size();
+    }
+
+    /** The bytes as ASCII text, made from the buffer as it is (no exact copy of the bytes first). */
+    String ascii() {
+      return bytes == null ? "" : bytes.toString(StandardCharsets.US_ASCII);
+    }
+
+    /** The bytes as a stream, read from the buffer as it is. */
+    InputStream read() {
+      return bytes == null ? InputStream.nullInputStream() : bytes.read();
+    }
+
     byte[] take() throws NodeError {
       if (bytes == null) return new byte[0];
       return bytes.take();
     }
   }
 
-  private static String utf8(byte[] data, String what) throws NodeError {
+  /** Decrypted bytes as text, built in two passes over them (see {@link LargeText}). */
+  private static String utf8(Buffer out, String what, MemoryLease lease) throws NodeError {
     try {
-      return StandardCharsets.UTF_8
-          .newDecoder()
-          .onMalformedInput(CodingErrorAction.REPORT)
-          .onUnmappableCharacter(CodingErrorAction.REPORT)
-          .decode(ByteBuffer.wrap(data))
-          .toString();
+      LargeText.Measure m = LargeText.measure(strictUtf8(out.read()));
+      lease.grow(m.building());
+      return LargeText.build(strictUtf8(out.read()), m);
     } catch (CharacterCodingException e) {
       throw new NodeError(
           "The decrypted data of " + what + " is not valid UTF-8 text: set Input to attachment to get it as it is.", e);
+    } catch (IOException e) {
+      throw new NodeError("The decrypted data of " + what + " could not be read as text: " + Why.of(e), e);
     }
   }
 
-  private static byte[] textAt(Message in, String path) throws NodeError {
+  private static java.io.Reader strictUtf8(InputStream in) {
+    return new java.io.InputStreamReader(
+        in,
+        StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT));
+  }
+
+  /**
+   * Age text to decrypt, read as bytes without a copy: armor is ASCII, so a character is a byte; one
+   * beyond Latin-1 is read as '?', which no armor has, so it is refused as armor would be.
+   */
+  private static final class Latin1 extends InputStream {
+    private final String text;
+    private int at;
+
+    Latin1(String text) {
+      this.text = text;
+    }
+
+    @Override
+    public int read() {
+      if (at >= text.length()) return -1;
+      char ch = text.charAt(at++);
+      return ch > 0xFF ? '?' : ch;
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) {
+      if (len == 0) return 0;
+      if (at >= text.length()) return -1;
+      int n = Math.min(len, text.length() - at);
+      for (int i = 0; i < n; i++) {
+        char ch = text.charAt(at++);
+        b[off + i] = (byte) (ch > 0xFF ? '?' : ch);
+      }
+      return n;
+    }
+
+    @Override
+    public int available() {
+      return text.length() - at;
+    }
+  }
+
+  private static String textAt(Message in, String path) throws NodeError {
     JsonNode v;
     try {
       v = Path.parse(path).read(in);
@@ -453,7 +526,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     }
     if (v == null || v.isMissingNode() || v.isNull()) throw new NodeError("There is no text at " + path + " in the message.");
     if (!v.isString()) throw new NodeError(path + " is not text (it is " + v.getNodeType().name().toLowerCase() + ").");
-    return v.asString().getBytes(StandardCharsets.UTF_8);
+    return v.asString();
   }
 
   private static Attachment attachment(Message in, Config c) throws NodeError {
