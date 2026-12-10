@@ -66,7 +66,7 @@ import tools.jackson.databind.node.ObjectNode;
             + " calendar schedule, runs missed while the"
             + " server was down are skipped, unless 'Run a missed run at start' is on. A deploy"
             + " that changes the schedule (the interval, the cron expression or the time zone)"
-            + " starts it afresh from the deploy, so it runs nothing at once. A disabled Schedule"
+            + " starts it afresh from the deploy, so it runs nothing at once (an interval with 'Run once at start' on runs once then). A disabled Schedule"
             + " doesn't run what it missed: after an enable, the first run is the next one on"
             + " schedule. When the clocks"
             + " change for daylight saving, a time that does not exist that day runs once, just"
@@ -135,6 +135,19 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
                       + " not move it. A deploy that changes the interval starts afresh: the first"
                       + " run is one new interval after the deploy.")
           Integer intervalSeconds,
+      @Field(
+              label = "Run once at start",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              showWhen = "mode=interval",
+              help =
+                  "Run once as soon as the schedule starts, instead of waiting one interval (a 600"
+                      + " second timer then runs at once and every 10 minutes after). It starts"
+                      + " when the flow is deployed with a change to this node and when the server"
+                      + " starts. A deploy that changes nothing in this node does not start it"
+                      + " again, and an enable after a disable never runs at once (the first run"
+                      + " is then the next one on schedule), so neither runs it.")
+          Boolean runAtStart,
       @Field(
               label = "Cron expression",
               kind = FieldKind.TEXT,
@@ -259,7 +272,21 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
         String cron,
         String timeZone,
         Boolean runMissed) {
-      this(mode, intervalSeconds, cron, timeZone, runMissed, null, null, null, null);
+      this(mode, intervalSeconds, null, cron, timeZone, runMissed, null, null, null, null);
+    }
+
+    /** A Schedule as saved before "Run once at start": the nine fields it had. */
+    public Config(
+        String mode,
+        Integer intervalSeconds,
+        String cron,
+        String timeZone,
+        Boolean runMissed,
+        Double latitude,
+        Double longitude,
+        List<String> events,
+        Integer offsetMinutes) {
+      this(mode, intervalSeconds, null, cron, timeZone, runMissed, latitude, longitude, events, offsetMinutes);
     }
   }
 
@@ -292,9 +319,11 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
                   Boolean.TRUE.equals(config.runMissed()),
                   run -> tick(host, run));
     } else {
-      registration =
-          host.schedule()
-              .every(Duration.ofSeconds(intervalSeconds(config)), lastRun, run -> tick(host, run));
+      Duration interval = Duration.ofSeconds(intervalSeconds(config));
+      // With the box ticked every start counts the last run as one interval ago, so the first
+      // run falls due now (the next is one interval after it).
+      if (runAtStart(config)) lastRun = host.now().minus(interval);
+      registration = host.schedule().every(interval, lastRun, run -> tick(host, run));
     }
   }
 
@@ -360,7 +389,14 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
       String zone = blank(config.timeZone()) ? "the server's time zone" : config.timeZone().strip();
       return "cron " + config.cron().strip().replaceAll("\\s+", " ") + " in " + zone;
     }
-    return "every " + intervalSeconds(config) + "s";
+    // the box is part of what identifies it, so ticking it counts as a change and starts afresh
+    return "every " + intervalSeconds(config) + "s" + (runAtStart(config) ? ", first at start" : "");
+  }
+
+  private static boolean runAtStart(Config config) {
+    return Boolean.TRUE.equals(config.runAtStart())
+        && !"cron".equals(config.mode())
+        && !"sun".equals(config.mode());
   }
 
   private static int intervalSeconds(Config config) {
