@@ -3,7 +3,9 @@ package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.modcron.testing.ServerJvm;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -20,23 +22,19 @@ class SmallHeapTest {
 
   static List<String> run(String kind, long bytes, int heapMib) throws Exception {
     String java = System.getProperty("java.home") + File.separator + "bin" + File.separator + "java";
-    Process p =
-        new ProcessBuilder(
-                List.of(
-                    java,
-                    "-Xmx" + heapMib + "m",
-                    "-XX:+UseSerialGC",
-                    "-XX:TrimNativeHeapInterval=5000",
-                    "-XX:+ExitOnOutOfMemoryError",
-                    "--enable-native-access=ALL-UNNAMED",
-                    "-cp",
-                    System.getProperty("java.class.path"),
-                    SmallHeapMain.class.getName(),
-                    kind,
-                    String.valueOf(bytes),
-                    String.valueOf(heapMib)))
-            .redirectErrorStream(true)
-            .start();
+    // the collector and options the server image runs at this heap (Serial below 256 MB, G1 above)
+    List<String> command = new ArrayList<>(List.of(java, "-Xmx" + heapMib + "m"));
+    command.addAll(ServerJvm.collectorFor((long) heapMib << 20));
+    command.addAll(
+        List.of(
+            "--enable-native-access=ALL-UNNAMED",
+            "-cp",
+            System.getProperty("java.class.path"),
+            SmallHeapMain.class.getName(),
+            kind,
+            String.valueOf(bytes),
+            String.valueOf(heapMib)));
+    Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
     String out = Fork.output(p);
     assertThat(p.exitValue())
         .as(kind + " " + bytes + " bytes, two at once, at " + heapMib + " MB: exit code; output:\n" + out)

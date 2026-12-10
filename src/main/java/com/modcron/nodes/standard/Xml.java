@@ -15,6 +15,8 @@ import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -51,7 +53,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " its line and column); a DOCTYPE; a document over the size, depth or element limit;"
             + " a value that cannot be written (a key that is not an XML name, a list in a list, a"
             + " character XML cannot hold, a list at the top); no working memory for the document (the"
-            + " server reserves about 24 times its size first, and says who holds the memory). It is"
+            + " document is counted first, and the server reserves about 7 to 17 times its size for records of a"
+            + " few fields, up to about 50 times for many small elements, and says who holds the memory). It is"
             + " safe to simulate."
             + WorkWait.HELP)
 public class Xml implements ProcessNode<Xml.Config> {
@@ -208,11 +211,21 @@ public class Xml implements ProcessNode<Xml.Config> {
             Boolean.TRUE.equals(c.stripNamespaces()));
     JsonNode value;
     long size = src.isAttachment() ? src.attachment().size() : Documents.utf8Size(src.text());
-    // reserved before anything is built; grows if the value turns out larger (see WorkBudget)
+    // counted, then reserved before anything is built; grows if the value turns out larger (see WorkBudget)
+    long reserve;
+    try (Reader r =
+        src.isAttachment()
+            ? new InputStreamReader(src.attachment().openStream(), StandardCharsets.ISO_8859_1)
+            : new StringReader(src.text())) {
+      reserve = Documents.reserve(DocumentCount.xml(r));
+    } catch (IOException e) {
+      throw new NodeError("The XML in " + src.words() + " cannot be read: " + FileNodes.words(e), e);
+    }
     {
       // not closed here: the server takes it back when the handler returns, after it has copied the result onto the message
       MemoryLease lease =
-          WorkWait.reserve(host.memory(), Documents.estimate(size), Documents.WAIT_HINT);
+          WorkWait.reserve(
+              host.memory(), reserve, Documents.memoryWords("XML", src.words(), size, reserve));
       WorkBudget budget = new WorkBudget(lease);
       if (src.isAttachment()) {
         try (InputStream s = src.attachment().openStream()) {

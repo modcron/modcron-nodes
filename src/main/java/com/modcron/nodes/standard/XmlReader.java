@@ -264,7 +264,13 @@ final class XmlReader {
                 + " elements (the element limit)"
                 + where()
                 + ".");
-      budget.add(200 + 120L * atts.getLength());
+      // as DocumentCount counts it before the document is read: the value, and the engine's copy
+      // of its objects, entries and lists (texts and names are shared with the copy)
+      budget.add(
+          atts.getLength() == 0
+              ? DocumentCount.XML_ELEMENT
+              : 2 * (DocumentCount.XML_ELEMENT + DocumentCount.XML_OBJECT)
+                  + (DocumentCount.XML_ATTRIBUTE + DocumentCount.XML_ENTRY) * atts.getLength());
       noteName(qName);
       Frame f = new Frame(local(qName));
       for (int i = 0; i < atts.getLength(); i++) {
@@ -302,7 +308,10 @@ final class XmlReader {
       } else {
         String t = f.text.toString();
         if (!f.keys.isEmpty()) t = t.strip(); // the indentation around child elements
-        if (!t.isBlank()) f.object.put(o.textKey(), t);
+        if (!t.isBlank()) {
+          budget.add(DocumentCount.XML_TEXT_ENTRY + DocumentCount.XML_ENTRY); // beside the attributes
+          f.object.put(o.textKey(), t);
+        }
         value = f.object;
       }
       if (stack.isEmpty()) {
@@ -312,10 +321,16 @@ final class XmlReader {
         return;
       }
       Frame parent = stack.getLast();
-      if (parent.object == null) parent.object = j.objectNode();
+      if (parent.object == null) {
+        // the parent's first child makes it an object, in the value and in the copy
+        budget.add(2 * DocumentCount.XML_OBJECT + DocumentCount.XML_ELEMENT);
+        parent.object = j.objectNode();
+      }
       String key = f.name;
       JsonNode existing = parent.object.get(key);
       if (existing == null) {
+        budget.add(2 * DocumentCount.XML_ENTRY);
+        if (names.size() > MANY_NAMES) budget.add(DocumentCount.XML_NEW_NAME); // names not shared
         parent.keys.add(key);
         if (o.alwaysAsList().contains(key)) {
           ArrayNode a = j.arrayNode();
@@ -331,8 +346,10 @@ final class XmlReader {
                 + where()
                 + ": use another Attribute prefix.");
       } else if (existing.isArray()) {
+        budget.add(2 * DocumentCount.LIST_ITEM);
         ((ArrayNode) existing).add(value);
       } else {
+        budget.add(2 * (DocumentCount.LIST + DocumentCount.LIST_ITEM));
         ArrayNode a = j.arrayNode();
         a.add(existing);
         a.add(value);

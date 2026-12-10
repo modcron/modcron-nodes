@@ -2,7 +2,6 @@
 package com.modcron.nodes.standard;
 
 import com.modcron.node.Attachment;
-import com.modcron.node.MemoryEstimate;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.Path;
@@ -48,17 +47,33 @@ final class Documents {
     }
   }
 
-  /** After the server's words, when a wait for working memory ran out. */
-  static final String WAIT_HINT = "A smaller document asks for less.";
+  /**
+   * After the server's words when it cannot give the working memory: what was read, its size and
+   * what it asked for.
+   *
+   * @param kind "XML" or "YAML"
+   * @param reserved what was asked for ({@link #reserve})
+   */
+  static String memoryWords(String kind, String words, long documentBytes, long reserved) {
+    return "The "
+        + kind
+        + " in "
+        + words
+        + " is "
+        + Sizes.bytes(documentBytes)
+        + ": counted before reading, its value and the copy made when the result moves on take about "
+        + Sizes.bytes(reserved)
+        + ". A smaller document, or one of fewer and larger elements, asks for less.";
+  }
 
   /**
-   * The estimate to reserve before reading a document of this many bytes into a value. Measured:
-   * XML and YAML made of many small elements (the usual document) build a value of 10 to 11 times
-   * their text, more than {@link MemoryEstimate#jsonText} says, and the engine copies the value
-   * once more when the result moves on (the lease is held until then): twice the value.
+   * What to reserve before reading a document counted at {@code countedBytes} (see {@link
+   * DocumentCount}): the value, and the copy the engine makes of the result when it moves on, made
+   * while the value is still held. A value that turns out larger than counted grows the reservation
+   * as it is read (see {@link WorkBudget}), and is refused in words if the server cannot give it.
    */
-  static long estimate(long documentBytes) {
-    return Math.max(MemoryEstimate.jsonText(documentBytes), 24 * documentBytes + 64);
+  static long reserve(long countedBytes) {
+    return countedBytes + 64;
   }
 
   /** Where a document comes from: text, or one attachment. */
@@ -207,7 +222,13 @@ final class Documents {
       JsonNode n = nodes.pop();
       int d = depths.pop();
       max = Math.max(max, d);
-      if (n.isContainer()) {
+      if (n instanceof tools.jackson.databind.node.ObjectNode o) {
+        // forEachEntry, not values(): that would leave a view in every object's map
+        o.forEachEntry((k, child) -> {
+          nodes.push(child);
+          depths.push(d + 1);
+        });
+      } else if (n.isArray()) {
         for (JsonNode child : n.values()) {
           nodes.push(child);
           depths.push(d + 1);

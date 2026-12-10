@@ -262,30 +262,36 @@ final class YamlReader {
         case Scalar -> {
           ScalarEvent s = (ScalarEvent) e;
           count(mark, depth, false, false);
-          budget.add(64 + s.getValue().length());
           result = scalar(s, tag(s.getTag(), null, mark, s));
+          // as DocumentCount counts it: null, true/false and 0 to 9 are shared, a number is its node
+          budget.add(
+              result.isNull() || result.isBoolean() || (result.isInt() && result.intValue() >= 0 && result.intValue() <= 9)
+                  ? 0
+                  : result.isNumber()
+                      ? DocumentCount.YAML_NUMBER
+                      : DocumentCount.YAML_VALUE + s.getValue().length());
         }
         case SequenceStart -> {
           SequenceStartEvent s = (SequenceStartEvent) e;
           count(mark, depth, true, false);
-          budget.add(96);
           checkTag(s.getTag(), Tag.SEQ, mark);
           if (anchor != null) open.add(anchor);
           ArrayNode a = J.arrayNode();
           while (!parser.checkEvent(Event.ID.SequenceEnd)) {
             a.add(value(depth + 1));
-            budget.add(8);
+            budget.add(2 * DocumentCount.LIST_ITEM);
           }
           parser.next();
+          budget.add(2 * (a.isEmpty() ? DocumentCount.EMPTY_LIST : DocumentCount.YAML_LIST)); // and its copy
           result = a;
         }
         case MappingStart -> {
           MappingStartEvent s = (MappingStartEvent) e;
           count(mark, depth, true, false);
-          budget.add(128);
           checkTag(s.getTag(), Tag.MAP, mark);
           if (anchor != null) open.add(anchor);
           result = map(depth);
+          budget.add(2 * (result.isEmpty() ? DocumentCount.EMPTY_MAP : DocumentCount.YAML_MAP)); // and its copy
         }
         default -> throw refuse(mark, "has something that is not text, a list or a map");
       }
@@ -308,7 +314,7 @@ final class YamlReader {
           parser.next();
           count(km, depth + 1, false, false);
           key = ks.getValue();
-          budget.add(64 + key.length());
+          budget.add(DocumentCount.YAML_KEY + key.length() + DocumentCount.ENTRY); // and the copy's entry
           merge = tag(ks.getTag(), null, km, ks).equals(Tag.MERGE);
         } else if (k instanceof AliasEvent) {
           JsonNode v = value(depth + 1);
@@ -319,7 +325,6 @@ final class YamlReader {
           throw refuse(km, "has a key that is a list or a map, and a key must be text or a number");
         }
         JsonNode v = value(depth + 1);
-        budget.add(48);
         if (merge) {
           merges.add(v);
           continue;
@@ -349,19 +354,19 @@ final class YamlReader {
     private JsonNode copy(JsonNode n, int depth, Optional<Mark> mark) {
       count(mark, depth, n.isContainer(), true);
       if (n.isObject()) {
-        budget.add(128);
+        budget.add(2 * DocumentCount.YAML_MAP);
         ObjectNode o = J.objectNode();
         for (var en : n.properties()) {
-          budget.add(48 + en.getKey().length());
+          budget.add(DocumentCount.YAML_KEY + en.getKey().length() + DocumentCount.ENTRY);
           o.set(en.getKey(), copy(en.getValue(), depth + 1, mark));
         }
         return o;
       }
       if (n.isArray()) {
-        budget.add(96);
+        budget.add(2 * DocumentCount.YAML_LIST);
         ArrayNode a = J.arrayNode();
         for (JsonNode x : n) {
-          budget.add(8);
+          budget.add(2 * DocumentCount.LIST_ITEM);
           a.add(copy(x, depth + 1, mark));
         }
         return a;

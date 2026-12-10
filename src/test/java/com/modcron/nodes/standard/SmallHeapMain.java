@@ -23,6 +23,7 @@ public final class SmallHeapMain {
     String kind = args[0];
     long bytes = Long.parseLong(args[1]);
     long heapMib = args.length > 2 ? Long.parseLong(args[2]) : 128;
+    com.modcron.testing.ServerJvm.requireImageCollector(); // what is proven holds on the image
     java.nio.file.Path area = null;
     if (kind.startsWith("file-read")) { // a file of the size, made in a folder that is the file area
       area = java.nio.file.Files.createTempDirectory("small-heap-area");
@@ -81,6 +82,19 @@ public final class SmallHeapMain {
     if (kind.equals("csv")) message = message.withAttachment("rows.csv", "text/csv", csv(bytes));
     if (kind.equals("xml")) message = host.newMessage(json.valueToTree(xml(bytes)));
     if (kind.equals("yaml")) message = host.newMessage(json.valueToTree(yaml(bytes)));
+    if (kind.startsWith("xml-orders")) message = host.newMessage(json.valueToTree(xmlOrders(bytes)));
+    if (kind.startsWith("yaml-orders")) message = host.newMessage(json.valueToTree(yamlOrders(bytes)));
+    if (kind.startsWith("xml-records")) message = host.newMessage(json.valueToTree(xml(bytes)));
+    if (kind.startsWith("yaml-records")) message = host.newMessage(json.valueToTree(yaml(bytes)));
+    // the smallest elements and maps there are, as text or as File Read's attachment
+    if (kind.startsWith("xml-small") || kind.startsWith("yaml-small")) {
+      String doc = kind.startsWith("xml") ? xmlSmall(bytes) : yamlSmall(bytes);
+      message =
+          kind.contains("-attach")
+              ? host.newMessage(tools.jackson.databind.node.NullNode.getInstance())
+                  .withAttachment("data", "text/plain", doc.getBytes(StandardCharsets.UTF_8))
+              : host.newMessage(json.valueToTree(doc));
+    }
     if (kind.equals("html")) message = host.newMessage(json.valueToTree(html(bytes)));
     if (kind.startsWith("html-alone") && !kind.contains("nested")) message = host.newMessage(json.valueToTree(html(bytes)));
     if (kind.contains("nested") && !kind.endsWith("-attach")) message = host.newMessage(json.valueToTree(htmlNested(bytes)));
@@ -140,6 +154,8 @@ public final class SmallHeapMain {
   }
 
   static String type(String kind) {
+    if (kind.startsWith("xml-")) return "xml";
+    if (kind.startsWith("yaml-")) return "yaml";
     return kind.startsWith("file-read")
         ? "file-read"
         : kind.startsWith("html") ? "html-extract" : kind.startsWith("zip") ? "zip" : kind;
@@ -149,7 +165,7 @@ public final class SmallHeapMain {
   static Map<String, Object> config(String kind) {
     if (kind.equals("file-read-text")) return Map.of("file", "files:big.bin", "readAs", "text");
     if (kind.startsWith("file-read")) return Map.of("file", "files:big.bin");
-    if (kind.equals("xml") || kind.equals("yaml")) return Map.of("direction", "parse");
+    if (kind.startsWith("xml") || kind.startsWith("yaml")) return Map.of("direction", "parse");
     if (kind.startsWith("zip-unzip")) return Map.of("operation", "unzip");
     if (kind.startsWith("zip-pack")) return Map.of("operation", "zip");
     // the default settings (8 MiB at most) and the usual rows: every name and every link, and a count
@@ -251,6 +267,41 @@ public final class SmallHeapMain {
     StringBuilder sb = new StringBuilder("<!doctype html><html><body>");
     while (sb.length() < bytes - 100) sb.append("<i>x</i>");
     return sb.append("</body></html>").toString();
+  }
+
+  /** A valid XML document of just under this many bytes: orders, each a record of a few named fields. */
+  static String xmlOrders(long bytes) {
+    StringBuilder sb = new StringBuilder("<orders>\n");
+    for (int i = 0; sb.length() < bytes - 300; i++)
+      sb.append("  <order id=\"").append(i).append("\">\n    <customer>Customer number ").append(i)
+          .append("</customer>\n    <email>someone").append(i).append("@example.com</email>\n    <total>")
+          .append(i * 3).append(".50</total>\n    <status>shipped</status>\n")
+          .append("    <note>Leave the parcel with the neighbour at number twelve if nobody answers the door, and ring before you come.</note>\n  </order>\n");
+    return sb.append("</orders>").toString();
+  }
+
+  /** A valid YAML document of just under this many bytes: orders, each a record of a few named fields. */
+  static String yamlOrders(long bytes) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; sb.length() < bytes - 300; i++)
+      sb.append("- id: ").append(i).append("\n  customer: Customer number ").append(i).append("\n  email: someone")
+          .append(i).append("@example.com\n  total: ").append(i * 3).append(".50\n  status: shipped\n")
+          .append("  note: Leave the parcel with the neighbour at number twelve if nobody answers the door, and ring before you come.\n");
+    return sb.toString();
+  }
+
+  /** A valid XML document of just under this many bytes of the smallest elements with an attribute and text. */
+  static String xmlSmall(long bytes) {
+    StringBuilder sb = new StringBuilder("<r>");
+    for (int i = 0; sb.length() < bytes - 30; i++) sb.append("<i a=\"").append(i % 2000).append("\">x</i>");
+    return sb.append("</r>").toString();
+  }
+
+  /** A valid YAML document of just under this many bytes: a list of the smallest maps of two keys. */
+  static String yamlSmall(long bytes) {
+    StringBuilder sb = new StringBuilder();
+    for (int i = 0; sb.length() < bytes - 30; i++) sb.append("- {i: ").append(i % 2000).append(", v: ab}\n");
+    return sb.toString();
   }
 
   /** A valid YAML document of just under this many bytes. */

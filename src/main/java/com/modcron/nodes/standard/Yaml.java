@@ -13,6 +13,7 @@ import com.modcron.node.Outputs;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
+import java.io.IOException;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -47,7 +48,8 @@ import tools.jackson.databind.node.ObjectNode;
             + " that is refused; a key twice in one map; more than one document with Multiple"
             + " documents off; a document over the size, depth, node or alias limit; a value that"
             + " is too deep or too large to write. A document is read into memory the server must give"
-            + " first (about 24 times its size): when it cannot, the message goes to the error output"
+            + " first, counted from the document: about 11 to 19 times its size for records of a few fields, up"
+            + " to about 70 times for many small or nested maps. When it cannot, the message goes to the error output"
             + " in the server's words. It is safe to simulate."
             + WorkWait.HELP)
 public class Yaml implements ProcessNode<Yaml.Config> {
@@ -157,11 +159,18 @@ public class Yaml implements ProcessNode<Yaml.Config> {
     }
     long size = src.isAttachment() ? src.attachment().size() : Documents.utf8Size(src.text());
     List<JsonNode> docs;
-    // reserved before anything is built; grows if the value turns out larger (see WorkBudget)
+    // counted, then reserved before anything is built; grows if the value turns out larger (see WorkBudget)
+    long reserve;
+    try (java.io.Reader r = opener.open()) {
+      reserve = Documents.reserve(DocumentCount.yaml(r));
+    } catch (IOException e) {
+      throw new NodeError("The YAML in " + src.words() + " cannot be read: " + FileNodes.words(e), e);
+    }
     {
       // not closed here: the server takes it back when the handler returns, after it has copied the result onto the message
       MemoryLease lease =
-          WorkWait.reserve(host.memory(), Documents.estimate(size), Documents.WAIT_HINT);
+          WorkWait.reserve(
+              host.memory(), reserve, Documents.memoryWords("YAML", src.words(), size, reserve));
       docs = YamlReader.read(opener, all, src.words(), new WorkBudget(lease));
     }
     JsonNode value;
