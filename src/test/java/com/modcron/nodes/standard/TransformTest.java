@@ -122,16 +122,15 @@ class TransformTest {
         .hasMessageContaining("not UTF-8");
   }
 
-  /** Encoded once into an array of the counted length: the same bytes as getBytes, lone surrogates too. */
+  /** The counted UTF-8 length is what getBytes writes, lone surrogates too. */
   @Test
-  void utf8OfTheCountedLengthIsWhatGetBytesWrites() {
+  void theCountedUtf8LengthIsWhatGetBytesWrites() {
     for (String s :
         new String[] {
           "", "abc", "h\u00e9llo", "\u20ac 5", "\uD83D\uDE00!", "a\uD83Db", "\uDE00", "x\uD83D"
         }) {
       byte[] expected = s.getBytes(StandardCharsets.UTF_8);
       assertThat(Transform.utf8Length(s)).as(s).isEqualTo(expected.length);
-      assertThat(Transform.utf8(s, Transform.utf8Length(s))).as(s).containsExactly(expected);
     }
   }
 
@@ -150,6 +149,12 @@ class TransformTest {
     assertThat(text("base64-decode", spaced)).isEqualTo(s);
     assertThat(text("base64url-decode", text("base64url-encode", s))).isEqualTo(s);
     assertThat(text("base64-encode", "")).isEmpty();
+    assertThatThrownBy(() -> text("base64-decode", "YQ==YQ=="))
+        .isInstanceOf(NodeError.class)
+        .hasMessageContaining("after the base64 padding");
+    assertThatThrownBy(() -> text("base64-decode", "YQ=")).isInstanceOf(NodeError.class);
+    assertThatThrownBy(() -> text("base64-decode", "Y")).isInstanceOf(NodeError.class);
+    assertThat(text("base64-decode", "YWJ")).isEqualTo("ab");
     assertThatThrownBy(() -> text("base64-decode", "aGk\u20ac="))
         .isInstanceOf(NodeError.class)
         .hasMessageContaining("base64-decode")

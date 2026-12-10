@@ -16,15 +16,16 @@ import com.modcron.node.Overloaded;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.Reader;
+import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CharsetEncoder;
-import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -360,9 +361,9 @@ public class Transform implements ProcessNode<Transform.Config> {
   // ------------------------------------------------- text, bytes and base64, with their memory
 
   /**
-   * Text to base64: the text is encoded to UTF-8 a piece at a time straight into the base64 bytes
-   * (one array of the exact length, no array of the whole text's UTF-8), then the string made from
-   * them (Latin-1, one byte a character).
+   * Text to base64: the text is encoded to UTF-8 a piece at a time ({@link LargeText#write})
+   * straight into the base64 bytes, one array of the exact length (no array of the whole text's
+   * UTF-8), then the string made from them (Latin-1, one byte a character).
    */
   private static Outputs encode(
       Message in, NodeHost<Config> host, String s, String source, String target, boolean url)
@@ -383,22 +384,9 @@ public class Transform implements ProcessNode<Transform.Config> {
       byte[] out = new byte[(int) e];
       Base64.Encoder encoder = url ? Base64.getUrlEncoder().withoutPadding() : Base64.getEncoder();
       try (OutputStream base64 = encoder.wrap(new Filling(out))) {
-        CharsetEncoder utf8 = utf8Encoder();
-        CharBuffer from = CharBuffer.wrap(s);
-        ByteBuffer piece = ByteBuffer.allocate(48 * 1024);
-        CoderResult r;
-        do {
-          r = utf8.encode(from, piece, true);
-          base64.write(piece.array(), 0, piece.position());
-          piece.clear();
-        } while (r.isOverflow());
-        while (utf8.flush(piece).isOverflow()) {
-          base64.write(piece.array(), 0, piece.position());
-          piece.clear();
-        }
-        base64.write(piece.array(), 0, piece.position());
-      } catch (java.io.IOException never) {
-        throw new java.io.UncheckedIOException(never); // an array is written
+        LargeText.write(s, StandardCharsets.UTF_8, false, base64);
+      } catch (IOException never) {
+        throw new UncheckedIOException(never); // an array is written
       }
       String encoded = new String(out, StandardCharsets.ISO_8859_1);
       return Outputs.to("out", Path.parse(target).write(in, text(encoded)));
@@ -409,29 +397,85 @@ public class Transform implements ProcessNode<Transform.Config> {
   }
 
   /**
-   * Base64 to text: the base64 characters as bytes (whitespace left out, one array), the decoded
-   * bytes, and the string made from them.
+   * Base64 to text with no array of the base64 or of the decoded bytes: the text is decoded as a
+   * stream (whitespace left out, then base64, then UTF-8) twice, first to measure it, then to build
+   * it from pieces ({@link LargeText}). What is held is the pieces and the text, reserved once
+   * between the two reads.
    */
   private static Outputs decode(
       Message in, NodeHost<Config> host, String s, String source, String target, boolean url)
       throws NodeError {
     String op = url ? "base64url-decode" : "base64-decode";
-    long m = s.length() - whitespace(s);
-    long d = decodedLength(m);
-    MemoryLease lease =
-        reserve(
-            host,
-            op,
-            "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
-            MemoryEstimate.bytes(m) + MemoryEstimate.bytes(d) + stringFromUtf8(d));
+    String what = "the text at " + source + " (" + Sizes.count(s.length()) + " characters)";
+    Base64.Decoder decoder = url ? Base64.getUrlDecoder() : Base64.getDecoder();
+    LargeText.Measure m;
     try {
-      byte[] bytes =
-          (url ? Base64.getUrlDecoder() : Base64.getDecoder()).decode(base64Bytes(s, (int) m));
-      String decoded = utf8Text(bytes, "The decoded value");
+      Base64Chars chars = new Base64Chars(s);
+      m = LargeText.measure(utf8Reader(decoder.wrap(chars)));
+      // a stream decoder stops at padding; anything after it is refused, as decode(byte[]) does
+      if (chars.more()) {
+        throw new NodeError(
+            "Cannot " + op + ": the text goes on after the base64 padding, at character " + chars.at);
+      }
+    } catch (CharacterCodingException e) {
+      throw new NodeError(
+          "The decoded value is not UTF-8 text; to keep binary data use an attachment operation", e);
+    } catch (IOException e) {
+      throw new NodeError("Cannot " + op + ": " + e.getMessage(), e);
+    }
+    MemoryLease lease = reserve(host, op, what, m.building());
+    try {
+      String decoded;
+      try {
+        decoded = LargeText.build(utf8Reader(decoder.wrap(new Base64Chars(s))), m);
+      } catch (IOException e) {
+        throw new UncheckedIOException(e); // the same text, read again
+      }
       return Outputs.to("out", Path.parse(target).write(in, text(decoded)));
-    } catch (RuntimeException | NodeError ex) {
+    } catch (RuntimeException ex) {
       lease.close();
       throw ex;
+    }
+  }
+
+  /**
+   * The characters of a base64 text as bytes, one at a time, whitespace left out (as \s matches
+   * it); a character beyond Latin-1 cannot be base64 and is refused as the decoder would.
+   */
+  static final class Base64Chars extends java.io.InputStream {
+    private final String s;
+    private int at;
+
+    Base64Chars(String s) {
+      this.s = s;
+    }
+
+    /** Whether anything but whitespace is left unread. */
+    boolean more() {
+      for (int i = at; i < s.length(); i++) if (!isSpace(s.charAt(i))) return true;
+      return false;
+    }
+
+    @Override
+    public int read() throws IOException {
+      while (at < s.length()) {
+        char c = s.charAt(at++);
+        if (isSpace(c)) continue;
+        if (c > 0xFF) throw new IOException("Illegal base64 character " + Integer.toString(c, 16));
+        return c;
+      }
+      return -1;
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      int n = 0;
+      while (n < len) {
+        int c = read();
+        if (c < 0) break;
+        b[off + n++] = (byte) c;
+      }
+      return n == 0 && len > 0 ? -1 : n;
     }
   }
 
@@ -447,7 +491,13 @@ public class Transform implements ProcessNode<Transform.Config> {
             "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
             MemoryEstimate.bytes(b));
     try {
-      return Outputs.to("out", withAttachment(in, lease, name, type, utf8(s, b)));
+      byte[] bytes;
+      try {
+        bytes = LargeText.encode(s, StandardCharsets.UTF_8, false, b);
+      } catch (IOException never) {
+        throw new UncheckedIOException(never); // counted above, written to an array
+      }
+      return Outputs.to("out", withAttachment(in, lease, name, type, bytes));
     } catch (RuntimeException ex) {
       lease.close();
       throw ex;
@@ -502,23 +552,70 @@ public class Transform implements ProcessNode<Transform.Config> {
     }
   }
 
-  /** An attachment to text: checked as UTF-8 first, then the string made from it. */
+  /**
+   * An attachment to text: plain ASCII is one copy of the bytes; anything else is measured first
+   * (and checked as UTF-8), then built from pieces ({@link LargeText}), the pieces and the text at
+   * one or two bytes a character, reserved between the two reads.
+   */
   private static Outputs attachmentToText(
       Message in, NodeHost<Config> host, Attachment a, String target) throws NodeError {
     byte[] bytes = a.bytesDoNotModify();
-    String what = "The attachment '" + a.name() + "'";
-    MemoryLease lease =
-        reserve(
-            host,
-            "attachment-to-text",
-            "the attachment '" + a.name() + "' (" + Sizes.bytes(bytes.length) + ")",
-            stringFromUtf8(bytes, what));
+    String op = "attachment-to-text";
+    String what = "the attachment '" + a.name() + "' (" + Sizes.bytes(bytes.length) + ")";
+    MemoryLease lease = null;
     try {
-      return Outputs.to("out", Path.parse(target).write(in, text(new String(bytes, StandardCharsets.UTF_8))));
-    } catch (RuntimeException ex) {
-      lease.close();
+      String t;
+      if (ascii(bytes)) {
+        lease = reserve(host, op, what, latin1(bytes.length));
+        t = new String(bytes, StandardCharsets.US_ASCII);
+      } else {
+        LargeText.Measure m = measure(bytes, "The attachment '" + a.name() + "'");
+        lease = reserve(host, op, what, m.building());
+        t = build(bytes, m);
+      }
+      return Outputs.to("out", Path.parse(target).write(in, text(t)));
+    } catch (RuntimeException | NodeError ex) {
+      if (lease != null) lease.close();
       throw ex;
     }
+  }
+
+  private static LargeText.Measure measure(byte[] bytes, String whose) throws NodeError {
+    try {
+      return LargeText.measure(utf8Reader(bytes));
+    } catch (CharacterCodingException e) {
+      throw new NodeError(
+          whose + " is not UTF-8 text; to keep binary data use an attachment operation", e);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e); // an array is read
+    }
+  }
+
+  private static String build(byte[] bytes, LargeText.Measure m) {
+    try {
+      return LargeText.build(utf8Reader(bytes), m);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e); // the same array, read again
+    }
+  }
+
+  private static boolean ascii(byte[] bytes) {
+    for (byte b : bytes) if (b < 0) return false;
+    return true;
+  }
+
+  /** Reads UTF-8, failing at the first byte that is not. */
+  private static Reader utf8Reader(byte[] bytes) {
+    return utf8Reader(new ByteArrayInputStream(bytes));
+  }
+
+  private static Reader utf8Reader(java.io.InputStream bytes) {
+    return new InputStreamReader(
+        bytes,
+        StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT));
   }
 
   /**
@@ -549,50 +646,13 @@ public class Transform implements ProcessNode<Transform.Config> {
     return 3 * ((chars + 3) / 4);
   }
 
-  /**
-   * The length of a string in UTF-8, as {@code getBytes(UTF_8)} writes it (a lone surrogate as one
-   * '?').
-   */
+  /** The length of a text in UTF-8, as {@code getBytes} writes it (a lone surrogate as '?'). */
   static long utf8Length(String s) {
-    long n = 0;
-    int len = s.length();
-    for (int i = 0; i < len; i++) {
-      char c = s.charAt(i);
-      if (c < 0x80) n++;
-      else if (c < 0x800) n += 2;
-      else if (Character.isHighSurrogate(c)
-          && i + 1 < len
-          && Character.isLowSurrogate(s.charAt(i + 1))) {
-        n += 4;
-        i++;
-      } else if (Character.isSurrogate(c)) n++;
-      else n += 3;
+    try {
+      return LargeText.encodedLength(s, StandardCharsets.UTF_8, false);
+    } catch (IOException never) {
+      throw new UncheckedIOException(never); // counted, nothing kept
     }
-    return n;
-  }
-
-  /**
-   * The UTF-8 bytes of a string of that length, written once into an array of that length.
-   * ({@code getBytes} makes an array of three bytes a character first for text outside Latin-1,
-   * then copies it.) A lone surrogate becomes '?', as with {@code getBytes}.
-   */
-  static byte[] utf8(String s, long length) {
-    byte[] out = new byte[Math.toIntExact(length)];
-    CharsetEncoder encoder = utf8Encoder();
-    ByteBuffer to = ByteBuffer.wrap(out);
-    CoderResult r = encoder.encode(CharBuffer.wrap(s), to, true);
-    if (!r.isUnderflow() || !encoder.flush(to).isUnderflow() || to.hasRemaining()) {
-      throw new IllegalStateException("UTF-8 length miscounted"); // never: counted above
-    }
-    return out;
-  }
-
-  /** UTF-8 as {@code getBytes} writes it: a lone surrogate becomes '?'. */
-  private static CharsetEncoder utf8Encoder() {
-    return StandardCharsets.UTF_8
-        .newEncoder()
-        .onMalformedInput(CodingErrorAction.REPLACE)
-        .onUnmappableCharacter(CodingErrorAction.REPLACE);
   }
 
   /** How many whitespace characters a text has (as \s matches them). */
@@ -620,56 +680,6 @@ public class Transform implements ProcessNode<Transform.Config> {
       out[at++] = (byte) c;
     }
     return out;
-  }
-
-  /**
-   * What the string made from these UTF-8 bytes takes while it is made and after, checking first
-   * that they are UTF-8 text (with a small buffer, not a copy). The JDK copies the bytes once; text
-   * outside Latin-1 then takes two bytes a byte while decoding and two bytes a character after.
-   */
-  static long stringFromUtf8(byte[] bytes, String what) throws NodeError {
-    checkUtf8(bytes, what);
-    long chars = 0;
-    boolean ascii = true;
-    boolean latin1 = true;
-    for (byte x : bytes) {
-      int v = x & 0xFF;
-      if (v < 0x80) chars++;
-      else if (v >= 0xC0) {
-        ascii = false;
-        chars += v >= 0xF0 ? 2 : 1; // four bytes: two chars
-        if (v > 0xC3) latin1 = false;
-      }
-    }
-    if (ascii) return latin1(bytes.length);
-    if (latin1) return MemoryEstimate.bytes(bytes.length) + latin1(chars);
-    return MemoryEstimate.bytes(bytes.length) + 2L * bytes.length + MemoryEstimate.text(chars);
-  }
-
-  /** The text of UTF-8 bytes, checked first ({@link #stringFromUtf8(byte[], String)}). */
-  private static String utf8Text(byte[] bytes, String what) throws NodeError {
-    checkUtf8(bytes, what);
-    return new String(bytes, StandardCharsets.UTF_8);
-  }
-
-  private static void checkUtf8(byte[] bytes, String what) throws NodeError {
-    CharsetDecoder decoder =
-        StandardCharsets.UTF_8
-            .newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT);
-    ByteBuffer from = ByteBuffer.wrap(bytes);
-    CharBuffer into = CharBuffer.allocate(8192);
-    while (true) {
-      CoderResult r = decoder.decode(from, into, true);
-      into.clear();
-      if (r.isError()) {
-        throw new NodeError(
-            what + " is not UTF-8 text; to keep binary data use an attachment operation");
-      }
-      if (r.isUnderflow()) break;
-    }
-    while (decoder.flush(into).isOverflow()) into.clear();
   }
 
   private static Attachment attachment(Message in, Config c) throws NodeError {
