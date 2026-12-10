@@ -261,14 +261,28 @@ class HttpRequestStreamTest {
     base = "http://127.0.0.1:" + ss.getLocalPort();
     f = toFile("/stream");
     f.deploy();
-    f.fire(Map.of());
+    f.fire(Map.of("ask", "again"));
     Message err = StreamFlows.await("error", Duration.ofSeconds(30));
     assertThat(err.error().what())
         .startsWith("The answer broke off after ")
         .contains(" s: the far end (or something between it and this server, such as a proxy)"
             + " closed the connection before the answer ended");
+    // the error is the message that asked, unchanged (a flow reconnects from it), with the
+    // answer's head, the bytes and the seconds in its details
+    assertThat(err.payload().get("ask").asString()).isEqualTo("again");
+    assertThat(err.payload().has("status")).isFalse();
+    var details = err.error().details();
+    assertThat(details.get("answer").get("status").asInt()).isEqualTo(200);
+    assertThat(details.get("answer").get("headers").get("content-type").toString())
+        .contains("application/x-ndjson");
+    assertThat(details.get("bytes").asLong())
+        .isEqualTo(3L * "{\"type\":\"heartbeat\",\"n\":0}\n".length());
+    assertThat(details.has("seconds")).isTrue();
     assertThat(StreamFlows.await("ended", Duration.ofSeconds(10)).payload().get("status").asString())
         .isEqualTo("failed");
+    // one failure, one error message
+    Thread.sleep(300);
+    assertThat(StreamFlows.all("error")).isEmpty();
   }
 
   @Test
@@ -280,6 +294,7 @@ class HttpRequestStreamTest {
     assertThat(err.error().what()).satisfiesAnyOf(
         w -> assertThat(w).startsWith("The answer broke off after"),
         w -> assertThat(w).startsWith("The answer ended after 1 MiB of the 4 MiB it said it had"));
+    assertThat(err.error().details().get("bytes").asLong()).isEqualTo(1L << 20);
     assertThat(StreamFlows.await("ended", Duration.ofSeconds(10)).payload().get("status").asString())
         .isEqualTo("failed");
     assertThat(area.resolve("answer.bin")).doesNotExist();

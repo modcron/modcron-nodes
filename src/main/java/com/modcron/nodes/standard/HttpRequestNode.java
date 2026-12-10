@@ -199,9 +199,9 @@ public class HttpRequestNode
                       + " the body as it arrives, any size, on the stream output 'stream'; the"
                       + " time limit is then for the answer to start (its status and headers), and"
                       + " a body that stops moving is ended by the stream's idle time. When the"
-                      + " body breaks off, the error output's copy carries the answer's status and"
-                      + " headers at the result path, not the request: to reconnect from the error"
-                      + " output, keep the request elsewhere first (a Change node before this one).")
+                      + " body breaks off, the error output gets the message that asked, unchanged"
+                      + " (so a flow can reconnect from there), with the answer's status and"
+                      + " headers, the bytes and the seconds in its error's details.")
           String answerAs,
       @Field(
               label = "Method path",
@@ -1003,45 +1003,81 @@ public class HttpRequestNode
                 + (length >= 0 ? ", " + Sizes.bytes(length) : "")
                 + (type == null ? "" : ", " + type)
                 + "; its body goes on 'stream' as it arrives.");
+    ObjectNode answer = head(response);
     return Outputs.none()
         .andStream(
             "stream",
             origin,
             new com.modcron.node.StreamInfo(name, type, length < -1 ? -1 : length),
-            out -> {
-              if (!taken.compareAndSet(false, true))
-                throw new NodeError(
-                    "The answer's body was given up: the stream did not start within the time limit"
-                        + " of "
-                        + seconds
-                        + " seconds.");
-              giveUp.interrupt();
-              long n = 0;
-              long started = System.nanoTime();
-              try (java.io.InputStream body = response.body()) {
-                byte[] b = new byte[64 * 1024];
-                while (true) {
-                  int r;
-                  try {
-                    r = body.read(b);
-                  } catch (IOException e) {
-                    throw new NodeError(brokeOff(n, System.nanoTime() - started, e), e);
+            new com.modcron.node.ResultWriter() {
+              /** Set when this writer's own read or length check failed: the node's word. */
+              private volatile String broke;
+
+              private volatile long bytes;
+              private volatile long nanos;
+
+              @Override
+              public Outputs write(java.io.OutputStream out, com.modcron.node.WriterContext ctx)
+                  throws Exception {
+                if (!taken.compareAndSet(false, true))
+                  throw new NodeError(
+                      "The answer's body was given up: the stream did not start within the time"
+                          + " limit of "
+                          + seconds
+                          + " seconds.");
+                giveUp.interrupt();
+                long n = 0;
+                long started = System.nanoTime();
+                try (java.io.InputStream body = response.body()) {
+                  byte[] b = new byte[64 * 1024];
+                  while (true) {
+                    int r;
+                    try {
+                      r = body.read(b);
+                    } catch (IOException e) {
+                      bytes = n;
+                      nanos = System.nanoTime() - started;
+                      broke = brokeOff(n, nanos, e);
+                      throw new NodeError(broke, e);
+                    }
+                    if (r < 0) break;
+                    out.write(b, 0, r); // waits while the readers are behind
+                    n += r;
                   }
-                  if (r < 0) break;
-                  out.write(b, 0, r); // waits while the readers are behind
-                  n += r;
+                } finally {
+                  release(pool);
+                  done.run();
                 }
-              } finally {
-                release(pool);
-                done.run();
+                if (length >= 0 && n != length) {
+                  bytes = n;
+                  nanos = System.nanoTime() - started;
+                  broke =
+                      "The answer ended after "
+                          + Sizes.bytes(n)
+                          + " of the "
+                          + Sizes.bytes(length)
+                          + " it said it had.";
+                  throw new NodeError(broke);
+                }
+                return Outputs.none();
               }
-              if (length >= 0 && n != length)
-                throw new NodeError(
-                    "The answer ended after "
-                        + Sizes.bytes(n)
-                        + " of the "
-                        + Sizes.bytes(length)
-                        + " it said it had.");
+
+              /**
+               * The answer broke off: the error leaves from the message that asked, unchanged, with
+               * the answer's head, the bytes and the seconds in its details, in place of the
+               * engine's copy from the stream's origin. A failure elsewhere in the stream is that
+               * node's: nothing more from here.
+               */
+              @Override
+              public Outputs failed(String why, com.modcron.node.WriterContext ctx) {
+                String words = broke;
+                if (words == null) return Outputs.none();
+                ObjectNode details = JSON.createObjectNode();
+                details.set("answer", answer);
+                details.put("bytes", bytes);
+                details.put("seconds", Math.round(nanos / 1e8) / 10.0);
+                return Outputs.error(in, words, details);
+              }
             });
   }
 
