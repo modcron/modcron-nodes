@@ -190,5 +190,8 @@ public final class TextSmallHeapMain {
     Runtime rt = Runtime.getRuntime();
     for (long live = rt.totalMemory() - rt.freeMemory(); live < SERVER_BASE; live += 256 << 10)
       BALLAST.add(new byte[256 << 10]);
+    // collected again, so the server's reading of its live heap (taken after a collection)
+    // includes it, as a server's includes its own base
+    System.gc();
   }
 }

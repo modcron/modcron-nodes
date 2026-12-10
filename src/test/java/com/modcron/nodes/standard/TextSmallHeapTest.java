@@ -61,6 +61,9 @@ class TextSmallHeapTest {
     "decompress-to-text, wide, 15.9",
     "decompress-to-text, wide, 20",
     "file-read-text, wide, 18",
+    // Ed25519 holds the data twice besides the exact copy it signs (the JDK's own): refused in
+    // words on the smallest server, as before
+    "sign-text, ascii, 15.9",
   })
   void aResultOrWords(String kase, String content, String mib) throws Exception {
     String line = run(kase, content, mib);
@@ -69,20 +72,23 @@ class TextSmallHeapTest {
     assertThat(line).as(LAST_OUTPUT.get()).startsWith("refused: ").doesNotContain("OutOfMemoryError").doesNotContain("crashed");
   }
 
-  /** Sizes the smallest server holds: no needless refusal. */
+  /**
+   * Sizes the smallest server holds, File Read's default limit among them: no needless refusal.
+   * (An alone reservation is judged against the old generation, about 62 MiB at 128 MB: 16.5 MiB
+   * of wide text, 4 bytes a character with the builder, is past it and refused in words.)
+   */
   @ParameterizedTest(name = "{0} {1} {2} MiB")
   @CsvSource({
     "encrypt-text, wide, 8",
     "encrypt-attachment, random, 15.9",
     "encrypt-decrypt-attachment, random, 15.9",
-    "sign-text, ascii, 15.9",
     "sign-text, wide, 12",
-    "hash-text, wide, 16.5",
+    "hash-text, wide, 15.9",
     "compress-text, ascii, 15.9",
     "decompress-to-text, ascii, 15.9",
-    "file-read-text, wide, 16.5",
+    "file-read-text, wide, 15.9",
     "file-read-text, ascii, 20",
-    "file-write-text, wide, 16.5",
+    "file-write-text, wide, 15.9",
   })
   void aResult(String kase, String content, String mib) throws Exception {
     assertThat(run(kase, content, mib)).as(LAST_OUTPUT.get()).isEqualTo("done");
