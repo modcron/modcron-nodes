@@ -14,7 +14,6 @@ import com.modcron.node.NodeType;
 import com.modcron.node.Outputs;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -194,29 +193,39 @@ public class Zip implements ProcessNode<Zip.Config> {
     long bound = packedBound(input, items.size());
     // the text as bytes (made above), the packed bytes while they are made, and the copy that
     // leaves, at the most: asked for in one go, so the server can give it alone
-    lease.grow((text ? MemoryEstimate.bytes(input) : 0) + 2 * MemoryEstimate.bytes(bound));
-    ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) Math.min(bound, Integer.MAX_VALUE - 16));
-    try (ZipOutputStream z = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
-      z.setLevel(level(c));
-      FileTime time = FileTime.from(host.now());
-      for (var e : items.entrySet()) {
-        String bad = Unpacking.badName(e.getKey());
-        if (bad != null)
-          throw new NodeError(
-              "'" + e.getKey() + "' cannot be an entry name in a zip because " + bad + ".");
-        ZipEntry entry = new ZipEntry(e.getKey());
-        entry.setLastModifiedTime(time);
-        z.putNextEntry(entry);
-        z.write(e.getValue());
-        z.closeEntry();
-      }
+    lease.grow(
+        (text ? MemoryEstimate.bytes(input) : 0) + Packing.copies(bound) * MemoryEstimate.bytes(bound));
+    for (String n : items.keySet()) {
+      String bad = Unpacking.badName(n);
+      if (bad != null)
+        throw new NodeError("'" + n + "' cannot be an entry name in a zip because " + bad + ".");
+    }
+    FileTime time = FileTime.from(host.now());
+    int level = level(c);
+    byte[] packed;
+    try {
+      packed =
+          Packing.pack(
+              bound,
+              out -> {
+                try (ZipOutputStream z = new ZipOutputStream(out, StandardCharsets.UTF_8)) {
+                  z.setLevel(level);
+                  for (var e : items.entrySet()) {
+                    ZipEntry entry = new ZipEntry(e.getKey());
+                    entry.setLastModifiedTime(time);
+                    z.putNextEntry(entry);
+                    z.write(e.getValue());
+                    z.closeEntry();
+                  }
+                }
+              });
     } catch (IOException e) {
       throw new NodeError("The zip could not be made: " + FileNodes.words(e), e);
     }
     String name = blank(c.archiveName()) ? "archive.zip" : c.archiveName().strip();
     Message out = in;
     for (String n : used) out = out.withoutAttachment(n);
-    return out.withAttachment(lease.attachment(name, ZIP_TYPE, bytes.toByteArray()));
+    return out.withAttachment(lease.attachment(name, ZIP_TYPE, packed));
   }
 
   // ---------------------------------------------------------------- unzip
@@ -273,20 +282,28 @@ public class Zip implements ProcessNode<Zip.Config> {
     long bound = packedBound(data.length, 1);
     // the text as bytes (made above), the packed bytes and the copy that leaves, in one go
     lease.grow(
-        (blank(c.property()) ? 0 : MemoryEstimate.bytes(data.length)) + 2 * MemoryEstimate.bytes(bound));
-    ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) Math.min(bound, Integer.MAX_VALUE - 16));
+        (blank(c.property()) ? 0 : MemoryEstimate.bytes(data.length))
+            + Packing.copies(bound) * MemoryEstimate.bytes(bound));
     int level = level(c);
-    try (GZIPOutputStream z =
-        new GZIPOutputStream(bytes) {
-          {
-            def.setLevel(level);
-          }
-        }) {
-      z.write(data);
+    byte[] packed;
+    try {
+      packed =
+          Packing.pack(
+              bound,
+              sink -> {
+                try (GZIPOutputStream z =
+                    new GZIPOutputStream(sink) {
+                      {
+                        def.setLevel(level);
+                      }
+                    }) {
+                  z.write(data);
+                }
+              });
     } catch (IOException e) {
       throw new NodeError("The gzip could not be made: " + FileNodes.words(e), e);
     }
-    return out.withAttachment(lease.attachment(name, GZIP_TYPE, bytes.toByteArray()));
+    return out.withAttachment(lease.attachment(name, GZIP_TYPE, packed));
   }
 
   private static Message gunzip(

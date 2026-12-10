@@ -22,7 +22,6 @@ import com.modcron.node.StreamInfo;
 import com.modcron.node.StreamNode;
 import com.modcron.node.StreamOuts;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -268,15 +267,21 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
 
   private static byte[] compress(byte[] data, Config c, MemoryLease lease) throws NodeError {
     long bound = Zip.packedBound(data.length, 1);
-    // the packed bytes while they are made and the copy that leaves, in one go
-    lease.grow(2 * MemoryEstimate.bytes(bound));
-    ByteArrayOutputStream bytes = new ByteArrayOutputStream((int) Math.min(bound, Integer.MAX_VALUE - 16));
-    try (OutputStream z = gzip(bytes, level(c))) {
-      z.write(data);
+    // the packed bytes while they are made and the copy that leaves (one copy, above
+    // Packing.TWO_PASSES_FROM), in one go
+    lease.grow(Packing.copies(bound) * MemoryEstimate.bytes(bound));
+    int level = level(c);
+    try {
+      return Packing.pack(
+          bound,
+          out -> {
+            try (OutputStream z = gzip(out, level)) {
+              z.write(data);
+            }
+          });
     } catch (IOException e) {
       throw new NodeError("The gzip could not be made: " + FileNodes.words(e), e);
     }
-    return bytes.toByteArray();
   }
 
   private static byte[] decompress(Input input, Config c, MemoryLease lease) throws NodeError {
