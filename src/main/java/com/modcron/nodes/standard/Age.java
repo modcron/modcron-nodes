@@ -796,10 +796,13 @@ final class Age {
           while ((c = in.read()) >= 0) if (!isSpace(c)) throw armor("there is data after its end line");
           return;
         }
-        if (sawShort) throw armor("a line shorter than 64 characters is not the last one");
+        if (sawShort) throw armor("a line shorter than 64 characters, or ending in padding, is not the last one");
         if (l.length() > 64) throw armor("a line is longer than 64 characters");
         if (l.isEmpty()) throw armor("it has an empty line");
-        if (l.length() < 64) sawShort = true;
+        // the data ends at a line shorter than 64 characters, or at a full one ending in padding
+        // (what the encoder writes when the binary length is 46 or 47 more than a multiple of
+        // 48): the next line must be the end line
+        if (l.length() < 64 || l.endsWith("=")) sawShort = true;
         if (l.length() % 4 != 0) throw armor("a line is not whole base64");
         byte[] d;
         try {
@@ -808,7 +811,6 @@ final class Age {
           throw armor("a line is not base64");
         }
         if (!Base64.getEncoder().encodeToString(d).equals(l)) throw armor("a line is not canonical base64");
-        if (l.length() == 64 && l.endsWith("=")) throw armor("padding is only allowed on the last line");
         data = d;
         at = 0;
       }
