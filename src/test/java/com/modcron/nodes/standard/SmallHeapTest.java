@@ -27,6 +27,8 @@ class SmallHeapTest {
                 List.of(
                     java,
                     "-Xmx" + heapMib + "m",
+                    "-XX:+UseSerialGC",
+                    "-XX:TrimNativeHeapInterval=5000",
                     "-XX:+ExitOnOutOfMemoryError",
                     "--enable-native-access=ALL-UNNAMED",
                     "-cp",

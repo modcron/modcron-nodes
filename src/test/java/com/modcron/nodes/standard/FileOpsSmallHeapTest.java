@@ -27,6 +27,8 @@ class FileOpsSmallHeapTest {
                   List.of(
                       java,
                       "-Xmx128m",
+                      "-XX:+UseSerialGC",
+                      "-XX:TrimNativeHeapInterval=5000",
                       "-XX:+ExitOnOutOfMemoryError",
                       "--enable-native-access=ALL-UNNAMED",
                       "-cp",

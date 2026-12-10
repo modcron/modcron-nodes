@@ -23,6 +23,8 @@ class JsKeptKeysSmallHeapTest {
                 List.of(
                     java,
                     "-Xmx128m",
+                    "-XX:+UseSerialGC",
+                    "-XX:TrimNativeHeapInterval=5000",
                     "-XX:+ExitOnOutOfMemoryError",
                     "-cp",
                     System.getProperty("java.class.path"),

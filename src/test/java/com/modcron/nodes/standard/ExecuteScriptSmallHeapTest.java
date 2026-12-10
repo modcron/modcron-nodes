@@ -18,7 +18,7 @@ class ExecuteScriptSmallHeapTest {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     Process p =
         new ProcessBuilder(
-                java, "-Xmx" + heapMib + "m", "-XX:+ExitOnOutOfMemoryError", "-cp",
+                java, "-Xmx" + heapMib + "m", "-XX:+UseSerialGC", "-XX:TrimNativeHeapInterval=5000", "-XX:+ExitOnOutOfMemoryError", "-cp",
                 System.getProperty("java.class.path"), ExecuteScriptSmallHeapMain.class.getName(), String.valueOf(nodes))
             .redirectErrorStream(true)
             .start();

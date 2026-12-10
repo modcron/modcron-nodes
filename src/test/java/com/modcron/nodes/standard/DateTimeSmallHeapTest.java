@@ -29,6 +29,8 @@ class DateTimeSmallHeapTest {
             List.of(
                 java,
                 jvmOption,
+                "-XX:+UseSerialGC",
+                "-XX:TrimNativeHeapInterval=5000",
                 "-XX:+ExitOnOutOfMemoryError",
                 "-cp",
                 System.getProperty("java.class.path"),
