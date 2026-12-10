@@ -135,7 +135,9 @@ public class Zip implements ProcessNode<Zip.Config> {
               help =
                   "The most everything unpacked may add up to, in MiB: 1 to 256, default 32. An"
                       + " archive that unpacks to more goes to the error output, naming this"
-                      + " setting. One entry may not pass 64 MiB (and a small server's memory may refuse less: the error says so), and may not unpack to more than"
+                      + " setting. The result is held in memory: on a 128 MB server a result over"
+                      + " about 28 MiB is refused (in words), and the limit grows with the server's"
+                      + " memory. One entry may not pass 64 MiB (and a small server's memory may refuse less: the error says so), and may not unpack to more than"
                       + " 100 times its packed size, whatever this is.")
           Integer maxUnpackedMib) {}
 

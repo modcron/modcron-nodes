@@ -15,7 +15,8 @@ import org.junit.jupiter.api.Test;
  * about memory.
  */
 class HeldResultSmallHeapTest {
-  static List<String> run(String mode) throws Exception {
+  /** The JVM's whole output, once it has ended without exiting. */
+  static String output(String mode) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd =
         List.of(
@@ -32,6 +33,11 @@ class HeldResultSmallHeapTest {
     String out = new String(p.getInputStream().readAllBytes());
     assertThat(p.waitFor(240, TimeUnit.SECONDS)).isTrue();
     assertThat(p.exitValue()).as(mode + " ended without exiting; output: " + out).isZero();
+    return out;
+  }
+
+  static List<String> run(String mode) throws Exception {
+    String out = output(mode);
     List<String> lines = out.lines().filter(l -> l.startsWith("second") || l.startsWith("out of memory")).toList();
     assertThat(lines).as(mode + ": " + out).hasSize(1);
     assertThat(lines.getFirst()).as(mode).doesNotStartWith("out of memory");
@@ -44,8 +50,24 @@ class HeldResultSmallHeapTest {
   }
 
   @Test
-  void zipHoldingItsLargestDefaultResultThenAnotherUnzipAtOnceIsAResultOrWords() throws Exception {
+  void zipHoldingAResultThatFitsThenAnotherUnzipAtOnceIsAResultOrWords() throws Exception {
+    // three quarters of the default total: the most the smallest server gives one node alone
     resultOrWords(run("zip").getFirst());
+  }
+
+  /**
+   * The default total is more than the smallest server can give one node alone, so a result of
+   * that size is refused in words that name the memory and the setting; the server stays up.
+   */
+  @Test
+  void zipAskedForTheWholeDefaultTotalIsRefusedInWordsAndTheServerStaysUp() throws Exception {
+    String out = output("zip-default");
+    List<String> lines = out.lines().filter(l -> l.startsWith("first")).toList();
+    assertThat(lines).as(out).hasSize(1);
+    assertThat(lines.getFirst())
+        .startsWith("first refused: ")
+        .containsIgnoringCase("memory")
+        .contains("Max unpacked size");
   }
 
   @Test

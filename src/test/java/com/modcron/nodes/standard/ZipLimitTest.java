@@ -92,6 +92,20 @@ class ZipLimitTest {
                 + " was unpacked. (attachment in.zip)");
   }
 
+  /** The default is 32 MiB, and the help tells what a 128 MB server does with a result that large. */
+  @Test
+  void theMaxUnpackedSizeHelpSaysWhatASmallServerRefuses() {
+    var field =
+        java.util.Arrays.stream(Zip.Config.class.getRecordComponents())
+            .filter(r -> r.getName().equals("maxUnpackedMib"))
+            .findFirst()
+            .orElseThrow()
+            .getAnnotation(com.modcron.node.Field.class);
+    assertThat(field.help())
+        .contains("128 MB server a result over about 28 MiB is refused")
+        .contains("grows with the server's memory");
+  }
+
   @Test
   void limitTestMaxUnpackedSizeSetToOneMiBAcceptsOneMiBAndRefusesOneByteMore() {
     Map<String, Object> cfg = config("operation", "unzip", "maxUnpackedMib", 1);

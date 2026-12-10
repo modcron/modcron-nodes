@@ -26,8 +26,11 @@ import tools.jackson.databind.node.ObjectNode;
  * limit allows, is held in the next node's inbox on purpose (that node is busy with an earlier
  * message and does not take it), and then a second node does the same work. It says on its lines
  * what happened to the second: {@code second done} (a result) or {@code second refused: <words>}.
- * Modes: {@code zip} (Zip unpacking an archive of the whole default total, twice) and {@code
- * file-read} (File Read reading a file of the whole default size limit as an attachment, twice).
+ * Modes: {@code zip} (Zip unpacking an archive of three quarters of the default total, which the
+ * smallest server can give one node alone, twice), {@code zip-default} (Zip unpacking an archive of
+ * the whole default total, which it cannot: the first is refused in words, said as {@code first
+ * refused: <words>}, and the server stays up) and {@code file-read} (File Read reading a file of
+ * the whole default size limit as an attachment, twice).
  */
 public final class HeldResultSmallHeapMain {
   private HeldResultSmallHeapMain() {}
@@ -63,8 +66,8 @@ public final class HeldResultSmallHeapMain {
     try {
       byte[] archive = null;
       String type;
-      if (mode.equals("zip")) {
-        archive = ZipArchives.zip("big.bin", ZipArchives.plain(Unpacking.DEFAULT_TOTAL_MIB * Sizes.MIB));
+      if (mode.startsWith("zip")) {
+        archive = ZipArchives.zip("big.bin", ZipArchives.plain(zipResultBytes(mode)));
         type = "zip";
       } else {
         for (String n : new String[] {"a.bin", "b.bin"}) {
@@ -80,6 +83,12 @@ public final class HeldResultSmallHeapMain {
     }
   }
 
+  /** What the archive unpacks to: the whole default total, or three quarters of it. */
+  static long zipResultBytes(String mode) {
+    long whole = Unpacking.DEFAULT_TOTAL_MIB * Sizes.MIB;
+    return mode.equals("zip-default") ? whole : whole / 4 * 3;
+  }
+
   static void run(String mode, String type, byte[] archive, Path area) throws Exception {
     // the smallest server's shares, as the other small-heap runs
     StreamFlows f =
@@ -91,7 +100,7 @@ public final class HeldResultSmallHeapMain {
                     .contextBytes(4L << 20)
                     .nodeTypes(Zip.class, Starts.class, Hold.class));
     f.sink("out").sink("error");
-    Map<String, Object> config = mode.equals("zip") ? Map.of("operation", "unzip") : Map.of();
+    Map<String, Object> config = mode.startsWith("zip") ? Map.of("operation", "unzip") : Map.of();
     f.node("plug", "held-test-start", Map.of())
         .node("go-a", "held-test-start", Map.of())
         .node("go-b", "held-test-start", Map.of())
@@ -113,10 +122,26 @@ public final class HeldResultSmallHeapMain {
     send("plug", "{}", null, null);
     if (!Hold.REACHED.await(30, TimeUnit.SECONDS)) throw new IllegalStateException("hold never reached");
     // 2. the first result, as large as the default allows, waits in its inbox
-    send("go-a", mode.equals("zip") ? "{}" : "{\"file\":\"files:a.bin\"}", archive, "application/zip");
+    send("go-a", mode.startsWith("zip") ? "{}" : "{\"file\":\"files:a.bin\"}", archive, "application/zip");
     // wait until the first result is in the inboxes (the engine's own count of what they hold), not
     // for a fixed time: a slow run must not weaken what the test proves. It fails if never reached.
-    long resultBytes = mode.equals("zip") ? Unpacking.DEFAULT_TOTAL_MIB * Sizes.MIB : FileRead.DEFAULT_SIZE_MIB * Sizes.MIB;
+    if (mode.equals("zip-default")) {
+      // the largest default result is more than one node can be given alone here: refused in words
+      String said = "first not refused: nothing came out of the error output within 60 s";
+      for (long end = System.nanoTime() + Duration.ofSeconds(60).toNanos(); System.nanoTime() < end; ) {
+        Message err = StreamFlows.Sink.of("error").poll(100, TimeUnit.MILLISECONDS);
+        if (err != null) {
+          said = "first refused: " + err.error().what();
+          break;
+        }
+      }
+      System.out.println(said);
+      Hold.OPEN.countDown();
+      f.close();
+      System.out.println("finished");
+      return;
+    }
+    long resultBytes = mode.startsWith("zip") ? zipResultBytes(mode) : FileRead.DEFAULT_SIZE_MIB * Sizes.MIB;
     long needed = resultBytes * 9 / 10; // the engine estimates by shape: a little under the data itself
     long used = 0;
     for (long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(120); System.nanoTime() < end; ) {
@@ -130,7 +155,7 @@ public final class HeldResultSmallHeapMain {
     }
     System.out.println("first delivered; the inboxes hold " + (used >> 20) + " MiB");
     // 3. the second does the same work
-    send("go-b", mode.equals("zip") ? "{}" : "{\"file\":\"files:b.bin\"}", archive, "application/zip");
+    send("go-b", mode.startsWith("zip") ? "{}" : "{\"file\":\"files:b.bin\"}", archive, "application/zip");
     String said = "second refused: nothing came out within 90 s";
     for (long end = System.nanoTime() + Duration.ofSeconds(90).toNanos(); System.nanoTime() < end; ) {
       Message out = StreamFlows.Sink.of("out").poll(100, TimeUnit.MILLISECONDS);
