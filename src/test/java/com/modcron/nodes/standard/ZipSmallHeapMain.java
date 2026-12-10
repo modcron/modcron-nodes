@@ -30,9 +30,9 @@ public final class ZipSmallHeapMain {
         case "unzip" -> System.out.println(one("unzip", archive(), "application/zip"));
         case "unzip-two" -> two();
         case "unzip-16" -> System.out.println(one("unzip", ZipArchives.zip("big.bin", ZipArchives.plain(16 * Sizes.MIB)), "application/zip"));
-        case "zip-8" -> System.out.println(one("zip", random(8 * (int) Sizes.MIB), "application/octet-stream"));
-        case "zip" -> System.out.println(one("zip", random(20 * (int) Sizes.MIB), "application/octet-stream"));
-        case "gzip" -> System.out.println(one("gzip", random(20 * (int) Sizes.MIB), "application/octet-stream"));
+        case "zip-8" -> System.out.println(one("zip", 8 * (int) Sizes.MIB, "application/octet-stream"));
+        case "zip" -> System.out.println(one("zip", 20 * (int) Sizes.MIB, "application/octet-stream"));
+        case "gzip" -> System.out.println(one("gzip", 20 * (int) Sizes.MIB, "application/octet-stream"));
         case "gunzip" -> System.out.println(one("gunzip", ZipArchives.gzip(ZipArchives.plain(DEFAULT_TOTAL)), "application/gzip"));
         default -> throw new IllegalArgumentException(mode);
       }
@@ -57,8 +57,24 @@ public final class ZipSmallHeapMain {
     }
   }
 
+  /**
+   * One message with {@code randomBytes} random bytes as its attachment. The array is made inside
+   * the send and not kept, as on a server where nothing but the message holds it: a test that
+   * kept its own copy would use memory the server does not.
+   */
+  static String one(String operation, int randomBytes, String type) {
+    try (NodeHarness h = NodeHarness.of(Zip.class).config(Map.of("operation", operation)).start()) {
+      h.send(h.message("{}").withAttachment("in", type, random(randomBytes)));
+      return await(h);
+    }
+  }
+
   static String answer(NodeHarness h, byte[] data, String type) {
     h.send(h.message("{}").withAttachment("in", type, data));
+    return await(h);
+  }
+
+  private static String await(NodeHarness h) {
     // whichever output the message leaves by, as soon as it does
     for (long end = System.nanoTime() + Duration.ofSeconds(90).toNanos(); System.nanoTime() < end; ) {
       Message out = h.poll("out", Duration.ofMillis(100));

@@ -41,7 +41,7 @@ public final class CompressSmallHeapMain {
         case "error-dropped" -> errorDropped();
         case "held" -> held(Integer.parseInt(args[1]), args.length > 2 ? Integer.parseInt(args[2]) : Compress.DEFAULT_LARGEST_MIB);
         case "decompress-16" -> System.out.println(one(Map.of("operation", "decompress"), "in.gz", gzipOf(16 * Sizes.MIB)));
-        case "compress" -> System.out.println(one(Map.of(), "in.bin", random(20 * (int) Sizes.MIB)));
+        case "compress" -> System.out.println(oneRandom(Map.of(), "in.bin", 20 * (int) Sizes.MIB));
         case "stream" -> streams(Long.parseLong(args[1]), Path.of(args[2]));
         default -> throw new IllegalArgumentException(args[0]);
       }
@@ -91,8 +91,24 @@ public final class CompressSmallHeapMain {
     }
   }
 
+  /**
+   * One message with {@code randomBytes} random bytes as its attachment, made inside the send and
+   * not kept: on a server nothing but the message holds them, and a test that kept its own copy
+   * would use memory the server does not.
+   */
+  static String oneRandom(Map<String, Object> config, String name, int randomBytes) {
+    try (NodeHarness h = NodeHarness.of(Compress.class).smallestServer().config(config).start()) {
+      h.send(h.message("{}").withAttachment(name, "application/octet-stream", random(randomBytes)));
+      return await(h);
+    }
+  }
+
   static String answer(NodeHarness h, String name, byte[] data) {
     h.send(h.message("{}").withAttachment(name, "application/octet-stream", data));
+    return await(h);
+  }
+
+  private static String await(NodeHarness h) {
     for (long end = System.nanoTime() + Duration.ofSeconds(90).toNanos(); System.nanoTime() < end; ) {
       Message out = h.poll("out", Duration.ofMillis(100));
       if (out != null) {
