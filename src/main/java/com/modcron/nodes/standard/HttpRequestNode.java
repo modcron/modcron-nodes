@@ -1151,6 +1151,16 @@ public class HttpRequestNode
         && !List.of(OPENS_ANOTHER, WAITS, IS_IGNORED).contains(config.whileOpen())) {
       problems.add(Problem.error("whileOpen", "Choose opens another, waits or is ignored."));
     }
+    if (WAITS.equals(config.whileOpen())
+        && "stream".equals(config.answerAs())
+        && draft != null
+        && draft.workers() > 1) {
+      problems.add(
+          Problem.error(
+              "whileOpen",
+              "With 'waits', Workers must be 1: a message waits by being handed back, which a node"
+                  + " does on one worker only. Set Workers to 1, or choose 'is ignored'."));
+    }
     if (config.answerAs() != null && !List.of("message", "stream").contains(config.answerAs())) {
       problems.add(Problem.error("answerAs", "Choose message or stream."));
     }

@@ -388,6 +388,22 @@ class HttpRequestStreamTest {
   }
 
   @Test
+  void waitsWithSeveralWorkersIsRefusedAtTheDraftCheckInWords() throws Exception {
+    f = holding("waits", 4, "/hold");
+    assertThat(f.checkErrors())
+        .contains(
+            "whileOpen: With 'waits', Workers must be 1: a message waits by being handed back,"
+                + " which a node does on one worker only. Set Workers to 1, or choose 'is"
+                + " ignored'.");
+    f.close();
+    f = holding("waits", 1, "/hold");
+    assertThat(f.checkErrors()).noneMatch(e -> e.startsWith("whileOpen"));
+    f.close();
+    f = holding("is ignored", 4, "/hold");
+    assertThat(f.checkErrors()).noneMatch(e -> e.startsWith("whileOpen"));
+  }
+
+  @Test
   void messagesAtOnceOnSeveralWorkersMakeOneCallWhenIgnored() throws Exception {
     // the check and the count are one step, whatever the workers
     f = holding("is ignored", 4, "/hold");
