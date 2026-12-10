@@ -20,9 +20,9 @@ import com.modcron.node.StreamIn;
 import com.modcron.node.StreamNode;
 import com.modcron.node.StreamOuts;
 import com.modcron.node.WriteMode;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetEncoder;
@@ -180,11 +180,11 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
     FileNodes.where(result, f);
     try {
       // put in place only if the whole content was written
-      f.write(wm, out -> out.write(content.bytes()));
+      f.write(wm, content::writeTo);
     } catch (NotWhenSimulating e) {
       result.put("simulated", true);
       result.put("mode", mode);
-      result.put("size", content.bytes().length);
+      result.put("size", content.length());
       result.put("written", 0);
       result.put("contentStart", contentStart(content));
       host.log()
@@ -194,12 +194,12 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
                   + " "
                   + f.text()
                   + " with "
-                  + Sizes.bytes(content.bytes().length)
+                  + Sizes.bytes(content.length())
                   + ".");
       return Outputs.to("out", withFile(in, result, host));
     }
     result.put("size", f.size());
-    result.put("written", content.bytes().length);
+    result.put("written", content.length());
     return Outputs.to("out", withFile(in, result, host));
   }
 
@@ -256,12 +256,33 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
   }
 
   /**
-   * What is written (or sent), whether it is text (for what simulate shows), and the attachment it
-   * came from, if any.
+   * What is written (or sent): an attachment's bytes, or a text (and a line feed after it, when
+   * one is added) in its encoding, written a piece at a time with no copy of it; and whether it is
+   * text (for what simulate shows), and the attachment it came from, if any.
    */
-  record Content(byte[] bytes, String text, Attachment attachment) {
-    Content(byte[] bytes, String text) {
-      this(bytes, text, null);
+  record Content(byte[] given, String text, String[] texts, Charset charset, long length, Attachment attachment) {
+    Content(Attachment a) {
+      this(a.bytesDoNotModify(), null, null, null, a.size(), a);
+    }
+
+    Content(byte[] given) {
+      this(given, null, null, null, given.length, null);
+    }
+
+    /** Writes it: a text is turned into bytes as it goes. */
+    void writeTo(java.io.OutputStream out) throws IOException {
+      if (given != null) out.write(given);
+      else LargeText.write(texts, charset, true, out);
+    }
+
+    /** Its bytes: a text's in one array of exactly their size. */
+    byte[] bytes() throws NodeError {
+      if (given != null) return given;
+      try {
+        return LargeText.encode(texts, charset, true, length);
+      } catch (IOException e) {
+        throw new NodeError("The text could not be turned into bytes: " + FileNodes.words(e), e);
+      }
     }
   }
 
@@ -296,8 +317,9 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
       if (v == null || v.isMissingNode())
         throw new NodeError("There is no text to " + verb + " at " + path + ".");
       String text = v.isString() ? v.asString() : v.toString();
-      if (newline && !text.endsWith("\n") && !text.endsWith("\r")) text += "\n";
-      return new Content(encode(text, TextDecoding.charset(encoding), encoding, verb), text);
+      String[] texts = newline && !text.endsWith("\n") && !text.endsWith("\r") ? new String[] {text, "\n"} : new String[] {text};
+      Charset cs = TextDecoding.charset(encoding);
+      return new Content(null, text, texts, cs, encodedLength(texts, cs, encoding, verb), null);
     }
     Map<String, Attachment> all = in.attachments();
     Attachment a;
@@ -328,16 +350,17 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
                 + "'"
                 + (all.isEmpty() ? "; it has none." : "; it has " + String.join(", ", all.keySet()) + "."));
     }
-    return new Content(a.bytesDoNotModify(), null, a);
+    return new Content(a);
   }
 
-  private static byte[] encode(String text, Charset cs, String name, String verb) throws NodeError {
-    CharsetEncoder enc = TextDecoding.strictEncoder(cs);
+  /**
+   * The text's length in bytes in the encoding, found by encoding it without keeping the bytes, so
+   * a character the encoding cannot hold is refused before anything is written.
+   */
+  private static long encodedLength(String[] texts, Charset cs, String name, String verb) throws NodeError {
+    String text = texts[0];
     try {
-      ByteBuffer b = enc.encode(CharBuffer.wrap(text));
-      byte[] out = new byte[b.remaining()];
-      b.get(out);
-      return out;
+      return LargeText.encodedLength(texts, cs, true);
     } catch (CharacterCodingException e) {
       int at = 0;
       CharsetEncoder probe = TextDecoding.strictEncoder(cs);
@@ -357,19 +380,23 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
               + " cannot encode: choose UTF-8 or UTF-16. Nothing was "
               + (verb.equals("write") ? "written" : "sent")
               + ".");
+    } catch (IOException e) {
+      throw new NodeError("The text could not be turned into bytes: " + FileNodes.words(e), e);
     }
   }
 
   /** The start of the content: its first lines if it is text, else its first bytes in hex. */
   static String contentStart(Content c) {
     String text = c.text();
+    // the line feed added after a short text is shown with it (a long one is cut before its end)
+    if (text != null && c.texts().length > 1 && text.length() < SHOWN_CHARS) text = text + c.texts()[1];
     if (text == null) {
       var dec =
           StandardCharsets.UTF_8
               .newDecoder()
               .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
               .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
-      byte[] b = c.bytes();
+      byte[] b = c.given();
       int n = Math.min(b.length, SHOWN_CHARS * 4);
       try {
         // a cut in the middle of a character at the end is not a reason to call it binary

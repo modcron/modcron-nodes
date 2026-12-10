@@ -209,15 +209,43 @@ class FileWriteTest {
     assertThat(Files.list(area).toList()).hasSize(1);
   }
 
+  /**
+   * A large text is written as it is turned into bytes: UTF-16's byte order mark once, the line feed
+   * added after it in the same encoding; a character the encoding cannot hold is refused before
+   * anything is appended.
+   */
+  @Test
+  void aLargeTextIsWrittenAsItIsEncodedAndAnUnencodableOneAppendsNothing() throws Exception {
+    String text = "caf\u00e9 \u20ac \uD83D\uDE00 line".repeat(20_000);
+    var f = StreamFlows.JSON.getNodeFactory();
+    for (String encoding : List.of("UTF-8", "UTF-16")) {
+      try (var h =
+          harness(config("file", "files:t.txt", "contentFrom", "payload-text", "textPath", "payload.text", "addNewline", true, "encoding", encoding))) {
+        h.send(h.message("{}").withPayload(f.objectNode().put("text", text)));
+        byte[] want = (text + "\n").getBytes(java.nio.charset.Charset.forName(encoding));
+        assertThat(h.next("out").payload().get("file").get("written").asLong()).isEqualTo(want.length);
+        assertThat(Files.readAllBytes(area.resolve("t.txt"))).as(encoding).isEqualTo(want);
+      }
+    }
+    Files.writeString(area.resolve("log.txt"), "kept\n");
+    try (var h =
+        harness(config("file", "files:log.txt", "write", "append", "contentFrom", "payload-text", "textPath", "payload.text", "encoding", "ISO-8859-1"))) {
+      h.send(h.message("{}").withPayload(f.objectNode().put("text", "caf\u00e9 ".repeat(10_000) + "\u20ac")));
+      assertThat(h.nextError().error().what())
+          .isEqualTo("The text has '\u20ac' (character 50,001), which ISO-8859-1 cannot encode: choose UTF-8 or UTF-16. Nothing was written.");
+    }
+    assertThat(Files.readString(area.resolve("log.txt"))).isEqualTo("kept\n");
+  }
+
   @Test
   void theStartOfBinaryContentShownIsItsFirstBytesInHex() {
     byte[] b = new byte[100];
     b[0] = 0x50;
     b[1] = 0x4b;
     b[2] = 3;
-    String p = FileWrite.contentStart(new FileWrite.Content(b, null));
+    String p = FileWrite.contentStart(new FileWrite.Content(b));
     assertThat(p).startsWith("50 4b 03 00").endsWith(" …");
-    assertThat(FileWrite.contentStart(new FileWrite.Content("é ok".getBytes(StandardCharsets.UTF_8), null)))
+    assertThat(FileWrite.contentStart(new FileWrite.Content("é ok".getBytes(StandardCharsets.UTF_8))))
         .isEqualTo("é ok");
   }
 }

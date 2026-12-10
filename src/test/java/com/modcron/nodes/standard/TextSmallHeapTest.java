@@ -60,6 +60,7 @@ class TextSmallHeapTest {
     "compress-text, wide, 15.9",
     "decompress-to-text, wide, 15.9",
     "decompress-to-text, wide, 20",
+    "file-read-text, wide, 18",
   })
   void aResultOrWords(String kase, String content, String mib) throws Exception {
     String line = run(kase, content, mib);
@@ -79,6 +80,9 @@ class TextSmallHeapTest {
     "hash-text, wide, 16.5",
     "compress-text, ascii, 15.9",
     "decompress-to-text, ascii, 15.9",
+    "file-read-text, wide, 16.5",
+    "file-read-text, ascii, 20",
+    "file-write-text, wide, 16.5",
   })
   void aResult(String kase, String content, String mib) throws Exception {
     assertThat(run(kase, content, mib)).as(LAST_OUTPUT.get()).isEqualTo("done");
