@@ -274,12 +274,21 @@ class HttpRequestStreamTest {
   }
 
   StreamFlows holding(String whileOpen) {
+    return holding(whileOpen, 1, "/hold");
+  }
+
+  StreamFlows holding(String whileOpen, int workers, String path) {
     var config = new java.util.HashMap<String, Object>();
-    config.put("url", base + "/hold");
+    config.put("url", base + path);
     config.put("answerAs", "stream");
     if (whileOpen != null) config.put("whileOpen", whileOpen);
     return new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
-        .node("get", "http-request", config)
+        .node(
+            "get",
+            "http-request",
+            config,
+            new com.modcron.engine.configuration.EngineSettings(
+                null, null, null, null, null, workers, null))
         .node("buffer", "stream-buffer", Map.of("markEnd", "no"))
         .sink("out")
         .sink("error")
@@ -346,5 +355,44 @@ class HttpRequestStreamTest {
             "maybe");
     assertThat(new HttpRequestNode().validate(c, null).stream().map(p -> p.message()))
         .contains("Choose opens another, waits or is ignored.");
+  }
+
+  @Test
+  void messagesAtOnceOnSeveralWorkersMakeOneCallWhenIgnored() throws Exception {
+    // the check and the count are one step, whatever the workers
+    f = holding("is ignored", 4, "/hold");
+    f.deploy();
+    for (int i = 0; i < 6; i++) f.fire(Map.of());
+    StreamFlows.await("out", Duration.ofSeconds(20));
+    Thread.sleep(1500);
+    assertThat(holdCalls.get()).isEqualTo(1);
+    holdEnd.countDown();
+  }
+
+  @Test
+  void waitingMessagesCallOneAfterAnotherAsEachStreamEnds() throws Exception {
+    // waits hands messages back, which the engine allows on one worker only (Workers 1)
+    f = holding("waits");
+    f.deploy();
+    for (int i = 0; i < 4; i++) f.fire(Map.of());
+    StreamFlows.await("out", Duration.ofSeconds(20));
+    Thread.sleep(1500);
+    assertThat(holdCalls.get()).isEqualTo(1);
+    holdEnd.countDown(); // each later answer ends at once
+    StreamFlows.awaitCount("out", 4, Duration.ofSeconds(30));
+    assertThat(holdCalls.get()).isEqualTo(4);
+    assertThat(StreamFlows.all("error")).isEmpty();
+  }
+
+  @Test
+  void aCallThatOpensNoStreamGivesTheSlotBack() throws Exception {
+    // a 404 opens no stream: the next message calls again rather than being ignored for ever
+    f = holding("is ignored", 2, "/missing");
+    f.deploy();
+    f.fire(Map.of());
+    StreamFlows.await("error", Duration.ofSeconds(20));
+    f.fire(Map.of());
+    StreamFlows.await("error", Duration.ofSeconds(20));
+    assertThat(HttpRequestNode.open("get")).isZero();
   }
 }

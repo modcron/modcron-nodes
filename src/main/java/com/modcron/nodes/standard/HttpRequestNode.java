@@ -250,9 +250,11 @@ public class HttpRequestNode
                   "What a message does while an answer this node streams is still open. opens"
                       + " another: it calls again, and both streams run. waits: it waits in the"
                       + " inbox until the open stream has ended (looked at every second), then"
-                      + " calls. is ignored: it is dropped and counted in the node's log, not"
-                      + " an error. For a far end that allows one connection per key, or to keep a"
-                      + " reconnect loop from opening a second stream.")
+                      + " calls; with 'waits', Workers must be 1 (the engine hands messages back"
+                      + " on one worker only). is ignored: it is dropped and counted in the node's log, not an"
+                      + " error, also with several workers. For a far end that allows one"
+                      + " connection per key, or to keep a reconnect loop from opening a second"
+                      + " stream.")
           String whileOpen) {
 
     /** The settings of before a message could wait for an open stream. */
@@ -342,15 +344,29 @@ public class HttpRequestNode
     return n == null ? 0 : n.get();
   }
 
-  /** A stream of this node's opens: counted until {@link #closed}. */
+  private static java.util.concurrent.atomic.AtomicInteger counter(String nodeId) {
+    // never removed: a node id's counter stays, so a slot is always taken and given back on one
+    return OPEN.computeIfAbsent(nodeId, k -> new java.util.concurrent.atomic.AtomicInteger());
+  }
+
+  /** A stream of this node's opens (opens another): counted until {@link #closed}. */
   static void opened(String nodeId) {
-    if (OPEN.computeIfAbsent(nodeId, k -> new java.util.concurrent.atomic.AtomicInteger())
-            .getAndIncrement()
-        == 0) IGNORED.remove(nodeId);
+    if (counter(nodeId).getAndIncrement() == 0) IGNORED.remove(nodeId);
+  }
+
+  /**
+   * Takes the node's one slot for a call that may open a stream (waits, is ignored): false while a
+   * stream of it is open or another worker's call holds the slot. Checked and taken in one step, so
+   * messages on several workers at once make one call.
+   */
+  static boolean claim(String nodeId) {
+    if (!counter(nodeId).compareAndSet(0, 1)) return false;
+    IGNORED.remove(nodeId);
+    return true;
   }
 
   static void closed(String nodeId) {
-    OPEN.computeIfPresent(nodeId, (k, n) -> n.decrementAndGet() <= 0 ? null : n);
+    counter(nodeId).decrementAndGet();
   }
 
   /** The Method choice that reads the method from the message. */
@@ -535,23 +551,37 @@ public class HttpRequestNode
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config config = host.config();
-    if ("stream".equals(config.answerAs()) && !host.simulating()) {
-      String nodeId = host.node().id();
-      int open = open(nodeId);
-      if (open > 0 && WAITS.equals(config.whileOpen())) return Outputs.notYet(in, WAIT_RECALL);
-      if (open > 0 && IS_IGNORED.equals(config.whileOpen())) {
-        long n =
-            IGNORED
-                .computeIfAbsent(nodeId, k -> new java.util.concurrent.atomic.AtomicLong())
-                .incrementAndGet();
-        host.log()
-            .info(
-                "Ignored: an answer this node streams is still open ("
-                    + n
-                    + " ignored since it opened).");
-        return Outputs.none();
-      }
+    String nodeId = host.node().id();
+    boolean oneAtATime =
+        "stream".equals(config.answerAs())
+            && !host.simulating()
+            && (WAITS.equals(config.whileOpen()) || IS_IGNORED.equals(config.whileOpen()));
+    if (oneAtATime && !claim(nodeId)) {
+      if (WAITS.equals(config.whileOpen())) return Outputs.notYet(in, WAIT_RECALL);
+      long n =
+          IGNORED
+              .computeIfAbsent(nodeId, k -> new java.util.concurrent.atomic.AtomicLong())
+              .incrementAndGet();
+      host.log()
+          .info(
+              "Ignored: an answer this node streams is still open ("
+                  + n
+                  + " ignored since it opened).");
+      return Outputs.none();
     }
+    boolean[] handed = {false};
+    try {
+      return call(in, config, host, oneAtATime, handed);
+    } finally {
+      // the slot taken above goes back on every way out that opened no stream (an error, another
+      // status, a failure): a stream gives it back when it ends
+      if (oneAtATime && !handed[0]) closed(nodeId);
+    }
+  }
+
+  private Outputs call(
+      Message in, Config config, NodeHost<Config> host, boolean claimed, boolean[] handed)
+      throws NodeError {
     Prepared prepared = prepare(in, config, host, false);
     String method = prepared.method();
     HttpRequest.Builder builder = prepared.builder();
@@ -580,7 +610,7 @@ public class HttpRequestNode
               : pool.client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
       boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
       if (streaming && (ok || Boolean.TRUE.equals(config.anyStatusIsNormal()))) {
-        Outputs o = stream(in, config, renderedUrl, response, pool, seconds, host);
+        Outputs o = stream(in, config, renderedUrl, response, pool, seconds, host, claimed, handed);
         handedOver = true;
         return o;
       }
@@ -843,7 +873,9 @@ public class HttpRequestNode
       HttpResponse<java.io.InputStream> response,
       Pool pool,
       int seconds,
-      NodeHost<Config> host)
+      NodeHost<Config> host,
+      boolean claimed,
+      boolean[] handed)
       throws NodeError {
     String resultPath =
         config.resultPath() == null || config.resultPath().isBlank() ? "payload" : config.resultPath();
@@ -895,7 +927,8 @@ public class HttpRequestNode
         () -> {
           if (counted.compareAndSet(true, false)) closed(nodeId);
         };
-    opened(nodeId);
+    if (!claimed) opened(nodeId); // a claimed call holds its slot already
+    handed[0] = true; // from here the stream (or its give-up) gives the slot back
     java.util.concurrent.atomic.AtomicBoolean taken = new java.util.concurrent.atomic.AtomicBoolean();
     Thread giveUp =
         Thread.ofVirtual()
