@@ -307,14 +307,23 @@ class HttpRequestStreamTest {
     return holding(whileOpen, 1, "/hold");
   }
 
+  /**
+   * The id of this test's HTTP Request: its own, as the node's open streams are counted by node id
+   * for the whole process and other tests in this JVM use "get" (a proxy whose stream is still
+   * being let go would otherwise hold this test's slot).
+   */
+  String get = "get";
+
   StreamFlows holding(String whileOpen, int workers, String path) {
+    get = "get-" + java.util.UUID.randomUUID();
+    assertThat(HttpRequestNode.open(get)).isZero();
     var config = new java.util.HashMap<String, Object>();
     config.put("url", base + path);
     config.put("answerAs", "stream");
     if (whileOpen != null) config.put("whileOpen", whileOpen);
     return new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
         .node(
-            "get",
+            get,
             "http-request",
             config,
             new com.modcron.engine.configuration.EngineSettings(
@@ -322,10 +331,10 @@ class HttpRequestStreamTest {
         .node("buffer", "stream-buffer", Map.of("markEnd", "no"))
         .sink("out")
         .sink("error")
-        .wire("start", "out", "get")
-        .pipe("get", "stream", "buffer", "in")
+        .wire("start", "out", get)
+        .pipe(get, "stream", "buffer", "in")
         .wire("buffer", "out", "out")
-        .wire("get", "error", "error")
+        .wire(get, "error", "error")
         .wire("buffer", "error", "error");
   }
 
@@ -371,7 +380,7 @@ class HttpRequestStreamTest {
     holdEnd.countDown();
     // once the open stream has ended, a message opens one again
     long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-    while (HttpRequestNode.open("get") > 0 && System.nanoTime() < until) Thread.sleep(20);
+    while (HttpRequestNode.open(get) > 0 && System.nanoTime() < until) Thread.sleep(20);
     f.fire(Map.of());
     assertThat(StreamFlows.await("out", Duration.ofSeconds(20)).payload().get("text").asString())
         .isEqualTo("call 2");
@@ -431,6 +440,67 @@ class HttpRequestStreamTest {
   }
 
   @Test
+  void aRedeployThatChangesTheNodeEndsItsOpenStreamAndANewMessageCallsAgain() throws Exception {
+    // the count lives as long as the stream: a deploy that changes the node takes its stream
+    // down (after the grace), and the new node's next message opens a stream again
+    f = holding("is ignored", 1, "/hold");
+    f.deploy();
+    f.fire(Map.of());
+    StreamFlows.await("out", Duration.ofSeconds(20));
+    assertThat(HttpRequestNode.open(get)).isEqualTo(1);
+    // the same node, its time limit changed: a changed config, so it restarts
+    f.nodes.replaceAll(n ->
+        n.id().equals(get)
+            ? new com.modcron.engine.configuration.Node(
+                n.id(),
+                n.inboxId(),
+                n.name(),
+                n.type(),
+                ((tools.jackson.databind.node.ObjectNode) n.config().deepCopy())
+                    .put("timeoutSeconds", 29),
+                n.engineSettings(),
+                n.position(),
+                n.primaryId(),
+                n.createdAt(),
+                n.dismissedHints())
+            : n);
+    f.deploy();
+    long until = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    while (HttpRequestNode.open(get) > 0 && System.nanoTime() < until) Thread.sleep(50);
+    assertThat(HttpRequestNode.open(get)).isZero();
+    f.fire(Map.of());
+    assertThat(StreamFlows.await("out", Duration.ofSeconds(20)).payload().get("text").asString())
+        .isEqualTo("call 2");
+    holdEnd.countDown();
+  }
+
+  @Test
+  void aStreamThatIsNotOpenedGivesTheSlotBackAtOnce() throws Exception {
+    // its output connected to nothing: the answer comes, but no stream runs; the next message
+    // calls again at once, not after the time limit (30 s)
+    get = "get-" + java.util.UUID.randomUUID();
+    f =
+        new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
+            .node(
+                get,
+                "http-request",
+                Map.of("url", base + "/hold", "answerAs", "stream", "whileOpen", "is ignored"))
+            .sink("error")
+            .wire("start", "out", get)
+            .wire(get, "error", "error");
+    f.deploy();
+    holdEnd.countDown();
+    f.fire(Map.of());
+    long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (holdCalls.get() < 1 && System.nanoTime() < until) Thread.sleep(20);
+    while (HttpRequestNode.open(get) > 0 && System.nanoTime() < until) Thread.sleep(20);
+    assertThat(HttpRequestNode.open(get)).as("slot still held").isZero();
+    f.fire(Map.of());
+    while (holdCalls.get() < 2 && System.nanoTime() < until) Thread.sleep(20);
+    assertThat(holdCalls.get()).isEqualTo(2);
+  }
+
+  @Test
   void aCallThatOpensNoStreamGivesTheSlotBack() throws Exception {
     // a 404 opens no stream: the next message calls again rather than being ignored for ever
     f = holding("is ignored", 2, "/missing");
@@ -439,7 +509,7 @@ class HttpRequestStreamTest {
     StreamFlows.await("error", Duration.ofSeconds(20));
     f.fire(Map.of());
     StreamFlows.await("error", Duration.ofSeconds(20));
-    assertThat(HttpRequestNode.open("get")).isZero();
+    assertThat(HttpRequestNode.open(get)).isZero();
   }
 
   @Test

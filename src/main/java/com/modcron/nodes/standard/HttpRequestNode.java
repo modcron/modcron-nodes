@@ -1063,6 +1063,23 @@ public class HttpRequestNode
               }
 
               /**
+               * The stream was not opened (no room for another, nothing connected, the node or a
+               * reader stopping): the answer and the slot are let go at once, not after the time
+               * limit, so a node that waits for or ignores new messages while a stream is open does
+               * not keep doing so for a stream that never ran.
+               */
+              @Override
+              public Outputs refused(String why, com.modcron.node.WriterContext ctx) {
+                if (taken.compareAndSet(false, true)) {
+                  giveUp.interrupt();
+                  closeQuietly(response.body());
+                  release(pool);
+                  done.run();
+                }
+                return Outputs.none();
+              }
+
+              /**
                * The answer broke off: the error leaves from the message that asked, unchanged, with
                * the answer's head, the bytes and the seconds in its details, in place of the
                * engine's copy from the stream's origin. A failure elsewhere in the stream is that
