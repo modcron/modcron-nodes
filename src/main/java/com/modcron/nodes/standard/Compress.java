@@ -152,8 +152,8 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
               showWhen = "operation=decompress",
               help =
                   "For messages: the most the decompressed data may be, in MiB, 1 to 256, default"
-                      + " 16, which the smallest server holds twice over while an earlier result is"
-                      + " still on its way. A larger result needs a server with the memory for it:"
+                      + " 16. The result is passed on whole, so on a small server don't hand a script (a"
+                      + " Function node, say) texts over about a megabyte. A larger result needs a server with the memory for it:"
                       + " the draft warns when this is more than the server gives a node. Data that decompresses to more goes to the error output, naming this"
                       + " setting. A stream has no such limit: it flows at the pipe's pace. On"
                       + " both, data may not decompress to more than 1,000 times its compressed"
