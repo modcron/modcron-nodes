@@ -54,9 +54,9 @@ public final class TransformSmallHeapMain {
         case "text-to-attachment-ascii" -> text(op("text-to-attachment"), lines(size, true), n);
         case "attachment-to-base64" -> attachment(op("attachment-to-base64"), random(size), n);
         case "attachment-to-text" ->
-            attachment(op("attachment-to-text"), lines(size, false).getBytes(StandardCharsets.UTF_8), n);
+            attachment(op("attachment-to-text"), lineBytes(size, false), n);
         case "attachment-to-text-ascii" ->
-            attachment(op("attachment-to-text"), lines(size, true).getBytes(StandardCharsets.UTF_8), n);
+            attachment(op("attachment-to-text"), lineBytes(size, true), n);
         default -> throw new IllegalArgumentException(mode);
       }
     } catch (OutOfMemoryError e) {
@@ -98,6 +98,21 @@ public final class TransformSmallHeapMain {
       used += len;
     }
     return b.toString();
+  }
+
+  /** The same lines as UTF-8 bytes, made without the text (so the input costs only its bytes). */
+  static byte[] lineBytes(int bytes, boolean ascii) {
+    byte[] out = new byte[bytes];
+    int at = 0;
+    for (int k = 0; ; k++) {
+      byte[] line =
+          String.format("line %06d %s some text 0123456789%n", k % 1_000_000, ascii ? "E" : "\u20ac")
+              .getBytes(StandardCharsets.UTF_8);
+      if (at + line.length > bytes) break;
+      System.arraycopy(line, 0, out, at, line.length);
+      at += line.length;
+    }
+    return java.util.Arrays.copyOf(out, at);
   }
 
   /** A list of texts of 64 KiB, each with a character outside Latin-1, about {@code bytes} of UTF-8. */

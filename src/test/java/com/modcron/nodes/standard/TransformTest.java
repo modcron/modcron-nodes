@@ -122,6 +122,40 @@ class TransformTest {
         .hasMessageContaining("not UTF-8");
   }
 
+  /** Encoded once into an array of the counted length: the same bytes as getBytes, lone surrogates too. */
+  @Test
+  void utf8OfTheCountedLengthIsWhatGetBytesWrites() {
+    for (String s :
+        new String[] {
+          "", "abc", "h\u00e9llo", "\u20ac 5", "\uD83D\uDE00!", "a\uD83Db", "\uDE00", "x\uD83D"
+        }) {
+      byte[] expected = s.getBytes(StandardCharsets.UTF_8);
+      assertThat(Transform.utf8Length(s)).as(s).isEqualTo(expected.length);
+      assertThat(Transform.utf8(s, Transform.utf8Length(s))).as(s).containsExactly(expected);
+    }
+  }
+
+  @Test
+  void base64AroundTextOutsideLatin1AndWithWhitespace() throws Exception {
+    String s = "\u20ac caf\u00e9 \uD83D\uDE00\n";
+    String encoded = text("base64-encode", s);
+    assertThat(encoded)
+        .isEqualTo(java.util.Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8)));
+    assertThat(text("base64url-encode", s))
+        .isEqualTo(
+            java.util.Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString(s.getBytes(StandardCharsets.UTF_8)));
+    String spaced = encoded.substring(0, 5) + " \n\t" + encoded.substring(5) + "\r\n";
+    assertThat(text("base64-decode", spaced)).isEqualTo(s);
+    assertThat(text("base64url-decode", text("base64url-encode", s))).isEqualTo(s);
+    assertThat(text("base64-encode", "")).isEmpty();
+    assertThatThrownBy(() -> text("base64-decode", "aGk\u20ac="))
+        .isInstanceOf(NodeError.class)
+        .hasMessageContaining("base64-decode")
+        .hasMessageContaining("20ac");
+  }
+
   @Test
   void badInputGoesToTheErrorOutput() {
     assertThatThrownBy(() -> text("base64-decode", "!!!"))

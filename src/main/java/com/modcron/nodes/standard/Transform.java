@@ -20,7 +20,11 @@ import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -170,13 +174,10 @@ public class Transform implements ProcessNode<Transform.Config> {
     try {
       if (READS_ATTACHMENT.contains(op)) {
         Attachment a = attachment(in, c);
-        byte[] bytes = a.bytesDoNotModify();
-        JsonNode result =
-            op.equals("attachment-to-text")
-                ? text(utf8(bytes, "The attachment '" + a.name() + "'"))
-                : text(Base64.getEncoder().encodeToString(bytes));
-        return Outputs.to(
-            "out", Path.parse(blank(c.targetPath()) ? "payload" : target).write(in, result));
+        String to = blank(c.targetPath()) ? "payload" : target;
+        return op.equals("attachment-to-text")
+            ? attachmentToText(in, host, a, to)
+            : attachmentToBase64(in, host, a, to);
       }
       JsonNode value = Path.parse(source).read(in);
       if (value == null || value.isNull()) {
@@ -193,26 +194,22 @@ public class Transform implements ProcessNode<Transform.Config> {
         if (blank(c.attachmentName())) {
           throw new NodeError("An attachment name is required");
         }
-        byte[] bytes =
-            op.equals("text-to-attachment")
-                ? s.getBytes(StandardCharsets.UTF_8)
-                : Base64.getDecoder().decode(stripWhitespace(s));
         String type = blank(c.contentType()) ? "text/plain; charset=utf-8" : c.contentType();
-        return Outputs.to("out", in.withAttachment(c.attachmentName(), type, bytes));
+        return op.equals("text-to-attachment")
+            ? textToAttachment(in, host, s, source, c.attachmentName(), type)
+            : base64ToAttachment(in, host, s, source, c.attachmentName(), type);
+      }
+      switch (op) {
+        case "base64-encode", "base64url-encode" -> {
+          return encode(in, host, s, source, target, op.equals("base64url-encode"));
+        }
+        case "base64-decode", "base64url-decode" -> {
+          return decode(in, host, s, source, target, op.equals("base64url-decode"));
+        }
+        default -> {}
       }
       JsonNode result =
           switch (op) {
-            case "base64-encode" ->
-                text(Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8)));
-            case "base64-decode" ->
-                text(utf8(Base64.getDecoder().decode(stripWhitespace(s)), "The decoded value"));
-            case "base64url-encode" ->
-                text(
-                    Base64.getUrlEncoder()
-                        .withoutPadding()
-                        .encodeToString(s.getBytes(StandardCharsets.UTF_8)));
-            case "base64url-decode" ->
-                text(utf8(Base64.getUrlDecoder().decode(stripWhitespace(s)), "The decoded value"));
             case "hex-encode" -> text(HexFormat.of().formatHex(s.getBytes(StandardCharsets.UTF_8)));
             case "hex-decode" ->
                 text(utf8(HexFormat.of().parseHex(stripWhitespace(s)), "The decoded value"));
@@ -358,6 +355,321 @@ public class Transform implements ProcessNode<Transform.Config> {
       System.arraycopy(b, off, into, at, len);
       at += len;
     }
+  }
+
+  // ------------------------------------------------- text, bytes and base64, with their memory
+
+  /**
+   * Text to base64: the text is encoded to UTF-8 a piece at a time straight into the base64 bytes
+   * (one array of the exact length, no array of the whole text's UTF-8), then the string made from
+   * them (Latin-1, one byte a character).
+   */
+  private static Outputs encode(
+      Message in, NodeHost<Config> host, String s, String source, String target, boolean url)
+      throws NodeError {
+    String op = url ? "base64url-encode" : "base64-encode";
+    long e = base64Length(utf8Length(s), url);
+    if (e > MAX_ARRAY) {
+      throw new NodeError(
+          "Cannot " + op + ": the text at " + source + " is more than one text can hold as base64");
+    }
+    MemoryLease lease =
+        reserve(
+            host,
+            op,
+            "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
+            MemoryEstimate.bytes(e) + latin1(e));
+    try {
+      byte[] out = new byte[(int) e];
+      Base64.Encoder encoder = url ? Base64.getUrlEncoder().withoutPadding() : Base64.getEncoder();
+      try (OutputStream base64 = encoder.wrap(new Filling(out))) {
+        CharsetEncoder utf8 = utf8Encoder();
+        CharBuffer from = CharBuffer.wrap(s);
+        ByteBuffer piece = ByteBuffer.allocate(48 * 1024);
+        CoderResult r;
+        do {
+          r = utf8.encode(from, piece, true);
+          base64.write(piece.array(), 0, piece.position());
+          piece.clear();
+        } while (r.isOverflow());
+        while (utf8.flush(piece).isOverflow()) {
+          base64.write(piece.array(), 0, piece.position());
+          piece.clear();
+        }
+        base64.write(piece.array(), 0, piece.position());
+      } catch (java.io.IOException never) {
+        throw new java.io.UncheckedIOException(never); // an array is written
+      }
+      String encoded = new String(out, StandardCharsets.ISO_8859_1);
+      return Outputs.to("out", Path.parse(target).write(in, text(encoded)));
+    } catch (RuntimeException ex) {
+      lease.close();
+      throw ex;
+    }
+  }
+
+  /**
+   * Base64 to text: the base64 characters as bytes (whitespace left out, one array), the decoded
+   * bytes, and the string made from them.
+   */
+  private static Outputs decode(
+      Message in, NodeHost<Config> host, String s, String source, String target, boolean url)
+      throws NodeError {
+    String op = url ? "base64url-decode" : "base64-decode";
+    long m = s.length() - whitespace(s);
+    long d = decodedLength(m);
+    MemoryLease lease =
+        reserve(
+            host,
+            op,
+            "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
+            MemoryEstimate.bytes(m) + MemoryEstimate.bytes(d) + stringFromUtf8(d));
+    try {
+      byte[] bytes =
+          (url ? Base64.getUrlDecoder() : Base64.getDecoder()).decode(base64Bytes(s, (int) m));
+      String decoded = utf8Text(bytes, "The decoded value");
+      return Outputs.to("out", Path.parse(target).write(in, text(decoded)));
+    } catch (RuntimeException | NodeError ex) {
+      lease.close();
+      throw ex;
+    }
+  }
+
+  /** Text to an attachment: the UTF-8 bytes in one array of the exact length, kept without a copy. */
+  private static Outputs textToAttachment(
+      Message in, NodeHost<Config> host, String s, String source, String name, String type)
+      throws NodeError {
+    long b = utf8Length(s);
+    MemoryLease lease =
+        reserve(
+            host,
+            "text-to-attachment",
+            "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
+            MemoryEstimate.bytes(b));
+    try {
+      return Outputs.to("out", withAttachment(in, lease, name, type, utf8(s, b)));
+    } catch (RuntimeException ex) {
+      lease.close();
+      throw ex;
+    }
+  }
+
+  /** Base64 to an attachment: the base64 characters as bytes, and the decoded bytes, kept without a copy. */
+  private static Outputs base64ToAttachment(
+      Message in, NodeHost<Config> host, String s, String source, String name, String type)
+      throws NodeError {
+    long m = s.length() - whitespace(s);
+    MemoryLease lease =
+        reserve(
+            host,
+            "base64-to-attachment",
+            "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
+            MemoryEstimate.bytes(m) + MemoryEstimate.bytes(decodedLength(m)));
+    try {
+      byte[] bytes = Base64.getDecoder().decode(base64Bytes(s, (int) m));
+      return Outputs.to("out", withAttachment(in, lease, name, type, bytes));
+    } catch (RuntimeException ex) {
+      lease.close();
+      throw ex;
+    }
+  }
+
+  /** An attachment to base64: the encoded bytes and the string made from them (Latin-1). */
+  private static Outputs attachmentToBase64(
+      Message in, NodeHost<Config> host, Attachment a, String target) throws NodeError {
+    byte[] bytes = a.bytesDoNotModify();
+    long e = base64Length(bytes.length, false);
+    if (e > MAX_ARRAY) {
+      throw new NodeError(
+          "Cannot attachment-to-base64: the attachment '"
+              + a.name()
+              + "' is "
+              + Sizes.bytes(bytes.length)
+              + ", more than one text can hold as base64");
+    }
+    MemoryLease lease =
+        reserve(
+            host,
+            "attachment-to-base64",
+            "the attachment '" + a.name() + "' (" + Sizes.bytes(bytes.length) + ")",
+            MemoryEstimate.bytes(e) + latin1(e));
+    try {
+      return Outputs.to(
+          "out", Path.parse(target).write(in, text(Base64.getEncoder().encodeToString(bytes))));
+    } catch (RuntimeException ex) {
+      lease.close();
+      throw ex;
+    }
+  }
+
+  /** An attachment to text: checked as UTF-8 first, then the string made from it. */
+  private static Outputs attachmentToText(
+      Message in, NodeHost<Config> host, Attachment a, String target) throws NodeError {
+    byte[] bytes = a.bytesDoNotModify();
+    String what = "The attachment '" + a.name() + "'";
+    MemoryLease lease =
+        reserve(
+            host,
+            "attachment-to-text",
+            "the attachment '" + a.name() + "' (" + Sizes.bytes(bytes.length) + ")",
+            stringFromUtf8(bytes, what));
+    try {
+      return Outputs.to("out", Path.parse(target).write(in, text(new String(bytes, StandardCharsets.UTF_8))));
+    } catch (RuntimeException ex) {
+      lease.close();
+      throw ex;
+    }
+  }
+
+  /**
+   * The message with the bytes as an attachment, without a copy: the engine counts them as held
+   * until the message is sent. On a host without a server (a hand-written test host) a plain one.
+   */
+  private static Message withAttachment(
+      Message in, MemoryLease lease, String name, String type, byte[] bytes) {
+    try {
+      return in.withAttachment(lease.attachment(name, type, bytes));
+    } catch (UnsupportedOperationException noServer) {
+      return in.withAttachment(name, type, bytes);
+    }
+  }
+
+  /** A string of this many Latin-1 characters (one byte each), such as base64. */
+  static long latin1(long chars) {
+    return MemoryEstimate.bytes(chars) + 24;
+  }
+
+  /** The length of base64 for this many bytes (no padding for base64url). */
+  static long base64Length(long bytes, boolean url) {
+    return url ? (4 * bytes + 2) / 3 : 4 * ((bytes + 2) / 3);
+  }
+
+  /** The most bytes this many base64 characters decode to. */
+  static long decodedLength(long chars) {
+    return 3 * ((chars + 3) / 4);
+  }
+
+  /**
+   * The length of a string in UTF-8, as {@code getBytes(UTF_8)} writes it (a lone surrogate as one
+   * '?').
+   */
+  static long utf8Length(String s) {
+    long n = 0;
+    int len = s.length();
+    for (int i = 0; i < len; i++) {
+      char c = s.charAt(i);
+      if (c < 0x80) n++;
+      else if (c < 0x800) n += 2;
+      else if (Character.isHighSurrogate(c)
+          && i + 1 < len
+          && Character.isLowSurrogate(s.charAt(i + 1))) {
+        n += 4;
+        i++;
+      } else if (Character.isSurrogate(c)) n++;
+      else n += 3;
+    }
+    return n;
+  }
+
+  /**
+   * The UTF-8 bytes of a string of that length, written once into an array of that length.
+   * ({@code getBytes} makes an array of three bytes a character first for text outside Latin-1,
+   * then copies it.) A lone surrogate becomes '?', as with {@code getBytes}.
+   */
+  static byte[] utf8(String s, long length) {
+    byte[] out = new byte[Math.toIntExact(length)];
+    CharsetEncoder encoder = utf8Encoder();
+    ByteBuffer to = ByteBuffer.wrap(out);
+    CoderResult r = encoder.encode(CharBuffer.wrap(s), to, true);
+    if (!r.isUnderflow() || !encoder.flush(to).isUnderflow() || to.hasRemaining()) {
+      throw new IllegalStateException("UTF-8 length miscounted"); // never: counted above
+    }
+    return out;
+  }
+
+  /** UTF-8 as {@code getBytes} writes it: a lone surrogate becomes '?'. */
+  private static CharsetEncoder utf8Encoder() {
+    return StandardCharsets.UTF_8
+        .newEncoder()
+        .onMalformedInput(CodingErrorAction.REPLACE)
+        .onUnmappableCharacter(CodingErrorAction.REPLACE);
+  }
+
+  /** How many whitespace characters a text has (as \s matches them). */
+  private static int whitespace(String s) {
+    int n = 0;
+    for (int i = 0; i < s.length(); i++) if (isSpace(s.charAt(i))) n++;
+    return n;
+  }
+
+  private static boolean isSpace(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == 0x0B || c == '\f' || c == '\r';
+  }
+
+  /**
+   * The base64 characters of a text as bytes, whitespace left out: one array, with no stripped
+   * copy of the text. A character that cannot be base64 is refused as the decoder would.
+   */
+  private static byte[] base64Bytes(String s, int length) {
+    byte[] out = new byte[length];
+    int at = 0;
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (isSpace(c)) continue;
+      if (c > 0xFF) throw new IllegalArgumentException("Illegal base64 character " + Integer.toString(c, 16));
+      out[at++] = (byte) c;
+    }
+    return out;
+  }
+
+  /**
+   * What the string made from these UTF-8 bytes takes while it is made and after, checking first
+   * that they are UTF-8 text (with a small buffer, not a copy). The JDK copies the bytes once; text
+   * outside Latin-1 then takes two bytes a byte while decoding and two bytes a character after.
+   */
+  static long stringFromUtf8(byte[] bytes, String what) throws NodeError {
+    checkUtf8(bytes, what);
+    long chars = 0;
+    boolean ascii = true;
+    boolean latin1 = true;
+    for (byte x : bytes) {
+      int v = x & 0xFF;
+      if (v < 0x80) chars++;
+      else if (v >= 0xC0) {
+        ascii = false;
+        chars += v >= 0xF0 ? 2 : 1; // four bytes: two chars
+        if (v > 0xC3) latin1 = false;
+      }
+    }
+    if (ascii) return latin1(bytes.length);
+    if (latin1) return MemoryEstimate.bytes(bytes.length) + latin1(chars);
+    return MemoryEstimate.bytes(bytes.length) + 2L * bytes.length + MemoryEstimate.text(chars);
+  }
+
+  /** The text of UTF-8 bytes, checked first ({@link #stringFromUtf8(byte[], String)}). */
+  private static String utf8Text(byte[] bytes, String what) throws NodeError {
+    checkUtf8(bytes, what);
+    return new String(bytes, StandardCharsets.UTF_8);
+  }
+
+  private static void checkUtf8(byte[] bytes, String what) throws NodeError {
+    CharsetDecoder decoder =
+        StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+    ByteBuffer from = ByteBuffer.wrap(bytes);
+    CharBuffer into = CharBuffer.allocate(8192);
+    while (true) {
+      CoderResult r = decoder.decode(from, into, true);
+      into.clear();
+      if (r.isError()) {
+        throw new NodeError(
+            what + " is not UTF-8 text; to keep binary data use an attachment operation");
+      }
+      if (r.isUnderflow()) break;
+    }
+    while (decoder.flush(into).isOverflow()) into.clear();
   }
 
   private static Attachment attachment(Message in, Config c) throws NodeError {

@@ -82,6 +82,39 @@ class TransformSmallHeapTest {
     run("json-stringify-text", "12", "2");
   }
 
+  // ---------------------------------------------------------------- base64 and attachments
+
+  @Test
+  void textOutsideLatin1ToBase64OrAnAttachmentIsAResultOrWords() throws Exception {
+    run("base64-encode", "15.9", "2");
+    run("base64-encode", "20");
+    run("text-to-attachment", "15.9", "2");
+    run("text-to-attachment", "20");
+  }
+
+  @Test
+  void largeAttachmentsAndBase64ToTextAreAResultOrWords() throws Exception {
+    run("attachment-to-base64", "32");
+    run("base64-decode", "20");
+    run("attachment-to-text", "20");
+    run("attachment-to-text", "32");
+  }
+
+  /**
+   * Sizes with room to spare: what is given alone depends on the live heap at that moment, which
+   * includes this JVM's own garbage from building the input, so a size at the edge is a result in
+   * one run and words in another (both fine; neither is tested here).
+   */
+  @Test
+  void theSizesThatFitStillGiveResults() throws Exception {
+    allResults(run("text-to-attachment-ascii", "15.9"));
+    allResults(run("text-to-attachment", "8", "2"));
+    allResults(run("base64-encode", "4", "2"));
+    allResults(run("attachment-to-base64", "8", "2"));
+    allResults(run("attachment-to-text", "4", "2"));
+    allResults(run("attachment-to-text-ascii", "8"));
+  }
+
   @Test
   void jsonStringifyOfThreeMibStillGivesAResultTwiceAtOnce() throws Exception {
     allResults(run("json-stringify-text", "3", "2"));
