@@ -108,6 +108,37 @@ class FileReadTest {
     }
   }
 
+  /**
+   * A large file read as text (it is read twice: to count, then to build), with a byte order mark,
+   * pairs of surrogates and a bad byte, comes out whole with its size and count; one over the size
+   * limit is refused in words.
+   */
+  @Test
+  void aLargeTextFileIsReadWholeAndOneOverTheLimitIsRefused() throws Exception {
+    String text = "caf\u00e9 \u20ac \uD83D\uDE00 line\n".repeat(30_000);
+    byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+    java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+    b.write(new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF});
+    b.write(utf8);
+    b.write(0xFF);
+    Files.write(area.resolve("big.txt"), b.toByteArray());
+    try (var h = harness(config("file", "files:big.txt", "readAs", "text"))) {
+      h.send("{}");
+      var p = h.next("out").payload();
+      assertThat(p.get("text").asString()).isEqualTo(text + "\uFFFD");
+      assertThat(p.get("replaced").asLong()).isEqualTo(1);
+      assertThat(p.get("size").asLong()).isEqualTo(b.size());
+    }
+    Files.write(area.resolve("over.txt"), new byte[(int) Sizes.MIB + 1]);
+    try (var h = harness(config("file", "files:over.txt", "readAs", "text", "sizeLimitMib", 1))) {
+      h.send("{}");
+      assertThat(h.nextError().error().what())
+          .isEqualTo(
+              "File files:over.txt is 1.0 MiB, over this node's size limit of 1 MiB: read it as"
+                  + " lines, or raise the limit (at most 256 MiB).");
+    }
+  }
+
   /** Every line of a page, then its page message. */
   record Page(List<Message> lines, Message page, String output) {}
 

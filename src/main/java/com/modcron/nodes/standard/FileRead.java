@@ -38,7 +38,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " the root, such as /mnt/x/a.csv, where the server allows any path. Read"
             + " as 'attachment' (the default) sends the whole file on as an attachment named after"
             + " the file, with {area, path, size, modified} as the payload; 'text' sends it as text"
-            + " in payload.text. Both refuse a file larger than the size limit. 'lines' and"
+            + " in payload.text. Both refuse a file larger than the size limit. Text with characters"
+            + " beyond Latin-1 is held at two bytes a character, twice over while it is made: on a"
+            + " 128 MB server, read such text over about 10 MiB as lines. 'lines' and"
             + " 'chunks' read the file as one page: one message per line ({line, number, path}) or"
             + " per chunk of bytes (an attachment, with {index, offset, size, last, path}), at most"
             + " Limit of them, each marked as Split marks its parts"
@@ -212,6 +214,8 @@ public class FileRead implements ProcessNode<FileRead.Config> {
         case "chunks" -> chunks(in, f, sizeLimit, c, host);
         default -> Outputs.to("out", attachment(in, f, sizeLimit, c, host));
       };
+    } catch (TooLarge e) {
+      throw e.error;
     } catch (IOException e) {
       throw new NodeError(f.text() + " could not be read: " + FileNodes.words(e), e);
     }
@@ -272,37 +276,114 @@ public class FileRead implements ProcessNode<FileRead.Config> {
 
   private static Message text(Message in, FileRef f, long limit, Config c, NodeHost<Config> host)
       throws NodeError, IOException {
-    // the bytes, the builder (sized from the file, so it never grows twice over) and the string:
-    // three times the file for text that is Latin-1 in memory; asked for again, twice more, when a
-    // character beyond Latin-1 makes the builder and the string two bytes a character
-    long size = Math.min(f.size(), limit + 1);
-    MemoryLease lease =
-        WorkWait.reserve(host.memory(), MemoryEstimate.bytes(size) + 2 * size, HINT);
-    byte[] bytes = whole(f, limit, "read it as lines, or raise the limit (at most 256 MiB).");
+    String instead = "read it as lines, or raise the limit (at most 256 MiB).";
+    long size = f.size();
+    if (size > limit) throw tooLarge(f, size, limit, instead);
     Charset cs = TextDecoding.charset(c.encoding());
-    // a character is never more than a byte of the file, so this many characters are enough
-    StringBuilder sb = new StringBuilder(bytes.length);
-    long replaced;
-    boolean wide = false;
-    try (var r = new TextDecoding.CountingReader(new java.io.ByteArrayInputStream(bytes), cs)) {
-      char[] b = new char[8192];
-      for (int n; (n = r.read(b, 0, b.length)) > 0; ) {
-        if (!wide)
-          for (int i = 0; i < n; i++)
-            if (b[i] > 0xFF) {
-              wide = true;
-              lease.grow(2 * size);
-              break;
-            }
-        sb.append(b, 0, n);
-      }
-      replaced = r.replaced();
+    // read twice, keeping no bytes: the first time counts the characters (and whether one is beyond
+    // Latin-1), so only the builder of exactly that size and the text it makes are asked for
+    LargeText.Measure m;
+    long read;
+    try (Limited s = new Limited(f.read(), f, limit, instead);
+        var r = new TextDecoding.CountingReader(s, cs)) {
+      m = LargeText.measure(new WithoutBom(r));
+      read = s.count;
     }
-    if (!sb.isEmpty() && sb.charAt(0) == '\uFEFF') sb.deleteCharAt(0);
-    ObjectNode p = about(f, bytes.length, host);
-    p.put("text", sb.toString());
+    // the lease is not closed here, the server takes it back with the handler
+    WorkWait.reserve(host.memory(), m.building(), HINT);
+    String text;
+    long replaced;
+    try (Limited s = new Limited(f.read(), f, limit, instead);
+        var r = new TextDecoding.CountingReader(s, cs)) {
+      text = LargeText.build(new WithoutBom(r), m);
+      replaced = r.replaced();
+      if (s.count != read || text.length() != m.chars())
+        throw new NodeError("File " + f.text() + " changed while it was read: nothing was sent; read it again.");
+    } catch (LargeText.Changed e) {
+      throw new NodeError("File " + f.text() + " changed while it was read: nothing was sent; read it again.", e);
+    }
+    ObjectNode p = about(f, read, host);
+    p.put("text", text);
     p.put("replaced", replaced);
     return in.withPayload(p);
+  }
+
+  /** The file's bytes, refused in words past the limit; counts them. */
+  private static final class Limited extends java.io.FilterInputStream {
+    private final FileRef f;
+    private final long limit;
+    private final String instead;
+    long count;
+
+    Limited(InputStream in, FileRef f, long limit, String instead) {
+      super(in);
+      this.f = f;
+      this.limit = limit;
+      this.instead = instead;
+    }
+
+    @Override
+    public int read() throws IOException {
+      byte[] one = new byte[1];
+      return read(one, 0, 1) < 0 ? -1 : one[0] & 0xFF;
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      int n = super.read(b, off, len);
+      if (n > 0) {
+        count += n;
+        if (count > limit) {
+          long size = count;
+          try {
+            size = Math.max(count, f.size());
+          } catch (NodeError e) {
+            // the count read so far
+          }
+          throw new TooLarge(tooLarge(f, size, limit, instead));
+        }
+      }
+      return n;
+    }
+  }
+
+  /** A file over the size limit, found while it is read. */
+  private static final class TooLarge extends IOException {
+    private static final long serialVersionUID = 1L;
+    final transient NodeError error;
+
+    TooLarge(NodeError error) {
+      super(error.getMessage());
+      this.error = error;
+    }
+  }
+
+  /** The characters, without a byte order mark at the start. */
+  private static final class WithoutBom extends java.io.Reader {
+    private final java.io.Reader in;
+    private boolean started;
+
+    WithoutBom(java.io.Reader in) {
+      this.in = in;
+    }
+
+    @Override
+    public int read(char[] b, int off, int len) throws IOException {
+      int n = in.read(b, off, len);
+      if (!started && n > 0) {
+        started = true;
+        if (b[off] == '\uFEFF') {
+          System.arraycopy(b, off + 1, b, off, n - 1);
+          return n - 1 == 0 ? read(b, off, len) : n - 1;
+        }
+      }
+      return n;
+    }
+
+    @Override
+    public void close() throws IOException {
+      in.close();
+    }
   }
 
   // ---------------------------------------------------------------- stream
