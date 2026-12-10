@@ -4,11 +4,13 @@ package com.modcron.nodes.standard;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.NodeType;
 import com.modcron.node.Outputs;
+import com.modcron.node.Overloaded;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
@@ -49,7 +51,12 @@ import tools.jackson.databind.node.ObjectNode;
             + " always a list of its values, every other header is text (repeats joined with a"
             + " comma and a space); the body is parsed as JSON when it is JSON. A reply with a status outside 200 to 299 goes to"
             + " the error output with the answer attached, unless 'Treat other statuses as normal'"
-            + " is on. An answer over 10 MB is an error. Network failures, a bad URL, a missing"
+            + " is on. An answer over 10 MB is an error. A JSON answer is read into a value only"
+            + " when the server has the working memory for it, about "
+            + Json.COPIES * Json.TREE_FACTOR
+            + " times its length (the value, and its copies as the message moves on; on a 128 MB"
+            + " server, about 1 to 1.5 MB of small records); otherwise it goes to the error output in"
+            + " words saying the request was received. Network failures, a bad URL, a missing"
             + " secret and the time limit also go to the error output. If the server drops the"
             + " connection before any answer, a GET or a HEAD is sent again by Java's own client,"
             + " up to 5 attempts within moments (it only reads, and the setting is Java's, not"
@@ -647,7 +654,7 @@ public class HttpRequestNode
       if (!handedOver) release(pool);
     }
 
-    Message out = result(in, response, responseBody, config);
+    Message out = result(in, response, responseBody, config, host, method);
     boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
     if (!ok && !Boolean.TRUE.equals(config.anyStatusIsNormal())) {
       return Outputs.error(out, "The server answered " + response.statusCode());
@@ -759,8 +766,19 @@ public class HttpRequestNode
     return new Prepared(method, renderedUrl, builder, body, hasType);
   }
 
-  /** The message with the whole answer (status, headers, body) at the result path. */
-  static Message result(Message in, HttpResponse<?> response, String responseBody, Config config)
+  /**
+   * The message with the whole answer (status, headers, body) at the result path. A JSON body is
+   * parsed into a value with its memory reserved first ({@link Json#treeEstimate}); the lease is
+   * left open for the engine to give back once the message is sent. With no room the answer is
+   * refused in words that say the request was received.
+   */
+  static Message result(
+      Message in,
+      HttpResponse<?> response,
+      String responseBody,
+      Config config,
+      NodeHost<Config> host,
+      String method)
       throws NodeError {
     ObjectNode result = JSON.createObjectNode();
     result.put("status", response.statusCode());
@@ -769,9 +787,11 @@ public class HttpRequestNode
     String type = response.headers().firstValue("content-type").orElse("").toLowerCase();
     JsonNode parsed = null;
     if (type.contains("json") && !responseBody.isEmpty()) {
+      MemoryLease lease = reserveTree(host, response.statusCode(), responseBody.length(), method);
       try {
         parsed = JSON.readTree(responseBody);
       } catch (RuntimeException e) {
+        lease.close(); // kept as text: nothing large was built
         if (Json.isTooDeep(e)) {
           throw new NodeError("The answer is " + Json.TOO_DEEP_TEXT, e);
         }
@@ -795,6 +815,35 @@ public class HttpRequestNode
       throw new NodeError("Cannot write the answer: " + Why.of(e), e);
     }
     return out;
+  }
+
+  /**
+   * Reserves the value a JSON answer of this many characters is parsed into, waiting for room while
+   * nothing is held (the node holds no other reservation); no room: words that say the server
+   * answered, so the request was received and may have been carried out.
+   */
+  static MemoryLease reserveTree(NodeHost<Config> host, int status, long chars, String method)
+      throws NodeError {
+    long bytes = Json.treeEstimate(chars);
+    try {
+      return WorkWait.reserve(host.memory(), bytes, "");
+    } catch (Overloaded e) {
+      throw new NodeError(
+          "The server answered "
+              + status
+              + " with "
+              + Sizes.count(chars)
+              + " characters of JSON, but HTTP Request has no working memory to read them into a"
+              + " value now: it needs "
+              + Sizes.bytes(bytes)
+              + ". "
+              + e.getMessage()
+              + " The "
+              + method
+              + " request was received by the server and may have been carried out: check before"
+              + " sending it again.",
+          e);
+    }
   }
 
   /**

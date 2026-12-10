@@ -107,7 +107,7 @@ final class HttpRequestStreamBody {
         }
         text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
       }
-      Message out = HttpRequestNode.result(origin, response, text, config);
+      Message out = HttpRequestNode.result(origin, response, text, config, host, p.method());
       if (!normal) {
         // refused: in words, and the stream fails so nothing after it takes the body as sent
         throw new NodeError(
