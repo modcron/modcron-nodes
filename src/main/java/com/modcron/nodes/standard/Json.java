@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.MemoryEstimate;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
@@ -19,6 +20,28 @@ final class Json {
 
   /** What a sender is told when its JSON is too deep. */
   static final String TOO_DEEP_TEXT = "nested deeper than " + MAX_NESTING_DEPTH + " levels";
+
+  /**
+   * What a value parsed from JSON text takes, per character of the text. {@link
+   * MemoryEstimate#jsonText} says 12; a list of small records such as {@code {"i":1,"v":"ab"}}
+   * measured 13.7 after a collection (4 MiB of text, Serial, compressed pointers), so a node that
+   * parses such lists in bulk reserves the larger figure.
+   */
+  static final int TREE_FACTOR = 14;
+
+  /** The value and the engine's two copies of it as the message moves on (see treeEstimate). */
+  static final int COPIES = 3;
+
+  /**
+   * What parsing this many characters of JSON into a message takes: the value (the larger of the
+   * two figures) and the engine's two copies of its lists and objects as the message moves on,
+   * which the node's reservation is held until. Measured: 3 MiB of small records held three sets of
+   * objects (one set of the texts and numbers inside them) at the peak, about 36 times the text in
+   * all.
+   */
+  static long treeEstimate(long chars) {
+    return COPIES * Math.max(MemoryEstimate.jsonText(chars), TREE_FACTOR * chars + 64);
+  }
 
   static final JsonMapper MAPPER =
       JsonMapper.builder(

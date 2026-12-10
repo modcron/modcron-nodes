@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.testing.ServerJvm;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Transform (and HTTP Request's parsed answer) on the smallest server: a JVM of 128 MB with the
+ * collector the server image gives that heap, exiting on running out of memory, on the smallest
+ * server's shares. Each case is shaped as a file of that size read and handed on; each ends in a
+ * result or a refusal in words about memory, never an exit. The forked JVM checks its own heap
+ * and collector ({@code ServerJvm.requireImageCollector()}) before anything else. Modes and inputs:
+ * {@link TransformSmallHeapMain}.
+ */
+class TransformSmallHeapTest {
+  static final long HEAP = 128L << 20;
+
+  /** The lines the forked JVM printed for each message; fails when it did not end well. */
+  static List<String> run(String... args) throws Exception {
+    String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+    List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + (HEAP >> 20) + "m"));
+    cmd.addAll(ServerJvm.collectorFor(HEAP));
+    String extra = System.getProperty("transform.small-heap.jvm", "");
+    if (!extra.isBlank()) cmd.addAll(List.of(extra.strip().split("\\s+"))); // e.g. a GC log, by hand
+    cmd.addAll(
+        List.of(
+            "--enable-native-access=ALL-UNNAMED",
+            "-cp",
+            System.getProperty("java.class.path"),
+            TransformSmallHeapMain.class.getName()));
+    cmd.addAll(List.of(args));
+    Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertThat(p.waitFor(5, TimeUnit.MINUTES)).isTrue();
+    String what = String.join(" ", args) + ", exit " + p.exitValue() + ": " + out;
+    assertThat(p.exitValue()).as(what).isZero();
+    assertThat(out).as(what).contains("collector: Copy, MarkSweepCompact");
+    List<String> lines =
+        out.lines()
+            .filter(l -> l.startsWith("result") || l.startsWith("refused") || l.startsWith("out of memory"))
+            .toList();
+    int n = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    assertThat(lines).as(what).hasSize(n).noneMatch(l -> l.startsWith("out of memory"));
+    System.out.println("SMALLHEAP transform " + String.join(" ", args) + ": " + lines);
+    for (String l : lines) {
+      if (l.startsWith("result: ")) continue;
+      assertThat(l).as(what).doesNotContain("nothing came out");
+      assertThat(l).as(what).startsWith("refused").containsIgnoringCase("memory");
+    }
+    return lines;
+  }
+
+  static void allResults(List<String> lines) {
+    assertThat(lines).allSatisfy(l -> assertThat(l).startsWith("result: "));
+  }
+
+  // ---------------------------------------------------------------- JSON text to value and back
+
+  @Test
+  void jsonParseOfAListOfSmallRecordsIsAResultOrWords() throws Exception {
+    run("json-parse", "4");
+    run("json-parse", "8");
+    run("json-parse", "3", "2");
+    run("json-parse", "2", "2");
+  }
+
+  @Test
+  void jsonParseOfOneMibStillGivesAResultTwiceAtOnce() throws Exception {
+    allResults(run("json-parse", "1", "2"));
+  }
+
+  @Test
+  void jsonStringifyOfALargeValueIsAResultOrWords() throws Exception {
+    run("json-stringify-text", "16");
+    run("json-stringify-text", "12", "2");
+  }
+
+  @Test
+  void jsonStringifyOfThreeMibStillGivesAResultTwiceAtOnce() throws Exception {
+    allResults(run("json-stringify-text", "3", "2"));
+    allResults(run("json-stringify", "1"));
+  }
+}

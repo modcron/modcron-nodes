@@ -5,14 +5,18 @@ import com.modcron.node.Attachment;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.MemoryEstimate;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.NodeType;
 import com.modcron.node.Outputs;
+import com.modcron.node.Overloaded;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
+import java.io.OutputStream;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
@@ -46,7 +50,13 @@ import tools.jackson.databind.node.JsonNodeFactory;
             + " value; the value is not text where text is needed; the input is not valid for the"
             + " operation (bad base64, odd-length hex, bad percent escape, invalid JSON, decoded"
             + " bytes that are not UTF-8 text); the named attachment is missing; the target cannot"
-            + " be written. It is safe to simulate.")
+            + " be written; the server has no working memory for the work now (the words say how"
+            + " much it needs). JSON text to value needs about "
+            + Json.COPIES * Json.TREE_FACTOR
+            + " times its length (the value, and its copies as the message moves on; on a 128 MB"
+            + " server, about 1 to 1.5 MiB of small records)."
+            + WorkWait.HELP
+            + " It is safe to simulate.")
 public class Transform implements ProcessNode<Transform.Config> {
 
   public record Config(
@@ -115,6 +125,9 @@ public class Transform implements ProcessNode<Transform.Config> {
           String contentType) {}
 
   private static final JsonMapper JSON = Json.MAPPER;
+
+  /** After the server's words, when a wait for working memory ran out. */
+  static final String HINT = "A smaller input asks for less.";
   private static final Set<String> ATTACHMENT_OPS =
       Set.of(
           "text-to-attachment",
@@ -170,8 +183,7 @@ public class Transform implements ProcessNode<Transform.Config> {
         throw new NodeError("There is no value at " + source);
       }
       if (op.equals("json-stringify")) {
-        return Outputs.to(
-            "out", Path.parse(target).write(in, text(JSON.writeValueAsString(value))));
+        return stringify(in, host, value, source, target);
       }
       if (!value.isString()) {
         throw new NodeError("The value at " + source + " is not text (it is " + kind(value) + ")");
@@ -207,7 +219,7 @@ public class Transform implements ProcessNode<Transform.Config> {
             case "url-encode" ->
                 text(URLEncoder.encode(s, StandardCharsets.UTF_8).replace("+", "%20"));
             case "url-decode" -> text(URLDecoder.decode(s, StandardCharsets.UTF_8));
-            case "json-parse" -> JSON.readTree(s);
+            case "json-parse" -> parse(host, s, source);
             case "uppercase" -> text(s.toUpperCase(Locale.ROOT));
             case "lowercase" -> text(s.toLowerCase(Locale.ROOT));
             case "trim" -> text(s.strip());
@@ -218,6 +230,133 @@ public class Transform implements ProcessNode<Transform.Config> {
       throw new NodeError("Cannot " + op + ": " + e.getMessage(), e);
     } catch (tools.jackson.core.JacksonException e) {
       throw new NodeError("Cannot " + op + ": " + e.getOriginalMessage(), e);
+    }
+  }
+
+  /**
+   * JSON text to a value, with the value's memory reserved first. The lease is left open: the
+   * engine gives it back once the message is sent. Closed here when the text is not JSON.
+   */
+  private static JsonNode parse(NodeHost<Config> host, String s, String source) throws NodeError {
+    MemoryLease lease =
+        reserve(
+            host,
+            "json-parse",
+            "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
+            Json.treeEstimate(s.length()));
+    try {
+      return JSON.readTree(s);
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  /**
+   * A value to JSON text. Its length is found first by writing it to nothing, so what is reserved
+   * is what is built: the UTF-8 bytes, written once into an array of that length, and the string
+   * made from them (the JDK's copy of the bytes, its two bytes a character while decoding, and the
+   * string itself).
+   */
+  private static Outputs stringify(
+      Message in, NodeHost<Config> host, JsonNode value, String source, String target)
+      throws NodeError {
+    Counting counted = new Counting();
+    JSON.writeValue(counted, value);
+    long n = counted.count;
+    if (n > MAX_ARRAY) {
+      throw new NodeError(
+          "Cannot json-stringify: the value at "
+              + source
+              + " is "
+              + Sizes.bytes(n)
+              + " as JSON, more than one text can hold");
+    }
+    MemoryLease lease =
+        reserve(
+            host,
+            "json-stringify",
+            "the value at " + source + " (" + Sizes.bytes(n) + " as JSON)",
+            MemoryEstimate.bytes(n) + stringFromUtf8(n));
+    try {
+      byte[] bytes = new byte[(int) n];
+      JSON.writeValue(new Filling(bytes), value);
+      return Outputs.to(
+          "out", Path.parse(target).write(in, text(new String(bytes, StandardCharsets.UTF_8))));
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  /** The longest array the JVM makes. */
+  static final long MAX_ARRAY = Integer.MAX_VALUE - 16;
+
+  /**
+   * What a string made from {@code bytes} of UTF-8 takes while it is made and after (the JDK's
+   * copy of the bytes, two bytes a byte while decoding text outside Latin-1, the result at two
+   * bytes a character).
+   */
+  static long stringFromUtf8(long bytes) {
+    return MemoryEstimate.bytes(bytes) + 2 * bytes + MemoryEstimate.text(bytes);
+  }
+
+  /**
+   * Reserves working memory for one message's work, waiting for it while nothing is held (the
+   * reservation is the node's only one); no room: refused in words naming what it was given and
+   * what it asked for.
+   */
+  static MemoryLease reserve(NodeHost<Config> host, String op, String what, long bytes)
+      throws NodeError {
+    try {
+      return WorkWait.reserve(host.memory(), bytes, HINT);
+    } catch (Overloaded e) {
+      throw new NodeError(
+          "Transform cannot "
+              + op
+              + " "
+              + what
+              + " now: it needs "
+              + Sizes.bytes(bytes)
+              + " of working memory. "
+              + e.getMessage(),
+          e);
+    }
+  }
+
+  /** Counts what is written to it and keeps nothing. */
+  static final class Counting extends OutputStream {
+    long count;
+
+    @Override
+    public void write(int b) {
+      count++;
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) {
+      count += len;
+    }
+  }
+
+  /** Writes into an array of the exact length. */
+  static final class Filling extends OutputStream {
+    private final byte[] into;
+    private int at;
+
+    Filling(byte[] into) {
+      this.into = into;
+    }
+
+    @Override
+    public void write(int b) {
+      into[at++] = (byte) b;
+    }
+
+    @Override
+    public void write(byte[] b, int off, int len) {
+      System.arraycopy(b, off, into, at, len);
+      at += len;
     }
   }
 

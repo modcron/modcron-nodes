@@ -55,6 +55,18 @@ class TransformTest {
     assertThat(back.payload().get("raw").asString()).isEqualTo("{\"a\":[1,2]}");
   }
 
+  /** Written once to count and once into an array of that length: the same text as in one go. */
+  @Test
+  void jsonStringifyOfTextOutsideAsciiIsTheSameTextAsJacksonWrites() throws Exception {
+    String json =
+        "{\"v\":{\"a\":[\"h\u00e9llo\",\"\u20ac 5\",\"\uD83D\uDE00\",1.5,null,true],\"b\":\"\"}}";
+    Message in = TestMessage.of(json);
+    Message out = run("json-stringify", "payload.v", "payload.s", json);
+    assertThat(out.payload().get("s").asString())
+        .isEqualTo(Json.MAPPER.writeValueAsString(in.payload().get("v")))
+        .contains("\u20ac 5", "\uD83D\uDE00");
+  }
+
   @Test
   void writesToAnotherPathAndKeepsTheSource() throws Exception {
     Message out = run("base64-encode", "payload.v", "payload.encoded", "{\"v\":\"a\"}");
