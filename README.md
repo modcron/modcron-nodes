@@ -22,6 +22,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | MQTT In | `mqtt-in` | trigger | Subscribes to a topic on an MQTT broker and sends each message into the flow |
 | MQTT Out | `mqtt-out` | processing node | Publishes a value from the message to an MQTT topic |
 | Delay | `delay` | processing node | Delays each message by a fixed or message-given time |
+| Watchdog | `watchdog` | processing node | Passes every message on and says when none has come for a set time: a heartbeat that stopped, a feed gone quiet |
 | Batch | `batch` | processing node | Groups messages and sends each group on as one message |
 | Join | `join` | processing node | Puts several messages back together as one (reverses Split, or every n messages, or by key) |
 | File Read | `file-read` | processing node | Reads a file (an area and a path, or a whole path where the server allows any path), whole, as one page of lines or chunks, or as a stream of any size |
@@ -51,6 +52,26 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | Regex | `regex` | processing node | Tests, extracts, replaces or splits the text at a path with a Java regular expression, checked when the flow is deployed and stopped at a time limit when a pattern backtracks without end |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
+
+## Watchdog
+
+Watchdog must be fed: every message passes on unchanged by `out` and starts the count again. When no message has come for *Seconds*, one new message leaves by `silent`. It is Node-RED's trigger node used as a watchdog.
+
+- **Settings.** *Seconds*: the silence allowed (fractions allowed; at least 0.1, at most 30 days; default 30). *Repeat*: off sends one message per silence; on sends one every *Seconds* until a message comes. *Start*: `from-start` (the default) counts from when the node starts, so an input that never sends anything is noticed too; `after-first-message` counts nothing until the first message has come. *Keep the last message up to*: the largest last message the node keeps to send with `silent`, in KiB (default 64, at most 1024; 0 keeps none).
+- **The `silent` message** is a new message (its own trace) that names the last message seen as its source. Its payload:
+
+  ```json
+  {"watchdog": {"silentSeconds": 30.0, "lastSeenAt": "2026-12-10T12:00:00Z", "count": 1, "lastKept": true},
+   "last": {"beat": 41}}
+  ```
+
+  `last` is the last message's payload. `silentSeconds` is the time since the last message (or since the start, if none came). `count` is the number of silences since the last message (always 1 without *Repeat*); `lastKept` whether the last message was kept (below). The message also has the last message's tags and priority, the tag `watchdog`, and the last message's attachments. Before any message has come, `last` and `lastSeenAt` are left out and the only tag is `watchdog`.
+- **What it holds.** The node keeps the last message it passed on until the next one comes, and nothing else; the `silent` message shares that message's payload and attachments rather than copying them. What it keeps is not counted in the server's working memory, so it is capped: a message larger than *Keep the last message up to* (its payload, attachments and the history it carries, as held in memory) is passed on as usual but not kept. The next `silent` message then has `"lastKept": false`, the last message's tags and priority, and no `last`, attachments or source; the node log says so once, and again when a message is kept again. A heartbeat is far below the default of 64 KiB.
+- **Paused or disabled:** its clock stops, and the time left carries on when it resumes; messages wait in its inbox meanwhile. **A stop, a redeploy, a reset or a server restart** forgets the last message seen and the count: the node starts afresh as *Start* says, and with `from-start` the next `silent` message has no `last`.
+- **Simulate** passes the message on by `out` and never wakes, so nothing leaves by `silent`. Nothing goes to the error output.
+- Runs one worker. It declares that it adds the tag `watchdog`.
+
+**Example: reconnect a feed that has gone quiet.** A WebSocket In in `connect` mode receives a feed that sends a heartbeat every 10 seconds. Wire WebSocket In → Watchdog (*Seconds* 30, *Repeat* on) → the rest of the flow by `out`, and Watchdog's `silent` → a Control node (*Target node*: the WebSocket In, *Action*: reset). After 30 seconds without a message the Control node resets the WebSocket In, which connects again; with *Repeat* on it tries again every 30 seconds until the feed is back. To be told as well, wire `silent` to a mail or chat node too: `{{payload.watchdog.silentSeconds}}` says how long it has been quiet.
 
 ## Template
 

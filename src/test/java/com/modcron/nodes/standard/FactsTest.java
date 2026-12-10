@@ -135,6 +135,12 @@ class FactsTest {
   }
 
   @Test
+  void watchdogAddsItsTagWhateverItsSettings() throws Exception {
+    for (String config : List.of("{}", "{\"repeat\": true, \"start\": \"after-first-message\"}"))
+      assertThat(facts(Watchdog.class, config).list()).as(config).containsExactly(Fact.addsTag("watchdog"));
+  }
+
+  @Test
   void codeNodesAreScripts() throws Exception {
     assertThat(facts(JsFunction.class, "{}")).isEqualTo(Facts.script());
     assertThat(facts(ExecuteScript.class, "{}")).isEqualTo(Facts.script());

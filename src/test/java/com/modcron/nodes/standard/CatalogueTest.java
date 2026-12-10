@@ -29,6 +29,7 @@ class CatalogueTest {
       MqttIn.class,
       MqttOut.class,
       Delay.class,
+      Watchdog.class,
       Batch.class,
       Join.class,
       FileRead.class,
@@ -84,7 +85,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(42);
+    assertThat(types).hasSize(43);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
