@@ -524,6 +524,9 @@ class JsFunctionTest {
         .contains(
             "A script that builds very large values can run a small server out of memory; more"
                 + " workers make that easier.")
+        .contains(
+            "a message too big for the server's working memory goes to the error output in"
+                + " words.")
         .doesNotContain(sentence);
     var code = JsFunction.Config.class.getRecordComponents()[0];
     assertThat(code.getAnnotation(com.modcron.node.Field.class).help()).contains(sentence);

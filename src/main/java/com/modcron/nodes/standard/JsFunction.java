@@ -8,16 +8,20 @@ import com.modcron.node.ErrorRecord;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
 import com.modcron.node.Hop;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.NodeType;
 import com.modcron.node.Outputs;
+import com.modcron.node.Overloaded;
 import com.modcron.node.PayloadNotKept;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
 import java.io.OutputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -83,8 +87,13 @@ import tools.jackson.databind.node.ObjectNode;
             + " keeps growing can use all the server's memory, and the server then exits, stopping"
             + " every flow. It starts again only if something restarts it (systemd, Docker)."
             + " Messages waiting in inboxes are lost. A script that builds very large values can"
-            + " run a small server out of memory; more workers make that easier. The message"
-            + " handed to the script, the message"
+            + " run a small server out of memory; more workers make that easier. The copies the"
+            + " node makes of the message are counted before the script runs (about 4 bytes a"
+            + " character of its JSON, 8 when a text in it has a character outside Latin-1): a"
+            + " message too big for the server's working memory goes to the error output in"
+            + " words. On the smallest server (128 MB) that is a message of more than about 6 MiB"
+            + " of text with characters outside Latin-1; 8 MiB of plain text still runs. The"
+            + " message handed to the script, the message"
             + " it returns and each context value it writes may be at most 16 million characters of"
             + " JSON; more goes to the error output, and a value near the cap takes up to about 4"
             + " times its size in memory. The script may change context, so this node is not safe"
@@ -194,6 +203,34 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * memory limit).
    */
   static final int MAX_JSON_CHARS = 16_000_000;
+
+  /**
+   * Copies of the message's JSON text that are held at once while a script handles it, in bytes of
+   * a Java string (one a character for Latin-1, two otherwise): the text as it is built from its
+   * pieces and the text, the script engine's copy of it, the parsed message's texts inside the
+   * script, and of a large text returned, Java's copy (texts of {@link #APART_FROM} characters or
+   * more are returned apart from the JSON, so the returned JSON is never built around them).
+   * Measured as the smallest heap (Serial) a script adding one number to a message and returning it
+   * needs beyond an empty message, less the message itself: 2.5 copies for 2 MiB of text with
+   * characters outside Latin-1, 3.5 for 4 MiB, 2.9 for 8 MiB of plain ASCII. Before the pieces and
+   * the apart texts it was 4.4 and 4.1.
+   */
+  static final int TEXT_COPIES = 4;
+
+  /**
+   * Bytes held for each value of the message (an object, a list, a text, a number) besides its
+   * text: the script's object for it and the value read back. Measured the same way with lists of
+   * small records ({@code {"i":1,"v":"ab"}}, 0.25 and 0.5 MiB): 275 and 370 bytes a value.
+   */
+  static final int VALUE_BYTES = 384;
+
+  /** What the person can do when there is no room. */
+  static final String MEMORY_HINT = "A smaller message asks for less.";
+
+  /** The working memory a script's handling of a message of this size takes, by the figures above. */
+  static long workingMemory(JsonSize size) {
+    return TEXT_COPIES * size.bytesPerChar() * size.chars() + VALUE_BYTES * size.values();
+  }
 
   /**
    * Bounds what a script hands to the log, to protect the heap only: 1 MB of characters, far above
@@ -390,17 +427,104 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     }
   }
 
+  /** The value's JSON text, built from pieces (see {@link LargeText.PieceWriter}). */
+  static String jsonText(JsonNode value) {
+    LargeText.PieceWriter w = new LargeText.PieceWriter();
+    JSON.writeValue(w, value);
+    return w.text();
+  }
+
+  /**
+   * Texts of this many characters or more that a script returns are handed over apart from its
+   * returned JSON (see {@link Returned}).
+   */
+  static final int APART_FROM = 64 * 1024;
+
+  /**
+   * What a script returned: its JSON text, in which each text of {@link #APART_FROM} characters or
+   * more is a mark (the message's refusal mark, {@code apart:} and its place in {@code apart}), and
+   * those texts; {@code chars} is the length of the JSON with the texts in place. The JSON is never
+   * built around a large text, so returning a message with a large text holds the script's copy
+   * and Java's, not also the builder's.
+   */
+  record Returned(String json, List<String> apart, long chars) {}
+
+  /** What the script returned, or null; the script's values are not kept past this call. */
+  private static Returned returned(Value result, String mark) {
+    if (result.isNull()) return null;
+    String json = result.getArrayElement(0).asString();
+    Value big = result.getArrayElement(1);
+    long chars = json.length();
+    long n = big.getArraySize();
+    List<String> apart = new ArrayList<>((int) n);
+    for (long i = 0; i < n; i++) {
+      // checked before each copy, so a script returning many large texts is refused before they
+      // are all copied
+      if (chars > MAX_JSON_CHARS) break;
+      String t = big.getArrayElement(i).asString();
+      chars += t.length() + 2 + escapes(t) - (mark.length() + 8 + Long.toString(i).length());
+      apart.add(t);
+    }
+    if (chars > MAX_JSON_CHARS) throw new TooLarge(tooLarge("The returned message", chars));
+    return new Returned(json, apart, chars);
+  }
+
+  /** The characters a text's JSON escapes add (as {@link JsonSize} counts them). */
+  private static long escapes(String s) {
+    long n = 0;
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t') n += 1;
+      else if (c < 0x20) n += 5;
+    }
+    return n;
+  }
+
+  /** Puts the texts handed over apart back in the places of their marks. */
+  static JsonNode putBack(JsonNode v, String mark, List<String> apart) {
+    if (apart.isEmpty()) return v;
+    String prefix = mark + "apart:";
+    if (v.isString()) return textFor(v, prefix, apart);
+    Deque<JsonNode> todo = new ArrayDeque<>();
+    todo.push(v);
+    while (!todo.isEmpty()) {
+      JsonNode c = todo.pop();
+      if (c instanceof ObjectNode o) {
+        for (var e : o.properties()) {
+          if (e.getValue().isString()) e.setValue(textFor(e.getValue(), prefix, apart));
+          else if (e.getValue().isContainer()) todo.push(e.getValue());
+        }
+      } else if (c instanceof ArrayNode a) {
+        for (int i = 0; i < a.size(); i++) {
+          JsonNode x = a.get(i);
+          if (x.isString()) a.set(i, textFor(x, prefix, apart));
+          else if (x.isContainer()) todo.push(x);
+        }
+      }
+    }
+    return v;
+  }
+
+  private static JsonNode textFor(JsonNode v, String prefix, List<String> apart) {
+    String s = v.asString();
+    if (!s.startsWith(prefix)) return v;
+    return JSON.getNodeFactory().textNode(apart.get(Integer.parseInt(s.substring(prefix.length()))));
+  }
+
   private static String capped(String text, String what) {
     if (text != null && text.length() > MAX_JSON_CHARS) {
-      throw new TooLarge(
-          what
-              + " is "
-              + text.length() / 1_000_000
-              + " million characters of JSON; a script takes at most "
-              + MAX_JSON_CHARS / 1_000_000
-              + " million");
+      throw new TooLarge(tooLarge(what, text.length()));
     }
     return text;
+  }
+
+  private static String tooLarge(String what, long chars) {
+    return what
+        + " is "
+        + String.format(java.util.Locale.ROOT, "%.1f", Math.floor(chars / 100_000.0) / 10)
+        + " million characters of JSON; a script takes at most "
+        + MAX_JSON_CHARS / 1_000_000
+        + " million";
   }
 
   /**
@@ -677,6 +801,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         globalThis.print = line('info');
         globalThis.printErr = line('error');
 
+        var BIG = 65536; // JsFunction.APART_FROM
         var run = function(__fn, __msg, __hop, __ctx, __log, __refusal, __names){
           __sink = __log;
           counts = {};
@@ -685,7 +810,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           // the text it was read from: names met first in the small text of the same shape (the
           // message with its texts emptied) keep that, not the whole message.
           var __first = __names == null ? null : __parse(__names);
-          var message = __parse(__msg);
+          var message = __parse(__msg());
           // Read after the message's parse, so the shape's parse stays reachable until then (a call
           // to a function that does nothing could be dropped by a compiler; a comparison cannot).
           if (__first === message) { return null; }
@@ -735,7 +860,18 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                       error: function(m){ __log('error', __String(m)); } };
           try {
             var result = __fn(message, context, log);
-            return result === undefined || result === null ? null : __stringify(result);
+            if (result === undefined || result === null) { return null; }
+            // Texts of BIG characters or more are handed over apart, each in place of a mark, so
+            // the returned JSON is never built around them (a copy, and the builder's growth).
+            var big = [];
+            var apart = function(k, v){
+              if (typeof v === 'string' && v.length >= BIG) {
+                big.push(v);
+                return __refusal + 'apart:' + (big.length - 1);
+              }
+              return v;
+            };
+            return [__stringify(result, apart), big];
           } finally {
             // RegExp.lastMatch, RegExp.$1 and the like keep the last string a regular expression
             // ran on, which may be the message's whole payload: a match on '' lets it go.
@@ -1232,6 +1368,44 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       e.put("at", error.at() == null ? null : error.at().toString());
     }
 
+    // Reserved before any copy of the message is made.
+    JsonSize size = JsonSize.of(view);
+    if (size.chars() > MAX_JSON_CHARS) {
+      throw new NodeError(tooLarge("The message", size.chars()));
+    }
+    long need = workingMemory(size);
+    MemoryLease lease;
+    try {
+      // holding nothing yet, so it may wait for room
+      lease = WorkWait.reserve(host.memory(), need, MEMORY_HINT);
+    } catch (Overloaded e) {
+      throw new NodeError(
+          "JS Function cannot run the script on this message: the message is "
+              + Sizes.count(size.chars())
+              + " characters of JSON and needs "
+              + Sizes.bytes(need)
+              + " of working memory. "
+              + e.getMessage(),
+          e);
+    }
+    try {
+      return run(in, host, scripting, view, size, lease, code, limit, outputNames);
+    } finally {
+      lease.close();
+    }
+  }
+
+  private Outputs run(
+      Message in,
+      NodeHost<Config> host,
+      Scripting scripting,
+      ObjectNode view,
+      JsonSize size,
+      MemoryLease lease,
+      String code,
+      long limit,
+      List<String> outputNames)
+      throws NodeError {
     // A different random mark for every message, which the script never sees: stored data
     // cannot be mistaken for a refusal.
     String refusal = java.util.UUID.randomUUID() + ":";
@@ -1246,11 +1420,17 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
     String text;
     try {
-      text = capped(view.toString(), "The message");
+      text = capped(jsonText(view), "The message");
     } catch (TooLarge e) {
       throw new NodeError(e.getMessage(), e);
     }
-    String json;
+    // The script takes the message's text once, to parse it: neither side holds it afterwards, so
+    // it is let go before the script builds its result.
+    String shape = names(view, text);
+    java.util.concurrent.atomic.AtomicReference<String> handed = new java.util.concurrent.atomic.AtomicReference<>(text);
+    text = null;
+    ProxyExecutable msg = args -> handed.getAndSet(null);
+    Returned back;
     Object token = new Object();
     Realm r;
     try {
@@ -1266,10 +1446,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     try {
       r.out.to(output.stream("info"));
       r.err.to(output.stream("warn"));
-      Value result =
-          r.run.execute(
-              r.function(code), text, hop, ctx, log, refusal, names(view, text));
-      json = result.isNull() ? null : capped(result.asString(), "The returned message");
+      back = returned(r.run.execute(r.function(code), msg, hop, ctx, log, refusal, shape), refusal);
       keep = true;
     } catch (TooLarge e) {
       keep = FREEZE; // refused in words: nothing ran, or the script has returned
@@ -1324,12 +1501,32 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         r.close();
       }
     }
-    if (json == null) {
+    if (back == null) {
       return Outputs.none();
+    }
+    String json = back.json();
+    if (back.chars() > size.chars()) {
+      // a returned message larger than the one given: its value is read within working memory too
+      long more = (back.chars() - size.chars()) * (Json.TREE_FACTOR + 2L);
+      try {
+        lease.grow(more); // holding already: never waits
+      } catch (Overloaded e) {
+        throw new NodeError(
+            "The script ran (any context it changed stays changed), but the message it returned is"
+                + " too big for the server's working memory now: it is "
+                + Sizes.count(back.chars())
+                + " characters of JSON, and reading it needs "
+                + Sizes.bytes(more)
+                + " more than the message given to it. "
+                + e.getMessage()
+                + " "
+                + MEMORY_HINT,
+            e);
+      }
     }
     JsonNode returned;
     try {
-      returned = JSON.readTree(json);
+      returned = putBack(JSON.readTree(json), refusal, back.apart());
     } catch (RuntimeException e) {
       if (Json.isTooDeep(e)) {
         throw new NodeError("The script returned JSON " + Json.TOO_DEEP_TEXT, e);

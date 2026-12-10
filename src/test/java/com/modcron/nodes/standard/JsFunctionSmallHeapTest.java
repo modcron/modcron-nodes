@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.testing.ServerJvm;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+
+/**
+ * JS Function on the smallest server: a JVM of 128 MB with the collector the server image gives
+ * that heap, exiting on running out of memory, on the smallest server's shares. A message carrying
+ * a large text ends in a result or a refusal in words about memory, never an exit; a text that fits
+ * still gives a result. Inputs: {@link JsFunctionSmallHeapMain}.
+ */
+class JsFunctionSmallHeapTest {
+  static final long HEAP = 128L << 20;
+
+  /** The lines the forked JVM printed for each message; fails when it did not end well. */
+  static List<String> run(String... args) throws Exception {
+    String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+    List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + (HEAP >> 20) + "m"));
+    cmd.addAll(ServerJvm.collectorFor(HEAP));
+    String extra = System.getProperty("js.small-heap.jvm", "");
+    if (!extra.isBlank()) cmd.addAll(List.of(extra.strip().split("\\s+"))); // e.g. a GC log, by hand
+    cmd.addAll(
+        List.of(
+            "--enable-native-access=ALL-UNNAMED",
+            "-cp",
+            System.getProperty("java.class.path"),
+            JsFunctionSmallHeapMain.class.getName()));
+    cmd.addAll(List.of(args));
+    Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    assertThat(p.waitFor(5, TimeUnit.MINUTES)).isTrue();
+    String what = String.join(" ", args) + ", exit " + p.exitValue() + ": " + out;
+    assertThat(p.exitValue()).as(what).isZero();
+    assertThat(out).as(what).contains("collector: Copy, MarkSweepCompact");
+    List<String> lines =
+        out.lines()
+            .filter(l -> l.startsWith("result") || l.startsWith("refused") || l.startsWith("out of memory"))
+            .toList();
+    int n = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    assertThat(lines).as(what).hasSize(n).noneMatch(l -> l.startsWith("out of memory"));
+    System.out.println("SMALLHEAP js " + String.join(" ", args) + ": " + lines);
+    for (String l : lines) {
+      if (l.startsWith("result: ")) continue;
+      assertThat(l).as(what).doesNotContain("nothing came out");
+      assertThat(l).as(what).startsWith("refused");
+      // in words: no room in working memory, or over the cap on what crosses to a script
+      assertThat(l.contains("working memory") || l.contains("million characters of JSON; a script takes at most"))
+          .as(what)
+          .isTrue();
+    }
+    return lines;
+  }
+
+  @Test
+  void largeTextsOutsideLatin1AreAResultOrWords() throws Exception {
+    run("text", "8");
+    run("text", "12");
+    run("text", "15.9");
+  }
+
+  @Test
+  void aLargeAsciiTextIsAResultOrWords() throws Exception {
+    run("ascii", "15.9");
+  }
+
+  @Test
+  void twoAtOnceAreAResultOrWords() throws Exception {
+    run("text", "8", "2");
+    run("ascii", "8", "2");
+  }
+
+  @Test
+  void eightMibOfAsciiStillGivesAResult() throws Exception {
+    assertThat(run("ascii", "8")).allSatisfy(l -> assertThat(l).startsWith("result: "));
+  }
+
+  @Test
+  void fourMibOfTextOutsideLatin1StillGivesAResultTwiceAtOnce() throws Exception {
+    assertThat(run("text", "2", "2")).allSatisfy(l -> assertThat(l).startsWith("result: "));
+    assertThat(run("text", "4")).allSatisfy(l -> assertThat(l).startsWith("result: "));
+  }
+}

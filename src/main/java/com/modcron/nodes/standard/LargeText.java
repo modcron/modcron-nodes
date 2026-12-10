@@ -248,4 +248,59 @@ final class LargeText {
       at += len;
     }
   }
+
+  /**
+   * A writer that keeps what is written as texts of {@link #BUILD_PIECE} characters, joined once
+   * into the whole text by {@link #text}: at the peak the pieces and the text (each at one byte a
+   * character while all are Latin-1), where a {@code StringWriter} or Jackson's own writer holds
+   * the characters at two bytes each and then the text.
+   */
+  static final class PieceWriter extends java.io.Writer {
+    private final List<String> pieces = new ArrayList<>();
+    private final char[] piece = new char[BUILD_PIECE];
+    private int n;
+
+    @Override
+    public void write(char[] c, int off, int len) {
+      while (len > 0) {
+        int k = Math.min(len, piece.length - n);
+        System.arraycopy(c, off, piece, n, k);
+        n += k;
+        off += k;
+        len -= k;
+        if (n == piece.length) flush();
+      }
+    }
+
+    @Override
+    public void write(String s, int off, int len) {
+      while (len > 0) {
+        int k = Math.min(len, piece.length - n);
+        s.getChars(off, off + k, piece, n);
+        n += k;
+        off += k;
+        len -= k;
+        if (n == piece.length) flush();
+      }
+    }
+
+    @Override
+    public void flush() {
+      if (n > 0) pieces.add(new String(piece, 0, n));
+      n = 0;
+    }
+
+    @Override
+    public void close() {
+      flush();
+    }
+
+    /** The whole text written; the pieces are let go. */
+    String text() {
+      flush();
+      String all = String.join("", pieces);
+      pieces.clear();
+      return all;
+    }
+  }
 }
