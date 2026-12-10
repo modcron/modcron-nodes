@@ -342,4 +342,32 @@ class HttpInAndScheduleTest {
     assertThat(HttpIn.parsesAsJson(request("<a/>", "application/xml"), "<a/>")).isFalse();
     assertThat(HttpIn.parsesAsJson(request("", "application/json"), "")).isFalse();
   }
+
+  /** A small body takes no lease at all: the commonest path pays nothing for the reserve rule. */
+  @Test
+  void aSmallBodyAsksForNoWorkingMemory() {
+    var host =
+        new TestHost<>(new HttpIn.Config("/s", "POST", "accepted", null)) {
+          @Override
+          public com.modcron.node.NodeMemory memory() {
+            return new com.modcron.node.NodeMemory() {
+              @Override
+              public com.modcron.node.MemoryLease reserve(long bytes) {
+                throw new com.modcron.node.Overloaded("asked for " + bytes);
+              }
+
+              @Override
+              public com.modcron.node.MemoryLease reserve(long bytes, java.time.Duration wait) {
+                throw new com.modcron.node.Overloaded("asked for " + bytes);
+              }
+            };
+          }
+        };
+    HttpIn node = new HttpIn();
+    node.start(host);
+    var reply = new TestHost.Reply();
+    host.httpHandler.handle(request("{\"k\":[1]}", "application/json"), reply);
+    assertThat(reply.answer.status()).isEqualTo(202);
+    assertThat(host.emitted).hasSize(1);
+  }
 }
