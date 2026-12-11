@@ -21,8 +21,11 @@ import tools.jackson.databind.JsonNode;
     name = "HTTP Response",
     category = "output",
     icon = "corner-up-left",
+    palette = false,
+    replacedBy = "http-in",
     description =
-        "Answers the HTTP request that this message came from, using the status, headers and body"
+        "Kept for old flows: answer through the reply connector of HTTP In instead. Answers the"
+            + " HTTP request that this message came from, using the status, headers and body"
             + " set here. Header values and body may use {{path}} to take values from the message;"
             + " the status can come from the message through Status path. The message carries on to"
             + " the 'out' output. Leaves by the error output if the message did not come from an"
