@@ -22,14 +22,15 @@ class HttpInRefusedEmitTest {
   @ParameterizedTest(name = "{0} in {1} mode")
   @CsvSource({
     "TriggerDisabled, accepted",
-    "TriggerDisabled, connector",
+    "TriggerDisabled, wait",
     "Overloaded, accepted",
-    "Overloaded, connector"
+    "Overloaded, wait"
   })
   void aRefusedEmitAnswers503(String refusal, String replyMode) {
     var host = new TestHost<>(new HttpIn.Config("/r", "POST", replyMode, 30));
     host.emitRefusal = REFUSALS.get(refusal).get();
     new HttpIn().start(host);
+    int queued = HttpIn.queuedTimeouts();
     var reply = new TestHost.Reply();
 
     host.httpHandler.handle(
@@ -39,7 +40,7 @@ class HttpInRefusedEmitTest {
     assertThat(reply.answer).isNotNull();
     assertThat(reply.answer.status()).isEqualTo(503);
     assertThat(host.emitted).isEmpty();
-    assertThat(host.held).isEmpty();
+    assertThat(HttpIn.queuedTimeouts()).isEqualTo(queued); // no 504 task left behind
     String body = new String(reply.answer.body(), java.nio.charset.StandardCharsets.UTF_8);
     if (refusal.equals("Overloaded")) {
       // backed up: a distinct answer the caller can act on, without our node names in it

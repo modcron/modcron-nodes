@@ -197,13 +197,13 @@ class HttpWildcardPathsTest {
 
   static List<Problem> streamIn(String path, String method, Map<String, List<tools.jackson.databind.JsonNode>> others) {
     return new HttpStreamIn()
-        .validate(new HttpStreamIn.Config(path, method, 30), HttpStreamInTest.draft(others));
+        .validate(new HttpStreamIn.Config(path, method, 30), HttpStreamInTest.draft(others, false));
   }
 
   static List<Problem> httpIn(String path, String method, Map<String, List<tools.jackson.databind.JsonNode>> others) {
     return new HttpIn()
         .validate(
-            new HttpIn.Config(path, method, "accepted", 30), HttpStreamInTest.draft(others));
+            new HttpIn.Config(path, method, "accepted", 30), HttpStreamInTest.draft(others, false));
   }
 
   static tools.jackson.databind.JsonNode json(String s) {
@@ -232,7 +232,7 @@ class HttpWildcardPathsTest {
 
   @Test
   void aWebSocketInPathHasNoWildcard() {
-    var d = HttpStreamInTest.draft(Map.of());
+    var d = HttpStreamInTest.draft(Map.of(), false);
     assertThat(
             new WebSocketIn()
                 .validate(

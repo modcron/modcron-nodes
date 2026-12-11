@@ -214,7 +214,7 @@ class PluginUnloadTest {
       http.stop(host);
     }
 
-    // HTTP In: a request held for the reply connector (the engine keeps its deadline), then a stop.
+    // HTTP In: a waiting request is queued on the timer, and stopping answers it.
     TriggerNode httpIn =
         (TriggerNode) cl.loadClass(pkg + "HttpIn").getDeclaredConstructor().newInstance();
     var httpInHost =
@@ -222,7 +222,7 @@ class PluginUnloadTest {
             config(
                 cl,
                 pkg + "HttpIn$Config",
-                Map.of("path", "/x", "method", "POST", "reply", "connector", "waitSeconds", 1)));
+                Map.of("path", "/x", "method", "POST", "reply", "wait", "waitSeconds", 1)));
     httpIn.start(httpInHost);
     httpInHost.httpHandler.handle(
         new com.modcron.node.HttpRequest(
