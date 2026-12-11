@@ -439,4 +439,27 @@ class CsvTest {
       assertThat(p.page().payload().get("next").get("from").asLong()).isEqualTo(21);
     }
   }
+
+  static CsvReader.Row row(String... fields) {
+    return new CsvReader.Row(List.of(fields), new java.util.BitSet(), 2, false);
+  }
+
+  /** An all-rows row costs its object for the node and each engine copy, and its texts once. */
+  @Test
+  void anAllRowsRowCostsItsObjectInEveryCopyAndItsTextsOnceAtTheirWidth() {
+    long latin1 = Csv.listRowBytes(row("abcdefgh", "x"), 2);
+    long wide = Csv.listRowBytes(row("abcdefg\u20ac", "x"), 2);
+    assertThat(wide - latin1).isEqualTo(8); // eight characters at two bytes, not one
+    long one = Csv.listRowBytes(row("a"), 1);
+    long two = Csv.listRowBytes(row("a", "a"), 2);
+    assertThat(two - one).isEqualTo(Json.COPIES * 32 + 56 + 8); // an entry a copy, a text once
+    // the 13th column doubles the map's table, in every copy
+    long twelve =
+        Csv.listRowBytes(row(java.util.Collections.nCopies(12, "a").toArray(String[]::new)), 12);
+    long thirteen =
+        Csv.listRowBytes(row(java.util.Collections.nCopies(13, "a").toArray(String[]::new)), 13);
+    assertThat(thirteen - twelve).isGreaterThan(Json.COPIES * (32 + 4L * 16));
+    // fields beyond the header's columns go in a list of their own
+    assertThat(Csv.listRowBytes(row("a", "a"), 1)).isGreaterThan(two);
+  }
 }

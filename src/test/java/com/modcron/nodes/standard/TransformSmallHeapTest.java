@@ -21,6 +21,9 @@ class TransformSmallHeapTest {
   static final long HEAP = 128L << 20;
 
   /** The lines the forked JVM printed for each message; fails when it did not end well. */
+  /** What the last {@link #run} printed, whole. */
+  static String lastOut;
+
   static List<String> run(String... args) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + (HEAP >> 20) + "m"));
@@ -36,6 +39,7 @@ class TransformSmallHeapTest {
     cmd.addAll(List.of(args));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
     String out = Fork.output(p);
+    lastOut = out;
     String what = String.join(" ", args) + ", exit " + p.exitValue() + ": " + out;
     assertThat(p.exitValue()).as(what).isZero();
     assertThat(out).as(what).contains("collector: Copy, MarkSweepCompact");

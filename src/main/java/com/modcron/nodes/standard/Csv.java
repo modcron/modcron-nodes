@@ -447,7 +447,35 @@ public class Csv implements ProcessNode<Csv.Config> {
     };
   }
 
-  /** What a row held as JSON, and then as a part and its copy by the engine, takes: measured, high. */
+  /**
+   * What one row of the all-rows list takes at the peak: its object (the object node, its map, the
+   * map's table and an entry a column) once for the node and once in each of the engine's copies
+   * of the list's lists and objects ({@link Json#COPIES} in all), its texts once (the copies share
+   * them: a text node, the string and its bytes, a byte a character for Latin-1, else two), and
+   * the row's line number and list places. Measured with a class histogram (JDK 27, compressed
+   * pointers): a row of 10 four-letter fields holds 472 bytes of object and 600 of texts.
+   */
+  static long listRowBytes(CsvReader.Row row, int columns) {
+    int table = 16;
+    while (columns > table * 3 / 4) table *= 2;
+    long object = 152 + 4L * (table - 16) + 32L * columns;
+    int extra = row.fields().size() - columns;
+    if (extra > 0) object += 64 + 8L * extra; // the extra fields' list
+    long texts = 0;
+    for (String f : row.fields()) {
+      long bytes = LargeText.wide(f) ? 2L * f.length() : f.length();
+      texts += 56 + (bytes + 7) / 8 * 8;
+    }
+    return Json.COPIES * object + texts + ROW_PLACES;
+  }
+
+  /** A row's line number (a boxed long) and its places in the two lists, as they grow. */
+  static final long ROW_PLACES = 32;
+
+  /**
+   * What a row sent as a message of its own takes, with the message and the engine's copy of it:
+   * measured, high.
+   */
   static final long ROW_BYTES = 800;
 
   static final long FIELD_BYTES = 200;
@@ -560,7 +588,10 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + " of the header: fix the file, or choose Ragged rows: keep.");
         for (String f : row.fields()) chars += f.length();
         pageCost += Paging.partCost(row.fields().size() + 3, rowChars(row));
-        budget.add(ROW_BYTES + row.fields().size() * FIELD_BYTES + 4L * rowChars(row));
+        budget.add(
+            allRows
+                ? listRowBytes(row, names == null ? row.fields().size() : names.size())
+                : ROW_BYTES + row.fields().size() * FIELD_BYTES + 4L * rowChars(row));
         if (chars > pageLimit)
           throw new NodeError(
               "Rows "

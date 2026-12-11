@@ -46,6 +46,7 @@ public final class TransformSmallHeapMain {
         case "json-parse" -> text(op("json-parse"), json(size), n);
         case "json-stringify" -> value(op("json-stringify"), Json.MAPPER.readTree(json(size)), n);
         case "json-stringify-text" -> value(op("json-stringify"), textList(size), n);
+        case "csv-all" -> attachmentTo(Csv.class, csvAll(), csv(size), n);
         case "http-json" -> http((int) (mib * 1_000_000), n);
         case "base64-encode" -> text(op("base64-encode"), lines(size, false), n);
         case "base64-encode-ascii" -> text(op("base64-encode"), lines(size, true), n);
@@ -158,6 +159,28 @@ public final class TransformSmallHeapMain {
     many(Transform.class, config, n, h -> h.send(h.message("{}").withPayload(payload)));
   }
 
+  /** CSV parse of an attachment, all rows in one message (as the sweep's csv-all). */
+  static Map<String, Object> csvAll() {
+    return Map.of("direction", "parse", "inputFrom", "attachment", "emit", "all-rows", "limit", 100000);
+  }
+
+  /** A header of ten columns, then rows of ten four-letter fields, to about this many bytes. */
+  static byte[] csv(int bytes) {
+    StringBuilder b = new StringBuilder("c0,c1,c2,c3,c4,c5,c6,c7,c8,c9\n");
+    for (int k = 0; b.length() + 50 <= bytes; k++)
+      b.append(String.format("%04d,bbbb,cccc,dddd,eeee,ffff,gggg,hhhh,iiii,jjjj%n", k % 10000));
+    return b.toString().getBytes(StandardCharsets.UTF_8);
+  }
+
+  static void attachmentTo(Class<?> type, Map<String, Object> config, byte[] bytes, int n)
+      throws Exception {
+    many(
+        type,
+        config,
+        n,
+        h -> h.send(h.message("{}").withAttachment("in.csv", "text/csv", bytes)));
+  }
+
   static void attachment(Map<String, Object> config, byte[] bytes, int n) throws Exception {
     many(
         Transform.class,
@@ -243,6 +266,7 @@ public final class TransformSmallHeapMain {
     var a = m.attachments().get("in.bin");
     JsonNode v = m.payload().path("text");
     if (v.isMissingNode()) v = m.payload().path("body");
+    if (v.isMissingNode() && m.payload().isArray()) v = m.payload();
     String value =
         v.isArray()
             ? "list of " + v.size()
