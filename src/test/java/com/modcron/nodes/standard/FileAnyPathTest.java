@@ -488,7 +488,7 @@ class FileAnyPathTest {
         new java.util.ArrayList<>(
             List.of(
                 FileWatchFlowTest.node(
-                    "watch", "file-watch", Map.of("folder", whole(in), "settleSeconds", 0.3)),
+                    "watch", "file-watch", Map.of("folder", whole(in), "settleSeconds", 0.3, "pollSeconds", 1)),
                 FileWatchFlowTest.node("read", "file-read", readConfig),
                 FileWatchFlowTest.node("sink-read", "watch-test-sink", Map.of("key", "read")),
                 FileWatchFlowTest.node("sink-error", "watch-test-sink", Map.of("key", "error"))));

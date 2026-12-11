@@ -92,7 +92,7 @@ class FileWatchFlowTest {
     engine.start();
     List<Node> nodes =
         List.of(
-            node("watch", "file-watch", Map.of("folder", "files:in", "settleSeconds", 0.3)),
+            node("watch", "file-watch", Map.of("folder", "files:in", "settleSeconds", 0.3, "pollSeconds", 1)),
             node("read", "file-read", readConfig),
             node("sink-read", "watch-test-sink", Map.of("key", "read")),
             node("sink-error", "watch-test-sink", Map.of("key", "error")));

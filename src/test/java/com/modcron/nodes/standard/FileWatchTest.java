@@ -37,6 +37,9 @@ class FileWatchTest {
     Map<String, Object> m = new HashMap<>();
     m.put("folder", "files:in");
     m.put("settleSeconds", 0.3);
+    // if the machine gives no folder watch, the server looks at the folder every Poll every seconds
+    // instead (its smallest is 1): a change is then still reported inside the waits below
+    m.put("pollSeconds", 1);
     for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);
     return m;
   }
@@ -65,7 +68,12 @@ class FileWatchTest {
 
   static Message next(NodeHarness h) {
     Message m = poll(h, Duration.ofSeconds(10));
-    assertThat(m).as("a message within 10 s").isNotNull();
+    assertThat(m)
+        .as(
+            "a message within 10 s (if the machine gave the node no folder watch, for example its"
+                + " limit of watches is used up, the server looks every Poll every seconds instead:"
+                + " its log line 'Watching … by looking every …' says so)")
+        .isNotNull();
     return m;
   }
 
