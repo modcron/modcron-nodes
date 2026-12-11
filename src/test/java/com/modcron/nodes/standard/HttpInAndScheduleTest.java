@@ -320,4 +320,15 @@ class HttpInAndScheduleTest {
     Thread.ofVirtual().start(HttpIn.deadline(late, System.nanoTime() + 300_000_000L)).join(3000);
     assertThat(late.answer.status()).isEqualTo(504);
   }
+
+  /** Only a body read as JSON reserves working memory for its tree (a CSV or XML upload none). */
+  @Test
+  void onlyABodyReadAsJsonReservesForItsTree() {
+    assertThat(HttpIn.parsesAsJson(request("{}", "application/json"), "{}")).isTrue();
+    assertThat(HttpIn.parsesAsJson(request("{}", "application/vnd.x+json"), "{}")).isTrue();
+    assertThat(HttpIn.parsesAsJson(request("{}", null), "{}")).isTrue();
+    assertThat(HttpIn.parsesAsJson(request("a,b", "text/csv"), "a,b")).isFalse();
+    assertThat(HttpIn.parsesAsJson(request("<a/>", "application/xml"), "<a/>")).isFalse();
+    assertThat(HttpIn.parsesAsJson(request("", "application/json"), "")).isFalse();
+  }
 }

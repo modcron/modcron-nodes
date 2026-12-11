@@ -8,6 +8,8 @@ import com.modcron.node.HeldCaller;
 import com.modcron.node.HttpReply;
 import com.modcron.node.HttpRequest;
 import com.modcron.node.Logger;
+import com.modcron.node.MemoryEstimate;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
@@ -55,7 +57,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " a reset, and a path the new config drops answers 404 once the new instance is up;"
             + " while the flow is backed up (its inbox is closed for want of memory) the answer is"
             + " 503 with Retry-After and the code 'flow-busy', and the node log says which node is"
-            + " backed up.")
+            + " backed up. A JSON body of 64 KiB or more is counted as working memory while it is"
+            + " read (about 12 times its size, as a parsed tree takes): it waits for room up to 30"
+            + " seconds, then is answered 503 with Retry-After.")
 public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   public record Config(
@@ -231,10 +235,23 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     boolean wait = "wait".equals(config.reply());
     boolean connector = CONNECTOR.equals(config.reply());
     Message message;
-    try {
-      message = host.newMessage(describe(request));
+    String text = request.bodyText();
+    // A JSON body becomes a tree several times its size: counted as working memory while it is
+    // read, as a parsed tree is (MemoryEstimate.jsonText), waiting for room; nothing for a body
+    // under 64 KiB, nor for one that is not parsed (a text kept as it is). The lease ends once the
+    // message is made; from there until an inbox takes it the tree is not counted (a short step:
+    // straight to the emit)
+    long parsed =
+        text.length() < PARSE_RESERVE_FROM || !parsesAsJson(request, text)
+            ? 0
+            : MemoryEstimate.jsonText(text.length());
+    try (MemoryLease parse = WorkWait.reserve(host.memory(), parsed, PARSE_HINT)) {
+      message = host.newMessage(describe(request, text));
     } catch (Json.TooDeepException e) {
       reply.send(HttpReply.text(400, "The body is " + Json.TOO_DEEP_TEXT + "."));
+      return;
+    } catch (Overloaded e) {
+      reply.send(busy.answer(host.log(), e)); // no room to read the body now: try again later
       return;
     }
     try {
@@ -443,8 +460,27 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     return p.startsWith("/") ? p : "/" + p;
   }
 
+  /**
+   * A body under this many characters reserves nothing: the collector's headroom is there for small
+   * things, and a lease per small request is cost on the commonest path.
+   */
+  static final long PARSE_RESERVE_FROM = 64 * 1024;
+
+  private static final String PARSE_HINT = "A smaller request body asks for less.";
+
   /** The payload of the message for one request. */
   static JsonNode describe(HttpRequest request) {
+    return describe(request, request.bodyText());
+  }
+
+  /** Whether a body is read as JSON (a JSON type, or none), as {@link #describe} reads it. */
+  static boolean parsesAsJson(HttpRequest request, String text) {
+    String type = request.contentType() == null ? "" : request.contentType().toLowerCase();
+    return !text.isEmpty() && (type.contains("json") || type.isEmpty());
+  }
+
+  /** The payload of the message for one request whose body is {@code text}. */
+  static JsonNode describe(HttpRequest request, String text) {
     ObjectNode payload = JSON.createObjectNode();
     payload.put("method", request.method());
     payload.put("path", request.path());
@@ -460,10 +496,9 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     for (Map.Entry<String, List<String>> h : request.headers().entrySet()) {
       NetworkNodes.putHeader(headers, h.getKey(), h.getValue());
     }
-    String text = request.bodyText();
-    String type = request.contentType() == null ? "" : request.contentType().toLowerCase();
+    boolean json = parsesAsJson(request, text);
     JsonNode body = null;
-    if (!text.isEmpty() && (type.contains("json") || type.isEmpty())) {
+    if (json) {
       try {
         body = JSON.readTree(text);
       } catch (RuntimeException e) {

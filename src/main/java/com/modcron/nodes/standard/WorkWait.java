@@ -47,11 +47,25 @@ final class WorkWait {
     try {
       return memory.reserve(bytes, asked);
     } catch (Overloaded e) {
-      long seconds = Duration.ofNanos(System.nanoTime() - began).toSeconds();
-      StringBuilder words = new StringBuilder(e.getMessage() == null ? "" : e.getMessage());
-      if (seconds >= 1) words.append(" It waited ").append(seconds).append(" s for room.");
-      if (hint != null && !hint.isBlank()) words.append(' ').append(hint);
-      throw new Overloaded(words.toString());
+      throw said(e, began, hint);
     }
+  }
+
+  /** Grows a lease, waiting for room, with the same words as {@link #reserve}. */
+  static void grow(MemoryLease lease, long more, String hint) throws Overloaded {
+    long began = System.nanoTime();
+    try {
+      lease.grow(more, asked);
+    } catch (Overloaded e) {
+      throw said(e, began, hint);
+    }
+  }
+
+  private static Overloaded said(Overloaded e, long began, String hint) {
+    long seconds = Duration.ofNanos(System.nanoTime() - began).toSeconds();
+    StringBuilder words = new StringBuilder(e.getMessage() == null ? "" : e.getMessage());
+    if (seconds >= 1) words.append(" It waited ").append(seconds).append(" s for room.");
+    if (hint != null && !hint.isBlank()) words.append(' ').append(hint);
+    return new Overloaded(words.toString());
   }
 }
