@@ -55,7 +55,9 @@ public final class JsFunctionSmallHeapMain {
           + " (_, i) => ({i: i % 100000, v: 'ab'})); return message;";
 
   public static void main(String[] args) throws Exception {
-    ServerJvm.requireImageCollector();
+    // the image's collector at this heap, or the one a server is given with MODCRON_GC (G1 at 128 MB
+    // is a valid setting): JsFunctionSmallHeapTest forks with ServerJvm.collectorFor(heap, gc)
+    if (System.getProperty("js.small-heap.gc") == null) ServerJvm.requireImageCollector();
     List<String> gcs = new ArrayList<>();
     for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) gcs.add(b.getName());
     System.out.println("collector: " + String.join(", ", gcs));

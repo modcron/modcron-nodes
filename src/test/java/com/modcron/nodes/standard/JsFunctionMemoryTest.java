@@ -186,14 +186,48 @@ class JsFunctionMemoryTest {
   }
 
   @Test
-  void theReservationCoversTheMessageAndIsGivenBack() throws Exception {
+  void theReservationCoversTheMessageAndIsHeldForTheEnginesCopiesOfTheResult() throws Exception {
     long[] inUse = {0};
     ObjectNode p = Json.MAPPER.createObjectNode().put("t", "a".repeat(1 << 20));
     long need = JsFunction.workingMemory(JsonSize.of(p));
     var host = host("return message;", need + (64 << 10), inUse); // the payload and the message around it
     var out = new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}").withPayload(p), host);
     assertThat(out.emissions().getFirst().message().payload().get("t").asString()).hasSize(1 << 20);
+    // not given back by the node: the engine copies the result under it, then the server gives it back
+    // (the node counts the whole message it is given, a little more than its payload)
+    assertThat(inUse[0]).isBetween(need, need + (64 << 10));
+  }
+
+  @Test
+  void theEnginesCopiesOfAReturnedListOfManyObjectsAreCounted() throws Exception {
+    int n = 50_000;
+    String code =
+        "return {payload: {list: Array.from({length: " + n + "}, function(_, i){ return {i: i}; })}};";
+    StringBuilder b = new StringBuilder("{\"payload\":{\"list\":[");
+    for (int i = 0; i < n; i++) b.append(i == 0 ? "" : ",").append("{\"i\":").append(i).append('}');
+    String json = b.append("]}}").toString();
+    long read = json.length() * (Json.TREE_FACTOR + 2L);
+    long copies =
+        JsFunction.ENGINE_COPIES
+            * ((n + 2) * JsFunction.OBJECT_COPY
+                + 1 * JsFunction.LIST_COPY
+                + (n + 2) * JsFunction.ENTRY_COPY
+                + n * JsFunction.ITEM_COPY);
+    ObjectNode p = Json.MAPPER.createObjectNode();
+    long given = JsFunction.workingMemory(JsonSize.of(p));
+    // room to read it, not for the engine's copies too
+    long[] inUse = {0};
+    var tight = host(code, given + read + copies / 2, inUse);
+    assertThatThrownBy(() -> new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}").withPayload(p), tight))
+        .isInstanceOf(NodeError.class)
+        .hasMessageStartingWith("The script ran (any context it changed stays changed)")
+        .hasMessageContaining("reading it and the engine's copies of it need ");
     assertThat(inUse[0]).isZero();
+    // room for both
+    var room = host(code, given + read + copies + (64 << 10), inUse);
+    var out = new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}").withPayload(p), room);
+    assertThat(out.emissions().getFirst().message().payload().get("list").size()).isEqualTo(n);
+    assertThat(inUse[0]).isGreaterThanOrEqualTo(read + copies);
   }
 
   @Test
@@ -207,7 +241,7 @@ class JsFunctionMemoryTest {
         .hasMessageStartingWith(
             "The script ran (any context it changed stays changed), but the message it returned is"
                 + " too big for the server's working memory now: it is 3,000,")
-        .hasMessageContaining("characters of JSON, and reading it needs ")
+        .hasMessageContaining("characters of JSON, and reading it and the engine's copies of it need ")
         .hasMessageContaining("more than the message given to it. No room: the server's working memory is held.")
         .hasMessageEndingWith(JsFunction.MEMORY_HINT);
     assertThat(host.context(com.modcron.node.Context.Level.NODE).get("ran").asBoolean()).isTrue();
@@ -219,17 +253,17 @@ class JsFunctionMemoryTest {
     String small = "{\"t\":\"mark\"}";
     long big = 3_000_000;
     // a large text handed back apart: held already and not read, so it counts once
-    var apart = new JsFunction.Returned(small, List.of("x".repeat((int) big)), small.length() + big);
-    assertThat(JsFunction.grownBy(apart, small.length()))
-        .isLessThanOrEqualTo(small.length() * (Json.TREE_FACTOR + 2L) + big * 2)
+    var apart = new JsFunction.Returned(small, List.of("x".repeat((int) big)), small.length() + big, big, 0);
+    assertThat(JsFunction.held(apart))
+        .isEqualTo(small.length() * (Json.TREE_FACTOR + 2L) + big * 2)
         .isLessThan(big * (Json.TREE_FACTOR + 2L));
-    // JSON read into a value: every character it grew by counts as a text and its value
+    // JSON read into a value: every character counts as a text and its value, and the engine's
+    // copies of its containers
     String many = "[" + "1,".repeat(1000) + "1]";
-    var read = new JsFunction.Returned(many, List.of(), many.length());
-    assertThat(JsFunction.grownBy(read, 2)).isEqualTo((many.length() - 2) * (Json.TREE_FACTOR + 2L));
-    // not larger than the message given: nothing more
-    assertThat(JsFunction.grownBy(read, many.length())).isZero();
-    assertThat(JsFunction.grownBy(apart, apart.chars() + 1)).isZero();
+    long copy = JsFunction.LIST_COPY + 1001 * JsFunction.ITEM_COPY;
+    var read = new JsFunction.Returned(many, List.of(), many.length(), 0, copy);
+    assertThat(JsFunction.held(read))
+        .isEqualTo(many.length() * (Json.TREE_FACTOR + 2L) + JsFunction.ENGINE_COPIES * copy);
   }
 
   @Test
@@ -241,7 +275,7 @@ class JsFunctionMemoryTest {
     var host = host(code, 2L * chars + (256 << 10), inUse);
     var out = new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}").withPayload(Json.MAPPER.createObjectNode()), host);
     assertThat(out.emissions().getFirst().message().payload().get("t").asString()).hasSize(chars);
-    assertThat(inUse[0]).isZero();
+    assertThat(inUse[0]).isLessThanOrEqualTo(2L * chars + (256 << 10)); // held for the engine's copies
   }
 
   @Test

@@ -20,9 +20,19 @@ class JsFunctionSmallHeapTest {
 
   /** The lines the forked JVM printed for each message; fails when it did not end well. */
   static List<String> run(String... args) throws Exception {
+    return runOn(null, args);
+  }
+
+  /** As {@link #run}, on the collector a server is given with {@code MODCRON_GC=gc} (null: the image's). */
+  static List<String> runOn(String gc, String... args) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + (HEAP >> 20) + "m"));
-    cmd.addAll(ServerJvm.collectorFor(HEAP));
+    if (gc == null) {
+      cmd.addAll(ServerJvm.collectorFor(HEAP));
+    } else {
+      cmd.addAll(ServerJvm.collectorFor(HEAP, gc));
+      cmd.add("-Djs.small-heap.gc=" + gc);
+    }
     String extra = System.getProperty("js.small-heap.jvm", "");
     if (!extra.isBlank()) cmd.addAll(List.of(extra.strip().split("\\s+"))); // e.g. a GC log, by hand
     cmd.addAll(
@@ -36,7 +46,9 @@ class JsFunctionSmallHeapTest {
     String out = Fork.output(p);
     String what = String.join(" ", args) + ", exit " + p.exitValue() + ": " + out;
     assertThat(p.exitValue()).as(what).isZero();
-    assertThat(out).as(what).contains("collector: Copy, MarkSweepCompact");
+    assertThat(out)
+        .as(what)
+        .contains(gc == null ? "collector: Copy, MarkSweepCompact" : "collector: G1 ");
     List<String> lines =
         out.lines()
             .filter(l -> l.startsWith("result") || l.startsWith("refused") || l.startsWith("out of memory"))
@@ -113,6 +125,22 @@ class JsFunctionSmallHeapTest {
       assertThat(run("objects", mib))
           .allSatisfy(l -> assertThat(l).contains("characters of JSON; a script takes at most"));
     }
+  }
+
+  @Test
+  void onG1AScriptBuildingALargeListFromASmallMessageSaysTheScriptRanAndItsResultIsTooBig()
+      throws Exception {
+    // G1 gives a node more alone, so the read is granted: the engine's copies of the list must be
+    // counted too, or carrying the result fills the heap
+    for (String mib : List.of("3", "4")) {
+      assertThat(runOn("g1", "built-json", mib))
+          .allSatisfy(
+              l ->
+                  assertThat(l)
+                      .startsWith("refused: The script ran (any context it changed stays changed)")
+                      .contains("the engine's copies of it"));
+    }
+    assertThat(runOn("g1", "built-json", "1")).allSatisfy(l -> assertThat(l).startsWith("result: "));
   }
 
   @Test
