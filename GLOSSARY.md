@@ -5,6 +5,9 @@ The words of the standard nodes, as their help, settings and errors use them. Mo
 **Aggregate** (List) — Turns a list of records into one list per field (`{"total": [3, 4]}`). Making one list out of several messages is Batch or Join.
 _Avoid_: merge
 
+**Combine Lists** — A processing node that makes one list of two lists of one message: append, by-position (the shorter list decides) or by-key (Keep: only-matches, all-of-a, everything). When both elements have a field, B's value wins.
+_Avoid_: merge, join (Join is the node that puts messages together)
+
 **Compare Lists** — A processing node that matches two lists of one message on a key field and sends each set on its own output: in-both, only-in-a, only-in-b and different (`{a, b}` pairs). An empty set sends nothing.
 _Avoid_: diff, merge
 

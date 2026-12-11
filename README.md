@@ -14,6 +14,7 @@ The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
 | Template | `template` | processing node | Makes a text from the message with `{{path}}`, written as text or read as JSON |
 | List | `list` | processing node | Sorts, limits, removes duplicates from, aggregates or summarizes the list at a path |
 | Compare Lists | `compare-lists` | processing node | Compares two lists on a key field: what is in both, only in A, only in B, or different |
+| Combine Lists | `combine-lists` | processing node | Combines two lists into one: one after the other, element by element, or by a key field |
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
 | JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit |
 | Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on) |
@@ -101,6 +102,20 @@ Compare Lists compares two lists of one message, *List A* and *List B* (`payload
 **Who's in both lists:** List A `payload.subscribers`, List B `payload.customers`, Key field `email`: `in-both` are subscribers who are customers (and unchanged), `only-in-a` those who are not.
 
 The sets are sent all or nothing. A list that is not in the message or is not a list, a key field or result path that is not valid, or no working memory goes to the error output in words, with nothing sent on the other outputs. Working memory is reserved before the sets are made; on the smallest server (128 MB) lists of 10,000 small records each are compared, also two arriving together, one perhaps waiting for the other's working memory (`ListSmallHeapTest`). Safe to simulate.
+
+## Combine Lists
+
+Combine Lists makes one list of two lists of one message, *List A* and *List B* (`payload.a` and `payload.b` by default), written at *Result path* (`payload` by default). *Mode*:
+
+- `append`: A's elements, then B's.
+- `by-position`: element 1 of A with element 1 of B, and so on, their fields together in one object. **The shorter list decides** how many; the rest of the longer one is left out.
+- `by-key`: elements of A and B whose *Key field* is equal, their fields together. *Keep*: `only-matches`, `all-of-a` (A's elements without a match too, as they are) or `everything` (then B's without a match too, at the end, in their order). An element of A with several matches in B is combined with each, in B's order, so the result can be longer than both lists. Keys match exactly (case counts; numbers by value); an element without the key matches nothing.
+
+**When both elements have a field, B's value wins.** By position and by key combine objects: an element that is not one is refused in words, naming the list and the element.
+
+**Add each order's customer:** List A `payload.orders`, List B `payload.customers`, by-key on `customerId`, Keep `all-of-a`.
+
+The result's size is counted before anything is built and is at most 1,000,000 elements; by key, a key that matches too often is refused naming the Key field and the value with the most matches. Working memory is reserved first (by key: for the key maps, then for the result once it is counted, at once, never waiting). On the smallest server (128 MB) lists of 10,000 small records each are combined in every mode, also two arriving together, one perhaps waiting for the other's working memory (`ListSmallHeapTest`). Safe to simulate.
 
 ## Template
 

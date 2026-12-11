@@ -83,7 +83,14 @@ class ListSmallHeapTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"sort", "remove-duplicates", "summarize-every", "compare"})
+  @ValueSource(strings = {"combine-append", "combine-position", "combine-key"})
+  void combineTwoAtTheStatedLimitAtOnceAreResultsOrWords(String mode) throws Exception {
+    List<String> lines = run(mode, String.valueOf(CombineLists.SMALLEST_RECORDS));
+    assertThat(lines).anyMatch(l -> l.startsWith("result: "));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"sort", "remove-duplicates", "summarize-every", "compare", "combine-key"})
   void twoFarOverTheLimitAtOnceAreRefusedInWords(String mode) throws Exception {
     run(mode, String.valueOf(3 * AT_THE_LIMIT / 2));
   }

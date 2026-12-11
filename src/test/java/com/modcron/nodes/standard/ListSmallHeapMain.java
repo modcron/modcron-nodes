@@ -54,11 +54,12 @@ public final class ListSmallHeapMain {
 
   /** Whether the mode's node reads two lists (Compare Lists, Combine Lists). */
   static boolean twoLists(String mode) {
-    return mode.startsWith("compare");
+    return mode.startsWith("compare") || mode.startsWith("combine");
   }
 
   static Class<?> type(String mode) {
-    return mode.startsWith("compare") ? CompareLists.class : ListNode.class;
+    if (mode.startsWith("compare")) return CompareLists.class;
+    return mode.startsWith("combine") ? CombineLists.class : ListNode.class;
   }
 
   static Map<String, Object> config(String mode) {
@@ -66,6 +67,9 @@ public final class ListSmallHeapMain {
       case "compare" -> Map.of("listA", "payload.a", "listB", "payload.b", "keyField", "i");
       case "compare-two-keys" ->
           Map.of("listA", "payload.a", "listB", "payload.b", "keyField", "i", "keyField2", "v");
+      case "combine-append" -> Map.of("mode", "append");
+      case "combine-position" -> Map.of("mode", "by-position");
+      case "combine-key" -> Map.of("mode", "by-key", "keyField", "i", "keep", "everything");
       case "sort" ->
           Map.of(
               "operation",
