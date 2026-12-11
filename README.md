@@ -2,6 +2,8 @@
 
 Modcron standard nodes: the plugin jar shipped with Modcron.
 
+The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
+
 | Node type | Id | Kind | What it does |
 |---|---|---|---|
 | HTTP In | `http-in` | trigger | Receives HTTP requests on a path of the server's listener and sends each into the flow |
@@ -10,6 +12,7 @@ Modcron standard nodes: the plugin jar shipped with Modcron.
 | HTTP Request | `http-request` | processing node | Calls an HTTP(S) endpoint and puts the answer in the message, or sends its body on as a stream as it arrives |
 | Change | `change` | processing node | Sets or removes values, tags and priority by rules, without code |
 | Template | `template` | processing node | Makes a text from the message with `{{path}}`, written as text or read as JSON |
+| List | `list` | processing node | Sorts, limits, removes duplicates from, aggregates or summarizes the list at a path |
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
 | JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit |
 | Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on) |
@@ -71,6 +74,18 @@ Watchdog must be fed: every message passes on unchanged by `out` and starts the 
 - Runs one worker. It declares that it adds the tag `watchdog`.
 
 **Example: reconnect a feed that has gone quiet.** A WebSocket In in `connect` mode receives a feed that sends a heartbeat every 10 seconds. Wire WebSocket In → Watchdog (*Seconds* 30, *Repeat* on) → the rest of the flow by `out`, and Watchdog's `silent` → a Control node (*Target node*: the WebSocket In, *Action*: reset). After 30 seconds without a message the Control node resets the WebSocket In, which connects again; with *Repeat* on it tries again every 30 seconds until the feed is back. To be told as well, wire `silent` to a mail or chat node too: `{{payload.watchdog.silentSeconds}}` says how long it has been quiet.
+
+## List
+
+List works on the list at *List* (`payload` by default) and writes the result at *Result path* (in place of the list if empty). One node, five operations:
+
+- **Sort** by a *Field* of each element (`price`, `customer.name`, `tags[0]`; empty sorts the elements themselves), *Order* ascending or descending, with an optional *Then by*. The sort is stable: equal elements keep their order. Values of different kinds sort numbers first, then text, then true/false, then lists and objects; a missing field or null always comes last. **Text sorts by character code, not by language: "B" sorts before "a".** Numbers are compared by value (`1` and `1.0` are equal).
+- **Limit** keeps the first or last *Count* (default 10). **Keep the newest 10:** List (sort, *Field* `createdAt`, descending) → List (limit, 10).
+- **Remove duplicates** keeps the first of each element that is the same, comparing the whole element or the chosen *Fields* (`email`). *Count path* (for example `payload.removed`) gets the number removed; when the list is the whole payload there is no field to write it to, so put the result at another path or leave *Count path* empty.
+- **Aggregate** makes one list per field: *Fields* `customer.name` and `total` on `[{"customer":{"name":"Ada"},"total":3}, {"total":4}]` give `{"customer.name": ["Ada", null], "total": [3, 4]}`. An element without the field gives null, so the lists stay in step; *Skip missing* leaves it out instead. To make one list out of many messages, use Batch or Join: List works on a list a message already holds.
+- **Summarize** works out figures: each row of *Summaries* is a field, an operation (`count`, `count-unique`, `sum`, `average`, `min`, `max`, `concatenate` with the *Separator*) and a name (default `sum_total` and so on). Without *Group by* the result is one object; with it, a list with one object per value of the field, in the order the values first appear. **Total per customer:** *Group by* `customer`, a row (`total`, sum, `total`) gives `[{"customer": "Ada", "total": 7}, …]`.
+
+Elements without the field are left out of a figure. A sum or average over a value that is not a number goes to the error output naming the field and the element. Everything goes to the error output in words, with the message unchanged: a *List* that is not in the message or is not a list (naming the path and what was there), a result over 1,000,000 elements, a concatenated text over 1 MiB, a path that cannot be written, no working memory. The result's working memory is reserved before it is built (for *Group by*, once the groups are counted). On the smallest server (128 MB), lists of 20,000 small records are worked on, also two arriving together, one perhaps waiting for the other's working memory (`ListSmallHeapTest`). Safe to simulate.
 
 ## Template
 

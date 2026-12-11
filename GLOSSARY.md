@@ -1,0 +1,14 @@
+# Glossary
+
+The words of the standard nodes, as their help, settings and errors use them. Modcron's own glossary (node, node type, message, path and so on) comes first; these are the terms of this plugin's node types.
+
+**Aggregate** (List) — Turns a list of records into one list per field (`{"total": [3, 4]}`). Making one list out of several messages is Batch or Join.
+_Avoid_: merge
+
+**Element** — One value of a list in a message. A **field** of an element is a path inside it, such as `customer.id` or `tags[0]`; an empty field is the element itself.
+_Avoid_: item, entry
+
+**List** (node) — A processing node that works on the list at a path in the message: sort, limit, remove duplicates, aggregate (one list per field) or summarize (count, sum, average and so on, over the whole list or per group). The result is written at a path; one message leaves.
+_Avoid_: items, Item Lists
+
+**Summarize** (List) — Works out figures over a list (count, count-unique, sum, average, min, max, concatenate), optionally per value of Group by.

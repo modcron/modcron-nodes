@@ -17,6 +17,7 @@ class CatalogueTest {
       HttpRequestNode.class,
       Change.class,
       Template.class,
+      ListNode.class,
       Router.class,
       JsFunction.class,
       Transform.class,
@@ -84,7 +85,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(42);
+    assertThat(types).hasSize(43);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
