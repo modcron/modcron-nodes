@@ -61,16 +61,6 @@ final class WorkWait {
     }
   }
 
-  /** Grows a lease, waiting for room, with the same words as {@link #reserve}. */
-  static void grow(MemoryLease lease, long more, String hint) throws Overloaded {
-    long began = System.nanoTime();
-    try {
-      lease.grow(more, asked);
-    } catch (Overloaded e) {
-      throw said(e, began, hint);
-    }
-  }
-
   private static Overloaded said(Overloaded e, long began, String hint) {
     long seconds = Duration.ofNanos(System.nanoTime() - began).toSeconds();
     StringBuilder words = new StringBuilder(e.getMessage() == null ? "" : e.getMessage());
