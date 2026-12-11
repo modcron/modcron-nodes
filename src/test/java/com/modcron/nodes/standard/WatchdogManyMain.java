@@ -3,7 +3,6 @@ package com.modcron.nodes.standard;
 
 import com.modcron.engine.Connections;
 import com.modcron.node.Field;
-import com.modcron.node.MemoryLease;
 import com.modcron.node.MemoryEstimate;
 import com.modcron.node.Message;
 import com.modcron.node.NodeHost;
@@ -47,10 +46,10 @@ public final class WatchdogManyMain {
       // the start reaches every Make: only the one it names makes its text
       if (!host.config().key().equals(in.payload().path("to").asString())) return Outputs.none();
       int n = host.config().chars();
-      try (MemoryLease lease = host.memory().reserve(MemoryEstimate.text(n), Duration.ofSeconds(60))) {
-        // each its own text, as a flow's script would make
-        return Outputs.to("out", in.withPayload(StreamFlows.JSON.valueToTree("x".repeat(n))));
-      }
+      // held until the handler returns, so the text is counted until the engine has it
+      host.memory().reserve(MemoryEstimate.text(n), Duration.ofSeconds(60));
+      // each its own text, as a flow's script would make
+      return Outputs.to("out", in.withPayload(StreamFlows.JSON.valueToTree("x".repeat(n))));
     }
   }
 
