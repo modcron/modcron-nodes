@@ -13,7 +13,10 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
-/** JSON from outside input nested deeper than 200 levels is refused. */
+/**
+ * JSON from outside input nested deeper than 200 levels is refused; an HTTP answer that deep,
+ * whose request was carried out, is kept as text on the error output.
+ */
 class JsonDepthTest {
   static String nested(int levels) {
     return "[".repeat(levels) + "]".repeat(levels);
@@ -97,10 +100,13 @@ class JsonDepthTest {
       var okHost = new TestHost<>(config(base + 200));
       var out = node.onMessage(TestMessage.of("{}"), okHost);
       assertThat(out.emissions().getFirst().message().payload().get("body").isArray()).isTrue();
-      var badHost = new TestHost<>(config(base + 201));
-      assertThatThrownBy(() -> node.onMessage(TestMessage.of("{}"), badHost))
-          .isInstanceOf(NodeError.class)
-          .hasMessageContaining("nested deeper than 200 levels");
+      // the request was carried out: the answer is kept as text, never dropped
+      var bad = node.onMessage(TestMessage.of("{}"), new TestHost<>(config(base + 201)));
+      assertThat(bad.isError()).isTrue();
+      assertThat(bad.errorWhat())
+          .contains("nested deeper than 200 levels")
+          .contains("The GET request was carried out");
+      assertThat(bad.errorMessage().payload().get("body").asString()).isEqualTo(nested(201));
     } finally {
       server.stop(0);
     }

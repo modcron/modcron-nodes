@@ -97,6 +97,7 @@ final class HttpRequestStreamBody {
         return;
       }
       String text;
+      long answerBytes;
       try (InputStream body = response.body()) {
         byte[] bytes = body.readNBytes(HttpRequestNode.MAX_BODY_BYTES + 1);
         if (bytes.length > HttpRequestNode.MAX_BODY_BYTES) {
@@ -105,9 +106,27 @@ final class HttpRequestStreamBody {
                   + HttpRequestNode.MAX_BODY_BYTES / (1024 * 1024)
                   + " MB");
         }
+        answerBytes = bytes.length;
         text = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
       }
-      Message out = HttpRequestNode.result(origin, response, text, config, host, p.method());
+      boolean over = HttpRequestNode.jsonOver(config, response, answerBytes);
+      HttpRequestNode.AsText[] why = {null};
+      // at once, never waiting: the stream this handler reads holds its pipe's lease meanwhile
+      Message out =
+          HttpRequestNode.result(
+              origin, response, text, config, host, p.method(), over, false, why);
+      if (why[0] != null && normal) {
+        // the stream was sent once: it fails, in words that say the request was carried out
+        throw new NodeError(
+            why[0].words(response, text, answerBytes, p.method()) + snippet(text) + SENT_ONCE);
+      }
+      if (over && normal) {
+        // the stream was sent once: it fails, in words, as for another status
+        throw new NodeError(
+            HttpRequestNode.overWords(config, response, answerBytes, p.method())
+                + snippet(text)
+                + SENT_ONCE);
+      }
       if (!normal) {
         // refused: in words, and the stream fails so nothing after it takes the body as sent
         throw new NodeError(

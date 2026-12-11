@@ -54,8 +54,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " is on. An answer over 10 MB is an error. A JSON answer is read into a value only"
             + " when the server has the working memory for it, "
             + Json.SIZES_HELP
-            + " (on a 128 MB server, about 1 to 1.5 MB of small records); otherwise it goes to the error output in"
-            + " words saying the request was received. Network failures, a bad URL, a missing"
+            + " (on a 128 MB server, about 1 to 1.5 MB of small records), and when it is no larger"
+            + " than 'Largest JSON answer'; otherwise it goes to the error output as text at body,"
+            + " in words saying the request was carried out. Network failures, a bad URL, a missing"
             + " secret and the time limit also go to the error output. If the server drops the"
             + " connection before any answer, a GET or a HEAD is sent again by Java's own client,"
             + " up to 5 attempts within moments (it only reads, and the setting is Java's, not"
@@ -261,7 +262,76 @@ public class HttpRequestNode
                       + " error, also with several workers. For a far end that allows one"
                       + " connection per key, or to keep a reconnect loop from opening a second"
                       + " stream.")
-          String whileOpen) {
+          String whileOpen,
+      @Field(
+              label = "Read a JSON answer into a value",
+              kind = FieldKind.BOOLEAN,
+              showWhen = "answerAs=message",
+              defaultValue = "true",
+              help =
+                  "On: an answer whose content type is JSON is put at body as a value. Off: body is"
+                      + " always the answer's text. A value takes several times the answer in"
+                      + " working memory; when the server has no room for it, the answer goes to"
+                      + " the error output as text at body, as does one nested too deeply to read,"
+                      + " so nothing is lost once the request has gone. One exception: on a small"
+                      + " server under the G1 collector, a JSON answer near the limit may be read"
+                      + " as a value and then refused by the next node's inbox. It then reaches the"
+                      + " error output without its body, in the server's words ('refused: the"
+                      + " server is low on memory …; not carried: no room'), which do not say that"
+                      + " the request was carried out: it was, once.")
+          Boolean jsonAsValue,
+      @Field(
+              label = "Largest JSON answer (MB)",
+              kind = FieldKind.NUMBER,
+              showWhen = "jsonAsValue=true",
+              defaultValue = DEFAULT_LARGEST_JSON_TEXT,
+              help =
+                  "The largest JSON answer read into a value, 0.1 to 10. At 10, the default, it is"
+                      + " the limit on any answer: every JSON answer the server has room for is a"
+                      + " value, as before the setting came. A JSON answer over a lower setting"
+                      + " goes to the error output with the answer as text at body: the request"
+                      + " was carried out and nothing is lost. Whatever the setting, the server's"
+                      + " room decides below it, the same way. A value takes "
+                      + LARGEST_JSON_COST_TEXT
+                      + " of small records, up to three times that for lists of lists.")
+          Double largestJsonMb) {
+
+    /** The settings of before the JSON answer's size could be set. */
+    public Config(
+        String method,
+        String url,
+        Map<String, String> headers,
+        String body,
+        String bearerSecret,
+        Integer timeoutSeconds,
+        Boolean anyStatusIsNormal,
+        String resultPath,
+        Boolean skipTlsChecks,
+        String answerAs,
+        String methodFrom,
+        String pathFrom,
+        String queryFrom,
+        String headersFrom,
+        String whileOpen) {
+      this(
+          method,
+          url,
+          headers,
+          body,
+          bearerSecret,
+          timeoutSeconds,
+          anyStatusIsNormal,
+          resultPath,
+          skipTlsChecks,
+          answerAs,
+          methodFrom,
+          pathFrom,
+          queryFrom,
+          headersFrom,
+          whileOpen,
+          null,
+          null);
+    }
 
     /** The settings of before a message could wait for an open stream. */
     public Config(
@@ -294,7 +364,7 @@ public class HttpRequestNode
           pathFrom,
           queryFrom,
           headersFrom,
-          null);
+          (String) null);
     }
 
     /** The settings of before the message could say where the method, path, query and headers come from. */
@@ -324,8 +394,75 @@ public class HttpRequestNode
           null,
           null,
           null,
-          null);
+          (String) null);
     }
+  }
+
+  /** The Largest JSON answer setting's default, in MB (10^6 bytes), and as the field gives it. */
+  static final double DEFAULT_LARGEST_JSON_MB = 10;
+
+  static final String DEFAULT_LARGEST_JSON_TEXT = "10";
+
+  /** The highest setting, in MB: the limit on any answer ({@link #MAX_BODY_BYTES}) itself. */
+  static final double LARGEST_JSON_MAX_MB = 10;
+
+  /**
+   * What the help says a MB of small records takes as a value: {@link Json#typical} of 10^6
+   * characters, in MiB (a test checks it against the figure).
+   */
+  static final String LARGEST_JSON_COST_TEXT = "about 37 MiB for each MB";
+
+  /** Whether a JSON answer is read into a value (the tickbox, on when not set). */
+  static boolean jsonAsValue(Config c) {
+    return c.jsonAsValue() == null || c.jsonAsValue();
+  }
+
+  /**
+   * The largest JSON answer read into a value, in bytes: the setting, within 0.1 to 10 MB. At 10
+   * (the default) it is the limit on any answer (10 MiB), so no answer is text for the setting's
+   * sake that was a value before it came.
+   */
+  static long largestJsonBytes(Config c) {
+    double mb = c.largestJsonMb() == null ? DEFAULT_LARGEST_JSON_MB : c.largestJsonMb();
+    if (mb >= LARGEST_JSON_MAX_MB) return MAX_BODY_BYTES;
+    return Math.round(Math.max(0.1, mb) * 1e6);
+  }
+
+  /** The setting as the words give it: "0.5 MB". */
+  static String largestJsonText(Config c) {
+    return mb(largestJsonBytes(c));
+  }
+
+  /** Bytes in MB (10^6 bytes), as the setting is: "0.5 MB", "1.02 MB". */
+  static String mb(long bytes) {
+    return new java.math.BigDecimal(bytes)
+            .movePointLeft(6)
+            .setScale(bytes >= 100_000 ? 2 : 3, java.math.RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toPlainString()
+        + " MB";
+  }
+
+  /** Whether an answer is JSON over the Largest JSON answer (kept as text, by the error output). */
+  static boolean jsonOver(Config c, HttpResponse<?> response, long bytes) {
+    return jsonAsValue(c) && isJson(response) && bytes > largestJsonBytes(c);
+  }
+
+  /** The words for a JSON answer over the setting; the request was carried out. */
+  static String overWords(Config c, HttpResponse<?> response, long bytes, String method) {
+    return "The server answered "
+        + response.statusCode()
+        + " with "
+        + mb(bytes)
+        + " of JSON, more than Largest JSON answer ("
+        + largestJsonText(c)
+        + "), so it is kept as text at body. The "
+        + method
+        + " request was carried out.";
+  }
+
+  private static boolean isJson(HttpResponse<?> response) {
+    return response.headers().firstValue("content-type").orElse("").toLowerCase().contains("json");
   }
 
   static final String OPENS_ANOTHER = "opens another";
@@ -606,6 +743,7 @@ public class HttpRequestNode
 
     HttpResponse<java.io.InputStream> response;
     String responseBody;
+    long answerBytes;
     Pool pool = acquire(host);
     boolean handedOver = false;
     Thread bounded = null;
@@ -616,7 +754,8 @@ public class HttpRequestNode
               : pool.client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
       boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
       if (streaming && (ok || Boolean.TRUE.equals(config.anyStatusIsNormal()))) {
-        Outputs o = stream(in, config, renderedUrl, response, pool, seconds, host, claimed, handed);
+        Outputs o =
+            stream(in, config, renderedUrl, response, pool, seconds, host, claimed, handed);
         handedOver = true;
         return o;
       }
@@ -629,6 +768,7 @@ public class HttpRequestNode
           throw new NodeError(
               "The answer is larger than the limit of " + MAX_BODY_BYTES / (1024 * 1024) + " MB");
         }
+        answerBytes = bytes.length;
         responseBody = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
       }
     } catch (java.net.http.HttpTimeoutException e) {
@@ -653,14 +793,21 @@ public class HttpRequestNode
       if (!handedOver) release(pool);
     }
 
-    Message out = result(in, response, responseBody, config, host, method);
+    boolean over = jsonOver(config, response, answerBytes);
+    AsText[] why = {null};
+    Message out = result(in, response, responseBody, config, host, method, over, true, why);
+    if (over) {
+      return Outputs.error(out, overWords(config, response, answerBytes, method));
+    }
+    if (why[0] != null) {
+      return Outputs.error(out, why[0].words(response, responseBody, answerBytes, method));
+    }
     boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
     if (!ok && !Boolean.TRUE.equals(config.anyStatusIsNormal())) {
       return Outputs.error(out, "The server answered " + response.statusCode());
     }
     return Outputs.to("out", out);
   }
-
 
   /**
    * A request as the node's settings make it for a message: method, URL, headers and the bearer
@@ -768,8 +915,9 @@ public class HttpRequestNode
   /**
    * The message with the whole answer (status, headers, body) at the result path. A JSON body is
    * parsed into a value with its memory reserved first ({@link Json#treeEstimate}); the lease is
-   * left open for the engine to give back once the message is sent. With no room the answer is
-   * refused in words that say the request was received.
+   * left open for the engine to give back once the message is sent. With no room, or nested too
+   * deeply to read, the answer is kept as text and {@code why} says which: the request has been
+   * carried out, so its answer is never dropped.
    */
   static Message result(
       Message in,
@@ -777,7 +925,10 @@ public class HttpRequestNode
       String responseBody,
       Config config,
       NodeHost<Config> host,
-      String method)
+      String method,
+      boolean over,
+      boolean mayWait,
+      AsText[] why)
       throws NodeError {
     ObjectNode result = JSON.createObjectNode();
     result.put("status", response.statusCode());
@@ -785,14 +936,25 @@ public class HttpRequestNode
     response.headers().map().forEach((k, v) -> NetworkNodes.putHeader(headers, k.toLowerCase(), v));
     String type = response.headers().firstValue("content-type").orElse("").toLowerCase();
     JsonNode parsed = null;
-    if (type.contains("json") && !responseBody.isEmpty()) {
-      MemoryLease lease = reserveTree(host, response.statusCode(), responseBody, method);
+    boolean asValue =
+        jsonAsValue(config) && type.contains("json") && !responseBody.isEmpty() && !over;
+    MemoryLease lease = null;
+    if (asValue) {
+      // counted from the answer's text; the request has been carried out, so with no room the
+      // answer is kept as text (by the error output), never refused
+      lease = reserveValue(host, Json.treeEstimate(responseBody), mayWait);
+      if (lease == null) {
+        asValue = false;
+        why[0] = AsText.NO_ROOM;
+      }
+    }
+    if (asValue) {
       try {
         parsed = JSON.readTree(responseBody);
       } catch (RuntimeException e) {
         lease.close(); // kept as text: nothing large was built
         if (Json.isTooDeep(e)) {
-          throw new NodeError("The answer is " + Json.TOO_DEEP_TEXT, e);
+          why[0] = AsText.TOO_DEEP;
         }
         parsed = null;
       }
@@ -817,33 +979,59 @@ public class HttpRequestNode
   }
 
   /**
-   * Reserves the value a JSON answer of this many characters is parsed into, waiting for room while
-   * nothing is held (the node holds no other reservation); no room: words that say the server
-   * answered, so the request was received and may have been carried out.
+   * The value's memory, counted from the answer's text; null when there is no room. With {@code
+   * mayWait}, waiting for room as other large nodes do: only where nothing is held meanwhile (a
+   * message's call holds no lease: the answer's bytes are read by Java's own client, which the
+   * server does not count, and the message itself is the inbox's). Without it, at once.
    */
-  static MemoryLease reserveTree(NodeHost<Config> host, int status, String text, String method)
-      throws NodeError {
-    long chars = text.length();
-    long bytes = Json.treeEstimate(text);
+  private static MemoryLease reserveValue(NodeHost<Config> host, long needs, boolean mayWait) {
     try {
-      return WorkWait.reserve(host.memory(), bytes, "");
+      return mayWait ? WorkWait.reserve(host.memory(), needs, "") : host.memory().reserve(needs);
     } catch (Overloaded e) {
-      throw new NodeError(
-          "The server answered "
-              + status
-              + " with "
-              + Sizes.count(chars)
-              + " characters of JSON, but HTTP Request has no working memory to read them into a"
-              + " value now: it needs "
-              + Sizes.bytes(bytes)
-              + ". "
-              + e.getMessage()
-              + " The "
-              + method
-              + " request was received by the server and may have been carried out: check before"
-              + " sending it again.",
-          e);
+      return null;
     }
+  }
+
+  /**
+   * Why a JSON answer is kept as text at body, by the error output, once the request has been
+   * carried out: no room for the value now, or nested deeper than any value may be.
+   */
+  enum AsText {
+    NO_ROOM,
+    TOO_DEEP;
+
+    String words(HttpResponse<?> response, String text, long bytes, String method) {
+      return this == NO_ROOM
+          ? noRoomWords(response, text, bytes, method)
+          : tooDeepWords(response, bytes, method);
+    }
+  }
+
+  /** The words for a JSON answer nested too deeply to read as a value, after it was sent. */
+  static String tooDeepWords(HttpResponse<?> response, long bytes, String method) {
+    return "The server answered "
+        + response.statusCode()
+        + " with "
+        + mb(bytes)
+        + " of JSON "
+        + Json.TOO_DEEP_TEXT
+        + ", too deeply to read as a value, so it is kept as text at body. The "
+        + method
+        + " request was carried out.";
+  }
+
+  /** The words for a JSON answer kept as text for want of working memory, after it was sent. */
+  static String noRoomWords(HttpResponse<?> response, String text, long bytes, String method) {
+    long needs = Json.treeEstimate(text);
+    return "The server answered "
+        + response.statusCode()
+        + " with "
+        + mb(bytes)
+        + " of JSON, which as a value needs "
+        + Sizes.bytes(needs)
+        + " of working memory the server has no room for now, so it is kept as text at body. The "
+        + method
+        + " request was carried out.";
   }
 
   /**
@@ -1180,6 +1368,10 @@ public class HttpRequestNode
     }
     if (config.answerAs() != null && !List.of("message", "stream").contains(config.answerAs())) {
       problems.add(Problem.error("answerAs", "Choose message or stream."));
+    }
+    if (config.largestJsonMb() != null
+        && (config.largestJsonMb() < 0.1 || config.largestJsonMb() > LARGEST_JSON_MAX_MB)) {
+      problems.add(Problem.error("largestJsonMb", "Largest JSON answer is 0.1 to 10 MB."));
     }
     if (config.timeoutSeconds() != null && config.timeoutSeconds() < 1) {
       problems.add(Problem.error("timeoutSeconds", "The time limit is at least 1 second."));

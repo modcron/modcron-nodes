@@ -53,7 +53,9 @@ class TransformSmallHeapTest {
     for (String l : lines) {
       if (l.startsWith("result: ")) continue;
       assertThat(l).as(what).doesNotContain("nothing came out");
-      assertThat(l).as(what).startsWith("refused").containsIgnoringCase("memory");
+      assertThat(l).as(what).startsWith("refused");
+      if (!l.contains("more than Largest JSON answer") && !l.contains("kept as text"))
+        assertThat(l).as(what).containsIgnoringCase("memory");
     }
     return lines;
   }

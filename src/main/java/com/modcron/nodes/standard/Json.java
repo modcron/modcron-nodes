@@ -93,6 +93,19 @@ final class Json {
     return COPIES * c.bytes + values;
   }
 
+  /**
+   * What a list of small records ({@code [{"i":1,"v":"ab"},…]}) of this many characters takes as
+   * {@link #treeEstimate(String)} counts it, at most: what a node sets aside for JSON it has not
+   * seen yet. Lists of texts or numbers take less; lists of lists or empty objects up to about
+   * three times as much.
+   */
+  static long typical(long chars) {
+    return TYPICAL_PER_CHAR * chars + 64;
+  }
+
+  /** {@link #typical}'s bytes a character: a list of small records counts 37 to 38.3. */
+  static final long TYPICAL_PER_CHAR = 39;
+
   /** What the help says a value takes, as {@link #treeEstimate(String)} counts it. */
   static final String SIZES_HELP =
       "about 20 times the text for a list of texts, 37 for a list of small records and up to 100"

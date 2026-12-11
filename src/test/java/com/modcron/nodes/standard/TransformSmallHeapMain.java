@@ -49,7 +49,13 @@ public final class TransformSmallHeapMain {
         case "json-stringify" -> value(op("json-stringify"), Json.MAPPER.readTree(json(size)), n);
         case "json-stringify-text" -> value(op("json-stringify"), textList(size), n);
         case "csv-all" -> attachmentTo(Csv.class, csvAll(), csv(size), n);
-        case "http-json" -> http((int) (mib * 1_000_000), n);
+        case "http-json" ->
+            http(json((int) (mib * 1_000_000)), n, args.length > 3 ? Double.valueOf(args[3]) : null);
+        case "http-json-nested" ->
+            http(
+                list((int) (mib * 1_000_000), "[[1]]"),
+                n,
+                args.length > 3 ? Double.valueOf(args[3]) : null);
         case "base64-encode" -> text(op("base64-encode"), lines(size, false), n);
         case "base64-encode-ascii" -> text(op("base64-encode"), lines(size, true), n);
         case "base64-decode" -> text(op("base64-decode"), base64(lines(size * 3 / 4, false)), n);
@@ -198,13 +204,15 @@ public final class TransformSmallHeapMain {
         h -> h.send(h.message("{}").withAttachment("in.bin", "application/octet-stream", bytes)));
   }
 
-  /** An HTTP Request node calling a local server that answers with {@code bytes} of JSON. */
-  static void http(int bytes, int n) throws Exception {
-    byte[] body = json(bytes).getBytes(StandardCharsets.UTF_8);
+  /** {@code n} calls at once for a JSON answer; Largest JSON answer as given, or its default. */
+  static void http(String json, int n, Double largestMb) throws Exception {
+    byte[] body = json.getBytes(StandardCharsets.UTF_8);
+    var got = new java.util.concurrent.atomic.AtomicInteger();
     HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext(
         "/json",
         x -> {
+          got.incrementAndGet();
           x.getResponseHeaders().set("Content-Type", "application/json");
           x.sendResponseHeaders(200, body.length);
           try (var out = x.getResponseBody()) {
@@ -214,10 +222,13 @@ public final class TransformSmallHeapMain {
     server.start();
     try {
       String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/json";
-      many(HttpRequestNode.class, Map.of("method", "GET", "url", url), n, h -> h.send("{}"));
+      Map<String, Object> config = new java.util.HashMap<>(Map.of("method", "GET", "url", url));
+      if (largestMb != null) config.put("largestJsonMb", largestMb);
+      many(HttpRequestNode.class, config, n, h -> h.send("{}"));
     } finally {
       server.stop(0);
     }
+    System.out.println("requests received: " + got.get());
   }
 
   interface Send {
