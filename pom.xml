@@ -29,6 +29,7 @@
     <dnsjava.version>3.7.1</dnsjava.version>
     <snakeyaml-engine.version>3.0.1</snakeyaml-engine.version>
     <jsoup.version>1.24.1</jsoup.version>
+    <commonmark.version>0.33.0</commonmark.version>
     <paho.version>1.2.5</paho.version>
     <moquette.version>0.17</moquette.version>
     <asm.version>9.11.1</asm.version>
@@ -78,6 +79,22 @@
       <groupId>org.jsoup</groupId>
       <artifactId>jsoup</artifactId>
       <version>${jsoup.version}</version>
+    </dependency>
+    <!-- Transform's markdown-to-html: CommonMark, with GitHub's tables and strikethrough -->
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark</artifactId>
+      <version>${commonmark.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-gfm-tables</artifactId>
+      <version>${commonmark.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.commonmark</groupId>
+      <artifactId>commonmark-ext-gfm-strikethrough</artifactId>
+      <version>${commonmark.version}</version>
     </dependency>
     <dependency>
       <groupId>io.moquette</groupId>
@@ -176,6 +193,11 @@
                   <pattern>org.jsoup</pattern>
                   <shadedPattern>com.modcron.nodes.shaded.jsoup</shadedPattern>
                 </relocation>
+                <!-- commonmark-java (Transform's markdown-to-html) likewise. -->
+                <relocation>
+                  <pattern>org.commonmark</pattern>
+                  <shadedPattern>com.modcron.nodes.shaded.commonmark</shadedPattern>
+                </relocation>
               </relocations>
               <filters>
                 <!-- the module descriptor names the unrelocated package -->
@@ -195,6 +217,15 @@
                     <!-- its Java 11 version of the HTTP fetching class: shade does not relocate multi-release
                          entries, and this node never fetches -->
                     <exclude>META-INF/versions/11/org/jsoup/**</exclude>
+                  </excludes>
+                </filter>
+                <!-- commonmark-java's three jars: their module descriptors name the unrelocated packages, and
+                     their BSD-2-Clause licence texts are in META-INF/LICENSES/ -->
+                <filter>
+                  <artifact>org.commonmark:*</artifact>
+                  <excludes>
+                    <exclude>module-info.class</exclude>
+                    <exclude>META-INF/LICENSE.txt</exclude>
                   </excludes>
                 </filter>
                 <!-- keep this plugin's own LICENSE and NOTICE: the bundled libraries' texts are in META-INF/LICENSES/ -->

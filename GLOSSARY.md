@@ -17,4 +17,6 @@ _Avoid_: item, entry
 **List** (node) — A processing node that works on the list at a path in the message: sort, limit, remove duplicates, aggregate (one list per field) or summarize (count, sum, average and so on, over the whole list or per group). The result is written at a path; one message leaves.
 _Avoid_: items, Item Lists
 
+**markdown-to-html** (Transform) — Turns Markdown into HTML: CommonMark with GitHub's tables and strikethrough. HTML written in the Markdown is shown as text unless *Allow raw HTML* is on.
+
 **Summarize** (List) — Works out figures over a list (count, count-unique, sum, average, min, max, concatenate), optionally per value of Group by.

@@ -61,6 +61,12 @@ class TransformSmallHeapTest {
   // ---------------------------------------------------------------- JSON text to value and back
 
   @Test
+  void markdownAtTheLimitTwoAtOnceIsAResultOrWords() throws Exception {
+    allResults(run("markdown-marks", "0", "2"));
+    allResults(run("markdown-mixed", "0", "2"));
+  }
+
+  @Test
   void jsonParseOfAListOfSmallRecordsIsAResultOrWords() throws Exception {
     run("json-parse", "4");
     run("json-parse", "8");

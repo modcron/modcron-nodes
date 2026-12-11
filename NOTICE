@@ -29,6 +29,16 @@ Third-party software bundled in the plugin jar (shaded in; each is under its own
     Copyright (c) 2009-2026 Jonathan Hedley. MIT licence. Used by the HTML Extract node to parse HTML (parse only: it
     fetches nothing), shaded in and relocated to com.modcron.nodes.shaded.jsoup. See LICENSES/jsoup-MIT.txt.
     https://jsoup.org
+  commonmark-java 0.33.0 (org.commonmark:commonmark)
+    Copyright (c) 2015, Atlassian Pty Ltd. BSD-2-Clause. Used by the Transform node's markdown-to-html, shaded in
+    and relocated to com.modcron.nodes.shaded.commonmark. See LICENSES/commonmark-BSD-2-Clause.txt.
+    https://github.com/commonmark/commonmark-java
+  commonmark-java GFM tables extension 0.33.0 (org.commonmark:commonmark-ext-gfm-tables)
+    Copyright (c) 2015, Atlassian Pty Ltd. BSD-2-Clause. Shaded in and relocated as above.
+    See LICENSES/commonmark-ext-gfm-tables-BSD-2-Clause.txt. https://github.com/commonmark/commonmark-java
+  commonmark-java GFM strikethrough extension 0.33.0 (org.commonmark:commonmark-ext-gfm-strikethrough)
+    Copyright (c) 2015, Atlassian Pty Ltd. BSD-2-Clause. Shaded in and relocated as above.
+    See LICENSES/commonmark-ext-gfm-strikethrough-BSD-2-Clause.txt. https://github.com/commonmark/commonmark-java
   SLF4J API 1.7.36 (org.slf4j:slf4j-api, a dependency of dnsjava)
     Copyright (c) 2004-2022 QOS.ch Sarl. MIT licence. See LICENSES/slf4j-MIT.txt. https://www.slf4j.org
   Eclipse Paho MQTT client 1.2.5 (org.eclipse.paho:org.eclipse.paho.client.mqttv3)

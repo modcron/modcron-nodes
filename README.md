@@ -17,7 +17,7 @@ The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
 | Combine Lists | `combine-lists` | processing node | Combines two lists into one: one after the other, element by element, or by a key field |
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
 | JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit |
-| Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on) |
+| Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on), or turns Markdown into HTML |
 | Hash | `hash` | processing node | Hashes text or an attachment, computes or checks an HMAC, signs and verifies JSON Web Tokens (HS256/384/512, RS256, ES256), with the key from a Secret key service |
 | Filter | `filter` | processing node | Passes a message only when the value at a path has changed |
 | Split | `split` | processing node | Turns one message into several: one per array element, line or key |
@@ -116,6 +116,14 @@ Combine Lists makes one list of two lists of one message, *List A* and *List B* 
 **Add each order's customer:** List A `payload.orders`, List B `payload.customers`, by-key on `customerId`, Keep `all-of-a`.
 
 The result's size is counted before anything is built and is at most 1,000,000 elements; by key, a key that matches too often is refused naming the Key field and the value with the most matches. Working memory is reserved first (by key: for the key maps, then for the result once it is counted, at once, never waiting). On the smallest server (128 MB) lists of 10,000 small records each are combined in every mode, also two arriving together, one perhaps waiting for the other's working memory (`ListSmallHeapTest`). Safe to simulate.
+
+## Transform: Markdown to HTML
+
+Transform's `markdown-to-html` turns the Markdown text at *Source path* into HTML at *Target path*: CommonMark, with GitHub's tables and strikethrough (commonmark-java, BSD-2-Clause, shaded and relocated to `com.modcron.nodes.shaded.commonmark`).
+
+- **Mail an AI reply:** an LLM's answer at `payload.text` → Transform (`markdown-to-html`, Target path `payload.html`) → a mail node with the body `{{payload.html}}`.
+- **HTML written in the Markdown is shown as text** by default (`<b>` arrives as `&lt;b&gt;`), and link and image addresses other than http, https and mailto (and data, for images) are left empty; links get `rel="nofollow"`. *Allow raw HTML* passes HTML through as it is, scripts and all: turn it on only for Markdown you wrote yourself, never for text from outside (a chat message, a web form, an AI reply) when the HTML is shown in a browser or sent as mail.
+- **Limits.** At most 262,144 characters (some shapes take time that grows with the square of a paragraph's length, so the limit is far below what memory would allow); longer text goes to the error output in words, unchanged. Working memory is reserved first, from the number of marks in the text (`*`, `|`, `[` and so on), not just its length. Two at once at the limit, of the shapes that make the largest documents, are checked at `-Xmx128m` (`TransformSmallHeapTest`).
 
 ## Template
 
@@ -405,7 +413,7 @@ Copy the jar into the server's plugins folder, `<dataDir>/plugins`, and start th
 
 ## Licence
 
-The jar bundles the GraalVM JavaScript engine (UPL-1.0, with the third-party parts listed in its licence file, and ICU under the ICU licence), dnsjava (BSD-3-Clause), SnakeYAML Engine (Apache-2.0, relocated), jsoup (MIT, relocated), SLF4J API (MIT) and the Eclipse Paho MQTT client (EPL-2.0 / EDL-1.0). Their licence texts are in [LICENSES](LICENSES) and in the jar's `META-INF/LICENSES/`; [NOTICE](NOTICE) lists them. The Node API and Jackson are not bundled: the server provides them.
+The jar bundles the GraalVM JavaScript engine (UPL-1.0, with the third-party parts listed in its licence file, and ICU under the ICU licence), dnsjava (BSD-3-Clause), SnakeYAML Engine (Apache-2.0, relocated), jsoup (MIT, relocated), commonmark-java with its GFM tables and strikethrough extensions (BSD-2-Clause, relocated), SLF4J API (MIT) and the Eclipse Paho MQTT client (EPL-2.0 / EDL-1.0). Their licence texts are in [LICENSES](LICENSES) and in the jar's `META-INF/LICENSES/`; [NOTICE](NOTICE) lists them. The Node API and Jackson are not bundled: the server provides them.
 
 This plugin itself is licensed as follows.
 

@@ -49,7 +49,12 @@ import tools.jackson.databind.node.JsonNodeFactory;
             + " another one. Operations: base64, base64url (no padding when encoding), hex and URL"
             + " encoding and decoding of text; JSON text to value and value to JSON text; UTF-8"
             + " text to attachment and back; base64 text to attachment and back; upper case,"
-            + " lower case and trim. Encoding and decoding work on UTF-8 text. Nothing is changed"
+            + " lower case and trim; Markdown to HTML. Encoding and decoding work on UTF-8 text."
+            + " Markdown to HTML follows CommonMark with GitHub's tables and strikethrough"
+            + " (commonmark-java); HTML written in the Markdown is shown as text unless Allow raw"
+            + " HTML is on, and a text of more than "
+            + Markdown.MAX_CHARS_TEXT
+            + " characters is refused. Nothing is changed"
             + " except the target (and, for the attachment operations, one attachment). These"
             + " leave by the error output, with the message unchanged: the source path holds no"
             + " value; the value is not text where text is needed; the input is not valid for the"
@@ -86,13 +91,14 @@ public class Transform implements ProcessNode<Transform.Config> {
                 "attachment-to-base64",
                 "uppercase",
                 "lowercase",
-                "trim"
+                "trim",
+                "markdown-to-html"
               },
               help =
                   "What to do with the value: encode or decode it (base64, base64url, hex, URL),"
                       + " turn JSON text into a value or back, move text to or from an"
-                      + " attachment, or change its case or trim it. Encoding and decoding work on"
-                      + " UTF-8 text.")
+                      + " attachment, change its case or trim it, or turn Markdown into HTML."
+                      + " Encoding and decoding work on UTF-8 text.")
           String operation,
       @Field(
               label = "Source path",
@@ -127,7 +133,30 @@ public class Transform implements ProcessNode<Transform.Config> {
               help =
                   "The content type given to a new attachment (text-to-attachment and"
                       + " base64-to-attachment). Leave empty for the default.")
-          String contentType) {}
+          String contentType,
+      @Field(
+              label = "Allow raw HTML",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              showWhen = "operation=markdown-to-html",
+              help =
+                  "Off (the default): HTML written in the Markdown is shown as text, and link and"
+                      + " image addresses other than http, https and mailto (and data, for images)"
+                      + " are left empty (links get rel=\"nofollow\"). On: HTML in the Markdown goes"
+                      + " into the result as it is, scripts and all. Turn it on only for Markdown you"
+                      + " wrote yourself, never for text from outside (a chat message, a web form, an"
+                      + " AI reply) when the HTML is shown in a browser or sent as mail.")
+          Boolean allowHtml) {
+    /** The fields before Allow raw HTML, for configs made by hand. */
+    public Config(
+        String operation,
+        String sourcePath,
+        String targetPath,
+        String attachmentName,
+        String contentType) {
+      this(operation, sourcePath, targetPath, attachmentName, contentType, null);
+    }
+  }
 
   private static final JsonMapper JSON = Json.MAPPER;
 
@@ -161,7 +190,8 @@ public class Transform implements ProcessNode<Transform.Config> {
           "attachment-to-base64",
           "uppercase",
           "lowercase",
-          "trim");
+          "trim",
+          "markdown-to-html");
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -207,6 +237,9 @@ public class Transform implements ProcessNode<Transform.Config> {
         case "base64-decode", "base64url-decode" -> {
           return decode(in, host, s, source, target, op.equals("base64url-decode"));
         }
+        case "markdown-to-html" -> {
+          return markdown(in, host, s, source, target, Boolean.TRUE.equals(c.allowHtml()));
+        }
         default -> {}
       }
       JsonNode result =
@@ -228,6 +261,31 @@ public class Transform implements ProcessNode<Transform.Config> {
       throw new NodeError("Cannot " + op + ": " + e.getMessage(), e);
     } catch (tools.jackson.core.JacksonException e) {
       throw new NodeError("Cannot " + op + ": " + e.getOriginalMessage(), e);
+    }
+  }
+
+  /**
+   * Markdown to HTML, at most {@link Markdown#MAX_CHARS} characters, with what the parsed document
+   * and the HTML take reserved first. The lease is left open: the engine gives it back once it has
+   * sent the message.
+   */
+  private static Outputs markdown(
+      Message in, NodeHost<Config> host, String s, String source, String target, boolean allowHtml)
+      throws NodeError {
+    String what = "the text at " + source + " (" + Sizes.count(s.length()) + " characters)";
+    if (s.length() > Markdown.MAX_CHARS)
+      throw new NodeError(
+          "Cannot markdown-to-html "
+              + what
+              + ": the most is "
+              + Sizes.count(Markdown.MAX_CHARS)
+              + " characters. Nothing was converted.");
+    MemoryLease lease = reserve(host, "markdown-to-html", what, Markdown.estimate(s));
+    try {
+      return Outputs.to("out", Path.parse(target).write(in, text(Markdown.toHtml(s, allowHtml))));
+    } catch (RuntimeException ex) {
+      lease.close();
+      throw ex;
     }
   }
 

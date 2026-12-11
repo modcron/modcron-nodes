@@ -57,6 +57,11 @@ public final class TransformSmallHeapMain {
             attachment(op("attachment-to-text"), lineBytes(size, false), n);
         case "attachment-to-text-ascii" ->
             attachment(op("attachment-to-text"), lineBytes(size, true), n);
+        // Markdown at the limit (the size argument is ignored): the shape with the largest
+        // document per character, and a mix of everything
+        case "markdown-marks" -> text(op("markdown-to-html"), fill("*a* "), n);
+        case "markdown-mixed" ->
+            text(op("markdown-to-html"), fill("| *a* | `b` | [c](http://d) | **e** | ~~f~~ |\n"), n);
         default -> throw new IllegalArgumentException(mode);
       }
     } catch (OutOfMemoryError e) {
@@ -82,6 +87,11 @@ public final class TransformSmallHeapMain {
       b.append(one);
     }
     return b.append(last).toString();
+  }
+
+  /** A piece repeated to exactly Markdown's longest text. */
+  static String fill(String piece) {
+    return piece.repeat(Markdown.MAX_CHARS / piece.length() + 1).substring(0, Markdown.MAX_CHARS);
   }
 
   /** Lines of text, at most {@code bytes} long in UTF-8. */
