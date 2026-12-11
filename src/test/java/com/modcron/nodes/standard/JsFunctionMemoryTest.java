@@ -245,6 +245,34 @@ class JsFunctionMemoryTest {
   }
 
   @Test
+  void thePreludeCountsAgainstTheCapAndHandsTextsBackApartFromTheSameSizes() {
+    assertThat(JsFunction.PRELUDE)
+        .contains("var BIG = " + JsFunction.APART_FROM + ";")
+        .contains("var MAX = " + JsFunction.MAX_JSON_CHARS + ";");
+  }
+
+  @Test
+  void manySmallValuesOverTheCapAreRefusedBeforeTheirJsonIsBuilt() {
+    int each = 2048;
+    long n = JsFunction.MAX_JSON_CHARS / each + 1;
+    String code =
+        "var out = []; for (var i = 0; i < " + n + "; i++) out.push({payload: {pad: 'x'.repeat("
+            + each
+            + ")}}); return out;";
+    long[] inUse = {0};
+    var host = host(code, 1L << 30, inUse);
+    assertThatThrownBy(() -> new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}"), host))
+        .isInstanceOf(NodeError.class)
+        .hasMessage(
+            "The returned message is more than "
+                + JsFunction.MAX_JSON_CHARS / 1_000_000
+                + " million characters of JSON; a script takes at most "
+                + JsFunction.MAX_JSON_CHARS / 1_000_000
+                + " million");
+    assertThat(inUse[0]).isZero();
+  }
+
+  @Test
   void aMessageThatFitsTheSmallestServerGivesAResult() {
     try (NodeHarness h =
         NodeHarness.of(JsFunction.class)

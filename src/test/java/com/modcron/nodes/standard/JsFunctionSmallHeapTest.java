@@ -107,6 +107,15 @@ class JsFunctionSmallHeapTest {
   }
 
   @Test
+  void aScriptReturningManyObjectsOverTheCapIsRefusedInWords() throws Exception {
+    // 39 MiB of objects fit beside the script; their JSON must not be built past the cap
+    for (String mib : List.of("20", "39")) {
+      assertThat(run("objects", mib))
+          .allSatisfy(l -> assertThat(l).contains("characters of JSON; a script takes at most"));
+    }
+  }
+
+  @Test
   void fourMibOfTextOutsideLatin1StillGivesAResultTwiceAtOnce() throws Exception {
     assertThat(run("text", "2", "2")).allSatisfy(l -> assertThat(l).startsWith("result: "));
     assertThat(run("text", "4")).allSatisfy(l -> assertThat(l).startsWith("result: "));

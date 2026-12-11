@@ -30,6 +30,8 @@ import java.util.Map;
  * <p>{@code built <MiB>}: a small message, and a script that builds a text of that size with a
  * character outside Latin-1 in it and returns it in the message. {@code built-json <MiB>}: the same,
  * but the script builds a list of small records ({@code {"i":1,"v":"ab"}}) about that size as JSON.
+ * {@code objects <MiB>}: a small message, and a script that builds that many MiB of objects with a
+ * text of 2 KiB each ({@code {payload: {n, pad}}}, 512 a MiB) and returns the list of them.
  */
 public final class JsFunctionSmallHeapMain {
   private JsFunctionSmallHeapMain() {}
@@ -42,6 +44,11 @@ public final class JsFunctionSmallHeapMain {
           + " message.payload.text = line.repeat(Math.floor(message.payload.size / 32));"
           + " return message;";
 
+  /** Builds {@code payload.size / 2048} objects with a text of 2 KiB each, and returns them. */
+  static final String OBJECTS =
+      "var out = []; for (var i = 0; i < Math.floor(message.payload.size / 2048); i++)"
+          + " out.push({payload: {n: i, pad: 'x'.repeat(2048)}}); return out;";
+
   /** Builds a list of small records about {@code payload.size} characters long as JSON. */
   static final String BUILD_JSON =
       "message.payload.text = Array.from({length: Math.floor(message.payload.size / 16)},"
@@ -53,18 +60,24 @@ public final class JsFunctionSmallHeapMain {
     for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) gcs.add(b.getName());
     System.out.println("collector: " + String.join(", ", gcs));
     String mode = args[0];
-    if (!List.of("text", "ascii", "json", "workers", "built", "built-json").contains(mode)) {
+    if (!List.of("text", "ascii", "json", "workers", "built", "built-json", "objects").contains(mode)) {
       throw new IllegalArgumentException(mode);
     }
     double mib = Double.parseDouble(args[1]);
     int n = args.length > 2 ? Integer.parseInt(args[2]) : 1;
     Map<String, Object> config =
         Map.of(
-            "code", mode.equals("built") ? BUILD : mode.equals("built-json") ? BUILD_JSON : CODE,
+            "code",
+            switch (mode) {
+              case "built" -> BUILD;
+              case "built-json" -> BUILD_JSON;
+              case "objects" -> OBJECTS;
+              default -> CODE;
+            },
             "timeoutMillis", JsTestLimits.GENEROUS_MILLIS);
     try {
       int size = (int) (mib * Sizes.MIB);
-      if (mode.startsWith("built")) {
+      if (mode.startsWith("built") || mode.equals("objects")) {
         var payload = Json.MAPPER.createObjectNode().put("size", size);
         TransformSmallHeapMain.many(
             JsFunction.class, config, 1, h -> h.send(h.message("{}").withPayload(payload)));

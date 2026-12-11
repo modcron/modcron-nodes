@@ -453,6 +453,15 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /** What the script returned, or null; the script's values are not kept past this call. */
   private static Returned returned(Value result, String mark) {
     if (result.isNull()) return null;
+    if (result.getArrayElement(0).isNull()) {
+      // the prelude stopped building the JSON once it was over the cap
+      throw new TooLarge(
+          "The returned message is more than "
+              + MAX_JSON_CHARS / 1_000_000
+              + " million characters of JSON; a script takes at most "
+              + MAX_JSON_CHARS / 1_000_000
+              + " million");
+    }
     String json = result.getArrayElement(0).asString();
     Value big = result.getArrayElement(1);
     long chars = json.length();
@@ -757,7 +766,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * Everything a message sees (message, context, log, console's counts and timers) is made afresh
    * in {@code run}; what is made here is shared by the realm's messages and is frozen.
    */
-  private static final String PRELUDE =
+  static final String PRELUDE =
       """
       (function(__freeze){
         'use strict';
@@ -765,7 +774,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             __TypeError = TypeError, __String = String, __Proxy = Proxy, __Function = Function,
             __now = Date.now, __define = Object.defineProperty, __describe = Object.getOwnPropertyDescriptor,
             __frozen = Object.freeze, __protoOf = Object.getPrototypeOf, __keys = Reflect.ownKeys,
-            __set = Reflect.set;
+            __set = Reflect.set, __isArray = Array.isArray;
         var __sink = null; // the log of the message being handled
         var __forget = /(?:)/;
         var __write = function(level, text){ if (__sink !== null) { __sink(level, text); } };
@@ -816,6 +825,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         globalThis.printErr = line('error');
 
         var BIG = 65536; // JsFunction.APART_FROM
+        var MAX = 16000000; // JsFunction.MAX_JSON_CHARS
         var run = function(__fn, __msg, __hop, __ctx, __log, __refusal, __names){
           __sink = __log;
           counts = {};
@@ -877,15 +887,31 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             if (result === undefined || result === null) { return null; }
             // Texts of BIG characters or more are handed over apart, each in place of a mark, so
             // the returned JSON is never built around them (a copy, and the builder's growth).
-            var big = [];
+            // The characters the JSON will have are counted as it is built, at least (escapes,
+            // commas and the like are not), and building stops once they are over the cap: a
+            // large value is refused before its JSON is a copy of it.
+            var big = [], chars = -3, over = {};
             var apart = function(k, v){
-              if (typeof v === 'string' && v.length >= BIG) {
+              var t = typeof v;
+              if (v === undefined || t === 'function' || t === 'symbol') { return v; }
+              if (!__isArray(this)) { chars += k.length + 3; }
+              chars += t === 'string' ? v.length + 2
+                  : t === 'number' ? __String(v).length
+                  : t === 'boolean' ? 4
+                  : 2;
+              if (chars > MAX) { throw over; }
+              if (t === 'string' && v.length >= BIG) {
                 big.push(v);
                 return __refusal + 'apart:' + (big.length - 1);
               }
               return v;
             };
-            return [__stringify(result, apart), big];
+            try {
+              return [__stringify(result, apart), big];
+            } catch (e) {
+              if (e === over) { return [null, big]; }
+              throw e;
+            }
           } finally {
             // RegExp.lastMatch, RegExp.$1 and the like keep the last string a regular expression
             // ran on, which may be the message's whole payload: a match on '' lets it go.
