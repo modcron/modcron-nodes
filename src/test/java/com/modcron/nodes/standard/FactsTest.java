@@ -165,7 +165,7 @@ class FactsTest {
         List.of(
             Transform.class, Hash.class, Split.class, Csv.class,
             Xml.class, Yaml.class, FileRead.class, FileOps.class, Zip.class,
-            Compress.class, Encrypt.class, Sign.class, HttpIn.class, HttpResponse.class,
+            Compress.class, Encrypt.class, Sign.class, HttpIn.class,
             HttpStreamIn.class, TcpResponse.class,
             HtmlExtract.class, DateTime.class, Regex.class, Template.class))
       assertThat(facts(t, "{}")).as(t.getSimpleName()).isEqualTo(Facts.none());

@@ -11,15 +11,27 @@ import java.util.Map;
 import tools.jackson.databind.JsonNode;
 
 /**
- * How a message becomes the HTTP answer to a request: one mapping for HTTP Response (its status,
- * headers and body as configured) and for HTTP In's reply connector (the defaults: status 200, the
- * whole payload as the body). A Content-Type is added when none is set.
+ * How a message becomes the HTTP answer to a request, for HTTP In's reply connector: its status,
+ * headers and body as configured (by default status 200 and the whole payload as the body). A
+ * Content-Type is added when none is set.
  */
 final class HttpReplies {
   /** The body used when none is configured: the whole payload. */
   static final String DEFAULT_BODY = "{{payload}}";
 
   private HttpReplies() {}
+
+  /**
+   * The lowest status of a final answer. A 1xx status is informational: sent as the only answer (a
+   * bare "HTTP/1.1 101", say) it can let a request smuggle past a proxy.
+   */
+  static final int MIN_STATUS = 200;
+
+  static final int MAX_STATUS = 599;
+
+  static boolean isFinalStatus(int status) {
+    return status >= MIN_STATUS && status <= MAX_STATUS;
+  }
 
   /** An answer and the number of body bytes in it (reading them back would copy the body). */
   record Built(HttpReply reply, long bytes) {}
@@ -40,7 +52,7 @@ final class HttpReplies {
       throw new NodeError(e.getMessage(), e);
     }
     Integer status = parseStatus(text);
-    if (status == null || !HttpResponse.isFinalStatus(status)) {
+    if (status == null || !HttpReplies.isFinalStatus(status)) {
       String shown = text.strip().isEmpty() ? "empty" : text.strip();
       if (shown.length() > 100) {
         shown = shown.substring(0, 100) + "…";
@@ -59,7 +71,7 @@ final class HttpReplies {
     }
   }
 
-  /** The answer for a message with the defaults of HTTP Response: 200, the payload as the body. */
+  /** The answer for a message with the defaults: 200, the payload as the body. */
   static Built fromPayload(Message in) throws NodeError {
     return build(in, 200, null, DEFAULT_BODY);
   }

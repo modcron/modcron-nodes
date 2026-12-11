@@ -66,20 +66,29 @@ class HttpInReplyConnectorTest {
   }
 
   @Test
-  void aSavedWaitNodeStillWaitsForAnHttpResponse() throws Exception {
+  void aSavedWaitNodeIsReadAsConnectorAndAnsweredByTheReplyConnector() throws Exception {
+    // as saved before the reply connector: held until an answer came
     var config =
         Configs.build(
-            HttpIn.Config.class, Map.of("path", "/orders", "reply", "wait", "waitSeconds", 30));
+            HttpIn.Config.class, Map.of("path", "/orders", "reply", "wait", "waitSeconds", 12));
+    assertThat(config.reply()).isEqualTo("connector");
     var host = new TestHost<>(config);
     new HttpIn().start(host);
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request("{}"), reply);
     assertThat(reply.answer).isNull();
-    assertThat(host.held).isEmpty(); // the node's own timer, as before
-    Message sent = (Message) host.emitted.getFirst()[1];
-    var response = new HttpResponse();
-    response.onMessage(sent, new TestHost<>(new HttpResponse.Config(200, null, "ok")));
+    assertThat(host.emitted).isEmpty();
+    assertThat(host.held).singleElement().satisfies(h -> {
+      assertThat(h.deadline()).isEqualTo(Duration.ofSeconds(12));
+    });
+    host.held.getFirst().caller().answer(TestMessage.of("{\"ok\":true}"));
     assertThat(reply.answer.status()).isEqualTo(200);
+    assertThat(text(reply.answer)).isEqualTo("{\"ok\":true}");
+    // and it is checked as a connector: nothing wired warns that callers get 504
+    assertThat(new HttpIn().validate(config, TestHost.draft(false, false, Set.of())))
+        .extracting(Problem::message)
+        .singleElement()
+        .satisfies(m -> assertThat(m).startsWith("Nobody answers: callers get 504 after 12 s"));
   }
 
   @Test
@@ -88,7 +97,7 @@ class HttpInReplyConnectorTest {
         HttpIn.Config.class.getRecordComponents()[2].getAnnotation(com.modcron.node.Field.class);
     assertThat(reply.defaultValue()).isEqualTo("\"accepted\"");
     assertThat(reply.newNodeValue()).isEqualTo("\"connector\"");
-    assertThat(reply.options()).containsExactly("accepted", "wait", "connector");
+    assertThat(reply.options()).containsExactly("accepted", "connector");
   }
 
   // ---- the connector
@@ -96,7 +105,6 @@ class HttpInReplyConnectorTest {
   @Test
   void connectorHoldsTheRequestForTheEngineWithTheWaitTimeAndNoTimerOfItsOwn() {
     var host = started("connector", 12);
-    int queued = HttpIn.queuedTimeouts();
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request("{\"k\":1}"), reply);
     assertThat(reply.answer).isNull(); // held: nothing is written yet
@@ -106,7 +114,6 @@ class HttpInReplyConnectorTest {
     assertThat(held.output()).isEqualTo("out");
     assertThat(held.deadline()).isEqualTo(Duration.ofSeconds(12));
     assertThat(held.request().payload().get("body").get("k").asInt()).isEqualTo(1);
-    assertThat(HttpIn.queuedTimeouts()).isEqualTo(queued); // no 504 task of the node's own
   }
 
   @Test
@@ -117,19 +124,19 @@ class HttpInReplyConnectorTest {
   }
 
   @Test
-  void theHeldMessageKeepsTheReplyHandleSoAnHttpResponseStillWorks() throws Exception {
+  void theHeldMessageKeepsTheReplyHandleSoANodeThatRepliesItselfStillWorks() throws Exception {
     var host = started("connector", 30);
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request("{}"), reply);
     Message sent = host.held.getFirst().request();
-    new HttpResponse().onMessage(sent, new TestHost<>(new HttpResponse.Config(201, null, "made")));
+    assertThat(((TestMessage) sent).replyHandle().send(HttpReply.text(201, "made"))).isTrue();
     assertThat(reply.answer.status()).isEqualTo(201);
     // the reply connector then finds the caller answered
     assertThat(host.held.getFirst().caller().answer(sent)).isEqualTo(Answered.earlier());
   }
 
   @Test
-  void answerMapsThePayloadAsHttpResponseDoes() throws Exception {
+  void answerMapsThePayloadAtTheDefaults() throws Exception {
     var host = started("connector", 30);
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request("{}"), reply);
@@ -140,17 +147,16 @@ class HttpInReplyConnectorTest {
     assertThat(reply.answer.headers()).containsEntry("Content-Type", "application/json");
     assertThat(answered).isEqualTo(new Answered(200, text(reply.answer).length()));
 
-    // the same mapping, from one helper, for both nodes: HTTP Response at its defaults
+    // every kind of payload is answered as the one mapping makes it
     for (String payload :
         List.of(
             "{\"a\":1}", "\"plain text\"", "\"  [1]\"", "\"\"", "null", "12", "[true]", "\"é€\"")) {
       Message m = TestMessage.of(payload);
-      var viaResponse = new TestHost.Reply();
-      new HttpResponse()
-          .onMessage(
-              m.withReplyHandle(viaResponse),
-              new TestHost<>(new HttpResponse.Config(null, null, null)));
-      assertThat(HttpReplies.fromPayload(m).reply()).as(payload).isEqualTo(viaResponse.answer);
+      var each = started("connector", 30);
+      var r = new TestHost.Reply();
+      each.httpHandler.handle(request("{}"), r);
+      each.held.getFirst().caller().answer(m);
+      assertThat(r.answer).as(payload).isEqualTo(HttpReplies.fromPayload(m).reply());
     }
   }
 
@@ -191,7 +197,7 @@ class HttpInReplyConnectorTest {
   }
 
   @Test
-  void aTimeoutOrAGoneAfterAnHttpResponseAnsweredIsAnsweredEarlier() {
+  void aTimeoutOrAGoneAfterAnEarlierAnswerIsAnsweredEarlier() {
     var host = started("connector", 30);
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request("{}"), reply);
@@ -200,32 +206,6 @@ class HttpInReplyConnectorTest {
     assertThat(caller.timedOut()).isEqualTo(Answered.earlier());
     assertThat(caller.gone("stopping")).isEqualTo(Answered.earlier());
     assertThat(text(reply.answer)).isEqualTo("first");
-  }
-
-  @Test
-  void theFirstAnswerWinsWhicheverComesFirst() throws Exception {
-    // the connector first: an HTTP Response after it is refused in words
-    var host = started("connector", 30);
-    var reply = new TestHost.Reply();
-    host.httpHandler.handle(request("{}"), reply);
-    Message sent = host.held.getFirst().request();
-    host.held.getFirst().caller().answer(TestMessage.of("{\"from\":\"connector\"}"));
-    assertThatThrownBy(() ->
-            new HttpResponse()
-                .onMessage(sent, new TestHost<>(new HttpResponse.Config(200, null, "late"))))
-        .isInstanceOf(NodeError.class);
-    assertThat(text(reply.answer)).contains("connector");
-
-    // an HTTP Response first: the connector reports the earlier answer and writes nothing
-    var other = new TestHost.Reply();
-    host.httpHandler.handle(request("{}"), other);
-    var held = host.held.get(1);
-    new HttpResponse()
-        .onMessage(held.request(), new TestHost<>(new HttpResponse.Config(202, null, "resp")));
-    assertThat(held.caller().answer(TestMessage.of("{\"from\":\"connector\"}")))
-        .isEqualTo(Answered.earlier());
-    assertThat(other.answer.status()).isEqualTo(202);
-    assertThat(text(other.answer)).isEqualTo("resp");
   }
 
   @Test
@@ -273,14 +253,8 @@ class HttpInReplyConnectorTest {
   }
 
   @Test
-  void theAnswerSettingsMapAsHttpResponseDoesWithTheSameSettings() throws Exception {
-    var in = TestMessage.of("{\"s\":\"201\",\"t\":\"hi\"}");
-    var viaResponse = new TestHost.Reply();
-    new HttpResponse()
-        .onMessage(
-            in.withReplyHandle(viaResponse),
-            new TestHost<>(
-                new HttpResponse.Config(201, Map.of("X-T", "{{payload.t}}"), "{{payload.t}}!")));
+  void aStatusAsTextInTheMessageAndTemplatedHeadersAndBody() throws Exception {
+    var in = TestMessage.of("{\"s\":\" 201 \",\"t\":\"hi\"}");
     var host =
         new TestHost<>(
             answering("{{payload.s}}", Map.of("X-T", "{{payload.t}}"), "{{payload.t}}!"));
@@ -288,7 +262,63 @@ class HttpInReplyConnectorTest {
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request("{}"), reply);
     host.held.getFirst().caller().answer(in);
-    assertThat(reply.answer).isEqualTo(viaResponse.answer);
+    assertThat(reply.answer.status()).isEqualTo(201);
+    assertThat(reply.answer.headers())
+        .containsEntry("X-T", "hi")
+        .containsEntry("Content-Type", "text/plain; charset=utf-8");
+    assertThat(text(reply.answer)).isEqualTo("hi!");
+  }
+
+  @Test
+  void onlyAFinalStatusFrom200To599IsSent() throws Exception {
+    for (int status : new int[] {200, 599}) {
+      var host = new TestHost<>(answering("{{payload.status}}", null, null));
+      new HttpIn().start(host);
+      var reply = new TestHost.Reply();
+      host.httpHandler.handle(request("{}"), reply);
+      host.held.getFirst().caller().answer(TestMessage.of("{\"status\":" + status + "}"));
+      assertThat(reply.answer.status()).isEqualTo(status);
+    }
+    // a 1xx is never a final answer (a bare 101 could let a request smuggle past a proxy)
+    for (int status : new int[] {101, 199, 600}) {
+      var host = new TestHost<>(answering("{{payload.status}}", null, null));
+      new HttpIn().start(host);
+      var reply = new TestHost.Reply();
+      host.httpHandler.handle(request("{}"), reply);
+      assertThatThrownBy(
+              () ->
+                  host.held
+                      .getFirst()
+                      .caller()
+                      .answer(TestMessage.of("{\"status\":" + status + "}")))
+          .as("" + status)
+          .isInstanceOf(NodeError.class);
+      assertThat(reply.answer.status()).isEqualTo(500);
+    }
+    var draft = TestHost.draft(false, false, Set.of(), List.of(), true);
+    for (String fixed : new String[] {"101", "199", "600"}) {
+      assertThat(new HttpIn().validate(answering(fixed, null, null), draft))
+          .as(fixed)
+          .extracting(Problem::field)
+          .containsExactly("answerStatus");
+    }
+  }
+
+  @Test
+  void aLongStatusValueIsCutInTheErrorText() {
+    var host = new TestHost<>(answering("{{payload.status}}", null, null));
+    new HttpIn().start(host);
+    host.httpHandler.handle(request("{}"), new TestHost.Reply());
+    String long_ = "y".repeat(500);
+    assertThatThrownBy(
+            () ->
+                host.held
+                    .getFirst()
+                    .caller()
+                    .answer(TestMessage.of("{\"status\":\"" + long_ + "\"}")))
+        .isInstanceOf(NodeError.class)
+        .hasMessageContaining("…")
+        .hasMessageNotContaining(long_);
   }
 
   @Test
@@ -354,8 +384,8 @@ class HttpInReplyConnectorTest {
 
   @Test
   void wiringTheReplyConnectorWhileReplyIsNotConnectorWarns() {
-    for (String mode : new String[] {"accepted", "wait", null}) {
-      var problems = check(mode, 30, true, true);
+    for (String mode : new String[] {"accepted", null}) {
+      var problems = check(mode, 30, true);
       assertThat(problems)
           .extracting(Problem::message)
           .contains(
@@ -363,8 +393,8 @@ class HttpInReplyConnectorTest {
                   + (mode == null ? "accepted" : mode)
                   + ".");
     }
-    assertThat(check("accepted", null, false, false)).isEmpty();
-    assertThat(check("connector", 30, false, true)).isEmpty();
+    assertThat(check("accepted", null, false)).isEmpty();
+    assertThat(check("connector", 30, true)).isEmpty();
   }
 
   // ---- a slow client
@@ -429,59 +459,41 @@ class HttpInReplyConnectorTest {
 
   // ---- the draft check
 
-  List<Problem> check(
-      String reply, Integer seconds, boolean responseDownstream, boolean connected) {
+  List<Problem> check(String reply, Integer seconds, boolean connected) {
     return new HttpIn()
         .validate(
             new HttpIn.Config("/a", "POST", reply, seconds),
-            TestHost.draft(false, responseDownstream, Set.of(), List.of(), connected));
+            TestHost.draft(false, false, Set.of(), List.of(), connected));
   }
 
   @Test
   void connectorWithNothingWiredWarnsThatCallersGet504() {
-    var problems = check("connector", 20, false, false);
+    var problems = check("connector", 20, false);
     assertThat(problems).hasSize(1);
     assertThat(problems.getFirst().severity()).isEqualTo(Severity.WARNING);
     assertThat(problems.getFirst().message())
         .startsWith("Nobody answers: callers get 504 after 20 s");
-    assertThat(check("connector", null, false, false).getFirst().message())
+    assertThat(check("connector", null, false).getFirst().message())
         .startsWith("Nobody answers: callers get 504 after 30 s");
   }
 
   @Test
-  void bothWiredWarnsThatTheFirstAnswerWins() {
-    var problems = check("connector", 30, true, true);
-    assertThat(problems).hasSize(1);
-    assertThat(problems.getFirst().severity()).isEqualTo(Severity.WARNING);
-    assertThat(problems.getFirst().message())
-        .startsWith(
-            "This request is answered by the reply connector and by an HTTP Response downstream;"
-                + " the first answer wins");
-  }
-
-  @Test
-  void oneAnswererIsNotWarnedAbout() {
-    assertThat(check("connector", 30, false, true)).isEmpty();
-    assertThat(check("connector", 30, true, false)).isEmpty();
+  void aConnectorWithSomethingWiredIsNotWarnedAbout() {
+    assertThat(check("connector", 30, true)).isEmpty();
   }
 
   @Test
   void otherModesAreCheckedAsBefore() {
-    assertThat(check("accepted", null, false, false)).isEmpty();
-    assertThat(check(null, null, true, false)).isEmpty();
-    assertThat(check("wait", 30, false, false))
-        .extracting(Problem::message)
-        .containsExactly(
-            "Reply is 'wait' but no HTTP Response node is downstream; senders will get 504.");
-    assertThat(check("wait", 30, true, false)).isEmpty();
-    assertThat(check("nonsense", null, false, false))
+    assertThat(check("accepted", null, false)).isEmpty();
+    assertThat(check(null, null, false)).isEmpty();
+    assertThat(check("nonsense", null, false))
         .extracting(Problem::severity)
         .containsExactly(Severity.ERROR);
   }
 
   @Test
   void aLongWaitIsWarnedAboutInConnectorMode() {
-    assertThat(check("connector", 3600, true, false))
+    assertThat(check("connector", 3600, false))
         .anyMatch(p -> "waitSeconds".equals(p.field()) && p.message().contains("above 30 seconds"));
   }
 }

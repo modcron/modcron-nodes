@@ -3,7 +3,6 @@ package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.modcron.node.HttpReply;
 import com.modcron.node.HttpRequest;
 import com.modcron.node.Message;
 import com.modcron.node.Problem;
@@ -68,43 +67,16 @@ class HttpInAndScheduleTest {
   }
 
   @Test
-  void httpInWaitHoldsTheRequestOpenForTheFlow() {
-    var host = new TestHost<>(new HttpIn.Config("/w", "POST", "wait", 30));
+  void aSavedWaitIsReadAsConnectorAndHoldsTheRequestForTheReplyConnector() {
+    var config = new HttpIn.Config("/w", "POST", "wait", 30);
+    assertThat(config.reply()).isEqualTo("connector");
+    var host = new TestHost<>(config);
     new HttpIn().start(host);
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request("{}", "application/json"), reply);
     assertThat(reply.answer).isNull();
-    Message m = (Message) host.emitted.getFirst()[1];
-    var handle = ((TestMessage) m).replyHandle();
-    assertThat(handle.isOpen()).isTrue();
-    assertThat(handle.send(HttpReply.text(200, "ok"))).isTrue();
-    assertThat(reply.answer).isNotNull();
-  }
-
-  @Test
-  void anAnsweredWaitLeavesNoTimeoutTaskQueued() {
-    var host = new TestHost<>(new HttpIn.Config("/w", "POST", "wait", 30));
-    new HttpIn().start(host);
-    int before = HttpIn.queuedTimeouts();
-    for (int i = 0; i < 50; i++) {
-      var reply = new TestHost.Reply();
-      host.httpHandler.handle(request("{}", "application/json"), reply);
-    }
-    assertThat(HttpIn.queuedTimeouts()).isEqualTo(before + 50);
-    for (Object[] e : host.emitted) {
-      ((TestMessage) e[1]).replyHandle().send(HttpReply.text(200, "ok"));
-    }
-    assertThat(HttpIn.queuedTimeouts()).isEqualTo(before);
-  }
-
-  @Test
-  void aTimedOutOrRefusedWaitAlsoLeavesNothingQueued() {
-    var host = new TestHost<>(new HttpIn.Config("/w", "POST", "wait", 30));
-    host.disabled = true;
-    new HttpIn().start(host);
-    int before = HttpIn.queuedTimeouts();
-    host.httpHandler.handle(request("{}", "application/json"), new TestHost.Reply());
-    assertThat(HttpIn.queuedTimeouts()).isEqualTo(before);
+    assertThat(host.held).singleElement().satisfies(h -> assertThat(h.output()).isEqualTo("out"));
+    assertThat(host.emitted).isEmpty();
   }
 
   @Test
@@ -126,11 +98,13 @@ class HttpInAndScheduleTest {
         .hasSize(1);
     var p =
         node.validate(
-            new HttpIn.Config("/a", "POST", "wait", 30), TestHost.draft(false, false, Set.of()));
+            new HttpIn.Config("/a", "POST", "connector", 30),
+            TestHost.draft(false, false, Set.of()));
     assertThat(p).extracting(Problem::severity).containsExactly(com.modcron.node.Severity.WARNING);
     assertThat(
             node.validate(
-                new HttpIn.Config("/a", "POST", "wait", 30), TestHost.draft(false, true, Set.of())))
+                new HttpIn.Config("/a", "POST", "connector", 30),
+                TestHost.draft(false, false, Set.of(), List.of(), true)))
         .isEmpty();
   }
 
@@ -252,72 +226,14 @@ class HttpInAndScheduleTest {
   }
 
   @Test
-  void stoppingHttpInDoesNotAnswerAWaitingRequestTheFlowMayStillAnswer() throws Exception {
-    var host = new TestHost<>(new HttpIn.Config("/w", "POST", "wait", 1));
-    var node = new HttpIn();
-    node.start(host);
-    var answered = new TestHost.Reply();
-    var unanswered = new TestHost.Reply();
-    host.httpHandler.handle(request("{}", "application/json"), answered);
-    host.httpHandler.handle(request("{}", "application/json"), unanswered);
-    var handle = ((TestMessage) host.emitted.getFirst()[1]).replyHandle();
-
-    node.stop(host); // a reset or a deploy
-    assertThat(answered.answer).isNull();
-    assertThat(unanswered.answer).isNull();
-
-    // The message is in the flow, and its HTTP Response still answers the caller.
-    assertThat(handle.send(HttpReply.text(200, "done"))).isTrue();
-    assertThat(answered.answer.status()).isEqualTo(200);
-
-    // Nobody answers the other one: it gets its 504 at the deadline, not before.
-    long end = System.currentTimeMillis() + 5000;
-    while (unanswered.answer == null && System.currentTimeMillis() < end) {
-      Thread.sleep(25);
-    }
-    assertThat(unanswered.answer).isNotNull();
-    assertThat(unanswered.answer.status()).isEqualTo(504);
-    assertThat(answered.answer.status()).isEqualTo(200);
-  }
-
-  @Test
-  void aLateRequestAfterTheStopIsRefusedAtOnce() {
-    var host = new TestHost<>(new HttpIn.Config("/w", "POST", "wait", 30));
-    var node = new HttpIn();
-    node.start(host);
-    node.stop(host);
-    var late = new TestHost.Reply();
-    host.httpHandler.handle(request("{}", "application/json"), late);
-    assertThat(late.answer.status()).isEqualTo(503);
-  }
-
-  @Test
   void aWaitLongerThanTheListenersOwnWaitGetsAWarning() {
-    var draft = TestHost.draft(false, true, Set.of());
-    var long_ = new HttpIn().validate(new HttpIn.Config("/a", "POST", "wait", 3600), draft);
+    var draft = TestHost.draft(false, false, Set.of(), List.of(), true);
+    var long_ = new HttpIn().validate(new HttpIn.Config("/a", "POST", "connector", 3600), draft);
     assertThat(long_)
         .anyMatch(p -> p.field().equals("waitSeconds") && p.message().contains("above 30 seconds"));
-    var fine = new HttpIn().validate(new HttpIn.Config("/a", "POST", "wait", 30), draft);
+    var fine = new HttpIn().validate(new HttpIn.Config("/a", "POST", "connector", 30), draft);
     assertThat(fine).noneMatch(p -> p.field().equals("waitSeconds"));
     var accepted = new HttpIn().validate(new HttpIn.Config("/a", "POST", "accepted", 3600), draft);
     assertThat(accepted).noneMatch(p -> p.field().equals("waitSeconds"));
-  }
-
-  @Test
-  void theThreadThatKeepsADeadlineEndsWithinASecondOfTheRequestBeingGone() throws Exception {
-    var reply = new TestHost.Reply();
-    long anHourAway = System.nanoTime() + java.util.concurrent.TimeUnit.HOURS.toNanos(1);
-    Thread keeper = Thread.ofVirtual().start(HttpIn.deadline(reply, anHourAway));
-    Thread.sleep(200);
-    assertThat(keeper.isAlive()).isTrue();
-    reply.answer = HttpReply.text(200, "answered elsewhere"); // the request is no longer open
-    keeper.join(3000);
-    assertThat(keeper.isAlive()).isFalse();
-    assertThat(reply.answer.status()).isEqualTo(200);
-
-    // An open request is answered 504 at its deadline.
-    var late = new TestHost.Reply();
-    Thread.ofVirtual().start(HttpIn.deadline(late, System.nanoTime() + 300_000_000L)).join(3000);
-    assertThat(late.answer.status()).isEqualTo(504);
   }
 }

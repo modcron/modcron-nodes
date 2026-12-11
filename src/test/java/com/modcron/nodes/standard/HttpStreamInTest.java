@@ -81,14 +81,14 @@ class HttpStreamInTest {
 
   // ---- the draft check
 
-  static DraftView draft(Map<String, List<JsonNode>> byType, boolean responseDownstream) {
+  static DraftView draft(Map<String, List<JsonNode>> byType) {
     return new DraftView() {
       public List<JsonNode> otherConfigs(String t) {
         return byType.getOrDefault(t, List.of());
       }
 
       public boolean reachableDownstream(String t) {
-        return responseDownstream && t.equals("http-response");
+        return false;
       }
 
       public boolean reachableUpstream(String t) {
@@ -119,30 +119,30 @@ class HttpStreamInTest {
 
   @Test
   void aPathAnHttpInHoldsIsRefusedInWords() {
-    var d = draft(Map.of("http-in", List.of(json("{\"path\":\"/dl\",\"method\":\"GET\"}"))), false);
+    var d = draft(Map.of("http-in", List.of(json("{\"path\":\"/dl\",\"method\":\"GET\"}"))));
     assertThat(check(new HttpStreamIn.Config("dl", "GET", 30), d))
         .singleElement()
         .satisfies(
             p -> assertThat(p.message()).contains("/dl", "another HTTP In node", "GET"));
     // HTTP In's own default method is POST: no clash with GET
-    var post = draft(Map.of("http-in", List.of(json("{\"path\":\"/dl\"}"))), false);
+    var post = draft(Map.of("http-in", List.of(json("{\"path\":\"/dl\"}"))));
     assertThat(check(new HttpStreamIn.Config("/dl", "GET", 30), post)).isEmpty();
     assertThat(check(new HttpStreamIn.Config("/dl", "ANY", 30), post)).hasSize(1);
   }
 
   @Test
   void aPathAnotherHttpStreamInHoldsIsRefused() {
-    var d = draft(Map.of("http-stream-in", List.of(json("{\"path\":\"/dl\"}"))), false);
+    var d = draft(Map.of("http-stream-in", List.of(json("{\"path\":\"/dl\"}"))));
     assertThat(check(new HttpStreamIn.Config("/dl", null, 30), d))
         .singleElement()
         .satisfies(p -> assertThat(p.message()).contains("another HTTP Stream In node"));
-    var other = draft(Map.of("http-stream-in", List.of(json("{\"path\":\"/dl\",\"listener\":\"x\"}"))), false);
+    var other = draft(Map.of("http-stream-in", List.of(json("{\"path\":\"/dl\",\"listener\":\"x\"}"))));
     assertThat(check(new HttpStreamIn.Config("/dl", null, 30), other)).isEmpty();
   }
 
   @Test
   void bodySettingsAreChecked() {
-    var d = draft(Map.of(), false);
+    var d = draft(Map.of());
     assertThat(check(new HttpStreamIn.Config("/a", "POST", null, 30, null, null, "stream", 1024), d))
         .isEmpty();
     assertThat(check(new HttpStreamIn.Config("/a", "POST", null, 30, null, null, "stream", null), d))
@@ -157,14 +157,11 @@ class HttpStreamInTest {
 
   @Test
   void settingsAreChecked() {
-    var d = draft(Map.of(), false);
+    var d = draft(Map.of());
     assertThat(check(new HttpStreamIn.Config("", "GET", 30), d)).hasSize(1);
     assertThat(check(new HttpStreamIn.Config("/a", "GET", 0), d)).hasSize(1);
     assertThat(check(new HttpStreamIn.Config("/a", null, null, 30, "99", null), d)).hasSize(1);
     assertThat(check(new HttpStreamIn.Config("/a", null, null, 30, "{{payload.", null), d))
         .isNotEmpty();
-    assertThat(check(new HttpStreamIn.Config("/a", "GET", 30), draft(Map.of(), true)))
-        .singleElement()
-        .satisfies(p -> assertThat(p.message()).contains("HTTP Response"));
   }
 }

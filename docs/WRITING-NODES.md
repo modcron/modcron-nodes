@@ -140,7 +140,8 @@ A trigger has no inbox. It sets up a listener in `start`, which **must return pr
 // HTTP In
 registration = host.http().listen(method, path, (request, reply) -> {
   Message m = host.newMessage(describe(request));
-  host.emit("out", m.withReplyHandle(reply));   // a later HTTP Response node answers it
+  // held for the reply connector: the engine keeps the deadline and calls the caller once
+  host.emitHeld("out", m.withReplyHandle(reply), Duration.ofSeconds(30), new Caller(reply, host.log(), config));
 });
 
 // The Microsoft delta triggers

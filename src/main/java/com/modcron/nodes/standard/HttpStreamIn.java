@@ -512,7 +512,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       Paths.checkTemplate("status", status, problems);
       if (status.indexOf('{') < 0) {
         Integer fixed = HttpReplies.parseStatus(status);
-        if (fixed == null || !HttpResponse.isFinalStatus(fixed)) {
+        if (fixed == null || !HttpReplies.isFinalStatus(fixed)) {
           problems.add(
               Problem.error("status", "The status is a number from 200 to 599, or a {{path}} to one."));
         }
@@ -524,13 +524,6 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     }
     if (config.maxBodyMib() != null && config.maxBodyMib() < 1) {
       problems.add(Problem.error("maxBodyMib", "The largest body is at least 1 MiB, or empty."));
-    }
-    if (draft.reachableDownstream("http-response")) {
-      problems.add(
-          Problem.warning(
-              "path",
-              "An HTTP Response downstream cannot answer these requests: HTTP Stream In answers"
-                  + " only by its stream reply connector."));
     }
     return problems;
   }
