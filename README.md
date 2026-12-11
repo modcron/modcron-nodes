@@ -13,6 +13,7 @@ The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
 | Change | `change` | processing node | Sets or removes values, tags and priority by rules, without code |
 | Template | `template` | processing node | Makes a text from the message with `{{path}}`, written as text or read as JSON |
 | List | `list` | processing node | Sorts, limits, removes duplicates from, aggregates or summarizes the list at a path |
+| Compare Lists | `compare-lists` | processing node | Compares two lists on a key field: what is in both, only in A, only in B, or different |
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
 | JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit |
 | Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on) |
@@ -86,6 +87,20 @@ List works on the list at *List* (`payload` by default) and writes the result at
 - **Summarize** works out figures: each row of *Summaries* is a field, an operation (`count`, `count-unique`, `sum`, `average`, `min`, `max`, `concatenate` with the *Separator*) and a name (default `sum_total` and so on). Without *Group by* the result is one object; with it, a list with one object per value of the field, in the order the values first appear. **Total per customer:** *Group by* `customer`, a row (`total`, sum, `total`) gives `[{"customer": "Ada", "total": 7}, …]`.
 
 Elements without the field are left out of a figure. A sum or average over a value that is not a number goes to the error output naming the field and the element. Everything goes to the error output in words, with the message unchanged: a *List* that is not in the message or is not a list (naming the path and what was there), a result over 1,000,000 elements, a concatenated text over 1 MiB, a path that cannot be written, no working memory. The result's working memory is reserved before it is built (for *Group by*, once the groups are counted). On the smallest server (128 MB), lists of 20,000 small records are worked on, also two arriving together, one perhaps waiting for the other's working memory (`ListSmallHeapTest`). Safe to simulate.
+
+## Compare Lists
+
+Compare Lists compares two lists of one message, *List A* and *List B* (`payload.a` and `payload.b` by default), matching their elements on a *Key field* (and optionally a *Second key field*; empty compares the elements themselves). It has four outputs, each carrying its set as a list at *Result path* (`payload` by default):
+
+- `in-both`: the key is in both lists and the elements are the same in every field (A's elements);
+- `only-in-a` and `only-in-b`;
+- `different`: the key is in both lists but other fields differ, as `[{"a": <A's element>, "b": <B's element>}]`.
+
+**A set that is empty sends no message**, so a message may leave by some outputs and not others (by none when both lists are empty). Keys match exactly: text with the same characters (case counts), numbers of the same value, lists and objects the same in every field; elements are the same whatever the order of their fields. An element without the key is only in its own list. A key that is more than once in a list: each of its elements is compared with the first one of that key in the other list, so every element lands in one set.
+
+**Who's in both lists:** List A `payload.subscribers`, List B `payload.customers`, Key field `email`: `in-both` are subscribers who are customers (and unchanged), `only-in-a` those who are not.
+
+The sets are sent all or nothing. A list that is not in the message or is not a list, a key field or result path that is not valid, or no working memory goes to the error output in words, with nothing sent on the other outputs. Working memory is reserved before the sets are made; on the smallest server (128 MB) lists of 10,000 small records each are compared, also two arriving together, one perhaps waiting for the other's working memory (`ListSmallHeapTest`). Safe to simulate.
 
 ## Template
 

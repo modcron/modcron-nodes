@@ -5,6 +5,9 @@ The words of the standard nodes, as their help, settings and errors use them. Mo
 **Aggregate** (List) — Turns a list of records into one list per field (`{"total": [3, 4]}`). Making one list out of several messages is Batch or Join.
 _Avoid_: merge
 
+**Compare Lists** — A processing node that matches two lists of one message on a key field and sends each set on its own output: in-both, only-in-a, only-in-b and different (`{a, b}` pairs). An empty set sends nothing.
+_Avoid_: diff, merge
+
 **Element** — One value of a list in a message. A **field** of an element is a path inside it, such as `customer.id` or `tags[0]`; an empty field is the element itself.
 _Avoid_: item, entry
 

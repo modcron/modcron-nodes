@@ -76,7 +76,14 @@ class ListSmallHeapTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"sort", "remove-duplicates", "summarize-every"})
+  @ValueSource(strings = {"compare", "compare-two-keys"})
+  void compareTwoAtTheStatedLimitAtOnceAreResultsOrWords(String mode) throws Exception {
+    List<String> lines = run(mode, String.valueOf(CompareLists.SMALLEST_RECORDS));
+    assertThat(lines).anyMatch(l -> l.startsWith("result: "));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"sort", "remove-duplicates", "summarize-every", "compare"})
   void twoFarOverTheLimitAtOnceAreRefusedInWords(String mode) throws Exception {
     run(mode, String.valueOf(3 * AT_THE_LIMIT / 2));
   }

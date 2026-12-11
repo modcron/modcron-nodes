@@ -21,8 +21,9 @@ import tools.jackson.databind.node.ObjectNode;
  *
  * <p>{@code <mode> <records> [n]}: {@code n} nodes (default 2) given the same message at once. The
  * message holds a list of small records ({@code {"i":1,"v":"ab3","g":1}}) at {@code payload.a}, of
- * {@code records} records; summarize groups by g (three groups), summarize-every by i (a group for
- * every record).
+ * {@code records} records, and for Compare Lists one at {@code payload.b} that shares half of A's
+ * keys, every other record differing in one field; summarize groups by g (three groups),
+ * summarize-every by i (a group for every record).
  */
 public final class ListSmallHeapMain {
   private ListSmallHeapMain() {}
@@ -39,7 +40,12 @@ public final class ListSmallHeapMain {
     try {
       ObjectNode payload = Json.MAPPER.createObjectNode();
       payload.set("a", records(records, 0));
-      if (twoLists(mode)) payload.set("b", records(records, records / 2));
+      if (twoLists(mode)) {
+        ArrayNode b = records(records, records / 2);
+        // every other record of B differs from A's in one field
+        for (int i = 0; i < b.size(); i += 2) ((ObjectNode) b.get(i)).put("w", 1);
+        payload.set("b", b);
+      }
       many(type(mode), config(mode), n, payload);
     } catch (OutOfMemoryError e) {
       System.out.println("out of memory");
@@ -48,15 +54,18 @@ public final class ListSmallHeapMain {
 
   /** Whether the mode's node reads two lists (Compare Lists, Combine Lists). */
   static boolean twoLists(String mode) {
-    return false;
+    return mode.startsWith("compare");
   }
 
   static Class<?> type(String mode) {
-    return ListNode.class;
+    return mode.startsWith("compare") ? CompareLists.class : ListNode.class;
   }
 
   static Map<String, Object> config(String mode) {
     return switch (mode) {
+      case "compare" -> Map.of("listA", "payload.a", "listB", "payload.b", "keyField", "i");
+      case "compare-two-keys" ->
+          Map.of("listA", "payload.a", "listB", "payload.b", "keyField", "i", "keyField2", "v");
       case "sort" ->
           Map.of(
               "operation",
@@ -128,7 +137,7 @@ public final class ListSmallHeapMain {
       for (NodeHarness h : hs) {
         Thread t =
             new Thread(() -> {
-              String r = answer(h, payload);
+              String r = answer(h, outputs(type), payload);
               synchronized (said) {
                 said.add(r);
               }
@@ -143,7 +152,7 @@ public final class ListSmallHeapMain {
     }
   }
 
-  static String answer(NodeHarness h, JsonNode payload) {
+  static String answer(NodeHarness h, List<String> outputs, JsonNode payload) {
     try {
       h.send(h.message("{}").withPayload(payload));
     } catch (OutOfMemoryError e) {
@@ -153,15 +162,32 @@ public final class ListSmallHeapMain {
     }
     for (long end = System.nanoTime() + Duration.ofSeconds(90).toNanos();
         System.nanoTime() < end; ) {
-      Message m = h.poll("out", Duration.ofMillis(50));
-      if (m != null) return "result: " + what(m.payload());
+      List<String> sent = new ArrayList<>();
+      for (String o : outputs) {
+        Message m = h.poll(o, Duration.ofMillis(20));
+        if (m != null) sent.add((o.equals("out") ? "" : o + ": ") + what(m.payload()));
+      }
+      if (!sent.isEmpty()) {
+        // the outputs of one result are delivered together
+        for (String o : outputs) {
+          Message m = h.poll(o, Duration.ofMillis(20));
+          if (m != null) sent.add(o + ": " + what(m.payload()));
+        }
+        return "result: " + String.join("; ", sent);
+      }
       Message err = h.poll("error", Duration.ofMillis(50));
       if (err != null) return "refused: " + err.error().what();
     }
     return "refused: nothing came out within 90 s; the node log: " + h.log();
   }
 
+  /** The outputs of a node type, as it declares them. */
+  static List<String> outputs(Class<?> type) {
+    return List.of(type.getAnnotation(com.modcron.node.NodeType.class).outputs());
+  }
+
   static String what(JsonNode p) {
+    if (p.isArray()) return "list of " + p.size();
     StringBuilder b = new StringBuilder();
     for (var e : p.properties())
       b.append(e.getKey())
