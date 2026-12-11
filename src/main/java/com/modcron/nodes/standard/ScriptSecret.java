@@ -9,7 +9,7 @@ import com.modcron.node.ServiceType;
 
 /**
  * The service type {@code script-secret}: one secret value that Execute Script gives a script as an
- * environment variable. The value is kept in the secrets store; this record never prints it.
+ * environment variable. The value is kept in the server's encrypted secrets file; this record never prints it.
  */
 @ServiceType(
     id = "script-secret",
@@ -17,7 +17,7 @@ import com.modcron.node.ServiceType;
     icon = "key",
     description =
         "A secret value for Execute Script to give a script as an environment variable, such as a"
-            + " password or a token. It is kept in the secrets store, never in the flow. It is"
+            + " password or a token. It is kept in the server's encrypted secrets file, never in the flow. It is"
             + " never shown again after saving, and never appears in the configuration, a log, an"
             + " error or a preview. To change it, enter a new one.")
 public record ScriptSecret(
@@ -25,7 +25,7 @@ public record ScriptSecret(
             label = "Secret",
             kind = FieldKind.SECRET,
             help =
-                "The value the script gets. It is kept in the secrets store and is never shown"
+                "The value the script gets. It is kept in the server's encrypted secrets file and is never shown"
                     + " again after saving. A script that prints it puts it in its own output, so"
                     + " keep scripts that handle secrets from echoing them.")
         String secret) {

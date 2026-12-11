@@ -299,7 +299,7 @@ A **service** is a named, typed set of settings and credentials that nodes share
 public record MqttBroker(
     @Field(label = "Broker address", kind = FieldKind.TEXT, ...) String url,
     @Field(label = "User name", ...) String username,
-    @Field(label = "Password", kind = FieldKind.SECRET, ...) String password, ...) {}   // kept in the secrets store
+    @Field(label = "Password", kind = FieldKind.SECRET, ...) String password, ...) {}   // kept in the server's encrypted secrets file
 
 // in the node's config
 @Field(label = "Broker", kind = FieldKind.SERVICE, serviceType = "mqtt-broker", help = "...")

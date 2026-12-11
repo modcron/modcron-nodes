@@ -14,7 +14,7 @@ import java.util.Base64;
 /**
  * The service type {@code secret-key}: one secret for the Hash node. Either a shared secret (text,
  * or base64) for HMAC and the HS algorithms of a JSON Web Token, or a PEM key for RS256 and ES256.
- * The secret is kept in the secrets store; this record never prints it.
+ * The secret is kept in the server's encrypted secrets file; this record never prints it.
  */
 @ServiceType(
     id = "secret-key",
@@ -23,7 +23,7 @@ import java.util.Base64;
     description =
         "A secret for signing and checking: a shared secret (text or base64) for HMAC and HS256,"
             + " HS384 and HS512 tokens, or a PEM private or public key for RS256 and ES256"
-            + " tokens. The secret is kept in the secrets store. It is never shown again after"
+            + " tokens. The secret is kept in the server's encrypted secrets file. It is never shown again after"
             + " saving, and never appears in the configuration, an error, a log or a preview. To"
             + " change it, enter a new one.")
 public record SecretKey(
@@ -45,8 +45,8 @@ public record SecretKey(
             label = "Secret",
             kind = FieldKind.SECRET,
             help =
-                "The shared secret or the PEM key, as chosen in Kind. It is kept in the secrets"
-                    + " store, never in the configuration, and is never shown again after saving."
+                "The shared secret or the PEM key, as chosen in Kind. It is kept in the server's"
+                    + " encrypted secrets file, never in the configuration, and is never shown again after saving."
                     + " For a PEM key paste the whole text, including the BEGIN and END lines.")
         String secret) {
 

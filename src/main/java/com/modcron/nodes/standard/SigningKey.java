@@ -25,7 +25,7 @@ import java.util.Optional;
             + " PEM form, to copy to whoever checks your signatures (Show public key shows it"
             + " again). Or import an existing private key (PEM, or an OpenSSH private key file"
             + " without a passphrase) below. The private key is kept in the server's encrypted"
-            + " secrets store and is never shown, exported or logged. For a service of the whole"
+            + " secrets file and is never shown, exported or logged. For a service of the whole"
             + " server, Generate key and Replace key need a whole-server key.")
 public record SigningKey(
     @Field(
@@ -44,8 +44,8 @@ public record SigningKey(
             help =
                 "Optional: an existing private key, Ed25519 or RSA: PEM (-----BEGIN PRIVATE"
                     + " KEY----- or -----BEGIN RSA PRIVATE KEY-----) or an OpenSSH private key file"
-                    + " (-----BEGIN OPENSSH PRIVATE KEY-----), without a passphrase. Kept in the"
-                    + " secrets store and never shown again; when set, it is used instead of a"
+                    + " (-----BEGIN OPENSSH PRIVATE KEY-----), without a passphrase. Kept in the server's encrypted"
+                    + " secrets file and never shown again; when set, it is used instead of a"
                     + " generated key. Paste the whole text, including the BEGIN and END lines.")
         String importedKey) {
 

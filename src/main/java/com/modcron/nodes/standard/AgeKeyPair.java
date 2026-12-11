@@ -24,7 +24,7 @@ import java.util.Optional;
             + " node that uses this service › Generate key; the node log shows the public key, to"
             + " copy to whoever will encrypt for you (Show public key shows it again). Or import"
             + " an existing secret key (AGE-SECRET-KEY-1…) below. The secret key is kept in the"
-            + " server's encrypted secrets store and is never shown, exported or logged. For a"
+            + " server's encrypted secrets file and is never shown, exported or logged. For a"
             + " service of the whole server, Generate key and Replace key need a whole-server key."
             + " Removing the service in a deploy loses a generated key for good: whatever was"
             + " encrypted to it can then no longer be decrypted.")
@@ -34,7 +34,7 @@ public record AgeKeyPair(
             kind = FieldKind.SECRET,
             help =
                 "Optional: an existing age secret key, AGE-SECRET-KEY-1… (one line, as age-keygen"
-                    + " writes it). Kept in the secrets store and never shown again; when set, it"
+                    + " writes it). Kept in the server's encrypted secrets file and never shown again; when set, it"
                     + " is used instead of a generated key. Leave empty to use Generate key.")
         String importedKey) {
 

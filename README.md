@@ -196,7 +196,7 @@ One node, two operations (*Operation*): `encrypt` and `decrypt`, in the [age](ht
 
 ### Age key pair service
 
-The service type `age-key-pair` holds an X25519 key pair. Make its key in Operate: right-click an Encrypt node that uses it › **Generate key** (refused if it has one; **Replace key** makes a new one, and data encrypted to the old key can then no longer be decrypted). The secret key is kept in the service's own secrets, in the server's encrypted secrets store; the node log shows the public key (`age1…`) to give to whoever encrypts for you, and **Show public key** shows it again. An existing secret key (`AGE-SECRET-KEY-1…`, as `age-keygen` writes it) may be put in *Import secret key* instead: kept in the secrets store, never shown again. Until it has a key, a node that needs it raises an alarm that says to generate one. For a service of the whole server, Generate key and Replace key need a whole-server key. Removing the service in a deploy loses a generated key for good.
+The service type `age-key-pair` holds an X25519 key pair. Make its key in Operate: right-click an Encrypt node that uses it › **Generate key** (refused if it has one; **Replace key** makes a new one, and data encrypted to the old key can then no longer be decrypted). The secret key is kept in the service's own secrets, in the server's encrypted secrets file; the node log shows the public key (`age1…`) to give to whoever encrypts for you, and **Show public key** shows it again. An existing secret key (`AGE-SECRET-KEY-1…`, as `age-keygen` writes it) may be put in *Import secret key* instead: kept in the server's encrypted secrets file, never shown again. Until it has a key, a node that needs it raises an alarm that says to generate one. For a service of the whole server, Generate key and Replace key need a whole-server key. Removing the service in a deploy loses a generated key for good.
 ## Sign
 
 One node, two operations (*Operation*): `sign` and `verify`, with detached signatures, on messages: text at *Property* (as UTF-8) or an attachment. It uses the JDK alone, and it is safe to simulate.
@@ -210,7 +210,7 @@ One node, two operations (*Operation*): `sign` and `verify`, with detached signa
 
 ### Signing key service
 
-The service type `signing-key` holds an Ed25519 or RSA key pair. Make its key in Operate: right-click a Sign node that uses it › **Generate key** (of the service's *Algorithm*: Ed25519, or RSA of 3072 bits; refused if it has one; **Replace key** makes a new one). The private key is kept, as PKCS#8 PEM, in the service's own secrets in the server's encrypted secrets store; the node log shows the public key as an OpenSSH line and as PEM, and **Show public key** shows it again. An existing private key may be put in *Import private key* instead: PEM (PKCS#8 or PKCS#1) or an OpenSSH private key file, without a passphrase; it is never shown again. A service holding an RSA key under 2048 bits is refused, for signing and for checking; to check a signature made with a small key, give its public key in *Public key*: the verdict's reason then says the key is small. Until it has a key, a node that needs it raises an alarm that says to generate one.
+The service type `signing-key` holds an Ed25519 or RSA key pair. Make its key in Operate: right-click a Sign node that uses it › **Generate key** (of the service's *Algorithm*: Ed25519, or RSA of 3072 bits; refused if it has one; **Replace key** makes a new one). The private key is kept, as PKCS#8 PEM, in the service's own secrets in the server's encrypted secrets file; the node log shows the public key as an OpenSSH line and as PEM, and **Show public key** shows it again. An existing private key may be put in *Import private key* instead: PEM (PKCS#8 or PKCS#1) or an OpenSSH private key file, without a passphrase; it is never shown again. A service holding an RSA key under 2048 bits is refused, for signing and for checking; to check a signature made with a small key, give its public key in *Public key*: the verdict's reason then says the key is small. Until it has a key, a node that needs it raises an alarm that says to generate one.
 
 ## Date/Time
 
@@ -340,7 +340,7 @@ The two flows: **File Read (stream) → File Write (stream)** copies a file of a
 
 ## Services
 
-MQTT In and MQTT Out pick an **MQTT broker** service (`mqtt-broker`: address, client id, user, password, TLS, *Don't check the server's certificate*, *Keep messages while away*). Passwords and keys are secret fields, kept in the secrets store. MQTT nodes whose services have the same settings share one connection.
+MQTT In and MQTT Out pick an **MQTT broker** service (`mqtt-broker`: address, client id, user, password, TLS, *Don't check the server's certificate*, *Keep messages while away*). Passwords and keys are secret fields, kept in the server's encrypted secrets file. MQTT nodes whose services have the same settings share one connection.
 
 ## Writing node types
 
@@ -435,7 +435,7 @@ An input that cannot be used, or a token that does not pass, leaves by the error
 
 ### Secret key service
 
-The service type `secret-key` holds one secret for the Hash node, in the secrets store. Its **Secret** field is never shown again after saving and is never in the configuration, an error, a log or a preview; to change it, enter a new one. *Kind* says what it is:
+The service type `secret-key` holds one secret for the Hash node, in the server's encrypted secrets file. Its **Secret** field is never shown again after saving and is never in the configuration, an error, a log or a preview; to change it, enter a new one. *Kind* says what it is:
 
 | Kind | Secret | For |
 |---|---|---|

@@ -59,7 +59,7 @@ public record MqttBroker(
             label = "Password",
             kind = FieldKind.SECRET,
             help =
-                "The password to sign in with. It is kept in the secrets store, never in the"
+                "The password to sign in with. It is kept in the server's encrypted secrets file, never in the"
                     + " configuration. Leave empty for none.")
         String password,
     @Field(
