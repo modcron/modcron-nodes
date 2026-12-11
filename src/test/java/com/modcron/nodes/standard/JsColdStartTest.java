@@ -4,10 +4,8 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -49,8 +47,7 @@ class JsColdStartTest {
             String.valueOf(BUSY_THREADS),
             code));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    assertThat(p.waitFor(120, TimeUnit.SECONDS)).as("finished").isTrue();
+    String out = Fork.output(p);
     return out;
   }
 

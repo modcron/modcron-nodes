@@ -4,11 +4,9 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -43,8 +41,7 @@ class StreamsSmallHeapTest {
                       area.toString()))
               .redirectErrorStream(true)
               .start();
-      String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      assertThat(p.waitFor(4, TimeUnit.HOURS)).as("finished").isTrue();
+      String out = Fork.output(p);
       System.out.println("STREAMS SMALL HEAP " + kind + " " + BYTES + ":\n" + out);
       assertThat(p.exitValue()).as("exit code; output:\n" + out).isZero();
       assertThat(out).contains("finished");

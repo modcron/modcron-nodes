@@ -3,12 +3,10 @@ package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -37,8 +35,7 @@ class CompressSmallHeapTest {
                 CompressSmallHeapMain.class.getName()));
     cmd.addAll(List.of(args));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    assertThat(p.waitFor(4, TimeUnit.HOURS)).isTrue();
+    String out = Fork.output(p);
     List<String> lines =
         out.lines()
             .filter(

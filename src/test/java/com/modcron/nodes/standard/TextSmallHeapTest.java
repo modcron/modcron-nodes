@@ -4,11 +4,9 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.testing.ServerJvm;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
@@ -39,8 +37,7 @@ class TextSmallHeapTest {
             content,
             mib));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    assertThat(p.waitFor(10, TimeUnit.MINUTES)).isTrue();
+    String out = Fork.output(p);
     String what = kase + " " + content + " " + mib + " MiB, exit " + p.exitValue() + ": " + out;
     LAST_OUTPUT.set(what);
     assertThat(p.exitValue()).as(what).isZero();

@@ -3,11 +3,9 @@ package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -32,8 +30,7 @@ class SignSmallHeapTest {
             List.of(java, "-Xmx128m", "-XX:+UseSerialGC", "-XX:TrimNativeHeapInterval=5000", "-XX:+ExitOnOutOfMemoryError", "--enable-native-access=ALL-UNNAMED", "-cp",
                 System.getProperty("java.class.path"), SignSmallHeapMain.class.getName(), mode));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    assertThat(p.waitFor(10, TimeUnit.MINUTES)).isTrue();
+    String out = Fork.output(p);
     List<String> lines =
         out.lines().filter(l -> l.startsWith("done") || l.startsWith("refused") || l.startsWith("two") || l.startsWith("out of memory")).toList();
     String what = mode + ", exit " + p.exitValue() + ": " + out;

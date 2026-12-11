@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /** The node at its defaults on the smallest heap: a result, and the JVM does not exit. */
@@ -37,8 +36,7 @@ class DateTimeSmallHeapTest {
                 DateTimeSmallHeapMain.class.getName()));
     command.addAll(List.of(args));
     Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(120, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     return out.lines().findFirst().orElse("(no output; exit " + p.exitValue() + ")");
   }
 }

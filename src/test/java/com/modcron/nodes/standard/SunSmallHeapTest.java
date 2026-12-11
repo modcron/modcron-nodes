@@ -4,9 +4,7 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -31,8 +29,7 @@ class SunSmallHeapTest {
                     SunSmallHeapMain.class.getName()))
             .redirectErrorStream(true)
             .start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    assertThat(p.waitFor(240, TimeUnit.SECONDS)).as("finished").isTrue();
+    String out = Fork.output(p);
     assertThat(p.exitValue()).as("exit code; output:\n" + out).isZero();
     assertThat(out).contains("answers: ");
   }

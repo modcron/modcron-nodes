@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -29,8 +28,7 @@ class ZipSmallHeapTest {
             ZipSmallHeapMain.class.getName(),
             mode);
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(240, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     List<String> lines = new ArrayList<>();
     out.lines().filter(l -> l.startsWith("unpacked") || l.startsWith("refused") || l.startsWith("two") || l.startsWith("out of memory")).forEach(lines::add);
     assertThat(lines).as(mode + " at -Xmx" + heapMib + "m, exit " + p.exitValue() + ": " + out).isNotEmpty();

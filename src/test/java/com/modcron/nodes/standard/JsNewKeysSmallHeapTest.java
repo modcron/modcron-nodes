@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,8 +33,7 @@ class JsNewKeysSmallHeapTest {
                     "1"))
             .redirectErrorStream(true)
             .start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(300, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     assertThat(p.exitValue()).as(out).isZero();
     assertThat(out).contains("finished");
     long kept =

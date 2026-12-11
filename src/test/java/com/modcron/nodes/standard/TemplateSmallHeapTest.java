@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -27,8 +26,7 @@ class TemplateSmallHeapTest {
     cmd.addAll(SERVER_JVM);
     cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), TemplateSmallHeapMain.class.getName(), mode));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(240, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     assertThat(p.exitValue()).as(mode + ": " + out).isZero();
     assertThat(out).as("the server's collector").contains("collector: Copy, MarkSweepCompact");
     List<String> lines =

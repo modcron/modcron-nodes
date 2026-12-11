@@ -4,11 +4,9 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -38,8 +36,7 @@ class FileOpsSmallHeapTest {
                       String.valueOf(256L << 20)))
               .redirectErrorStream(true)
               .start();
-      String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-      assertThat(p.waitFor(10, TimeUnit.MINUTES)).as("finished").isTrue();
+      String out = Fork.output(p);
       assertThat(p.exitValue()).as("exit code; output:\n" + out).isZero();
       assertThat(out).contains("copied 2", "numbered 1", "sizes ok");
     } finally {

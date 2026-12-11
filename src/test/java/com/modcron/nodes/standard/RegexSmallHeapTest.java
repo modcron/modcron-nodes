@@ -6,7 +6,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -30,8 +29,7 @@ class RegexSmallHeapTest {
             RegexSmallHeapMain.class.getName(),
             mode);
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(240, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     List<String> lines = new ArrayList<>();
     out.lines()
         .filter(l -> l.startsWith("result") || l.startsWith("refused") || l.startsWith("seconds") || l.startsWith("out of memory"))

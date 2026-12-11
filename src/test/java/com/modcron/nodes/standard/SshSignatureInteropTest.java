@@ -3,11 +3,9 @@ package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -52,8 +50,7 @@ class SshSignatureInteropTest {
     ProcessBuilder pb = new ProcessBuilder(cmd).redirectErrorStream(true);
     if (stdin != null) pb.redirectInput(stdin.toFile());
     Process p = pb.start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    assertThat(p.waitFor(60, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     return new Object[] {p.exitValue(), out};
   }
 

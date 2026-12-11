@@ -4,11 +4,9 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.testing.ServerJvm;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -35,8 +33,7 @@ class JsFunctionSmallHeapTest {
             JsFunctionSmallHeapMain.class.getName()));
     cmd.addAll(List.of(args));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-    assertThat(p.waitFor(5, TimeUnit.MINUTES)).isTrue();
+    String out = Fork.output(p);
     String what = String.join(" ", args) + ", exit " + p.exitValue() + ": " + out;
     assertThat(p.exitValue()).as(what).isZero();
     assertThat(out).as(what).contains("collector: Copy, MarkSweepCompact");

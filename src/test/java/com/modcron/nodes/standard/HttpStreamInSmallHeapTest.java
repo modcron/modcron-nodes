@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -29,8 +28,7 @@ class HttpStreamInSmallHeapTest {
             HttpStreamInSmallHeapMain.class.getName(),
             mode);
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(600, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     List<String> lines =
         out.lines()
             .filter(

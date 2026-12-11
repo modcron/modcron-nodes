@@ -7,7 +7,6 @@ import com.modcron.testing.ServerJvm;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -28,8 +27,7 @@ class WatchdogSmallHeapTest {
     cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), main.getName()));
     cmd.addAll(List.of(args));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(240, TimeUnit.SECONDS)).as("finished").isTrue();
+    String out = Fork.output(p);
     assertThat(p.exitValue()).as("exit code; output:\n" + out).isZero();
     return out;
   }

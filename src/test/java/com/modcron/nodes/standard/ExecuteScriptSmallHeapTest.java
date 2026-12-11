@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -22,8 +21,7 @@ class ExecuteScriptSmallHeapTest {
                 System.getProperty("java.class.path"), ExecuteScriptSmallHeapMain.class.getName(), String.valueOf(nodes))
             .redirectErrorStream(true)
             .start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(240, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     assertThat(p.exitValue()).as("exit, output: " + out).isZero();
     return out.lines().filter(l -> l.startsWith("result") || l.startsWith("refused") || l.startsWith("out of memory") || l.equals("done")).toList();
   }

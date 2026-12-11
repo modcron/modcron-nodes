@@ -8,7 +8,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -46,8 +45,7 @@ class JsFunctionTimeZoneTest {
                 serverZone,
                 code));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-    String out = new String(p.getInputStream().readAllBytes());
-    assertThat(p.waitFor(120, TimeUnit.SECONDS)).isTrue();
+    String out = Fork.output(p);
     return out.lines().filter(l -> l.startsWith("v=")).findFirst().orElse("(no answer: " + out + ")").substring(2);
   }
 
