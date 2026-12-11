@@ -83,6 +83,21 @@ class TransformSmallHeapTest {
     allResults(run("json-parse", "1", "2"));
   }
 
+  /** A list of short texts holds its texts once, not in every copy: 2 MiB is a value. */
+  @Test
+  void jsonParseOfAListOfTextsOfTwoMibIsAResult() throws Exception {
+    allResults(run("json-parse-texts", "2"));
+  }
+
+  /** Lists of lists hold most in lists, copied with the message: counted so, never an exit. */
+  @Test
+  void jsonParseOfNestedListsIsAResultOrWords() throws Exception {
+    run("json-parse-nested", "0.25");
+    run("json-parse-nested", "0.5");
+    run("json-parse-nested", "1");
+    run("json-parse-nested", "0.5", "2");
+  }
+
   @Test
   void jsonStringifyOfALargeValueIsAResultOrWords() throws Exception {
     run("json-stringify-text", "16");

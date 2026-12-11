@@ -52,10 +52,9 @@ import tools.jackson.databind.node.ObjectNode;
             + " comma and a space); the body is parsed as JSON when it is JSON. A reply with a status outside 200 to 299 goes to"
             + " the error output with the answer attached, unless 'Treat other statuses as normal'"
             + " is on. An answer over 10 MB is an error. A JSON answer is read into a value only"
-            + " when the server has the working memory for it, about "
-            + Json.COPIES * Json.TREE_FACTOR
-            + " times its length (the value, and its copies as the message moves on; on a 128 MB"
-            + " server, about 1 to 1.5 MB of small records); otherwise it goes to the error output in"
+            + " when the server has the working memory for it, "
+            + Json.SIZES_HELP
+            + " (on a 128 MB server, about 1 to 1.5 MB of small records); otherwise it goes to the error output in"
             + " words saying the request was received. Network failures, a bad URL, a missing"
             + " secret and the time limit also go to the error output. If the server drops the"
             + " connection before any answer, a GET or a HEAD is sent again by Java's own client,"
@@ -787,7 +786,7 @@ public class HttpRequestNode
     String type = response.headers().firstValue("content-type").orElse("").toLowerCase();
     JsonNode parsed = null;
     if (type.contains("json") && !responseBody.isEmpty()) {
-      MemoryLease lease = reserveTree(host, response.statusCode(), responseBody.length(), method);
+      MemoryLease lease = reserveTree(host, response.statusCode(), responseBody, method);
       try {
         parsed = JSON.readTree(responseBody);
       } catch (RuntimeException e) {
@@ -822,9 +821,10 @@ public class HttpRequestNode
    * nothing is held (the node holds no other reservation); no room: words that say the server
    * answered, so the request was received and may have been carried out.
    */
-  static MemoryLease reserveTree(NodeHost<Config> host, int status, long chars, String method)
+  static MemoryLease reserveTree(NodeHost<Config> host, int status, String text, String method)
       throws NodeError {
-    long bytes = Json.treeEstimate(chars);
+    long chars = text.length();
+    long bytes = Json.treeEstimate(text);
     try {
       return WorkWait.reserve(host.memory(), bytes, "");
     } catch (Overloaded e) {

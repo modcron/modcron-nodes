@@ -29,18 +29,129 @@ final class Json {
    */
   static final int TREE_FACTOR = 14;
 
-  /** The value and the engine's two copies of it as the message moves on (see treeEstimate). */
+  /**
+   * The value's lists and objects at the peak of a send: the node's own, the message history's
+   * entry and the copy delivered to the next inbox (with one copy in the engine, the delivered
+   * copy is the history's, but the node's own is still held as it is sent, so the peak is the
+   * same). Texts and numbers are shared by all three.
+   */
   static final int COPIES = 3;
 
   /**
-   * What parsing this many characters of JSON into a message takes: the value (the larger of the
-   * two figures) and the engine's two copies of its lists and objects as the message moves on,
-   * which the node's reservation is held until. Measured: 3 MiB of small records held three sets of
-   * objects (one set of the texts and numbers inside them) at the peak, about 36 times the text in
-   * all.
+   * What the value parsed from this JSON text takes at the peak of its send, counted from the text
+   * itself with a streaming read that keeps nothing: the lists and objects ({@link Containers})
+   * once for the node and in each of the engine's copies as the message moves on, {@link #COPIES}
+   * in all, and the texts and numbers once (the copies share them). Sizes as a class histogram
+   * gives them (JDK 27, compressed pointers). A text that is not JSON is counted up to where it
+   * stops being JSON; the parse then fails as it would have.
    */
-  static long treeEstimate(long chars) {
-    return COPIES * Math.max(MemoryEstimate.jsonText(chars), TREE_FACTOR * chars + 64);
+  static long treeEstimate(String text) {
+    Containers c = new Containers();
+    long values = 64;
+    java.util.Set<String> names = new java.util.HashSet<>();
+    long nameChars = 0;
+    try (tools.jackson.core.JsonParser p = MAPPER.createParser(text)) {
+      for (tools.jackson.core.JsonToken t; (t = p.nextToken()) != null; ) {
+        switch (t) {
+          case START_OBJECT -> c.open(true);
+          case START_ARRAY -> c.open(false);
+          case END_OBJECT, END_ARRAY -> c.close();
+          case PROPERTY_NAME -> {
+            String n = p.currentName();
+            // names are held once each by the parser's table of names: counted once while few
+            // and short (so the set kept to tell them apart stays small); past that, every time
+            boolean room = names.size() < DISTINCT_NAMES && nameChars + n.length() <= NAME_CHARS;
+            boolean first = room ? names.add(n) : !names.contains(n);
+            if (first) {
+              values += text(n);
+              if (room) nameChars += n.length();
+            }
+          }
+          case VALUE_STRING -> {
+            c.item();
+            values += 16 + text(p.getString());
+          }
+          case VALUE_NUMBER_INT -> {
+            c.item();
+            values +=
+                switch (p.getNumberType()) {
+                  case INT -> 16;
+                  case LONG -> 24;
+                  default -> 16 + 40 + 16 + p.getString().length() / 2; // BigInteger and its ints
+                };
+          }
+          case VALUE_NUMBER_FLOAT -> {
+            c.item();
+            values += 24; // a double (the mapper reads no BigDecimal)
+          }
+          default -> c.item(); // true, false, null: one shared node each
+        }
+      }
+    } catch (RuntimeException notJson) {
+      // counted so far; the parse that follows fails in its own words
+    }
+    return COPIES * c.bytes + values;
+  }
+
+  /** What the help says a value takes, as {@link #treeEstimate(String)} counts it. */
+  static final String SIZES_HELP =
+      "about 20 times the text for a list of texts, 37 for a list of small records and up to 100"
+          + " for lists of empty lists or objects (the value, and the engine's copies of its lists"
+          + " and objects as the message moves on), counted from the text before it is read";
+
+  /** Field names kept apart to count each once; beyond this many, every name is counted. */
+  static final int DISTINCT_NAMES = 10_000;
+
+  /** The characters of the names kept apart, at most: the set holds them beside the text. */
+  static final int NAME_CHARS = 64 * 1024;
+
+  /** A text node's string: the string and its bytes, one a character for Latin-1, else two. */
+  private static long text(String s) {
+    long bytes = LargeText.wide(s) ? 2L * s.length() : s.length();
+    return 24 + 16 + (bytes + 7) / 8 * 8;
+  }
+
+  /**
+   * The lists and objects of one copy of a value: an object node with its map (16 + 56), the map's
+   * table once it has an entry (16 and 4 a place, from 16 places, doubled past three quarters
+   * full), an entry a field (32), and 16 for the view a node's deepCopy makes; a list node with
+   * its list (16 + 24) and the list's array once it has an item (16 and 4 a place, from 10 places,
+   * half as large again when full).
+   */
+  static final class Containers {
+    long bytes;
+    private long[] counts = new long[16];
+    private boolean[] objects = new boolean[16];
+    private int depth;
+
+    void open(boolean object) {
+      item();
+      bytes += object ? 16 + 56 + 16 : 16 + 24;
+      if (depth == counts.length) {
+        counts = java.util.Arrays.copyOf(counts, depth * 2);
+        objects = java.util.Arrays.copyOf(objects, depth * 2);
+      }
+      counts[depth] = 0;
+      objects[depth++] = object;
+    }
+
+    void item() {
+      if (depth > 0) counts[depth - 1]++;
+    }
+
+    void close() {
+      long n = counts[--depth];
+      if (n == 0) return;
+      if (objects[depth]) {
+        long table = 16;
+        while (n > table * 3 / 4) table *= 2;
+        bytes += 16 + 4 * table + 32 * n;
+      } else {
+        long places = 10;
+        while (places < n) places += places >> 1;
+        bytes += (16 + 4 * places + 7) / 8 * 8;
+      }
+    }
   }
 
   static final JsonMapper MAPPER =

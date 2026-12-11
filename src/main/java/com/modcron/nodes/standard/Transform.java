@@ -61,10 +61,9 @@ import tools.jackson.databind.node.JsonNodeFactory;
             + " operation (bad base64, odd-length hex, bad percent escape, invalid JSON, decoded"
             + " bytes that are not UTF-8 text); the named attachment is missing; the target cannot"
             + " be written; the server has no working memory for the work now (the words say how"
-            + " much it needs). JSON text to value needs about "
-            + Json.COPIES * Json.TREE_FACTOR
-            + " times its length (the value, and its copies as the message moves on; on a 128 MB"
-            + " server, about 1 to 1.5 MiB of small records)."
+            + " much it needs). JSON text to value needs "
+            + Json.SIZES_HELP
+            + " (on a 128 MB server, about 1 to 1.5 MiB of small records)."
             + WorkWait.HELP
             + " It is safe to simulate.")
 public class Transform implements ProcessNode<Transform.Config> {
@@ -299,7 +298,7 @@ public class Transform implements ProcessNode<Transform.Config> {
             host,
             "json-parse",
             "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
-            Json.treeEstimate(s.length()));
+            Json.treeEstimate(s));
     try {
       return JSON.readTree(s);
     } catch (RuntimeException e) {

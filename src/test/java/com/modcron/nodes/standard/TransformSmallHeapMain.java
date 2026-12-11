@@ -44,6 +44,8 @@ public final class TransformSmallHeapMain {
     try {
       switch (mode) {
         case "json-parse" -> text(op("json-parse"), json(size), n);
+        case "json-parse-texts" -> text(op("json-parse"), list(size, "\"ab\""), n);
+        case "json-parse-nested" -> text(op("json-parse"), list(size, "[[1]]"), n);
         case "json-stringify" -> value(op("json-stringify"), Json.MAPPER.readTree(json(size)), n);
         case "json-stringify-text" -> value(op("json-stringify"), textList(size), n);
         case "csv-all" -> attachmentTo(Csv.class, csvAll(), csv(size), n);
@@ -93,6 +95,13 @@ public final class TransformSmallHeapMain {
   /** A piece repeated to exactly Markdown's longest text. */
   static String fill(String piece) {
     return piece.repeat(Markdown.MAX_CHARS / piece.length() + 1).substring(0, Markdown.MAX_CHARS);
+  }
+
+  /** {@code [item,item,…]}, at most {@code bytes} long. */
+  static String list(int bytes, String item) {
+    StringBuilder b = new StringBuilder(bytes).append('[').append(item);
+    while (b.length() + item.length() + 2 <= bytes) b.append(',').append(item);
+    return b.append(']').toString();
   }
 
   /** Lines of text, at most {@code bytes} long in UTF-8. */
