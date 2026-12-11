@@ -3,6 +3,7 @@ package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -110,12 +111,15 @@ class AgeArmorTest {
   /**
    * Files the released version 0.5.0 made, at every residue (its armor reader refused a full padded
    * last line), are read by this one. Needs the 0.5.0 plugin jar, named by {@code
-   * -Dage.released.jar=<path>}; skipped, saying so, without it.
+   * -Dage.released.jar=<path>}; skipped, saying so, without it, also where tools are required
+   * ({@code MODCRON_TEST_REQUIRE_SERVERS=1}): a jar is not a tool on the PATH, and none is fetched.
+   * A path given that is not a file fails, naming it.
    */
   @Test
   void filesMadeByTheReleasedVersionAreRead() throws Exception {
     String jar = System.getProperty("age.released.jar");
-    RequiredTools.need("the 0.5.0 plugin jar is", jar != null && Files.isRegularFile(Path.of(jar)), "-Dage.released.jar is not set");
+    assumeTrue(jar != null && !jar.isBlank(), "-Dage.released.jar is not set, so the 0.5.0 plugin jar is not checked");
+    assertThat(Path.of(jar)).as("-Dage.released.jar names no file").isRegularFile();
     try (Released old = new Released(Path.of(jar))) {
       for (Way w : WAYS) {
         int base = binaryLength(w, 0);
