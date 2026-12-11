@@ -98,6 +98,69 @@ class AgeInteropTest {
     }
   }
 
+  /**
+   * The armor's hard lengths, both ways: a binary file 46 or 47 bytes more than a multiple of 48
+   * is armored as base64 whose last data line is a full 64 characters ending in padding, which an
+   * earlier reader refused. Each size is checked to be such a file before it is passed over, in the
+   * first chunk and past it.
+   */
+  @Test
+  void theArmorsFullPaddedLastLineGoesBothWays() throws Exception {
+    needAge();
+    Path keyFile = dir.resolve("key.txt");
+    run(List.of(ageKeygen, "-o", keyFile.toString()), null);
+    String secretLine =
+        Files.readAllLines(keyFile).stream().filter(l -> l.startsWith("AGE-SECRET-KEY-1")).findFirst().orElseThrow();
+    String pub = new String(run(List.of(ageKeygen, "-y", keyFile.toString()), null)).strip();
+    byte[] secret = Age.parseSecretKey(secretLine, "k");
+    List<Age.Recipient> to = List.of(new Age.X25519Recipient(Age.publicKey(secret)));
+    for (int residue : new int[] {46, 47}) {
+      // in the first chunk and in the second (each chunk adds its tag); the sizes stay in the chunk
+      for (int from : new int[] {480, Age.CHUNK + 480}) {
+        int ours = AgeTest.encrypt(new byte[from], to, false).length;
+        int theirs = run(List.of(age, "-r", pub, zeros(from)), null).length;
+        // this side encrypts, age decrypts
+        int size = from + Math.floorMod(residue - ours, 48);
+        byte[] plain = AgeTest.random(size, residue + from);
+        byte[] armored = AgeTest.encrypt(plain, to, true);
+        assertThat(AgeTest.encrypt(plain, to, false).length % 48).as("ours " + size).isEqualTo(residue);
+        assertFullPaddedLastLine(armored, "ours " + size);
+        Path file = dir.resolve("ours.age");
+        Files.write(file, armored);
+        assertThat(run(List.of(age, "-d", "-i", keyFile.toString(), file.toString()), null))
+            .as("age reads ours, residue " + residue + ", " + size + " bytes")
+            .isEqualTo(plain);
+
+        // age encrypts, this side decrypts
+        size = from + Math.floorMod(residue - theirs, 48);
+        plain = AgeTest.random(size, residue + from + 1);
+        Path plainFile = dir.resolve("p.bin");
+        Files.write(plainFile, plain);
+        assertThat(run(List.of(age, "-r", pub, plainFile.toString()), null).length % 48)
+            .as("age's " + size)
+            .isEqualTo(residue);
+        byte[] theirsArmored = run(List.of(age, "-r", pub, "-a", plainFile.toString()), null);
+        assertFullPaddedLastLine(theirsArmored, "age's " + size);
+        assertThat(AgeTest.decrypt(theirsArmored, List.of(new Age.X25519Identity(secret))))
+            .as("we read age's, residue " + residue + ", " + size + " bytes")
+            .isEqualTo(plain);
+      }
+    }
+  }
+
+  private String zeros(int size) throws Exception {
+    Path p = dir.resolve("zeros.bin");
+    Files.write(p, new byte[size]);
+    return p.toString();
+  }
+
+  /** The last base64 line before the end line is 64 characters and ends in padding. */
+  static void assertFullPaddedLastLine(byte[] armored, String what) {
+    List<String> lines = new String(armored, java.nio.charset.StandardCharsets.US_ASCII).lines().toList();
+    assertThat(lines.getLast()).as(what).isEqualTo("-----END AGE ENCRYPTED FILE-----");
+    assertThat(lines.get(lines.size() - 2)).as(what).hasSize(64).endsWith("=");
+  }
+
   @Test
   void ageDecryptsWithAnyOfSeveralRecipients() throws Exception {
     needAge();
