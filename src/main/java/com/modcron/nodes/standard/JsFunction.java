@@ -470,6 +470,19 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     return new Returned(json, apart, chars);
   }
 
+  /**
+   * The working memory a returned message needs beyond its message's: nothing when it is not
+   * larger. Of what it grew by, the part that can be the JSON text read into a value counts as a
+   * text and its value ({@code TREE_FACTOR + 2} bytes a character); the rest is texts handed back
+   * apart, which are held already and are not read, so they count once, at 2 bytes a character.
+   */
+  static long grownBy(Returned back, long given) {
+    long grew = back.chars() - given;
+    if (grew <= 0) return 0;
+    long read = Math.min(grew, back.json().length());
+    return read * (Json.TREE_FACTOR + 2L) + (grew - read) * 2L;
+  }
+
   /** The characters a text's JSON escapes add (as {@link JsonSize} counts them). */
   private static long escapes(String s) {
     long n = 0;
@@ -1506,9 +1519,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       return Outputs.none();
     }
     String json = back.json();
-    if (back.chars() > size.chars()) {
-      // a returned message larger than the one given: its value is read within working memory too
-      long more = (back.chars() - size.chars()) * (Json.TREE_FACTOR + 2L);
+    long more = grownBy(back, size.chars());
+    if (more > 0) {
       try {
         lease.grow(more); // holding already: never waits
       } catch (Overloaded e) {

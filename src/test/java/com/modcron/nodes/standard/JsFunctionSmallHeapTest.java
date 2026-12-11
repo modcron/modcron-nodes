@@ -80,6 +80,33 @@ class JsFunctionSmallHeapTest {
   }
 
   @Test
+  void fourWorkersGivenFourLargeMessagesAtOnceAreAResultOrWords() throws Exception {
+    run("workers", "4", "4");
+    run("workers", "6", "4");
+  }
+
+  @Test
+  void aScriptBuildingALargeTextFromASmallMessageGivesAResult() throws Exception {
+    // a result before the working memory was counted: it must stay one
+    assertThat(run("built", "8")).allSatisfy(l -> assertThat(l).startsWith("result: "));
+    run("built", "12");
+    run("built", "15.9");
+  }
+
+  @Test
+  void aScriptBuildingALargeListFromASmallMessageSaysTheScriptRanAndItsResultIsTooBig()
+      throws Exception {
+    for (String mib : List.of("4", "8")) {
+      assertThat(run("built-json", mib))
+          .allSatisfy(
+              l ->
+                  assertThat(l)
+                      .startsWith("refused: The script ran (any context it changed stays changed)")
+                      .contains("too big for the server's working memory"));
+    }
+  }
+
+  @Test
   void fourMibOfTextOutsideLatin1StillGivesAResultTwiceAtOnce() throws Exception {
     assertThat(run("text", "2", "2")).allSatisfy(l -> assertThat(l).startsWith("result: "));
     assertThat(run("text", "4")).allSatisfy(l -> assertThat(l).startsWith("result: "));

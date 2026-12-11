@@ -11,6 +11,7 @@ import com.modcron.node.NodeMemory;
 import com.modcron.node.Overloaded;
 import com.modcron.testing.NodeHarness;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -210,6 +211,36 @@ class JsFunctionMemoryTest {
         .hasMessageContaining("more than the message given to it. No room: the server's working memory is held.")
         .hasMessageEndingWith(JsFunction.MEMORY_HINT);
     assertThat(host.context(com.modcron.node.Context.Level.NODE).get("ran").asBoolean()).isTrue();
+    assertThat(inUse[0]).isZero();
+  }
+
+  @Test
+  void aReturnedTextHandedBackApartCountsOnceAndJsonReadIntoAValueCountsItsValue() {
+    String small = "{\"t\":\"mark\"}";
+    long big = 3_000_000;
+    // a large text handed back apart: held already and not read, so it counts once
+    var apart = new JsFunction.Returned(small, List.of("x".repeat((int) big)), small.length() + big);
+    assertThat(JsFunction.grownBy(apart, small.length()))
+        .isLessThanOrEqualTo(small.length() * (Json.TREE_FACTOR + 2L) + big * 2)
+        .isLessThan(big * (Json.TREE_FACTOR + 2L));
+    // JSON read into a value: every character it grew by counts as a text and its value
+    String many = "[" + "1,".repeat(1000) + "1]";
+    var read = new JsFunction.Returned(many, List.of(), many.length());
+    assertThat(JsFunction.grownBy(read, 2)).isEqualTo((many.length() - 2) * (Json.TREE_FACTOR + 2L));
+    // not larger than the message given: nothing more
+    assertThat(JsFunction.grownBy(read, many.length())).isZero();
+    assertThat(JsFunction.grownBy(apart, apart.chars() + 1)).isZero();
+  }
+
+  @Test
+  void aScriptBuildingALargeTextFromASmallMessageGivesAResult() throws Exception {
+    long[] inUse = {0};
+    int chars = 1 << 20;
+    String code = "message.payload.t = '\u20ac'.repeat(" + chars + "); return message;";
+    // room for the text once at 2 bytes a character and a little more, not for reading it as JSON
+    var host = host(code, 2L * chars + (256 << 10), inUse);
+    var out = new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}").withPayload(Json.MAPPER.createObjectNode()), host);
+    assertThat(out.emissions().getFirst().message().payload().get("t").asString()).hasSize(chars);
     assertThat(inUse[0]).isZero();
   }
 

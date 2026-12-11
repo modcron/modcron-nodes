@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.Message;
+import com.modcron.testing.NodeHarness;
 import com.modcron.testing.ServerJvm;
+import tools.jackson.databind.node.ObjectNode;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,11 +23,29 @@ import java.util.Map;
  * outside Latin-1 a line, so Java holds it at 2 bytes a character; {@code ascii}: plain ASCII), or
  * ({@code json}) a list of small records {@code [{"i":1,"v":"ab"},…]}. The script sets {@code
  * payload.n} to the text's (or list's) length and returns the message.
+ *
+ * <p>{@code workers <MiB> <n>}: one JS Function with {@code n} workers, given {@code n} messages
+ * at once, each a text of that size with a character outside Latin-1 a line.
+ *
+ * <p>{@code built <MiB>}: a small message, and a script that builds a text of that size with a
+ * character outside Latin-1 in it and returns it in the message. {@code built-json <MiB>}: the same,
+ * but the script builds a list of small records ({@code {"i":1,"v":"ab"}}) about that size as JSON.
  */
 public final class JsFunctionSmallHeapMain {
   private JsFunctionSmallHeapMain() {}
 
   static final String CODE = "message.payload.n = message.payload.text.length; return message;";
+
+  /** Builds {@code payload.size} characters, one outside Latin-1 in every 32. */
+  static final String BUILD =
+      "const line = 'line \u20ac some text 0123456789 abcdef\\n'.slice(0, 32);"
+          + " message.payload.text = line.repeat(Math.floor(message.payload.size / 32));"
+          + " return message;";
+
+  /** Builds a list of small records about {@code payload.size} characters long as JSON. */
+  static final String BUILD_JSON =
+      "message.payload.text = Array.from({length: Math.floor(message.payload.size / 16)},"
+          + " (_, i) => ({i: i % 100000, v: 'ab'})); return message;";
 
   public static void main(String[] args) throws Exception {
     ServerJvm.requireImageCollector();
@@ -31,13 +53,29 @@ public final class JsFunctionSmallHeapMain {
     for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) gcs.add(b.getName());
     System.out.println("collector: " + String.join(", ", gcs));
     String mode = args[0];
-    if (!List.of("text", "ascii", "json").contains(mode)) throw new IllegalArgumentException(mode);
+    if (!List.of("text", "ascii", "json", "workers", "built", "built-json").contains(mode)) {
+      throw new IllegalArgumentException(mode);
+    }
     double mib = Double.parseDouble(args[1]);
     int n = args.length > 2 ? Integer.parseInt(args[2]) : 1;
     Map<String, Object> config =
-        Map.of("code", CODE, "timeoutMillis", JsTestLimits.GENEROUS_MILLIS);
+        Map.of(
+            "code", mode.equals("built") ? BUILD : mode.equals("built-json") ? BUILD_JSON : CODE,
+            "timeoutMillis", JsTestLimits.GENEROUS_MILLIS);
     try {
       int size = (int) (mib * Sizes.MIB);
+      if (mode.startsWith("built")) {
+        var payload = Json.MAPPER.createObjectNode().put("size", size);
+        TransformSmallHeapMain.many(
+            JsFunction.class, config, 1, h -> h.send(h.message("{}").withPayload(payload)));
+        return;
+      }
+      if (mode.equals("workers")) {
+        var payload = Json.MAPPER.createObjectNode();
+        payload.put("text", TransformSmallHeapMain.lines(size, false));
+        workers(config, payload, n);
+        return;
+      }
       var payload = Json.MAPPER.createObjectNode();
       if (mode.equals("json")) payload.set("text", Json.MAPPER.readTree(TransformSmallHeapMain.json(size)));
       else payload.put("text", TransformSmallHeapMain.lines(size, mode.equals("ascii")));
@@ -45,6 +83,30 @@ public final class JsFunctionSmallHeapMain {
           JsFunction.class, config, n, h -> h.send(h.message("{}").withPayload(payload)));
     } catch (OutOfMemoryError e) {
       System.out.println("out of memory");
+    }
+  }
+
+  /** One node with {@code n} workers, given {@code n} messages at once; prints what came of each. */
+  static void workers(Map<String, Object> config, ObjectNode payload, int n) throws Exception {
+    try (NodeHarness h =
+        NodeHarness.of(JsFunction.class).config(config).workers(n).smallestServer().start()) {
+      List<String> said = new ArrayList<>();
+      for (int i = 0; i < n; i++) {
+        try {
+          h.send(h.message("{}").withPayload(payload));
+        } catch (RuntimeException e) {
+          said.add("refused: " + e.getMessage());
+        }
+      }
+      for (long end = System.nanoTime() + Duration.ofSeconds(120).toNanos();
+          said.size() < n && System.nanoTime() < end; ) {
+        Message m = h.poll("out", Duration.ofMillis(50));
+        if (m != null) said.add("result: " + TransformSmallHeapMain.what(m));
+        Message err = h.poll("error", Duration.ofMillis(50));
+        if (err != null) said.add("refused: " + err.error().what());
+      }
+      while (said.size() < n) said.add("refused: nothing came out within 120 s; the node log: " + h.log());
+      said.forEach(System.out::println);
     }
   }
 }
