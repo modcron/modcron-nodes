@@ -22,7 +22,7 @@ class JsFunctionRealmTest {
   }
 
   JsFunction.Config cfg(String code) {
-    return new JsFunction.Config(code, null, JsTestLimits.GENEROUS_MILLIS);
+    return new JsFunction.Config(code, null, null, JsTestLimits.GENEROUS_MILLIS);
   }
 
   JsonNode payload(String code) throws Exception {
@@ -340,7 +340,7 @@ class JsFunctionRealmTest {
   void theTimeLimitMakesANewRealm() throws Exception {
     payload("return message;");
     long before = made();
-    var config = new JsFunction.Config("while(true){}", null, JsTestLimits.RUNAWAY_MILLIS);
+    var config = new JsFunction.Config("while(true){}", null, null, JsTestLimits.RUNAWAY_MILLIS);
     assertThatThrownBy(() -> node.onMessage(TestMessage.of("{}"), new TestHost<>(config)))
         .isInstanceOf(NodeError.class)
         .hasMessageContaining("time limit");
@@ -364,7 +364,7 @@ class JsFunctionRealmTest {
             Thread.currentThread().interrupt();
           }
         };
-    var host = new TestHost<>(new JsFunction.Config("return {payload: 1};", null, 50));
+    var host = new TestHost<>(new JsFunction.Config("return {payload: 1};", null, null, 50));
     var n = new JsFunction();
     n.start(host);
     try {
@@ -377,7 +377,7 @@ class JsFunctionRealmTest {
       assertThat(n.onMessage(TestMessage.of("{}"), host).emissions()).hasSize(1); // after idle
       assertThat(made()).isEqualTo(before + 2);
       // the limit still stops the script itself
-      var runaway = new TestHost<>(new JsFunction.Config("while(true){}", null, 50));
+      var runaway = new TestHost<>(new JsFunction.Config("while(true){}", null, null, 50));
       assertThatThrownBy(() -> n.onMessage(TestMessage.of("{}"), runaway))
           .hasMessageContaining("time limit of 50 ms");
     } finally {

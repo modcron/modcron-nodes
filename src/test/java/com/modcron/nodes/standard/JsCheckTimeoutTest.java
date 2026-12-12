@@ -22,11 +22,11 @@ class JsCheckTimeoutTest {
     JsFunction.checkLimitMillis = 100;
     try {
       var node = new JsFunction();
-      node.validate(new JsFunction.Config("return message;", null, 1000), null); // warm
+      node.validate(new JsFunction.Config("return message;", null, null, 1000), null); // warm
       long start = System.nanoTime();
       var p =
           node.validate(
-              new JsFunction.Config(endlessParse(), null, JsTestLimits.GENEROUS_MILLIS), null);
+              new JsFunction.Config(endlessParse(), null, null, JsTestLimits.GENEROUS_MILLIS), null);
       long ms = (System.nanoTime() - start) / 1_000_000;
       assertThat(p).hasSize(1);
       assertThat(p.getFirst().severity()).isEqualTo(com.modcron.node.Severity.WARNING);
@@ -42,7 +42,7 @@ class JsCheckTimeoutTest {
 
   @Test
   void aRealSyntaxErrorIsStillAnError() {
-    var p = new JsFunction().validate(new JsFunction.Config("var = 1;", null, 1000), null);
+    var p = new JsFunction().validate(new JsFunction.Config("var = 1;", null, null, 1000), null);
     assertThat(p).hasSize(1);
     assertThat(p.getFirst().severity()).isEqualTo(com.modcron.node.Severity.ERROR);
     assertThat(p.getFirst().message()).doesNotContain("busy");
@@ -50,7 +50,7 @@ class JsCheckTimeoutTest {
 
   @Test
   void validCodeIsAcceptedWithNoProblem() {
-    var p = new JsFunction().validate(new JsFunction.Config("return message;", null, 1000), null);
+    var p = new JsFunction().validate(new JsFunction.Config("return message;", null, null, 1000), null);
     assertThat(p).isEmpty();
   }
 }

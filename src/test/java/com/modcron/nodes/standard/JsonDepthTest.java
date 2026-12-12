@@ -120,10 +120,10 @@ class JsonDepthTest {
   void jsFunctionRefusesAReturnedValueNestedTooDeep() throws Exception {
     var node = new JsFunction();
     String ok = "var a = []; for (var i = 1; i < 199; i++) a = [a]; return {payload: a};";
-    var okHost = new TestHost<>(new JsFunction.Config(ok, null, JsTestLimits.GENEROUS_MILLIS));
+    var okHost = new TestHost<>(new JsFunction.Config(ok, null, null, JsTestLimits.GENEROUS_MILLIS));
     assertThat(node.onMessage(TestMessage.of("{}"), okHost).emissions()).hasSize(1);
     String bad = "var a = []; for (var i = 1; i < 200; i++) a = [a]; return {payload: a};";
-    var badHost = new TestHost<>(new JsFunction.Config(bad, null, JsTestLimits.GENEROUS_MILLIS));
+    var badHost = new TestHost<>(new JsFunction.Config(bad, null, null, JsTestLimits.GENEROUS_MILLIS));
     assertThatThrownBy(() -> node.onMessage(TestMessage.of("{}"), badHost))
         .isInstanceOf(NodeError.class)
         .hasMessageContaining("nested deeper than 200 levels");

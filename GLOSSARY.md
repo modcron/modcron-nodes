@@ -19,4 +19,7 @@ _Avoid_: items, Item Lists
 
 **markdown-to-html** (Transform) — Turns Markdown into HTML: CommonMark with GitHub's tables and strikethrough. HTML written in the Markdown is shown as text unless *Allow raw HTML* is on.
 
+**Stores** (JS Function) — The list of stores a script may use with `store('name')`: `orders` for a store of the flow's namespace, `server/orders` (`Server › orders` in the field) for one of the server. A store (Modcron's term: a named set of records, each a text key and a JSON value) not in the list throws `StoreUnavailable`. Never filled from the code; the draft check warns about a `store('x')` it does not list.
+_Avoid_: database, table, bucket, collection, key-value store
+
 **Summarize** (List) — Works out figures over a list (count, count-unique, sum, average, min, max, concatenate), optionally per value of Group by.

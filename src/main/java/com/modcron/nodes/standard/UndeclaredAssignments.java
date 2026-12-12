@@ -169,6 +169,40 @@ final class UndeclaredAssignments {
     return List.copyOf(found);
   }
 
+  /**
+   * The store names the script gives {@code store(...)} as a plain string literal ({@code
+   * store('orders')}, {@code store("server/rates")}), each once, in order, by the same scan. A call
+   * on something else ({@code cache.store('x')}), a name built at run time or a literal with an
+   * escape is left out. Empty when the script cannot be scanned, or binds a {@code store} of its
+   * own anywhere (a function, a variable or a parameter of that name).
+   */
+  static List<String> storeLiterals(String code) {
+    List<Token> tokens;
+    try {
+      tokens = tokens(code);
+    } catch (IllegalArgumentException e) {
+      return List.of();
+    }
+    if (declared(tokens).contains("store")) return List.of();
+    Set<String> found = new LinkedHashSet<>();
+    for (int i = 0; i + 3 < tokens.size(); i++) {
+      Token t = tokens.get(i);
+      Token lit = tokens.get(i + 2);
+      if (t.kind() == Kind.NAME
+          && t.text().equals("store")
+          && (i == 0 || !(is(tokens.get(i - 1), ".") || is(tokens.get(i - 1), "?.")))
+          && is(tokens.get(i + 1), "(")
+          && lit.kind() == Kind.OTHER
+          && lit.text().length() >= 2
+          && (lit.text().charAt(0) == '\'' || lit.text().charAt(0) == '"')
+          && lit.text().indexOf('\\') < 0
+          && is(tokens.get(i + 3), ")")) {
+        found.add(lit.text().substring(1, lit.text().length() - 1));
+      }
+    }
+    return new ArrayList<>(found);
+  }
+
   private static boolean is(Token t, String text) {
     return t.kind() == Kind.PUNCT && t.text().equals(text);
   }
@@ -354,8 +388,9 @@ final class UndeclaredAssignments {
         }
         i = end + 2;
       } else if (c == '\'' || c == '"') {
+        int start = i;
         i = quoted(s, i, to, c);
-        out.add(new Token(Kind.OTHER, "s", newline));
+        out.add(new Token(Kind.OTHER, s.substring(start, i), newline)); // the literal, quotes too
         newline = false;
       } else if (c == '`') {
         i = template(s, i, to, out);

@@ -17,7 +17,7 @@ The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
 | Compare Lists | `compare-lists` | processing node | Compares two lists on a key field: what is in both, only in A, only in B, or different |
 | Combine Lists | `combine-lists` | processing node | Combines two lists into one: one after the other, element by element, or by a key field |
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
-| JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit |
+| JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit; it can use the stores its Stores field lists |
 | Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on), or turns Markdown into HTML |
 | Hash | `hash` | processing node | Hashes text or an attachment, computes or checks an HMAC, signs and verifies JSON Web Tokens (HS256/384/512, RS256, ES256), with the key from a Secret key service |
 | Filter | `filter` | processing node | Passes a message only when the value at a path has changed |
@@ -57,6 +57,87 @@ The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
 | Regex | `regex` | processing node | Tests, extracts, replaces or splits the text at a path with a Java regular expression, checked when the flow is deployed and stopped at a time limit when a pattern backtracks without end |
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
+
+## JS Function: stores
+
+A **store** is a named set of records, each a text key and a JSON value, kept on disk by the server and shared by every flow that uses it. One value or a little state per node or flow (a flag, a timestamp) belongs in context; a collection of records looked up by key belongs in a store.
+
+A script may use the stores its **Stores** field lists, and no others: `store('seen-orders')` for a store of the flow's namespace, `store('server/exchange-rates')` for one of the server (picked as `Server › exchange-rates` in the field). Typing a new name in the field makes a namespace store when the flow is deployed. The draft check warns about a `store('x')` in the code that the field does not list; at run time that call throws `StoreUnavailable`: "store 'x' is not in this node's Stores list: add it there".
+
+**Process each new order once** (Stores: `seen-orders`). `putIfAbsent` checks and records the id in one write, so two copies of an order arriving together give one `true`; after 30 days the id is forgotten, so the store stays small.
+
+```js
+if (!store('seen-orders').putIfAbsent(message.payload.id, Date.now(), { forgetAfter: '30d' })) {
+  return null; // seen before: send nothing
+}
+return message;
+```
+
+**Count hits per page** (Stores: `counters`). The increment happens inside the store's one write, so two hits at the same moment count 2, never 1. A missing record starts at 0.
+
+```js
+message.payload = { count: store('counters').increment('page:' + message.payload.page, 1) };
+return message;
+```
+
+**Remember the last reading per sensor** (Stores: `last-reading`), and read it back in another flow that lists the same store:
+
+```js
+store('last-reading').put(message.topic, message.payload);
+return message;
+```
+
+```js
+const reading = store('last-reading').get('sensors/kitchen/temp'); // null when there is none
+message.payload = reading;
+return message;
+```
+
+**The calls.** Values go in and come out as JSON (as `JSON.stringify` would write them):
+
+| Call | Gives |
+|---|---|
+| `get(key)` | the value, or `null` |
+| `has(key)` | `true` or `false` |
+| `record(key)` | `{key, value, updatedAt, expiresAt, version}`, or `null` |
+| `put(key, value, {forgetAfter, ifVersion})` | the record's new version |
+| `putIfAbsent(key, value, {forgetAfter})` | `true` if it was set, `false` if the key had a record (left as it was) |
+| `delete(key, {ifVersion})` | `true` if there was a record |
+| `increment(key, by, {field, start, forgetAfter})` | the new number (`by` defaults to 1, `start` to 0; `field: 'hits'` counts inside an object) |
+| `update(key, fn, {forgetAfter})` | the new value: `fn` gets the value (`null` when missing) and returns the new one, or `null` to delete it |
+| `find({prefix, where, text, sortBy, descending, limit})` | a list of records in order; `list.cut` is `true` when more matched than the limit |
+| `count({prefix, where, text})` | how many records match |
+
+- **Keys** are text (a number is used as its text), 1 to 256 characters. **Values** are at most 256 KiB of JSON.
+- **forgetAfter**: `'30d'`, `'12h'`, `'15m'`, `'90s'`, `'500ms'` or ISO-8601 (`'PT1H'`); after it the record is gone. Without it the store's own setting applies (often never).
+- **ifVersion**: write or delete only if the record still has this version (from `record(key).version` or what `put` returned; `0`: only if the key has no record).
+- **update** reads, runs `fn`, and writes only if nobody wrote the key meanwhile; otherwise it runs `fn` again on the new value, up to 5 times. So `fn` **may run more than once**: it must not send, count or call out, only compute the new value.
+- **where** tests fields of the value, all of which must hold: `{ status: 'open' }`, `{ 'customer.name': { contains: 'smith' }, total: { '>': 10 } }`, `{ note: { exists: false } }`; comparisons `=`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `exists`. `text` finds records with that text anywhere in the value (any case). `sortBy` is `key` (the default), `updatedAt` or a field of the value.
+- **find's bound:** 100 records when no `limit` is given, at most 10,000. A find scans the store.
+
+**When the store says no**, the call throws an ordinary JavaScript `Error` a script can catch, as with `ContextFull`; uncaught, the message goes to the error output with the same words:
+
+| `e.name` | When |
+|---|---|
+| `StoreFull` | the store, or the server's room for stores, is full; deletes and values no larger than the one they replace always go |
+| `ValueRefused` | an empty key, a key over 256 characters, or a value over 256 KiB (the words say which) |
+| `VersionConflict` | the record no longer has `ifVersion`, or `update` found it changed 5 times |
+| `StoreUnavailable` | the store is not in the Stores list, or is not there now (deleted, or could not be opened) |
+| `NotEnoughMemory` | what the call would hand the script does not fit in the message's working memory (a read; nothing is handed over) |
+
+```js
+try {
+  store('seen-orders').put(message.payload.id, message.payload);
+} catch (e) {
+  if (e.name !== 'StoreFull') throw e;
+  log.warn('seen-orders is full: ' + e.message);
+}
+return message;
+```
+
+**Memory.** What `find` and `get` (and `record` and `update`) return is charged to the node's working memory like message data; a result too large for it is refused in words, never an exit. Each value counts about 4 bytes a character of its JSON plus a little for each value inside it, for as long as the message is handled. A read with no room left throws an `Error` named `NotEnoughMemory` (catchable, like the others) and hands the script nothing; uncaught, the message goes to the error output in words. It never takes the server down. On the smallest server (128 MB) that is a few MiB of values per message: read what you need, and narrow a `find` with `prefix`, `where` and `limit`. Stores are for a few thousand records each; bigger collections belong in a database.
+
+**Simulate.** In a simulated run, writes go to a scratch copy of the store that is thrown away afterwards; reads see the copy over the real store.
 
 ## Watchdog
 

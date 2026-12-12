@@ -19,7 +19,7 @@ class JsFunctionTest {
   final JsFunction node = new JsFunction();
 
   JsFunction.Config cfg(String code) {
-    return new JsFunction.Config(code, null, JsTestLimits.GENEROUS_MILLIS);
+    return new JsFunction.Config(code, null, null, JsTestLimits.GENEROUS_MILLIS);
   }
 
   Outputs run(String code, TestMessage m, TestHost<JsFunction.Config> host) throws Exception {
@@ -104,6 +104,7 @@ class JsFunctionTest {
     var config =
         new JsFunction.Config(
             "var a = {payload: 'A'}; var b = {payload: 'B'}; return [['one', a], ['two', b]];",
+            null,
             List.of("one", "two"),
             JsTestLimits.GENEROUS_MILLIS);
     Outputs o = node.onMessage(TestMessage.of("{}"), new TestHost<>(config));
@@ -112,7 +113,7 @@ class JsFunctionTest {
     assertThat(node.outputs(config)).containsExactly("one", "two");
     var bad =
         new JsFunction.Config(
-            "return [['nope', message]];", List.of("one"), JsTestLimits.GENEROUS_MILLIS);
+            "return [['nope', message]];", null, List.of("one"), JsTestLimits.GENEROUS_MILLIS);
     assertThatThrownBy(() -> node.onMessage(TestMessage.of("{}"), new TestHost<>(bad)))
         .isInstanceOf(NodeError.class)
         .hasMessageContaining("nope");
@@ -187,7 +188,7 @@ class JsFunctionTest {
   void timeLimitStopsARunawayScript() {
     // The script never ends, so only the limit can stop it: load changes how long that takes,
     // not whether it happens, and the test does not time it.
-    var config = new JsFunction.Config("while(true){}", null, JsTestLimits.RUNAWAY_MILLIS);
+    var config = new JsFunction.Config("while(true){}", null, null, JsTestLimits.RUNAWAY_MILLIS);
     assertThatThrownBy(() -> node.onMessage(TestMessage.of("{}"), new TestHost<>(config)))
         .isInstanceOf(NodeError.class)
         .hasMessageContaining("time limit");
@@ -205,6 +206,7 @@ class JsFunctionTest {
             node.validate(
                 new JsFunction.Config(
                     "return message;",
+                    null,
                     List.of("ok", "error", "has space"),
                     JsTestLimits.GENEROUS_MILLIS),
                 null))
@@ -402,6 +404,7 @@ class JsFunctionTest {
         new JsFunction.Config(
             "var a = {payload: message.payload}; var b = {payload: {id: message.payload.id, n: 2}};"
                 + " return [['one', a], ['two', b]];",
+            null,
             List.of("one", "two"),
             JsTestLimits.GENEROUS_MILLIS);
     var host = new TestHost<>(config);
@@ -710,7 +713,7 @@ class JsFunctionTest {
     // Repro: 91 MB on stdout in 200 ms before the fix.
     String code = "var s='Z'.repeat(1000000); while(true){ print(s); }";
     var host =
-        new CountingHost(new JsFunction.Config(code, null, JsTestLimits.RUNAWAY_WITH_WORK_MILLIS));
+        new CountingHost(new JsFunction.Config(code, null, null, JsTestLimits.RUNAWAY_WITH_WORK_MILLIS));
     String written =
         capturingProcessStreams(
             () -> {
@@ -795,7 +798,7 @@ class JsFunctionTest {
   void theScriptsOwnLogSharesTheBudget() throws Exception {
     String code = "var s = 'L'.repeat(1000000); while (true) { log.info(s); }";
     var host =
-        new CountingHost(new JsFunction.Config(code, null, JsTestLimits.RUNAWAY_WITH_WORK_MILLIS));
+        new CountingHost(new JsFunction.Config(code, null, null, JsTestLimits.RUNAWAY_WITH_WORK_MILLIS));
     String written =
         capturingProcessStreams(
             () -> {

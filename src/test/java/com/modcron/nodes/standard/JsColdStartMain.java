@@ -44,12 +44,12 @@ public final class JsColdStartMain {
       }
     }
     if (what.equals("deploy")) {
-      List<Problem> p = node.validate(new JsFunction.Config(code, null, 1000), null);
+      List<Problem> p = node.validate(new JsFunction.Config(code, null, null, 1000), null);
       System.out.println(
           "deploy: "
               + p.stream().map(x -> x.severity() + " " + x.field() + ": " + x.message()).toList());
     } else {
-      var host = new TestHost<>(new JsFunction.Config(code, null, 1000));
+      var host = new TestHost<>(new JsFunction.Config(code, null, null, 1000));
       try {
         var out = node.onMessage(TestMessage.of("{\"n\":1}"), host);
         System.out.println("message: ok " + out.emissions().size());

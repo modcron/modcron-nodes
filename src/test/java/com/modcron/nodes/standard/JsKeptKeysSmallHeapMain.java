@@ -20,7 +20,7 @@ public final class JsKeptKeysSmallHeapMain {
     var host =
         new TestHost<>(
             new JsFunction.Config(
-                "return {payload: {n: (message.payload.label || '').length}};", null, 10_000));
+                "return {payload: {n: (message.payload.label || '').length}};", null, null, 10_000));
     node.start(host);
     int handled = 0;
     int errors = 0;

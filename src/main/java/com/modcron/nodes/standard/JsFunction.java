@@ -110,7 +110,36 @@ import tools.jackson.databind.node.ObjectNode;
             + " .payload throws an Error named PayloadNotKept (as does valueAt of a history path to"
             + " it); check payloadNotKept first where an old payload is optional. A hop that does"
             + " not exist gives null."
-            + " With several workers, scripts updating node context must use the atomic update.")
+            + " With several workers, scripts updating node context must use the atomic update."
+            + " Stores: store(name) gives a store the Stores field lists (orders for the"
+            + " namespace's, server/rates for the server's): records of a text key and a JSON"
+            + " value, kept on disk and shared by every flow that lists the store. One value or a"
+            + " little state per node or flow belongs in context; a collection of records looked up"
+            + " by key belongs in a store. Its calls: get(key) (null when missing), has(key),"
+            + " record(key) ({key, value, updatedAt, expiresAt, version}, or null), put(key, value,"
+            + " {forgetAfter: '30d', ifVersion}) (gives the record's new version), putIfAbsent(key,"
+            + " value, {forgetAfter}) (true if it was set), delete(key, {ifVersion}) (true if there"
+            + " was a record), increment(key, by, {field, start, forgetAfter}) (the new number, in"
+            + " one write; a missing record starts at 0), update(key, fn, {forgetAfter}) (fn gets"
+            + " the value, null when missing, and returns the new one, or null to delete it; it runs"
+            + " again if another write got there first, up to 5 times: fn may run more than once,"
+            + " so it must not send, count or call out),"
+            + " find({prefix, where, text, sortBy, descending, limit}) (a list of records, 100 when"
+            + " no limit is given and at most 10,000; the list's cut is true when more matched) and"
+            + " count({prefix, where, text}). where tests fields of the value: {status: 'open'} or"
+            + " {total: {'>': 10}}, with =, !=, <, <=, >, >=, contains and exists; text finds"
+            + " records with that text anywhere in the value. A store that is not in the Stores list"
+            + " throws an Error named StoreUnavailable (\"store 'x' is not in this node's Stores"
+            + " list: add it there\"), as does a store that cannot be opened; a full store throws"
+            + " StoreFull, a key or value the store refuses (empty, a key over 256 characters, a"
+            + " value over 256 KiB of JSON) ValueRefused, and a record that changed (ifVersion, or"
+            + " update after 5 tries) VersionConflict: ordinary Errors a script can catch, like"
+            + " ContextFull. The draft check warns about a store('x') in the code that the Stores"
+            + " list does not have. What find and get (and record and update) return is charged to"
+            + " the node's working memory like message data; a result too large for it is refused in"
+            + " words, never an exit: the read throws an Error named NotEnoughMemory, which the"
+            + " script can catch. In a simulated run, store writes go"
+            + " to a scratch copy that is thrown away.")
 public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   public record Config(
@@ -126,6 +155,14 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                       + " changed: keep state in context.flow or context.node. A script is limited"
                       + " in time but not in memory: a runaway script can stop the server.")
           String code,
+      @Field(
+              label = "Stores",
+              kind = FieldKind.STORE,
+              help =
+                  "The stores this script may use with `store('name')`. A new name makes a"
+                      + " namespace store at deploy. A server store is `Server › name` here and"
+                      + " `store('server/name')` in code.")
+          List<String> stores,
       @Field(
               label = "Output names",
               kind = FieldKind.LIST,
@@ -422,7 +459,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   }
 
   /** Raised inside a call from the script; the node turns it into an error with this message. */
-  private static final class TooLarge extends RuntimeException {
+  static final class TooLarge extends RuntimeException {
     TooLarge(String message) {
       super(message, null, false, false);
     }
@@ -557,7 +594,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     return JSON.getNodeFactory().textNode(apart.get(Integer.parseInt(s.substring(prefix.length()))));
   }
 
-  private static String capped(String text, String what) {
+  static String capped(String text, String what) {
     if (text != null && text.length() > MAX_JSON_CHARS) {
       throw new TooLarge(tooLarge(what, text.length()));
     }
@@ -847,10 +884,87 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         globalThis.print = line('info');
         globalThis.printErr = line('error');
 
+        // store(name): the stores the node's Stores field lists, through the bridge of the message
+        // being handled. Values cross as JSON text; a refusal comes back as the message's mark,
+        // the error's name and its words, and is thrown here as an ordinary Error of that name.
+        var __st = null, __mark = null;
+        var __storeCall = function(name, op, args, fn){
+          if (__st === null) {
+            throw __fail('StoreUnavailable', 'A store can be used only while the script handles a message');
+          }
+          var r = __st(name, op, args === null ? null : __stringify(args), fn === undefined ? null : fn);
+          if (typeof r === 'string' && r.indexOf(__mark) === 0) {
+            var rest = r.substring(__mark.length);
+            var i = rest.indexOf(':');
+            var name2 = rest.substring(0, i), words = rest.substring(i + 1);
+            throw name2 === 'TypeError' ? new __TypeError(words) : __fail(name2, words);
+          }
+          return r;
+        };
+        var __key = function(k){
+          if (typeof k === 'string') { return k; }
+          if (typeof k === 'number' && isFinite(k)) { return __String(k); }
+          throw new __TypeError('A store key is text (or a number, used as text), not ' + (k === null ? 'null' : typeof k));
+        };
+        var __opts = function(o, call){
+          if (o === undefined || o === null) { return {}; }
+          if (typeof o !== 'object') { throw new __TypeError(call + "'s options are an object, such as { forgetAfter: '30d' }"); }
+          return o;
+        };
+        var __value = function(v, call){
+          if (v === undefined) { throw new __TypeError(call + ' needs a value: use null for none, or delete(key) to remove the record'); }
+          return v;
+        };
+        var __records = function(t){
+          var f = __parse(t), list = f.records;
+          __define(list, 'cut', { value: f.cut, enumerable: false });
+          return list;
+        };
+        globalThis.store = function(name){
+          if (typeof name !== 'string' || name === '') {
+            throw new __TypeError("store(name) needs a store's name as text, such as store('orders') or store('server/rates')");
+          }
+          __storeCall(name, 'open', null);
+          return __frozen({
+            name: name,
+            get: function(k){ return parse(__storeCall(name, 'get', [__key(k)])); },
+            has: function(k){ return __storeCall(name, 'has', [__key(k)]) === 'true'; },
+            record: function(k){ return parse(__storeCall(name, 'record', [__key(k)])); },
+            put: function(k, v, o){
+              return __parse(__storeCall(name, 'put', [__key(k), __value(v, 'put'), __opts(o, 'put')]));
+            },
+            putIfAbsent: function(k, v, o){
+              return __storeCall(name, 'putIfAbsent', [__key(k), __value(v, 'putIfAbsent'), __opts(o, 'putIfAbsent')]) === 'true';
+            },
+            delete: function(k, o){ return __storeCall(name, 'delete', [__key(k), __opts(o, 'delete')]) === 'true'; },
+            increment: function(k, by, o){
+              if (by === undefined || by === null) { by = 1; }
+              if (typeof by !== 'number' || !isFinite(by)) { throw new __TypeError('increment adds a number, not ' + typeof by); }
+              return __parse(__storeCall(name, 'increment', [__key(k), by, __opts(o, 'increment')]));
+            },
+            update: function(k, f, o){
+              if (typeof f !== 'function') {
+                throw new __TypeError('update(key, fn) needs a function that gets the value (null when missing) and returns the new one');
+              }
+              return parse(__storeCall(name, 'update', [__key(k), __opts(o, 'update')], function(s){
+                var r = f(parse(s));
+                if (r === undefined) {
+                  throw new __TypeError("update's function returned nothing: return the new value, or null to delete the record");
+                }
+                return r === null ? null : __stringify(r);
+              }));
+            },
+            find: function(q){ return __records(__storeCall(name, 'find', [__opts(q, 'find')])); },
+            count: function(q){ return __parse(__storeCall(name, 'count', [__opts(q, 'count')])); }
+          });
+        };
+
         var BIG = 65536; // JsFunction.APART_FROM
         var MAX = 16000000; // JsFunction.MAX_JSON_CHARS
-        var run = function(__fn, __msg, __hop, __ctx, __log, __refusal, __names){
+        var run = function(__fn, __msg, __hop, __ctx, __log, __refusal, __names, __store){
           __sink = __log;
+          __st = __store === undefined ? null : __store;
+          __mark = __refusal;
           counts = {};
           timers = {};
           // The engine keeps every property name it has met for as long as the server runs, as
@@ -941,6 +1055,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             // RegExp.lastMatch, RegExp.$1 and the like keep the last string a regular expression
             // ran on, which may be the message's whole payload: a match on '' lets it go.
             __forget.exec('');
+            __st = null;
           }
         };
         var compile = function(code){
@@ -1479,6 +1594,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     String refusal = java.util.UUID.randomUUID() + ":";
     ProxyExecutable hop = args -> hopLookup(in, args[0].asString(), args[1].asString(), refusal);
     ProxyExecutable ctx = args -> contextCall(host, args, refusal);
+    ScriptStores stores = new ScriptStores(host, lease, refusal);
+    ProxyExecutable st = stores::call;
     ScriptOutput output = new ScriptOutput(host.log());
     ProxyExecutable log =
         args -> {
@@ -1514,7 +1631,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     try {
       r.out.to(output.stream("info"));
       r.err.to(output.stream("warn"));
-      back = returned(r.run.execute(r.function(code), msg, hop, ctx, log, refusal, shape), refusal);
+      back = returned(r.run.execute(r.function(code), msg, hop, ctx, log, refusal, shape, st), refusal);
       keep = true;
     } catch (TooLarge e) {
       keep = FREEZE; // refused in words: nothing ran, or the script has returned
@@ -2087,6 +2204,49 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             + " when it runs.");
   }
 
+  /**
+   * The draft check's warnings for each store the code names in a literal {@code store('x')} that
+   * the Stores field does not list: a warning, since such a script fails when it runs, and never an
+   * error, since the deploy may go ahead (a name may be built at run time, or listed later).
+   */
+  static List<Problem> unlistedStores(String code, List<String> listed) {
+    Set<String> have = new java.util.HashSet<>();
+    if (listed != null) {
+      for (String s : listed) {
+        if (s != null) have.add(s.strip());
+      }
+    }
+    List<String> missing = new ArrayList<>();
+    for (String name : UndeclaredAssignments.storeLiterals(code)) {
+      if (!have.contains(name)) missing.add(name);
+    }
+    List<Problem> out = new ArrayList<>();
+    for (int k = 0; k < missing.size(); k++) {
+      if (k == MAX_UNDECLARED_WARNINGS) {
+        int more = missing.size() - k;
+        out.add(
+            Problem.warning(
+                "stores",
+                more
+                    + (more == 1 ? " more store" : " more stores")
+                    + " the code names that the Stores list does not have."));
+        break;
+      }
+      out.add(Problem.warning("stores", unlistedWords(missing.get(k))));
+    }
+    return out;
+  }
+
+  /** The draft check's words for a store the code names that the Stores list does not have. */
+  static String unlistedWords(String name) {
+    return "The code uses store('"
+        + name
+        + "'), but store '"
+        + name
+        + "' is not in this node's Stores list: add it there, or the script gets"
+        + " StoreUnavailable when it runs.";
+  }
+
   /** At most this many names are warned about, then one warning counts the rest. */
   static final int MAX_UNDECLARED_WARNINGS = 5;
 
@@ -2174,13 +2334,14 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         js.getBindings("js")
             .getMember("Function")
             .newInstance("message", "context", "log", config.code());
+        problems.addAll(unlistedStores(config.code(), config.stores()));
         if (FREEZE) {
           Set<String> globals = new java.util.HashSet<>();
           Value names = js.eval("js", "Object.getOwnPropertyNames(globalThis)");
           for (long i = 0; i < names.getArraySize(); i++) {
             globals.add(names.getArrayElement(i).asString());
           }
-          globals.addAll(Set.of("console", "print", "printErr"));
+          globals.addAll(Set.of("console", "print", "printErr", "store"));
           problems.addAll(
               undeclared(
                   UndeclaredAssignments.in(config.code(), globals),

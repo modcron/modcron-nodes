@@ -22,6 +22,7 @@ public final class JsNewKeysSmallHeapMain {
                 "var o = message.payload.byId, n = 0; for (var k in o) { n += o[k].v.length; }"
                     + " return {payload: {n: n}};",
                 null,
+                null,
                 10_000));
     node.start(host);
     node.onMessage(TestMessage.of("{\"byId\":{}}"), host);

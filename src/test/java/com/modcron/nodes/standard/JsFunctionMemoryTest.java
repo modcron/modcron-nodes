@@ -162,7 +162,7 @@ class JsFunctionMemoryTest {
   }
 
   static TestHost<JsFunction.Config> host(String code, long bytes, long[] inUse) {
-    return new TestHost<>(new JsFunction.Config(code, null, JsTestLimits.GENEROUS_MILLIS)) {
+    return new TestHost<>(new JsFunction.Config(code, null, null, JsTestLimits.GENEROUS_MILLIS)) {
       @Override
       public NodeMemory memory() {
         return only(bytes, inUse);

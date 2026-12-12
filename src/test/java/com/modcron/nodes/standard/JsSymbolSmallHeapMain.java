@@ -13,7 +13,7 @@ public final class JsSymbolSmallHeapMain {
     String code =
         "Symbol.for(String(message.payload.i).padEnd(" + args[1] + ", 'x')); return message;";
     var node = new JsFunction();
-    var host = new TestHost<>(new JsFunction.Config(code, null, 10_000));
+    var host = new TestHost<>(new JsFunction.Config(code, null, null, 10_000));
     node.start(host);
     int handled = 0;
     int errors = 0;
