@@ -7,6 +7,7 @@ import com.modcron.testing.ServerJvm;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -87,12 +88,18 @@ class ListSmallHeapTest {
   void combineTwoAtTheStatedLimitAtOnceAreResultsOrWords(String mode) throws Exception {
     List<String> lines = run(mode, String.valueOf(CombineLists.SMALLEST_RECORDS));
     if (mode.equals("combine-key")) {
-      // by key it asks for 26.5 MiB, past the working memory: given alone, when nothing else is
-      // held and the heap has room; each is a result or words (run() checks), none is promised.
-      // A real 128 MB server gives one node about 47 MiB alone, so it should give this (not yet shown for this case on a real server); the 0.10 harness's fork reports about 20 MiB less free. Tighten back to a result when the harness agrees.
+      // by key each asks for about 26 MiB, and two of them do not fit 128 MB: each is a result or
+      // words that say why (run() checks); that one alone is a result is the next test
       return;
     }
     assertThat(lines).anyMatch(l -> l.startsWith("result: "));
+  }
+
+  @Test
+  void combineByKeyAtTheStatedLimitAloneIsAResult() throws Exception {
+    // one node alone, as the help promises for the smallest server
+    assertThat(run("combine-key", String.valueOf(CombineLists.SMALLEST_RECORDS), "1"))
+        .allSatisfy(l -> assertThat(l).startsWith("result: "));
   }
 
   @ParameterizedTest
