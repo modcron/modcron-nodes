@@ -148,4 +148,20 @@ class JsFunctionSmallHeapTest {
     assertThat(run("text", "2", "2")).allSatisfy(l -> assertThat(l).startsWith("result: "));
     assertThat(run("text", "4")).allSatisfy(l -> assertThat(l).startsWith("result: "));
   }
+
+  @Test
+  void twoScriptsSplittingAMegabyteIntoItsCharactersAtOnceAreAResultOrWords() throws Exception {
+    // each builds a list of a million small strings from a message of one megabyte: two scripts
+    // building that much at once is the case that could run the smallest server out of memory
+    List<String> lines = run("reverse", "1", "2");
+    // each of the two answered with the reversed text, all of its 1 MiB characters, or said in
+    // words (checked by run) that there was no room: an output that never came is no answer
+    assertThat(lines)
+        .hasSize(2)
+        .allSatisfy(
+            l ->
+                assertThat(l.startsWith("result: text of " + (1 << 20)) || l.startsWith("refused: "))
+                    .as(l)
+                    .isTrue());
+  }
 }

@@ -32,6 +32,11 @@ import java.util.Map;
  * but the script builds a list of small records ({@code {"i":1,"v":"ab"}}) about that size as JSON.
  * {@code objects <MiB>}: a small message, and a script that builds that many MiB of objects with a
  * text of 2 KiB each ({@code {payload: {n, pad}}}, 512 a MiB) and returns the list of them.
+ *
+ * <p>{@code reverse <MiB> [n]}: {@code n} JS Functions (default 1), each given at once a message
+ * whose {@code payload.big} is a plain text of that size, and a script that splits it into its
+ * characters, reverses them and joins them again, and answers with that text in {@code payload.text}:
+ * a list of a million small strings built from a message of one megabyte.
  */
 public final class JsFunctionSmallHeapMain {
   private JsFunctionSmallHeapMain() {}
@@ -54,6 +59,14 @@ public final class JsFunctionSmallHeapMain {
       "message.payload.text = Array.from({length: Math.floor(message.payload.size / 16)},"
           + " (_, i) => ({i: i % 100000, v: 'ab'})); return message;";
 
+  /**
+   * Builds a list of one string a character from {@code payload.big}, and answers it joined
+   * reversed as {@code payload.text}.
+   */
+  static final String REVERSE =
+      "const c = message.payload.big.split('').reverse().join('');"
+          + " message.payload.text = c; delete message.payload.big; return message;";
+
   public static void main(String[] args) throws Exception {
     // the image's collector at this heap, or the one a server is given with MODCRON_GC (G1 at 128 MB
     // is a valid setting): JsFunctionSmallHeapTest forks with ServerJvm.collectorFor(heap, gc)
@@ -62,7 +75,7 @@ public final class JsFunctionSmallHeapMain {
     for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) gcs.add(b.getName());
     System.out.println("collector: " + String.join(", ", gcs));
     String mode = args[0];
-    if (!List.of("text", "ascii", "json", "workers", "built", "built-json", "objects").contains(mode)) {
+    if (!List.of("text", "ascii", "json", "workers", "built", "built-json", "objects", "reverse").contains(mode)) {
       throw new IllegalArgumentException(mode);
     }
     double mib = Double.parseDouble(args[1]);
@@ -74,6 +87,7 @@ public final class JsFunctionSmallHeapMain {
               case "built" -> BUILD;
               case "built-json" -> BUILD_JSON;
               case "objects" -> OBJECTS;
+              case "reverse" -> REVERSE;
               default -> CODE;
             },
             "timeoutMillis", JsTestLimits.GENEROUS_MILLIS);
@@ -83,6 +97,12 @@ public final class JsFunctionSmallHeapMain {
         var payload = Json.MAPPER.createObjectNode().put("size", size);
         TransformSmallHeapMain.many(
             JsFunction.class, config, 1, h -> h.send(h.message("{}").withPayload(payload)));
+        return;
+      }
+      if (mode.equals("reverse")) {
+        var payload = Json.MAPPER.createObjectNode().put("big", "x".repeat(size));
+        TransformSmallHeapMain.many(
+            JsFunction.class, config, n, h -> h.send(h.message("{}").withPayload(payload)));
         return;
       }
       if (mode.equals("workers")) {
