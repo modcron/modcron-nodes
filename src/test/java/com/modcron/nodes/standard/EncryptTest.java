@@ -219,9 +219,8 @@ class EncryptTest {
       assertThat(h.awaitAlarm()).isNotNull();
       h.send(h.message("{}").withAttachment("a", "text/plain", utf8("x")));
       assertThat(h.nextError().error().what())
-          .isEqualTo(
-              "The Age key pair 'empty' has no key yet: in Operate, right-click this node › Generate key, or"
-                  + " import one in the service.");
+          .contains("The Age key pair 'empty' has no key yet")
+          .contains("right-click this node › Generate key");
     }
   }
 

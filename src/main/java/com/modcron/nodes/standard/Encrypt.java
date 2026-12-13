@@ -2,6 +2,7 @@
 package com.modcron.nodes.standard;
 
 import com.modcron.node.Attachment;
+import com.modcron.node.ActionLevel;
 import com.modcron.node.ControlAction;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
@@ -236,6 +237,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
 
   @ControlAction(
       value = "generate-key",
+      level = ActionLevel.CONFIGURE,
       label = "Generate key",
       description =
           "Generate the key of this node's Age key pair service (refused if it has one) and write"
@@ -246,6 +248,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
 
   @ControlAction(
       value = "replace-key",
+      level = ActionLevel.CONFIGURE,
       label = "Replace key",
       description =
           "Replace the generated key of this node's Age key pair service with a new one and write"

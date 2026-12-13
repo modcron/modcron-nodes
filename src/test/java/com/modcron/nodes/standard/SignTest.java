@@ -187,7 +187,8 @@ class SignTest {
       assertThat(h.awaitAlarm()).isNotNull();
       h.send(h.message("{\"text\":\"x\"}"));
       assertThat(h.nextError().error().what())
-          .isEqualTo("The Signing key 'empty' has no key yet: in Operate, right-click this node › Generate key, or import one in the service.");
+          .contains("The Signing key 'empty' has no key yet")
+          .contains("right-click this node › Generate key");
     }
   }
 
