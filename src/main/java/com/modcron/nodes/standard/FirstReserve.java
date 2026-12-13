@@ -32,7 +32,13 @@ final class FirstReserve implements MemoryLease {
   public void grow(long more) throws Overloaded {
     if (more <= 0) return;
     if (lease == null) lease = WorkWait.reserve(memory, more, hint);
-    else lease.grow(more);
+    else {
+      try {
+        lease.grow(more);
+      } catch (Overloaded refused) {
+        throw WorkWait.hinted(refused, hint);
+      }
+    }
   }
 
   @Override

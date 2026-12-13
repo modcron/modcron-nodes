@@ -61,6 +61,13 @@ final class WorkWait {
     }
   }
 
+  /** The server's words for a refusal with the hint after them (a lease that grows). */
+  static Overloaded hinted(Overloaded e, String hint) {
+    if (hint == null || hint.isBlank()) return e;
+    String words = e.getMessage() == null ? "" : e.getMessage();
+    return new Overloaded(words + ' ' + hint);
+  }
+
   private static Overloaded said(Overloaded e, long began, String hint) {
     long seconds = Duration.ofNanos(System.nanoTime() - began).toSeconds();
     StringBuilder words = new StringBuilder(e.getMessage() == null ? "" : e.getMessage());

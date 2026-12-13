@@ -69,10 +69,9 @@ class HeldResultSmallHeapTest {
 
   /**
    * Max unpacked size 100 MiB is more than this heap can ever give one node alone, so the unpack is
-   * refused in words that name the memory, within 6 s (at most one collection gap of 5 s, never the
-   * 30 s wait for room); the server stays up. The refusal comes from the later grow of the
-   * reservation, whose words do not name Max unpacked size: they say what the server can give and
-   * to lower the node's limit.
+   * refused in words that name the memory and the setting, within 6 s (at most one collection gap
+   * of 5 s, never the 30 s wait for room); the server stays up. The refusal comes from the later
+   * grow of the reservation: the server's words, then the setting's hint.
    */
   @Test
   void zipAskedForMoreThanTheHeapCanEverGiveIsRefusedInWordsAtOnce() throws Exception {
@@ -82,7 +81,8 @@ class HeldResultSmallHeapTest {
     assertThat(lines.getFirst())
         .startsWith("first refused: ")
         .containsIgnoringCase("memory")
-        .contains("lower the node's limit");
+        .contains("lower the node's limit")
+        .contains("Max unpacked size");
   }
 
   @Test
