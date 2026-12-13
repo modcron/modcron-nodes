@@ -143,7 +143,7 @@ class ZipMemoryTest {
     assertThat(failed.error().what())
         .startsWith("refused: the server is low on memory and the inboxes hold all the messages it allows")
         .contains("not carried")
-        .contains("8.0 MiB");
+        .contains("8.0 MB");
     assertThat(Sink.of("out")).as("nothing was emitted").isEmpty();
 
     // the node goes on: a small unzip is read, once the inboxes have drained and reopened
