@@ -28,9 +28,12 @@ import tools.jackson.databind.node.ObjectNode;
  * what happened to the second: {@code second done} (a result) or {@code second refused: <words>}.
  * Modes: {@code zip} (Zip unpacking an archive of three quarters of the default total, which the
  * smallest server can give one node alone, twice), {@code zip-default} (Zip unpacking an archive of
- * the whole default total, which it cannot: the first is refused in words, said as {@code first
- * refused: <words>}, and the server stays up) and {@code file-read} (File Read reading a file of
- * the whole default size limit as an attachment, twice).
+ * the whole default total: given, after one asked collection when the heap reads dirty, and then
+ * the same as {@code zip}), {@code zip-over} (Zip with Max unpacked size 100 MiB unpacking an
+ * archive of that size, which this heap can never give one node: refused in words within 6 s,
+ * at most one collection gap and never the 30 s wait, said as {@code first refused: <words>}, and
+ * the server stays up) and {@code file-read} (File Read reading a file of the whole default size
+ * limit as an attachment, twice).
  */
 public final class HeldResultSmallHeapMain {
   private HeldResultSmallHeapMain() {}
@@ -67,7 +70,10 @@ public final class HeldResultSmallHeapMain {
       byte[] archive = null;
       String type;
       if (mode.startsWith("zip")) {
-        archive = ZipArchives.zip("big.bin", ZipArchives.plain(zipResultBytes(mode)));
+        archive =
+            mode.equals("zip-over")
+                ? packedPlain(zipResultBytes(mode))
+                : ZipArchives.zip("big.bin", ZipArchives.plain(zipResultBytes(mode)));
         type = "zip";
       } else {
         for (String n : new String[] {"a.bin", "b.bin"}) {
@@ -83,10 +89,30 @@ public final class HeldResultSmallHeapMain {
     }
   }
 
-  /** What the archive unpacks to: the whole default total, or three quarters of it. */
+  /** What the archive unpacks to: the whole default total, 100 MiB, or three quarters of the total. */
   static long zipResultBytes(String mode) {
     long whole = Unpacking.DEFAULT_TOTAL_MIB * Sizes.MIB;
+    if (mode.equals("zip-over")) return OVER_MIB * Sizes.MIB;
     return mode.equals("zip-default") ? whole : whole / 4 * 3;
+  }
+
+  /** Max unpacked size of the {@code zip-over} mode, and what its archive unpacks to. */
+  static final int OVER_MIB = 100;
+
+  /**
+   * A zip of one entry of {@code size} bytes of plain data, written a piece at a time: the data
+   * itself would not fit this heap beside the node's work.
+   */
+  static byte[] packedPlain(long size) throws java.io.IOException {
+    byte[] piece = ZipArchives.plain(Sizes.MIB);
+    java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+    try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(out)) {
+      z.putNextEntry(new java.util.zip.ZipEntry("big.bin"));
+      for (long left = size; left > 0; left -= piece.length)
+        z.write(piece, 0, (int) Math.min(piece.length, left));
+      z.closeEntry();
+    }
+    return out.toByteArray();
   }
 
   static void run(String mode, String type, byte[] archive, Path area) throws Exception {
@@ -100,7 +126,10 @@ public final class HeldResultSmallHeapMain {
                     .contextBytes(4L << 20)
                     .nodeTypes(Zip.class, Starts.class, Hold.class));
     f.sink("out").sink("error");
-    Map<String, Object> config = mode.startsWith("zip") ? Map.of("operation", "unzip") : Map.of();
+    Map<String, Object> config =
+        mode.equals("zip-over")
+            ? Map.of("operation", "unzip", "maxUnpackedMib", OVER_MIB)
+            : mode.startsWith("zip") ? Map.of("operation", "unzip") : Map.of();
     f.node("plug", "held-test-start", Map.of())
         .node("go-a", "held-test-start", Map.of())
         .node("go-b", "held-test-start", Map.of())
@@ -125,10 +154,11 @@ public final class HeldResultSmallHeapMain {
     send("go-a", mode.startsWith("zip") ? "{}" : "{\"file\":\"files:a.bin\"}", archive, "application/zip");
     // wait until the first result is in the inboxes (the engine's own count of what they hold), not
     // for a fixed time: a slow run must not weaken what the test proves. It fails if never reached.
-    if (mode.equals("zip-default")) {
-      // the largest default result is more than one node can be given alone here: refused in words
-      String said = "first not refused: nothing came out of the error output within 60 s";
-      for (long end = System.nanoTime() + Duration.ofSeconds(60).toNanos(); System.nanoTime() < end; ) {
+    if (mode.equals("zip-over")) {
+      // more than this heap can ever give one node: refused in words at once, or after one asked
+      // collection (5 s at most), never after the 30 s wait for room
+      String said = "first not refused: nothing came out of the error output within 6 s";
+      for (long end = System.nanoTime() + Duration.ofSeconds(6).toNanos(); System.nanoTime() < end; ) {
         Message err = StreamFlows.Sink.of("error").poll(100, TimeUnit.MILLISECONDS);
         if (err != null) {
           said = "first refused: " + err.error().what();

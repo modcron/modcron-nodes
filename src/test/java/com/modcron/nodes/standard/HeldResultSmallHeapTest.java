@@ -54,18 +54,35 @@ class HeldResultSmallHeapTest {
   }
 
   /**
-   * The default total is more than the smallest server can give one node alone, so a result of
-   * that size is refused in words that name the memory and the setting; the server stays up.
+   * The whole default total is given to one node alone on the smallest server (after one asked
+   * collection when the heap reads dirty), and waits in the next node's inbox; the second then does
+   * the same work and ends in a result or words about memory, and the server stays up.
    */
   @Test
-  void zipAskedForTheWholeDefaultTotalIsRefusedInWordsAndTheServerStaysUp() throws Exception {
+  void zipAskedForTheWholeDefaultTotalIsGivenAndTheServerStaysUp() throws Exception {
     String out = output("zip-default");
+    assertThat(out).as(out).contains("first delivered; the inboxes hold ");
+    List<String> second = out.lines().filter(l -> l.startsWith("second")).toList();
+    assertThat(second).as(out).hasSize(1);
+    resultOrWords(second.getFirst());
+  }
+
+  /**
+   * Max unpacked size 100 MiB is more than this heap can ever give one node alone, so the unpack is
+   * refused in words that name the memory, within 6 s (at most one collection gap of 5 s, never the
+   * 30 s wait for room); the server stays up. The refusal comes from the later grow of the
+   * reservation, whose words do not name Max unpacked size: they say what the server can give and
+   * to lower the node's limit.
+   */
+  @Test
+  void zipAskedForMoreThanTheHeapCanEverGiveIsRefusedInWordsAtOnce() throws Exception {
+    String out = output("zip-over");
     List<String> lines = out.lines().filter(l -> l.startsWith("first")).toList();
     assertThat(lines).as(out).hasSize(1);
     assertThat(lines.getFirst())
         .startsWith("first refused: ")
         .containsIgnoringCase("memory")
-        .contains("Max unpacked size");
+        .contains("lower the node's limit");
   }
 
   @Test
