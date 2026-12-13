@@ -97,6 +97,17 @@ class JsFunctionSmallHeapTest {
     run("workers", "6", "4");
   }
 
+  /**
+   * Four (and six) workers each building and returning a 4 MiB tree of about 50,000 small objects
+   * at once, on the smallest server: each a result or words, never an exit.
+   */
+  @Test
+  void workersEachReturningALargeTreeAtOnceAreAResultOrWords() throws Exception {
+    run("workers-json", "4", "4");
+    run("workers-json", "4", "6");
+    run("workers-json", "2", "4");
+  }
+
   @Test
   void aScriptBuildingALargeTextFromASmallMessageGivesAResult() throws Exception {
     // a result before the working memory was counted: it must stay one

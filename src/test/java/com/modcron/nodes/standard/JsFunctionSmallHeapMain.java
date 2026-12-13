@@ -4,13 +4,13 @@ package com.modcron.nodes.standard;
 import com.modcron.node.Message;
 import com.modcron.testing.NodeHarness;
 import com.modcron.testing.ServerJvm;
-import tools.jackson.databind.node.ObjectNode;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Run in a JVM of its own with the smallest server's heap and collector by {@link
@@ -24,19 +24,23 @@ import java.util.Map;
  * ({@code json}) a list of small records {@code [{"i":1,"v":"ab"},…]}. The script sets {@code
  * payload.n} to the text's (or list's) length and returns the message.
  *
- * <p>{@code workers <MiB> <n>}: one JS Function with {@code n} workers, given {@code n} messages
- * at once, each a text of that size with a character outside Latin-1 a line.
+ * <p>{@code workers <MiB> <n>}: one JS Function with {@code n} workers, given {@code n} messages at
+ * once, each a text of that size with a character outside Latin-1 a line.
+ *
+ * <p>{@code workers-json <MiB> <n>}: one JS Function with {@code n} workers, given {@code n} small
+ * messages at once; each script builds a tree of records about that size as JSON (4 MiB: about
+ * 50,000 objects) and returns it.
  *
  * <p>{@code built <MiB>}: a small message, and a script that builds a text of that size with a
- * character outside Latin-1 in it and returns it in the message. {@code built-json <MiB>}: the same,
- * but the script builds a list of small records ({@code {"i":1,"v":"ab"}}) about that size as JSON.
- * {@code objects <MiB>}: a small message, and a script that builds that many MiB of objects with a
- * text of 2 KiB each ({@code {payload: {n, pad}}}, 512 a MiB) and returns the list of them.
+ * character outside Latin-1 in it and returns it in the message. {@code built-json <MiB>}: the
+ * same, but the script builds a list of small records ({@code {"i":1,"v":"ab"}}) about that size as
+ * JSON. {@code objects <MiB>}: a small message, and a script that builds that many MiB of objects
+ * with a text of 2 KiB each ({@code {payload: {n, pad}}}, 512 a MiB) and returns the list of them.
  *
  * <p>{@code reverse <MiB> [n]}: {@code n} JS Functions (default 1), each given at once a message
  * whose {@code payload.big} is a plain text of that size, and a script that splits it into its
- * characters, reverses them and joins them again, and answers with that text in {@code payload.text}:
- * a list of a million small strings built from a message of one megabyte.
+ * characters, reverses them and joins them again, and answers with that text in {@code
+ * payload.text}: a list of a million small strings built from a message of one megabyte.
  */
 public final class JsFunctionSmallHeapMain {
   private JsFunctionSmallHeapMain() {}
@@ -60,6 +64,14 @@ public final class JsFunctionSmallHeapMain {
           + " (_, i) => ({i: i % 100000, v: 'ab'})); return message;";
 
   /**
+   * Builds a list of records of about 80 characters each ({@code {"i":1,"v":"xx…"}}), about {@code
+   * payload.size} characters long as JSON: 4 MiB is about 50,000 objects.
+   */
+  static final String BUILD_TREE =
+      "message.payload.tree = Array.from({length: Math.floor(message.payload.size / 80)},"
+          + " (_, i) => ({i: i, v: 'x'.repeat(60)})); return message;";
+
+  /**
    * Builds a list of one string a character from {@code payload.big}, and answers it joined
    * reversed as {@code payload.text}.
    */
@@ -75,7 +87,17 @@ public final class JsFunctionSmallHeapMain {
     for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) gcs.add(b.getName());
     System.out.println("collector: " + String.join(", ", gcs));
     String mode = args[0];
-    if (!List.of("text", "ascii", "json", "workers", "built", "built-json", "objects", "reverse").contains(mode)) {
+    if (!List.of(
+            "text",
+            "ascii",
+            "json",
+            "workers",
+            "built",
+            "built-json",
+            "objects",
+            "reverse",
+            "workers-json")
+        .contains(mode)) {
       throw new IllegalArgumentException(mode);
     }
     double mib = Double.parseDouble(args[1]);
@@ -86,11 +108,13 @@ public final class JsFunctionSmallHeapMain {
             switch (mode) {
               case "built" -> BUILD;
               case "built-json" -> BUILD_JSON;
+              case "workers-json" -> BUILD_TREE;
               case "objects" -> OBJECTS;
               case "reverse" -> REVERSE;
               default -> CODE;
             },
-            "timeoutMillis", JsTestLimits.GENEROUS_MILLIS);
+            "timeoutMillis",
+            JsTestLimits.GENEROUS_MILLIS);
     try {
       int size = (int) (mib * Sizes.MIB);
       if (mode.startsWith("built") || mode.equals("objects")) {
@@ -103,6 +127,10 @@ public final class JsFunctionSmallHeapMain {
         var payload = Json.MAPPER.createObjectNode().put("big", "x".repeat(size));
         TransformSmallHeapMain.many(
             JsFunction.class, config, n, h -> h.send(h.message("{}").withPayload(payload)));
+        return;
+      }
+      if (mode.equals("workers-json")) {
+        workers(config, Json.MAPPER.createObjectNode().put("size", size), n);
         return;
       }
       if (mode.equals("workers")) {
