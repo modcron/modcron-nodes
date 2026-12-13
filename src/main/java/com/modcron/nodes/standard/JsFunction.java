@@ -629,16 +629,161 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /** How long a draft check waits for the warm-up at most (the draft lock is held meanwhile). */
   private static final long CHECK_WARM_UP_WAIT_MILLIS = 5_000;
 
-  /** Counted down when the warm-up that the plugin's load started has ended, well or not. */
-  private static final java.util.concurrent.CountDownLatch WARMED =
-      new java.util.concurrent.CountDownLatch(1);
-
   /**
-   * Counted down when the warm-up has parsed a script as a draft check does, before it makes a
-   * realm (which takes longer): a check waits only for this.
+   * One warm-up: the thread, the latches that say how far it has come, and what a stop ends it
+   * with. A node's stop ends it and waits for the thread (a few seconds at most): the server then
+   * drops the plugin's class loader, and a thread still running in it would fail on a class it can
+   * no longer load.
    */
-  private static final java.util.concurrent.CountDownLatch CHECK_WARMED =
-      new java.util.concurrent.CountDownLatch(1);
+  static final class WarmUp {
+    /** Counted down when the warm-up has ended, well or not. */
+    final java.util.concurrent.CountDownLatch warmed = new java.util.concurrent.CountDownLatch(1);
+
+    /**
+     * Counted down when the warm-up has parsed a script as a draft check does, before it makes a
+     * realm (which takes longer): a check waits only for this.
+     */
+    final java.util.concurrent.CountDownLatch checkWarmed =
+        new java.util.concurrent.CountDownLatch(1);
+
+    volatile Thread thread;
+    volatile boolean cancelled;
+    /** Set when the thread has begun the warm-up's work (for tests). */
+    volatile boolean begun;
+    volatile org.graalvm.polyglot.Context check;
+    volatile Realm realm;
+
+    void start() {
+      try {
+        Thread t = Thread.ofPlatform().daemon().name("modcron-js-warmup").unstarted(this::run);
+        thread = t;
+        t.start();
+      } catch (RuntimeException | OutOfMemoryError e) {
+        checkWarmed.countDown(); // no thread: nothing to wait for
+        warmed.countDown();
+      }
+    }
+
+    /** Set by the first {@link #end}: the nodes that stop after it do not wait again. */
+    private final java.util.concurrent.atomic.AtomicBoolean ended =
+        new java.util.concurrent.atomic.AtomicBoolean();
+
+    void end() {
+      end(WARM_UP_END_WAIT_MILLIS);
+    }
+
+    /**
+     * Ends the warm-up and waits for its thread, so that nothing of it runs on afterwards. Only the
+     * first stop waits (up to {@code waitMillis}); a warm-up stuck in the engine's build would
+     * otherwise hold every node's stop for the whole wait.
+     */
+    void end(long waitMillis) {
+      cancelled = true;
+      org.graalvm.polyglot.Context c = check;
+      if (c != null) {
+        try {
+          c.close(true);
+        } catch (RuntimeException ignored) {
+          // Already closed.
+        }
+      }
+      Realm r = realm;
+      if (r != null) {
+        try {
+          r.close();
+        } catch (RuntimeException ignored) {
+          // Already closed.
+        }
+      }
+      Thread t = thread;
+      if (t != null && t != Thread.currentThread() && ended.compareAndSet(false, true)) {
+        try {
+          t.join(waitMillis);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+    }
+
+    /**
+     * Parses a tiny script the way a draft check does, then makes a realm and runs it there the way
+     * a message does, then lets the engine go. Errors are ignored: the warm-up is only a head
+     * start, and what it would have reported shows again where the script really runs.
+     */
+    private void run() {
+      Scripting scripting = null;
+      try {
+        scripting = SCRIPTING.acquire();
+        begun = true;
+        if (cancelled) return;
+        // A draft check's parse, in a context of its own as a check has.
+        org.graalvm.polyglot.Context ctx =
+            newContext(
+                scripting.engine(),
+                OutputStream.nullOutputStream(),
+                OutputStream.nullOutputStream(),
+                java.time.ZoneOffset.UTC);
+        check = ctx;
+        ScheduledFuture<?> cutCheck =
+            scripting
+                .watchdog()
+                .schedule(() -> ctx.close(true), WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
+        try {
+          if (!cancelled) {
+            ctx.getBindings("js")
+                .getMember("Function")
+                .newInstance("message", "context", "log", "return message;");
+          }
+        } finally {
+          cutCheck.cancel(false);
+          try {
+            ctx.close(true);
+          } catch (RuntimeException ignored) {
+            // Already closed by the watchdog.
+          }
+          checkWarmed.countDown();
+        }
+        if (cancelled) return;
+        // Then a realm made and used as a message's is.
+        Realm r = new Realm(scripting, java.time.ZoneOffset.UTC);
+        realm = r;
+        ScheduledFuture<?> cut =
+            scripting.watchdog().schedule(r::close, WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
+        try {
+          if (!cancelled) {
+            ProxyExecutable none = args -> null;
+            r.run.execute(
+                r.function("return message;"),
+                "{\"id\":\"w\",\"payload\":null,\"tags\":[],\"priority\":0,\"error\":null}",
+                none,
+                none,
+                none,
+                "r:");
+          }
+        } finally {
+          cut.cancel(false);
+          r.close();
+        }
+      } catch (RuntimeException | LinkageError ignored) {
+        // Only a head start.
+      } finally {
+        try {
+          if (scripting != null) {
+            SCRIPTING.release(false);
+          }
+        } catch (RuntimeException | LinkageError ignored) {
+          // The plugin is being dropped under it: nothing is left to give back.
+        }
+        checkWarmed.countDown();
+        warmed.countDown();
+      }
+    }
+  }
+
+  /** How long a stop waits for the warm-up's thread to end once it has been told to. */
+  private static final long WARM_UP_END_WAIT_MILLIS = 5_000;
+
+  private static volatile WarmUp warmUp;
 
   static {
     // The engine builds one node of each type when the plugin loads, which runs this. The first
@@ -649,75 +794,30 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   }
 
   private static void startWarmUp() {
-    try {
-      Thread.ofPlatform().daemon().name("modcron-js-warmup").start(JsFunction::warmUp);
-    } catch (RuntimeException | OutOfMemoryError e) {
-      CHECK_WARMED.countDown(); // no thread: nothing to wait for
-      WARMED.countDown();
-    }
+    WarmUp w = new WarmUp();
+    warmUp = w;
+    w.start();
   }
 
-  /**
-   * Parses a tiny script the way a draft check does, then makes a realm and runs it there the way a
-   * message does, then lets the engine go.
-   * Errors are ignored: the warm-up is only a head start, and what it would have reported shows
-   * again where the script really runs.
-   */
-  private static void warmUp() {
-    Scripting scripting = null;
-    try {
-      scripting = SCRIPTING.acquire();
-      // A draft check's parse, in a context of its own as a check has.
-      org.graalvm.polyglot.Context check =
-          newContext(
-              scripting.engine(),
-              OutputStream.nullOutputStream(),
-              OutputStream.nullOutputStream(),
-              java.time.ZoneOffset.UTC);
-      ScheduledFuture<?> cutCheck =
-          scripting
-              .watchdog()
-              .schedule(() -> check.close(true), WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
-      try {
-        check
-            .getBindings("js")
-            .getMember("Function")
-            .newInstance("message", "context", "log", "return message;");
-      } finally {
-        cutCheck.cancel(false);
-        try {
-          check.close(true);
-        } catch (RuntimeException ignored) {
-          // Already closed by the watchdog.
-        }
-        CHECK_WARMED.countDown();
-      }
-      // Then a realm made and used as a message's is.
-      Realm r = new Realm(scripting, java.time.ZoneOffset.UTC);
-      ScheduledFuture<?> cut =
-          scripting.watchdog().schedule(r::close, WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
-      try {
-        ProxyExecutable none = args -> null;
-        r.run.execute(
-            r.function("return message;"),
-            "{\"id\":\"w\",\"payload\":null,\"tags\":[],\"priority\":0,\"error\":null}",
-            none,
-            none,
-            none,
-            "r:");
-      } finally {
-        cut.cancel(false);
-        r.close();
-      }
-    } catch (RuntimeException | LinkageError ignored) {
-      // Only a head start.
-    } finally {
-      if (scripting != null) {
-        SCRIPTING.release(false);
-      }
-      CHECK_WARMED.countDown();
-      WARMED.countDown();
-    }
+  /** Ends the warm-up that is running, if one is, and waits for its thread (a node's stop). */
+  static void endWarmUp() {
+    warmUp.end();
+  }
+
+  /** The warm-up's thread, for tests (null if none was made). */
+  static Thread warmUpThread() {
+    return warmUp.thread;
+  }
+
+  /** Whether the warm-up has begun its work or has ended, for tests. */
+  static boolean warmUpBegunOrEnded() {
+    WarmUp w = warmUp;
+    return w.begun || w.warmed.getCount() == 0;
+  }
+
+  /** Starts a new warm-up as the plugin's load does (for tests). */
+  static void restartWarmUp() {
+    startWarmUp();
   }
 
   /**
@@ -729,7 +829,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    */
   private static void awaitWarmUp() {
     try {
-      CHECK_WARMED.await(CHECK_WARM_UP_WAIT_MILLIS, TimeUnit.MILLISECONDS);
+      warmUp.checkWarmed.await(CHECK_WARM_UP_WAIT_MILLIS, TimeUnit.MILLISECONDS);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }
@@ -744,7 +844,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   private static void awaitWarmUp(NodeHost<Config> host) {
     long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(WARM_UP_WAIT_MILLIS);
     boolean hostWaits = true;
-    while (WARMED.getCount() > 0 && System.nanoTime() < end) {
+    while (warmUp.warmed.getCount() > 0 && System.nanoTime() < end) {
       long began = System.nanoTime();
       if (hostWaits) {
         try {
@@ -758,7 +858,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
       if (!hostWaits) {
         try {
-          WARMED.await(100, TimeUnit.MILLISECONDS);
+          warmUp.warmed.await(100, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
           return;
@@ -815,6 +915,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   @Override
   public void stop(NodeHost<Config> host) {
     stopped = true;
+    endWarmUp(); // before the plugin's class loader can be closed under the warm-up thread
     dropRealm();
     hold.drop();
   }
