@@ -4,6 +4,7 @@ package com.modcron.nodes.standard;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.HttpReply;
 import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
@@ -259,7 +260,10 @@ public class HttpRequestNode
                       + " inbox until the open stream has ended (looked at every second), then"
                       + " calls; with 'waits', Workers must be 1 (the engine hands messages back"
                       + " on one worker only). is ignored: it is dropped and counted in the node's log, not an"
-                      + " error, also with several workers. For a far end that allows one"
+                      + " error, also with several workers; a message that holds a waiting caller"
+                      + " (from HTTP In) answers it at once with 503, \"<this node's name> already has"
+                      + " a stream open and ignores new messages until it ends\", and a Retry-After of"
+                      + " 5 seconds, so the caller does not wait out its time limit. For a far end that allows one"
                       + " connection per key, or to keep a reconnect loop from opening a second"
                       + " stream.")
           String whileOpen,
@@ -710,6 +714,7 @@ public class HttpRequestNode
               "Ignored: an answer this node streams is still open ("
                   + n
                   + " ignored since it opened).");
+      answerIgnored(in, host);
       return Outputs.none();
     }
     boolean[] handed = {false};
@@ -719,6 +724,52 @@ public class HttpRequestNode
       // the slot taken above goes back on every way out that opened no stream (an error, another
       // status, a failure): a stream gives it back when it ends
       if (oneAtATime && !handed[0]) closed(nodeId);
+    }
+  }
+
+  /** The wait a caller of an ignored message is asked to leave before it tries again. */
+  static final int IGNORED_RETRY_AFTER_SECONDS = 5;
+
+  /** What a caller is told when its message is ignored because a stream is open. */
+  static String ignoredWords(String nodeName) {
+    return "'"
+        + nodeName
+        + "' already has a stream open and ignores new messages until it ends";
+  }
+
+  /**
+   * Answers the caller an ignored message holds, at once: 503 in words with a Retry-After, so it is
+   * not left to wait out its time limit for a 504. A message that holds no caller (or whose caller
+   * was answered already) leaves nothing to do.
+   */
+  private static void answerIgnored(Message in, NodeHost<Config> host) {
+    String words = ignoredWords(host.node().name());
+    try {
+      host.reply(
+          in,
+          new HttpReply(
+              503,
+              Map.of(
+                  "Content-Type",
+                  "text/plain; charset=utf-8",
+                  "Retry-After",
+                  Integer.toString(IGNORED_RETRY_AFTER_SECONDS)),
+              words.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+      try {
+        // the engine's hold of the caller (HTTP In's reply connector) ends now, not at its deadline
+        host.answerCall(in, false);
+      } catch (NodeError | RuntimeException held) {
+        // the caller was not held that way, or is no longer: nothing to end
+      }
+      return;
+    } catch (NodeError | UnsupportedOperationException notAnHttpRequest) {
+      // no HTTP request waits on this message, or it was answered already: a caller held another way
+      // (a trigger's own, such as an MCP tool's) is answered below
+    }
+    try {
+      host.answerCall(in.withPayload(host.json().stringNode(words)), true);
+    } catch (NodeError | UnsupportedOperationException noCaller) {
+      // nobody waits on this message
     }
   }
 
