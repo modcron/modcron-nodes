@@ -3,7 +3,6 @@ package com.modcron.nodes.standard;
 
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
-import com.modcron.node.Path;
 import com.modcron.node.StreamFailed;
 import com.modcron.node.StreamHost;
 import com.modcron.node.StreamIn;
@@ -185,6 +184,22 @@ final class HttpRequestStreamBody {
       boolean notArrived =
           find(cause, java.net.ConnectException.class) != null
               || find(cause, javax.net.ssl.SSLHandshakeException.class) != null;
+      if (!notArrived
+          && bodyEnded.getCount() > 0
+          && find(cause, java.io.IOException.class) != null) {
+        // The server closed the connection while the body was still being sent: often after an
+        // early answer (413 too large), which Java's HTTP client cannot hand over once its sending
+        // fails, so the answer is lost; say so rather than only the connection's error
+        throw new NodeError(
+            "The server closed the connection before the whole body was sent ("
+                + Sizes.words(sent.get())
+                + " sent; it may have answered early, e.g. 413 too large); its answer could not"
+                + " be read: "
+                + (cause == null ? e.getMessage() : cause.getMessage())
+                + "."
+                + mayHaveHappened(p.method()),
+            cause);
+      }
       throw new NodeError(
           "The call failed after "
               + Sizes.bytes(sent.get())

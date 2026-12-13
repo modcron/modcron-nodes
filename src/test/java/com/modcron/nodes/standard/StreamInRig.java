@@ -174,6 +174,13 @@ final class StreamInRig implements AutoCloseable {
           }
         });
     upstream.createContext(
+        "/drop",
+        ex -> {
+          ex.getRequestBody().readNBytes(1 << 20); // 1 MiB, then closes without an answer
+          received.add("dropped");
+          ex.close();
+        });
+    upstream.createContext(
         "/refuse",
         ex -> {
           long n = ex.getRequestBody().readNBytes(1 << 20).length; // 1 MiB, then no more

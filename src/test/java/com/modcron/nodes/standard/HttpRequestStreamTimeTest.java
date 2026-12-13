@@ -69,7 +69,33 @@ class HttpRequestStreamTimeTest {
     rig = new StreamInRig(null, null);
     rig.proxiedUpload("/refuse", Map.of(), true, Map.of("anyStatusIsNormal", true)).deploy();
     String[] r = rig.rawPost(16L << 20, "x");
+    // Java's HTTP client hands over the 413 only when it reads the answer before the upstream's
+    // close reaches its sending; under load the close comes first and the answer is lost:
+    // then the sender gets 502 and HTTP Request's error says what happened, never a bare reset
+    if (r[0].equals("502")) {
+      Message error = FilePagesFlowTest.Sink.of("error").poll(10, TimeUnit.SECONDS);
+      assertThat(error).as("HTTP Request's error").isNotNull();
+      assertThat(error.error().what())
+          .startsWith("The server closed the connection before the whole body was sent");
+      return;
+    }
     assertThat(r[0]).isEqualTo("413");
     assertThat(r[1]).isEqualTo("too large for us");
+  }
+
+  /** An upstream closing while the body is sent is said in words, with what was sent. */
+  @Test
+  void anUpstreamClosingWhileTheBodyIsSentIsSaidInWords() throws Exception {
+    rig = new StreamInRig(null, null);
+    rig.proxiedUpload("/drop", Map.of(), true, Map.of("anyStatusIsNormal", true)).deploy();
+    String[] r = rig.rawPost(16L << 20, "x");
+    assertThat(r[0]).isEqualTo("502");
+    Message error = FilePagesFlowTest.Sink.of("error").poll(10, TimeUnit.SECONDS);
+    assertThat(error).as("HTTP Request's error").isNotNull();
+    assertThat(error.error().what())
+        .startsWith("The server closed the connection before the whole body was sent (")
+        .containsPattern("\\(\\d+(\\.\\d)? (KB|MB) sent;")
+        .contains("it may have answered early, e.g. 413 too large); its answer could not be read")
+        .contains("The request may or may not have been carried out.");
   }
 }
