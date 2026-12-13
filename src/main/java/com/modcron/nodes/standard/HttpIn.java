@@ -100,7 +100,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               label = "Wait time limit (seconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "30",
-              showWhen = "reply=connector",
+              showWhen = "reply!=accepted",
               help = "How long to wait for the flow before answering 504.")
           Integer waitSeconds,
       @Field(
@@ -120,7 +120,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               kind = FieldKind.TEXT,
               defaultValue = "\"200\"",
               templates = true,
-              showWhen = "reply=connector",
+              showWhen = "reply!=accepted",
               help =
                   "The status of the answer, 200 to 599, read from the message that reaches the"
                       + " reply connector. May use {{path}}, such as {{payload.status}}. A status"
@@ -131,7 +131,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               label = "Answer headers",
               kind = FieldKind.KEY_VALUE,
               templates = true,
-              showWhen = "reply=connector",
+              showWhen = "reply!=accepted",
               help = "Headers of the answer. Values may use {{path}}.")
           Map<String, String> answerHeaders,
       @Field(
@@ -139,7 +139,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               kind = FieldKind.MULTILINE,
               defaultValue = "\"{{payload}}\"",
               templates = true,
-              showWhen = "reply=connector",
+              showWhen = "reply!=accepted",
               help =
                   "The body of the answer. May use {{path}}, such as {{payload.result}}. If left"
                       + " out, the whole payload is sent. A Content-Type header is added if you do"
