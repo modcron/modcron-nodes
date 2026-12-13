@@ -217,4 +217,49 @@ class HttpResponseRemovedTest {
       }
     }
   }
+
+  // ---- the saved Reply "wait" is not reported as a setting that is not one of the options
+
+  @Test
+  void aSavedWaitGivesNoWarningAboutTheOptionAfterTheRewire() {
+    Engine e = engine();
+    e.configure().putFlow(rewiredFlow());
+    var problems = e.configure().check().problems();
+    assertThat(about(problems, "h")).as("what the check says about HTTP In").isEmpty();
+  }
+
+  @Test
+  void waitIsOfferedOnlyToANodeThatHasItSaved() {
+    var http = new HttpIn();
+    List<String> forSaved =
+        http.options("reply", new HttpIn.Config("/p", "POST", "wait", 5), null).stream()
+            .map(com.modcron.node.Choice::value)
+            .toList();
+    assertThat(forSaved).containsExactly("accepted", "connector", "wait");
+    for (String reply : new String[] {"accepted", "connector", null}) {
+      assertThat(http.options("reply", new HttpIn.Config("/p", "POST", reply, 5), null).stream()
+              .map(com.modcron.node.Choice::value))
+          .as("offered to a node with Reply %s", reply)
+          .containsExactly("accepted", "connector");
+    }
+    assertThat(
+            http.options("reply", new HttpIn.Config("/p", "POST", "wait", 5), null).getLast().label())
+        .isEqualTo("wait (older setting: answered through the reply connector)");
+  }
+
+  @Test
+  void aSavedWaitWithNothingOnItsReplyConnectorStillSaysNobodyAnswers() {
+    var problems =
+        new HttpIn()
+            .validate(
+                new HttpIn.Config("/p", "POST", "wait", 20),
+                TestHost.draft(false, false, java.util.Set.of(), List.of(), false));
+    assertThat(problems).singleElement().satisfies(p -> {
+      assertThat(p.severity()).isEqualTo(Severity.WARNING);
+      assertThat(p.field()).isEqualTo("reply");
+      assertThat(p.message())
+          .startsWith("Nobody answers: callers get 504 after 20 s")
+          .contains("Connect a node to the reply connector");
+    });
+  }
 }

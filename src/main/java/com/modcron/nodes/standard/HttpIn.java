@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.Choice;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.FormView;
 import com.modcron.node.HeldCaller;
 import com.modcron.node.HttpReply;
 import com.modcron.node.HttpRequest;
@@ -86,6 +88,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               label = "Reply",
               kind = FieldKind.SELECT,
               options = {"accepted", "connector"},
+              optionsFrom = "reply",
               defaultValue = "\"accepted\"",
               newNodeValue = "\"connector\"",
               help =
@@ -237,6 +240,21 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   /** The value of Reply that holds the request for the reply connector. */
   static final String CONNECTOR = "connector";
+
+  /**
+   * The choices of Reply: accepted and connector, and "wait" as well for a node that has it saved,
+   * so that an older flow loads without a warning about its setting. A new node is not offered
+   * "wait". This stays until a saved setting can be upgraded when the flow is loaded.
+   */
+  @Override
+  public List<Choice> options(String source, Config config, FormView form) {
+    List<Choice> choices = new ArrayList<>();
+    choices.add(Choice.of("accepted"));
+    choices.add(Choice.of(CONNECTOR));
+    if (config != null && "wait".equals(config.reply()))
+      choices.add(Choice.of("wait", "wait (older setting: answered through the reply connector)"));
+    return choices;
+  }
 
   /** Whether a Reply value holds the request for the reply connector: "wait" of old flows too. */
   static boolean isHeld(String reply) {
