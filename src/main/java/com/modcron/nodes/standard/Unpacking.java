@@ -160,9 +160,11 @@ final class Unpacking {
    * @param glob the entries to keep, or null for all; the others are still read through, within
    *     the limits, but not kept
    * @param totalLimit the most bytes all entries may unpack to together
+   * @param share the server's working memory ({@code NodeMemory.share()}); 0: not counted
    */
   static List<Entry> unzip(
-      byte[] zip, String glob, long totalLimit, MemoryLease lease, Sink sink) throws NodeError {
+      byte[] zip, String glob, long totalLimit, MemoryLease lease, long share, Sink sink)
+      throws NodeError {
     if (zip.length == 0) throw new NodeError("The attachment is empty: it is not a zip.");
     if (!(zip.length >= 4
         && zip[0] == 'P'
@@ -239,10 +241,15 @@ final class Unpacking {
           // This happens for an entry larger than the share, given alone: that one copy is then
           // not counted until the engine sends the result, bounded by the 32 MiB default total
           // (256 MiB at most) and by the heap bound of the limits)
-          try {
-            lease.grow(bytes.length);
-          } catch (com.modcron.node.Overloaded refused) {
-            if (lease.bytes() > 4096) throw refused;
+          // An entry larger than the share (share 0: not counted, so every entry is asked for)
+          // can only ever be given alone, so asking again would only be refused and counted as a
+          // refusal: it is not asked.
+          if (share <= 0 || bytes.length <= share) {
+            try {
+              lease.grow(bytes.length);
+            } catch (com.modcron.node.Overloaded refused) {
+              if (lease.bytes() > 4096) throw refused;
+            }
           }
           Entry entry = new Entry(name, size, modified, att);
           sink.accept(entry);

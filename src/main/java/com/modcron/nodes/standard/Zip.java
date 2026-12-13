@@ -243,6 +243,7 @@ public class Zip implements ProcessNode<Zip.Config> {
           c.entriesMatching(),
           totalLimit(c),
           lease,
+          host.memory().share(),
           e -> {
             if (out[0].attachments().containsKey(e.name()))
               throw new NodeError(
