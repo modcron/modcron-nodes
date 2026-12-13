@@ -483,25 +483,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * more is a mark (the message's refusal mark, {@code apart:} and its place in {@code apart}), and
    * those texts; {@code chars} is the length of the JSON with the texts in place. The JSON is never
    * built around a large text, so returning a message with a large text holds the script's copy
-   * and Java's, not also the builder's. {@code apartChars} is the length of those texts, and {@code
-   * copy} what one copy of the message's objects, lists and their entries takes (its texts and
-   * numbers are shared with the copy).
+   * and Java's, not also the builder's. {@code apartChars} is the length of those texts.
    */
-  record Returned(String json, List<String> apart, long chars, long apartChars, long copy) {}
-
-  /**
-   * What one copy of a message's containers takes, as measured on the tree Jackson reads: an object
-   * with its map and table, each entry of it, a list, each item of it. A copy shares the texts and
-   * numbers.
-   */
-  static final long OBJECT_COPY = 176, ENTRY_COPY = 32, LIST_COPY = 56, ITEM_COPY = 8;
-
-  /**
-   * The copies of a node's result the engine makes after the handler returns, under the node's
-   * reservation: the message's history and the one delivered to the next node. When the engine
-   * makes one copy only (fix-builder's review/one-copy), this becomes 1.
-   */
-  static final int ENGINE_COPIES = 2;
+  record Returned(String json, List<String> apart, long chars, long apartChars) {}
 
   /** What the script returned, or null; the script's values are not kept past this call. */
   private static Returned returned(Value result, String mark) {
@@ -517,12 +501,6 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     }
     String json = result.getArrayElement(0).asString();
     Value big = result.getArrayElement(1);
-    Value shape = result.getArrayElement(2);
-    long copy =
-        shape.getArrayElement(0).asLong() * OBJECT_COPY
-            + shape.getArrayElement(1).asLong() * LIST_COPY
-            + shape.getArrayElement(2).asLong() * ENTRY_COPY
-            + shape.getArrayElement(3).asLong() * ITEM_COPY;
     long chars = json.length();
     long apartChars = 0;
     long n = big.getArraySize();
@@ -537,19 +515,25 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       apart.add(t);
     }
     if (chars > MAX_JSON_CHARS) throw new TooLarge(tooLarge("The returned message", chars));
-    return new Returned(json, apart, chars, apartChars, copy);
+    return new Returned(json, apart, chars, apartChars);
   }
 
   /**
    * The working memory held for a returned message from the moment it is read until the engine
-   * has made its copies of it: its JSON read into a value (the text and the value, {@code
-   * TREE_FACTOR + 2} bytes a character), the texts handed back apart (held already and not read:
-   * once, at 2 bytes a character), and the engine's copies of its objects, lists and entries.
+   * has made its copies of it: its JSON text, the value read from it with the engine's copies of
+   * its lists and objects, counted from the text by its shape ({@link Json#treeEstimate}: a list
+   * of records with longer texts takes far less a character than one of tiny records), and the
+   * texts handed back apart (held already and not read: once, at 2 bytes a character). The value's
+   * estimate is within a few per cent of what it measured, either way on records of longer texts:
+   * a thirty-second more keeps it from ever being under.
    */
   static long held(Returned back) {
-    return back.json().length() * (Json.TREE_FACTOR + 2L)
-        + back.apartChars() * 2L
-        + ENGINE_COPIES * back.copy();
+    String json = back.json();
+    long value = Json.treeEstimate(json);
+    return LargeText.held(json.length(), LargeText.wide(json))
+        + value
+        + value / 32
+        + back.apartChars() * 2L;
   }
 
   /** The characters a text's JSON escapes add (as {@link JsonSize} counts them). */
@@ -1128,13 +1112,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             // The characters the JSON will have are counted as it is built, at least (escapes,
             // commas and the like are not), and building stops once they are over the cap: a
             // large value is refused before its JSON is a copy of it.
-            // The objects, lists, entries and items are counted too: the engine copies them.
-            var big = [], chars = -3, over = {}, shape = [0, 0, 0, 0];
+            var big = [], chars = -3, over = {};
             var apart = function(k, v){
               var t = typeof v;
               if (v === undefined || t === 'function' || t === 'symbol') { return v; }
-              if (__isArray(this)) { shape[3]++; } else { chars += k.length + 3; shape[2]++; }
-              if (t === 'object' && v !== null) { shape[__isArray(v) ? 1 : 0]++; }
+              if (!__isArray(this)) { chars += k.length + 3; }
               chars += t === 'string' ? v.length + 2
                   : t === 'number' ? __String(v).length
                   : t === 'boolean' ? 4
@@ -1147,7 +1129,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               return v;
             };
             try {
-              return [__stringify(result, apart), big, shape];
+              return [__stringify(result, apart), big];
             } catch (e) {
               if (e === over) { return [null, big]; }
               throw e;

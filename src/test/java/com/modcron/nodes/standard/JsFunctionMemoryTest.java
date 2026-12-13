@@ -206,28 +206,47 @@ class JsFunctionMemoryTest {
     StringBuilder b = new StringBuilder("{\"payload\":{\"list\":[");
     for (int i = 0; i < n; i++) b.append(i == 0 ? "" : ",").append("{\"i\":").append(i).append('}');
     String json = b.append("]}}").toString();
-    long read = json.length() * (Json.TREE_FACTOR + 2L);
-    long copies =
-        JsFunction.ENGINE_COPIES
-            * ((n + 2) * JsFunction.OBJECT_COPY
-                + 1 * JsFunction.LIST_COPY
-                + (n + 2) * JsFunction.ENTRY_COPY
-                + n * JsFunction.ITEM_COPY);
+    long need = JsFunction.held(new JsFunction.Returned(json, List.of(), json.length(), 0));
     ObjectNode p = Json.MAPPER.createObjectNode();
     long given = JsFunction.workingMemory(JsonSize.of(p));
     // room to read it, not for the engine's copies too
     long[] inUse = {0};
-    var tight = host(code, given + read + copies / 2, inUse);
+    // its lists and objects are most of it, and two of their three copies are the engine's
+    var tight = host(code, given + need * 2 / 3, inUse);
     assertThatThrownBy(() -> new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}").withPayload(p), tight))
         .isInstanceOf(NodeError.class)
         .hasMessageStartingWith("The script ran (any context it changed stays changed)")
         .hasMessageContaining("reading it and the engine's copies of it need ");
     assertThat(inUse[0]).isZero();
     // room for both
-    var room = host(code, given + read + copies + (64 << 10), inUse);
+    var room = host(code, given + need + (64 << 10), inUse);
     var out = new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}").withPayload(p), room);
     assertThat(out.emissions().getFirst().message().payload().get("list").size()).isEqualTo(n);
-    assertThat(inUse[0]).isGreaterThanOrEqualTo(read + copies);
+    assertThat(inUse[0]).isGreaterThanOrEqualTo(need);
+  }
+
+  /**
+   * A list of records with longer texts takes far less a character than one of tiny records: a
+   * 4 MiB list of 51,600 records of two texts measured 49.8 MB with its text and the engine's two
+   * copies (Serial, compressed pointers), and is asked for as such, not as tiny records (88 MiB,
+   * which one worker alone at 128 MB could never be given).
+   */
+  @Test
+  void aReturnedListOfRecordsWithLongerTextsIsAskedForByItsShapeNotItsLength() throws Exception {
+    int n = 51_600;
+    String code =
+        "return {payload: Array.from({length: "
+            + n
+            + "}, function(_, i){ return {id: 'rec-' + String(i).padStart(8, '0'),"
+            + " text: 'lorem ipsum dolor sit amet consectetur adipiscing ' + (i % 1000)}; })};";
+    ObjectNode p = Json.MAPPER.createObjectNode();
+    long given = JsFunction.workingMemory(JsonSize.of(p));
+    long[] inUse = {0};
+    var room = host(code, given + (56L << 20), inUse);
+    var out = new JsFunction().onMessage((com.modcron.node.Message) TestMessage.of("{}").withPayload(p), room);
+    assertThat(out.emissions().getFirst().message().payload().size()).isEqualTo(n);
+    // what was asked for is within a little of what it measured (49.8 MB), never the 88 MiB
+    assertThat(inUse[0]).isBetween(48_000_000L, 54_000_000L);
   }
 
   @Test
@@ -253,17 +272,19 @@ class JsFunctionMemoryTest {
     String small = "{\"t\":\"mark\"}";
     long big = 3_000_000;
     // a large text handed back apart: held already and not read, so it counts once
-    var apart = new JsFunction.Returned(small, List.of("x".repeat((int) big)), small.length() + big, big, 0);
+    var apart = new JsFunction.Returned(small, List.of("x".repeat((int) big)), small.length() + big, big);
     assertThat(JsFunction.held(apart))
-        .isEqualTo(small.length() * (Json.TREE_FACTOR + 2L) + big * 2)
-        .isLessThan(big * (Json.TREE_FACTOR + 2L));
-    // JSON read into a value: every character counts as a text and its value, and the engine's
-    // copies of its containers
+        .isEqualTo(
+            LargeText.held(small.length(), false)
+                + Json.treeEstimate(small) + Json.treeEstimate(small) / 32
+                + big * 2)
+        .isLessThan(big * 3);
+    // JSON read into a value: its text, and the value with the engine's copies of its containers
+    // as its shape decides
     String many = "[" + "1,".repeat(1000) + "1]";
-    long copy = JsFunction.LIST_COPY + 1001 * JsFunction.ITEM_COPY;
-    var read = new JsFunction.Returned(many, List.of(), many.length(), 0, copy);
+    var read = new JsFunction.Returned(many, List.of(), many.length(), 0);
     assertThat(JsFunction.held(read))
-        .isEqualTo(many.length() * (Json.TREE_FACTOR + 2L) + JsFunction.ENGINE_COPIES * copy);
+        .isEqualTo(LargeText.held(many.length(), false) + Json.treeEstimate(many) + Json.treeEstimate(many) / 32);
   }
 
   @Test

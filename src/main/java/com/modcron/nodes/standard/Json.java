@@ -22,14 +22,6 @@ final class Json {
   static final String TOO_DEEP_TEXT = "nested deeper than " + MAX_NESTING_DEPTH + " levels";
 
   /**
-   * What a value parsed from JSON text takes, per character of the text. {@link
-   * MemoryEstimate#jsonText} says 12; a list of small records such as {@code {"i":1,"v":"ab"}}
-   * measured 13.7 after a collection (4 MiB of text, Serial, compressed pointers), so a node that
-   * parses such lists in bulk reserves the larger figure.
-   */
-  static final int TREE_FACTOR = 14;
-
-  /**
    * The value's lists and objects at the peak of a send: the node's own, the message history's
    * entry and the copy delivered to the next inbox (with one copy in the engine, the delivered
    * copy is the history's, but the node's own is still held as it is sent, so the peak is the

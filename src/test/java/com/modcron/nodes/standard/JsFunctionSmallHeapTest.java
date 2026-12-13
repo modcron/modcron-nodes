@@ -103,6 +103,8 @@ class JsFunctionSmallHeapTest {
    */
   @Test
   void workersEachReturningALargeTreeAtOnceAreAResultOrWords() throws Exception {
+    // one alone: asked for as the records it is, not as tiny ones (twice what it holds)
+    run("workers-json", "4", "1");
     run("workers-json", "4", "4");
     run("workers-json", "4", "6");
     run("workers-json", "2", "4");
