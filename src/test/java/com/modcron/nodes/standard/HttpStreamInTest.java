@@ -81,14 +81,14 @@ class HttpStreamInTest {
 
   // ---- the draft check
 
-  static DraftView draft(Map<String, List<JsonNode>> byType, boolean responseDownstream) {
+  static DraftView draft(Map<String, List<JsonNode>> byType, boolean downstream) {
     return new DraftView() {
       public List<JsonNode> otherConfigs(String t) {
         return byType.getOrDefault(t, List.of());
       }
 
       public boolean reachableDownstream(String t) {
-        return responseDownstream && t.equals("http-response");
+        return downstream && t.equals("http-in");
       }
 
       public boolean reachableUpstream(String t) {
@@ -163,8 +163,5 @@ class HttpStreamInTest {
     assertThat(check(new HttpStreamIn.Config("/a", null, null, 30, "99", null), d)).hasSize(1);
     assertThat(check(new HttpStreamIn.Config("/a", null, null, 30, "{{payload.", null), d))
         .isNotEmpty();
-    assertThat(check(new HttpStreamIn.Config("/a", "GET", 30), draft(Map.of(), true)))
-        .singleElement()
-        .satisfies(p -> assertThat(p.message()).contains("HTTP Response"));
   }
 }

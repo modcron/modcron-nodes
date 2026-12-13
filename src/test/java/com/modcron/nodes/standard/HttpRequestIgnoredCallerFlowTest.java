@@ -74,11 +74,11 @@ class HttpRequestIgnoredCallerFlowTest {
     FilePagesFlowTest.Sink.GOT.clear();
   }
 
-  void deploy(String reply, boolean answerWithHttpResponse) {
+  void deploy() {
     List<Node> nodes = new ArrayList<>();
     nodes.add(
         FilePagesFlowTest.node(
-            "h", "http-in", Map.of("path", "/p", "reply", reply, "waitSeconds", WAIT_SECONDS)));
+            "h", "http-in", Map.of("path", "/p", "reply", "connector", "waitSeconds", WAIT_SECONDS)));
     nodes.add(
         new Node(
             id,
@@ -104,12 +104,7 @@ class HttpRequestIgnoredCallerFlowTest {
     wires.add(FilePagesFlowTest.wire("buffer", "out", "lines"));
     wires.add(FilePagesFlowTest.wire("buffer", "error", "error"));
     List<ReplyConnection> replies = new ArrayList<>();
-    if (answerWithHttpResponse) {
-      nodes.add(FilePagesFlowTest.node("r", "http-response", Map.of("status", 200)));
-      wires.add(FilePagesFlowTest.wire(id, "out", "r"));
-    } else {
-      replies.add(HttpInReplyConnectorFlowTest.reply(id, "out", "h"));
-    }
+    replies.add(HttpInReplyConnectorFlowTest.reply(id, "out", "h"));
     var pipes =
         List.of(
             new StreamConnection(
@@ -125,7 +120,6 @@ class HttpRequestIgnoredCallerFlowTest {
             .classPathNodeTypes(false)
             .nodeTypes(
                 HttpIn.class,
-                HttpResponse.class,
                 HttpRequestNode.class,
                 StreamBuffer.class,
                 FilePagesFlowTest.Sink.class)
@@ -164,14 +158,8 @@ class HttpRequestIgnoredCallerFlowTest {
   }
 
   @Test
-  void aCallerWaitingForAnHttpResponseIsAnsweredAtOnceWhenItsMessageIsIgnored() throws Exception {
-    deploy("wait", true);
-    theCallerOfAnIgnoredMessageIsAnsweredAtOnce();
-  }
-
-  @Test
   void aCallerHeldForTheReplyConnectorIsAnsweredAtOnceWhenItsMessageIsIgnored() throws Exception {
-    deploy("connector", false);
+    deploy();
     theCallerOfAnIgnoredMessageIsAnsweredAtOnce();
   }
 }

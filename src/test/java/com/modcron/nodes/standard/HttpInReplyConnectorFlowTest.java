@@ -34,8 +34,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * HTTP In and the reply connector in a real engine: a request is answered by whatever node of the
- * flow is wired back to it, an HTTP Response downstream still works, and each exchange ends in one
- * answer and one {@code done}.
+ * flow is wired back to it, and each exchange ends in one answer and one {@code done}.
  */
 class HttpInReplyConnectorFlowTest {
 
@@ -141,7 +140,6 @@ class HttpInReplyConnectorFlowTest {
               .classPathNodeTypes(false)
               .nodeTypes(
                   HttpIn.class,
-                  HttpResponse.class,
                   Pass.class,
                   Pause.class,
                   FilePagesFlowTest.Sink.class)
@@ -194,16 +192,17 @@ class HttpInReplyConnectorFlowTest {
   }
 
   @Test
-  void aSavedWaitFlowIsAnsweredByItsHttpResponseAsBefore() throws Exception {
+  void aSavedWaitFlowIsHeldForTheReplyConnector() throws Exception {
     deploy(
         List.of(
             node("h", "http-in", Map.of("path", "/a", "reply", "wait", "waitSeconds", 30)),
-            node("r", "http-response", Map.of("status", 201, "body", "made {{payload.body.k}}"))),
-        List.of(wire("h", "out", "r"), wire("r", "error", "error")),
-        List.of());
+            node("p", "reply-test-pass", Map.of())),
+        List.of(wire("h", "out", "p"), wire("h", "done", "done"), wire("h", "error", "error")),
+        List.of(reply("p", "out", "h")));
     HttpReply r = answer(listener.request("/a", "{\"k\":7}"));
-    assertThat(r.status()).isEqualTo(201);
-    assertThat(text(r)).isEqualTo("made 7");
+    assertThat(r.status()).isEqualTo(200);
+    assertThat(text(r)).contains("\"body\":{\"k\":7}");
+    assertThat(got("done").payload().path("ended").asString()).isEqualTo("answered");
   }
 
   // ---- the connector
@@ -253,50 +252,6 @@ class HttpInReplyConnectorFlowTest {
     HttpReply r = answer(waiting);
     assertThat(r.status()).isEqualTo(503);
     assertThat(text(r)).startsWith("The flow can no longer answer this request");
-  }
-
-  @Test
-  void theConnectorFirstThenAnHttpResponseTheResponseIsRefusedInWords() throws Exception {
-    deploy(
-        List.of(
-            node("h", "http-in", Map.of("path", "/a", "reply", "connector")),
-            node("p", "reply-test-pass", Map.of()),
-            node("slow", "reply-test-pause", Map.of("millis", 300)),
-            node("r", "http-response", Map.of("status", 201, "body", "from the response"))),
-        List.of(
-            wire("h", "out", "p"),
-            wire("p", "out", "slow"),
-            wire("slow", "out", "r"),
-            wire("r", "error", "error"),
-            wire("h", "done", "done")),
-        List.of(reply("p", "out", "h")));
-    HttpReply r = answer(listener.request("/a", "{}"));
-    assertThat(r.status()).isEqualTo(200); // the connector was first
-    Message refused = got("error");
-    assertThat(refused.error().what()).containsIgnoringCase("answered");
-    assertThat(got("done").payload().path("ended").asString()).isEqualTo("answered");
-  }
-
-  @Test
-  void anHttpResponseFirstThenTheConnectorSaysAnsweredEarlier() throws Exception {
-    deploy(
-        List.of(
-            node("h", "http-in", Map.of("path", "/a", "reply", "connector")),
-            node("r", "http-response", Map.of("status", 201, "body", "from the response")),
-            node("slow", "reply-test-pause", Map.of("millis", 300))),
-        List.of(
-            wire("h", "out", "r"),
-            wire("r", "out", "slow"),
-            wire("h", "done", "done"),
-            wire("h", "error", "error")),
-        List.of(reply("slow", "out", "h")));
-    HttpReply r = answer(listener.request("/a", "{}"));
-    assertThat(r.status()).isEqualTo(201);
-    assertThat(text(r)).isEqualTo("from the response");
-    Message done = got("done");
-    assertThat(done.payload().path("ended").asString()).isEqualTo("answered-earlier");
-    assertThat(done.payload().path("status").isNull()).isTrue();
-    assertThat(FilePagesFlowTest.Sink.of("error")).isEmpty(); // nothing was lost, nothing refused
   }
 
   @Test
