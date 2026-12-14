@@ -25,21 +25,39 @@ import tools.jackson.databind.JsonNode;
     icon = "plug-connected",
     simulateSafe = false,
     description =
-        "Sends a WebSocket message. 'connection' mode answers one connection: the one whose id is"
-            + " at the connection id path (WebSocket In puts it at payload.connectionId). 'path'"
-            + " mode sends to every open connection on a path of this namespace (a path a WebSocket"
-            + " In listens on, or a URL one connects to). The body is the value at the body path,"
-            + " or the bytes of a named attachment. Text goes out as a text frame, any other value"
-            + " as a text frame of JSON, and an attachment as a binary frame. The message then"
-            + " passes on by 'out' unchanged. These go to the error output with the message"
-            + " unchanged: connection mode with no connection id, or a connection that is not open"
-            + " (closed, or in another namespace, or closed because its client did not read what"
-            + " was sent to it); a missing body value or attachment. A send never waits for a"
-            + " client to read: the frame is queued, and a client that falls too far behind is"
-            + " closed (1013). In path mode nobody being connected is not an error, nor is a"
-            + " connection dropped that way; the node log says how many were sent to and"
-            + " dropped. The frame really goes out even when"
-            + " simulated, so this node is not safe to simulate.")
+        """
+        Sends a WebSocket message. The body is the value at the body path, or the bytes of a \
+        named attachment; the message then passes on by 'out' unchanged.
+
+        ## What it does
+
+        - 'connection' mode answers one connection: the one whose id is at the connection id \
+        path (WebSocket In puts it at `payload.connectionId`).
+        - 'path' mode sends to every open connection on a path of this namespace (a path a \
+        WebSocket In listens on, or a URL one connects to).
+
+        Text goes out as a text frame, any other value as a text frame of JSON, and an \
+        attachment as a binary frame.
+
+        ## Limits
+
+        A client that falls too far behind is closed (1013). A send never waits for a client \
+        to read: the frame is queued.
+
+        ## Errors
+
+        These go to the error output with the message unchanged:
+
+        - connection mode with no connection id, or a connection that is not open (closed, or \
+        in another namespace, or closed because its client did not read what was sent to it);
+        - a missing body value or attachment.
+
+        In path mode nobody being connected is not an error, nor is a connection dropped that \
+        way; the node log says how many were sent to and dropped.
+
+        ## Good to know
+
+        The frame really goes out even when simulated, so this node is not safe to simulate.""")
 public class WebSocketOut implements ProcessNode<WebSocketOut.Config> {
 
   public record Config(
