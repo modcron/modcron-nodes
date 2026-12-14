@@ -284,9 +284,14 @@ final class StreamFlows implements AutoCloseable {
     }
   }
 
+  /**
+   * Ends the test's engine at once. A stream still open when the test is done (a run Stream Collect
+   * keeps open, a call that waits) would otherwise be given the stop's full grace, 30 s, each time; a
+   * test of what a stop does to a stream stops {@code engine} itself.
+   */
   @Override
   public void close() {
     Gate.open.countDown();
-    engine.close();
+    engine.shutdown(com.modcron.engine.ShutdownMode.HARD, java.time.Duration.ZERO);
   }
 }
