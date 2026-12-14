@@ -29,19 +29,39 @@ import tools.jackson.databind.JsonNode;
     oneWorker = true,
     simulateSafe = false,
     description =
-        "Passes a message only when the value at a path has changed, in the manner of Node-RED's"
-            + " filter node. The last value is kept in the node context, optionally one per key (a"
-            + " value at a key path, such as a sensor id). Modes: 'changes' blocks a message"
-            + " whose value equals the last one; 'changes-ignore-first' does the same and also"
-            + " blocks the first value of each key; 'more-than' passes only a number that differs"
-            + " from the last passed number by more than an amount or a percentage. The first"
-            + " value of a key passes, except in 'changes-ignore-first'. A blocked message is"
-            + " dropped, it is not an error. These leave by the error output: there is no value at"
-            + " the value path; in 'more-than' mode, the new or the last value is not a number;"
-            + " the node's context is full, so the value cannot be kept (the message is then"
-            + " neither passed nor blocked, and goes unchanged with the words 'Context is full')."
-            + " The node context is written, so this node is not safe to simulate."
-            + " Runs one worker only.")
+        """
+        Passes a message only when the value at a path has changed, in the manner of \
+        Node-RED's filter node. The last value is kept in the node context, optionally one \
+        per key (a value at a key path, such as a sensor id).
+
+        ## What it does
+
+        Modes:
+
+        - 'changes' blocks a message whose value equals the last one.
+        - 'changes-ignore-first' does the same and also blocks the first value of each key.
+        - 'more-than' passes only a number that differs from the last passed number by more \
+        than an amount or a percentage.
+
+        The first value of a key passes, except in 'changes-ignore-first'.
+
+        ## Output
+
+        A blocked message is dropped, it is not an error.
+
+        ## Errors
+
+        These leave by the error output:
+
+        - there is no value at the value path;
+        - in 'more-than' mode, the new or the last value is not a number;
+        - the node's context is full, so the value cannot be kept (the message is then \
+        neither passed nor blocked, and goes unchanged with the words 'Context is full').
+
+        ## Good to know
+
+        The node context is written, so this node is not safe to simulate. Runs one worker \
+        only.""")
 public class Filter implements ProcessNode<Filter.Config> {
 
   public record Config(
@@ -52,9 +72,11 @@ public class Filter implements ProcessNode<Filter.Config> {
               options = {"changes", "changes-ignore-first", "more-than"},
               defaultValue = "\"changes\"",
               help =
-                  "changes: block unless the value changes. changes-ignore-first: block until the"
-                      + " value changes, so the first value of each key is only remembered."
-                      + " more-than: block unless the number changes by more than the amount;"
+                  "Which changes pass.\n\n"
+                      + "- changes: block unless the value changes.\n"
+                      + "- changes-ignore-first: block until the value changes, so the first value"
+                      + " of each key is only remembered.\n"
+                      + "- more-than: block unless the number changes by more than the amount;"
                       + " the change is measured from the last number that passed.")
           String mode,
       @Field(
@@ -91,9 +113,9 @@ public class Filter implements ProcessNode<Filter.Config> {
               kind = FieldKind.PATH,
               help =
                   "Optional. Keep a separate last value for each different value at this path, for"
-                      + " example payload.sensorId. Leave empty for one last value. A message with"
-                      + " no value there uses the empty key. Every key is kept in the node"
-                      + " context until you use the control action 'forget'.")
+                      + " example payload.sensorId. Leave empty for one last value.\n\n"
+                      + "A message with no value there uses the empty key. Every key is kept in the"
+                      + " node context until you use the control action 'forget'.")
           String keyPath) {}
 
   static final String PREFIX = "last:";
