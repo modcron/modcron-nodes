@@ -41,60 +41,92 @@ import tools.jackson.databind.node.ObjectNode;
     category = "triggers",
     icon = "clock",
     description =
-        "Sends a message at a fixed interval, on a calendar schedule written as a cron"
-            + " expression with a time zone (the server's time zone unless the node has one), or"
-            + " at events of the sun (mode sun, below). In the other two modes the"
-            + " payload holds 'scheduledAt' (when the run was meant to happen) and 'startedAt'"
-            + " (when it started), as ISO 8601 times. A run is identified by its scheduled time and"
-            + " happens never twice for the same scheduled time, also across restarts, unless the"
-            + " clock itself was corrected by more than three hours: then the times between the"
-            + " corrected clock and the last run happen again, and the event log and the node's log"
-            + " say so once, naming them. An interval counts from the last run, so restarts and"
-            + " deploys do not hold it back: after one, the next run is one interval after the"
-            + " last, or at once if that has passed. If the node's context is full and the time of"
-            + " a run cannot be saved, the run still happens and the node's alarm says so until a"
-            + " run can be saved again; only a restart before then may run a time again. When the"
-            + " server is short of memory and the flow cannot take the run's message, the run waits"
-            + " for room, at most a minute and at most half its period (in mode sun, each event"
-            + " on its own), and then runs, late (its"
-            + " startedAt says when); if it still cannot, it is a missed run: the node's alarm (and"
-            + " the event log) says which run and why until a run starts again; so is a run that finds"
-            + " the one before it still waiting to be taken, by a node whose inbox is at its limit."
-            + " A scheduled time"
-            + " runs at most once: if the server stops while a run's message is being sent, the"
-            + " next start does not run it again and its alarm says that run may have run. On a"
-            + " calendar schedule, runs missed while the"
-            + " server was down are skipped, unless 'Run a missed run at start' is on. A deploy"
-            + " that changes the schedule (the interval, the cron expression or the time zone)"
-            + " starts it afresh from the deploy, so it runs nothing at once (an interval with 'Run once at start' on runs once then). A disabled Schedule"
-            + " doesn't run what it missed: after an enable, the first run is the next one on"
-            + " schedule. When the clocks"
-            + " change for daylight saving, a time that does not exist that day runs once, just"
-            + " after the jump, and a time that happens twice runs once, the first time. A run"
-            + " happens on time even if the previous one is still being processed. Can be triggered"
-            + " by hand: runs one run now, with both times set to now, and does not move the"
-            + " schedule; it takes no payload."
-            + " Mode sun: runs at sunrise, sunset, the three dawns and dusks (civil, nautical,"
-            + " astronomical), solar noon, and the golden hour (the sun 6°"
-            + " above the horizon), as seen from a Latitude and Longitude, each shifted by an"
-            + " offset in minutes (negative: before). The times come from NOAA's solar position"
-            + " formulas and are right to within about two minutes between 72° north and 72° south. They"
-            + " are the same instants whatever the time zone; the node's time zone, or the"
-            + " server's, only decides how the times in the message and the node log are written."
-            + " Each run's payload is 'event', 'at' (the exact time of the run, offset included),"
-            + " 'scheduledFor' (the time of the sun event itself, before the offset),"
-            + " 'offsetMinutes', 'latitude' and 'longitude', and its tag is the event's name"
-            + " (sunrise, sunset, civil-dawn, nautical-dawn, astronomical-dawn, civil-dusk,"
-            + " nautical-dusk, astronomical-dusk, solar-noon, evening-golden-hour-start,"
-            + " morning-golden-hour-end). Events that fall in the same second each send their own"
-            + " message. A day on which the sun never reaches an event's height (polar day or"
-            + " night, or no astronomical dusk in a high-latitude summer) has no run of it and is"
-            + " not an error: the node log says so once that day, in words. At start the node log"
-            + " lists the next five runs and the days without an event in the next 30. The rest"
-            + " (no run twice, 'Run a missed run at start', a deploy that changes the schedule"
-            + " starting it afresh) is as for a cron schedule. Triggered by hand in mode sun, it"
-            + " sends the next run's messages now, with 'at' set to now, 'scheduledFor' the real"
-            + " time of the event and 'manual' true, so a flow can tell it from a run.")
+        """
+        Sends a message at a fixed interval, on a calendar schedule written as a cron \
+        expression with a time zone (the server's time zone unless the node has one), or at \
+        events of the sun (mode sun, below).
+
+        ## What it does
+
+        - A run is identified by its scheduled time and happens never twice for the same \
+        scheduled time, also across restarts, unless the clock itself was corrected by more \
+        than three hours: then the times between the corrected clock and the last run happen \
+        again, and the event log and the node's log say so once, naming them.
+        - An interval counts from the last run, so restarts and deploys do not hold it back: \
+        after one, the next run is one interval after the last, or at once if that has passed.
+        - A scheduled time runs at most once: if the server stops while a run's message is \
+        being sent, the next start does not run it again and its alarm says that run may have \
+        run.
+        - On a calendar schedule, runs missed while the server was down are skipped, unless \
+        'Run a missed run at start' is on.
+        - A deploy that changes the schedule (the interval, the cron expression or the time \
+        zone) starts it afresh from the deploy, so it runs nothing at once (an interval with \
+        'Run once at start' on runs once then).
+        - A disabled Schedule doesn't run what it missed: after an enable, the first run is \
+        the next one on schedule.
+
+        ## Input
+
+        Can be triggered by hand: runs one run now, with both times set to now, and does not \
+        move the schedule; it takes no payload.
+
+        Triggered by hand in mode sun, it sends the next run's messages now, with 'at' set to \
+        now, 'scheduledFor' the real time of the event and 'manual' true, so a flow can tell \
+        it from a run.
+
+        ## Output
+
+        In the other two modes (interval and cron) the payload holds 'scheduledAt' (when the \
+        run was meant to happen) and 'startedAt' (when it started), as ISO 8601 times.
+
+        ## Sun events
+
+        Mode sun: runs at sunrise, sunset, the three dawns and dusks (civil, nautical, \
+        astronomical), solar noon, and the golden hour (the sun 6° above the horizon), as seen \
+        from a Latitude and Longitude, each shifted by an offset in minutes (negative: \
+        before).
+
+        Each run's payload is 'event', 'at' (the exact time of the run, offset included), \
+        'scheduledFor' (the time of the sun event itself, before the offset), 'offsetMinutes', \
+        'latitude' and 'longitude', and its tag is the event's name (sunrise, sunset, \
+        civil-dawn, nautical-dawn, astronomical-dawn, civil-dusk, nautical-dusk, \
+        astronomical-dusk, solar-noon, evening-golden-hour-start, morning-golden-hour-end). \
+        Events that fall in the same second each send their own message.
+
+        The times come from NOAA's solar position formulas and are right to within about two \
+        minutes between 72° north and 72° south. They are the same instants whatever the time \
+        zone; the node's time zone, or the server's, only decides how the times in the message \
+        and the node log are written.
+
+        A day on which the sun never reaches an event's height (polar day or night, or no \
+        astronomical dusk in a high-latitude summer) has no run of it and is not an error: the \
+        node log says so once that day, in words. At start the node log lists the next five \
+        runs and the days without an event in the next 30.
+
+        The rest (no run twice, 'Run a missed run at start', a deploy that changes the \
+        schedule starting it afresh) is as for a cron schedule.
+
+        ## Limits
+
+        A run can be late or missed when the server is short of memory. When the flow cannot \
+        take the run's message, the run waits for room, at most a minute and at most half its \
+        period (in mode sun, each event on its own), and then runs, late (its `startedAt` says \
+        when); if it still cannot, it is a missed run: the node's alarm (and the event log) \
+        says which run and why until a run starts again; so is a run that finds the one before \
+        it still waiting to be taken, by a node whose inbox is at its limit.
+
+        ## Errors
+
+        If the node's context is full and the time of a run cannot be saved, the run still \
+        happens and the node's alarm says so until a run can be saved again; only a restart \
+        before then may run a time again.
+
+        ## Good to know
+
+        A run happens on time even if the previous one is still being processed.
+
+        When the clocks change for daylight saving, a time that does not exist that day runs \
+        once, just after the jump, and a time that happens twice runs once, the first time.""")
 public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Schedule.Config> {
 
   /** The node context key holding the scheduled time of the last run, as ISO 8601. */
@@ -120,8 +152,10 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               options = {"interval", "cron", "sun"},
               defaultValue = "\"interval\"",
               help =
-                  "interval: every so many seconds. cron: a calendar schedule. sun: sunrise,"
-                      + " sunset and the like, from a place on Earth.")
+                  "Which kind of schedule.\n\n"
+                  + "- interval: every so many seconds.\n"
+                  + "- cron: a calendar schedule.\n"
+                  + "- sun: sunrise, sunset and the like, from a place on Earth.")
           String mode,
       @Field(
               label = "Interval (seconds)",
@@ -129,11 +163,12 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               defaultValue = "60",
               showWhen = "mode=interval",
               help =
-                  "Seconds between runs, at least 1. Counted from the last run, also across"
-                      + " restarts and deploys: after one, the next run is this long after the"
-                      + " last, or at once if that has passed. A change of the server's clock does"
-                      + " not move it. A deploy that changes the interval starts afresh: the first"
-                      + " run is one new interval after the deploy.")
+                  "Seconds between runs, at least 1. Counted from the last run, "
+                  + "also across restarts and deploys: after one, the next run is "
+                  + "this long after the last, or at once if that has passed.\n\n"
+                  + "A change of the server's clock does not move it. A deploy that "
+                  + "changes the interval starts afresh: the first run is one new "
+                  + "interval after the deploy.")
           Integer intervalSeconds,
       @Field(
               label = "Run once at start",
@@ -141,12 +176,13 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               defaultValue = "false",
               showWhen = "mode=interval",
               help =
-                  "Run once as soon as the schedule starts, instead of waiting one interval (a 600"
-                      + " second timer then runs at once and every 10 minutes after). It starts"
-                      + " when the flow is deployed with a change to this node and when the server"
-                      + " starts. A deploy that changes nothing in this node does not start it"
-                      + " again, and an enable after a disable never runs at once (the first run"
-                      + " is then the next one on schedule), so neither runs it.")
+                  "Run once as soon as the schedule starts, instead of waiting one "
+                  + "interval (a 600 second timer then runs at once and every 10 "
+                  + "minutes after). It starts when the flow is deployed with a "
+                  + "change to this node and when the server starts.\n\n"
+                  + "A deploy that changes nothing in this node does not start it "
+                  + "again, and an enable after a disable never runs at once (the "
+                  + "first run is then the next one on schedule), so neither runs it.")
           Boolean runAtStart,
       @Field(
               label = "Cron expression",
@@ -154,32 +190,43 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               defaultValue = "\"0 * * * *\"",
               showWhen = "mode=cron",
               help =
-                  "Five fields (minute hour day-of-month month day-of-week), or six with seconds"
-                      + " first, or one of @hourly, @daily (@midnight), @weekly, @monthly, @yearly"
-                      + " (@annually). Example: 0 9 * * 1-5 is 09:00 on weekdays. In each field: *"
-                      + " or ? (any), a value, a range a-b (low to high, never wrapping), a step"
-                      + " */n, a-b/n or a/n, or a list of these with commas. Months 1-12 or"
-                      + " JAN-DEC; days of the week 0-7 or SUN-SAT, Sunday being 0 or 7 (SAT-SUN"
-                      + " and SUN-WED both work); */2 in the day of the week counts from Monday."
-                      + " The day of the month also takes L (the last day), L-n (n days before it,"
-                      + " n up to 30), nW (the weekday nearest day n, never leaving its month) and"
-                      + " LW (the last weekday); the day of the week takes dL (the last such day of"
-                      + " the month: FRIL) and d#n (the n-th, n up to 5: MON#2). When both day"
-                      + " fields are set, a day must match both: 0 0 13 * FRI is Friday the 13th"
-                      + " only. No year field. These are Spring's rules, except that nW never"
-                      + " leaves its month (Spring skips the month). An expression that can never"
-                      + " run, such as 0 0 30 2 * (30 February), is refused. When the clocks"
-                      + " change, a time with fixed minute and hour follows cron's rule: one that"
-                      + " does not exist that day runs once, just after the jump, and one that"
-                      + " happens twice runs once, the first time. In Europe/London, 30 1 * * *"
-                      + " runs at 02:00 BST on 28 March 2027 (01:30 does not exist) and only at the"
-                      + " first 01:30 (BST) on 31 October 2027. With * in the minute or hour, it"
-                      + " goes by the clock on the wall: 30 * * * * has no 01:30 run on 28 March"
-                      + " and two on 31 October. A run happens never twice for the same scheduled"
-                      + " time, unless the clock itself was corrected by more than three hours (a"
-                      + " server that started with its clock far ahead): then the schedule goes on"
-                      + " from the corrected time, the times in between happen again, and the event"
-                      + " clock-corrected says so once, naming them.")
+                  "Five fields (minute hour day-of-month month day-of-week), or "
+                  + "six with seconds first, or one of @hourly, @daily (@midnight), "
+                  + "@weekly, @monthly, @yearly (@annually). Example: `0 9 * * 1-5` "
+                  + "is 09:00 on weekdays.\n\n"
+                  + "In each field: * or ? (any), a value, a range a-b (low to high, "
+                  + "never wrapping), a step */n, a-b/n or a/n, or a list of these "
+                  + "with commas.\n\n"
+                  + "- Months 1-12 or JAN-DEC.\n"
+                  + "- Days of the week 0-7 or SUN-SAT, Sunday being 0 or 7 (SAT-SUN "
+                  + "and SUN-WED both work); */2 in the day of the week counts from "
+                  + "Monday.\n"
+                  + "- The day of the month also takes L (the last day), L-n (n days "
+                  + "before it, n up to 30), nW (the weekday nearest day n, never "
+                  + "leaving its month) and LW (the last weekday).\n"
+                  + "- The day of the week takes dL (the last such day of the month: "
+                  + "FRIL) and d#n (the n-th, n up to 5: MON#2).\n"
+                  + "- When both day fields are set, a day must match both: `0 0 13 "
+                  + "* FRI` is Friday the 13th only.\n"
+                  + "- No year field.\n"
+                  + "- These are Spring's rules, except that nW never leaves its "
+                  + "month (Spring skips the month).\n"
+                  + "- An expression that can never run, such as `0 0 30 2 *` (30 "
+                  + "February), is refused.\n\n"
+                  + "When the clocks change, a time with fixed minute and hour "
+                  + "follows cron's rule: one that does not exist that day runs "
+                  + "once, just after the jump, and one that happens twice runs "
+                  + "once, the first time. In Europe/London, `30 1 * * *` runs at "
+                  + "02:00 BST on 28 March 2027 (01:30 does not exist) and only at "
+                  + "the first 01:30 (BST) on 31 October 2027. With * in the minute "
+                  + "or hour, it goes by the clock on the wall: `30 * * * *` has no "
+                  + "01:30 run on 28 March and two on 31 October.\n\n"
+                  + "A run happens never twice for the same scheduled time, unless "
+                  + "the clock itself was corrected by more than three hours (a "
+                  + "server that started with its clock far ahead): then the "
+                  + "schedule goes on from the corrected time, the times in between "
+                  + "happen again, and the event clock-corrected says so once, "
+                  + "naming them.")
           String cron,
       @Field(
               label = "Time zone",
@@ -187,12 +234,14 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               defaultValue = "\"\"",
               showWhen = "mode=cron|sun",
               help =
-                  "A time zone name such as Europe/London. Empty: the server's time zone (its"
-                      + " setting modcron.time-zone, UTC unless set; GET /server says which as"
-                      + " timeZone). Before 0.3.0, empty meant the machine's local time zone; to"
-                      + " keep that after an upgrade, set modcron.time-zone to it, or fill this"
-                      + " in. In mode sun a sun event is the same instant everywhere, so the zone"
-                      + " only decides how the times in the message and the node log are written.")
+                  "A time zone name such as Europe/London. Empty: the server's "
+                  + "time zone (its setting modcron.time-zone, UTC unless set; GET "
+                  + "/server says which as timeZone).\n\n"
+                  + "Before 0.3.0, empty meant the machine's local time zone; to "
+                  + "keep that after an upgrade, set modcron.time-zone to it, or "
+                  + "fill this in. In mode sun a sun event is the same instant "
+                  + "everywhere, so the zone only decides how the times in the "
+                  + "message and the node log are written.")
           String timeZone,
       @Field(
               label = "Run a missed run at start",
@@ -200,31 +249,34 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               defaultValue = "false",
               showWhen = "mode=cron|sun",
               help =
-                  "On: if a run fell due while the server was down (or the node was being"
-                      + " deployed), the latest such run happens once when it starts, with its own"
-                      + " scheduledAt. Off: missed runs are skipped. A deploy that changes the cron"
-                      + " expression or the time zone starts the schedule afresh, from the deploy:"
-                      + " a time the new schedule has before it (08:00 when 09:00 becomes 08:00 at"
-                      + " 10:00) is not a missed run, and the first run is the next match.")
+                  "On: if a run fell due while the server was down (or the node "
+                  + "was being deployed), the latest such run happens once when it "
+                  + "starts, with its own scheduledAt. Off: missed runs are skipped.\n\n"
+                  + "A deploy that changes the cron expression or the time zone "
+                  + "starts the schedule afresh, from the deploy: a time the new "
+                  + "schedule has before it (08:00 when 09:00 becomes 08:00 at "
+                  + "10:00) is not a missed run, and the first run is the next match.")
           Boolean runMissed,
       @Field(
               label = "Latitude",
               kind = FieldKind.NUMBER,
               showWhen = "mode=sun",
               help =
-                  "Where the sun is watched from, in decimal degrees: north is positive, south"
-                      + " negative, from -90 to 90. Empty (with Longitude empty too): the server's"
-                      + " place, its setting modcron.location. Four decimals is about 10 m and plenty. The"
-                      + " times are right to within about two minutes between 72° north and 72° south.")
+                  "Where the sun is watched from, in decimal degrees: north is "
+                  + "positive, south negative, from -90 to 90. Empty (with Longitude "
+                  + "empty too): the server's place, its setting modcron.location.\n\n"
+                  + "Four decimals is about 10 m and plenty. The times are right to "
+                  + "within about two minutes between 72° north and 72° south.")
           Double latitude,
       @Field(
               label = "Longitude",
               kind = FieldKind.NUMBER,
               showWhen = "mode=sun",
               help =
-                  "Where the sun is watched from, in decimal degrees: east is positive, west"
-                      + " negative, from -180 to 180. Empty (with Latitude empty too): the server's"
-                      + " place, its setting modcron.location. Four decimals is about 10 m and plenty.")
+                  "Where the sun is watched from, in decimal degrees: east is "
+                  + "positive, west negative, from -180 to 180. Empty (with Latitude "
+                  + "empty too): the server's place, its setting modcron.location.\n\n"
+                  + "Four decimals is about 10 m and plenty.")
           Double longitude,
       @Field(
               label = "Events",
@@ -245,14 +297,16 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               defaultValue = "[\"sunrise\",\"sunset\"]",
               showWhen = "mode=sun",
               help =
-                  "The events to run on: sunrise, sunset, civil-dawn, nautical-dawn,"
-                      + " astronomical-dawn, civil-dusk, nautical-dusk, astronomical-dusk,"
-                      + " solar-noon, evening-golden-hour-start (the sun comes down to 6° above"
-                      + " the horizon) and morning-golden-hour-end (the sun has risen to"
-                      + " 6°). Civil, nautical and astronomical twilight begin and end with the"
-                      + " sun's centre 6°, 12° and 18° below the horizon. Each event sends its own"
-                      + " message, tagged with its name. A day on which the sun never gets to the"
-                      + " event's height has no run of it; the node log says so.")
+                  "The events to run on: sunrise, sunset, civil-dawn, "
+                  + "nautical-dawn, astronomical-dawn, civil-dusk, nautical-dusk, "
+                  + "astronomical-dusk, solar-noon, evening-golden-hour-start (the "
+                  + "sun comes down to 6° above the horizon) and "
+                  + "morning-golden-hour-end (the sun has risen to 6°).\n\n"
+                  + "Civil, nautical and astronomical twilight begin and end with "
+                  + "the sun's centre 6°, 12° and 18° below the horizon. Each event "
+                  + "sends its own message, tagged with its name. A day on which the "
+                  + "sun never gets to the event's height has no run of it; the node "
+                  + "log says so.")
           List<String> events,
       @Field(
               label = "Offset (minutes)",
@@ -260,9 +314,10 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
               defaultValue = "0",
               showWhen = "mode=sun",
               help =
-                  "Minutes after the event; negative is before (-30 is 30 minutes before sunset)."
-                      + " One offset for every event chosen, from -1440 to 1440. An offset can"
-                      + " move a run across midnight.")
+                  "Minutes after the event; negative is before (-30 is 30 minutes "
+                  + "before sunset). One offset for every event chosen, from -1440 "
+                  + "to 1440.\n\n"
+                  + "An offset can move a run across midnight.")
           Integer offsetMinutes) {
 
     /** A Schedule as saved before mode sun: the five fields it had. */
