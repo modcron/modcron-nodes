@@ -41,46 +41,79 @@ import java.util.List;
     category = "triggers",
     icon = "world-download",
     description =
-        "Receives HTTP requests on a path of the server's HTTP listener for flows, like HTTP In,"
-            + " and answers each one with a stream: the bytes of a stream that reaches this node's"
-            + " stream reply connector (on top) are written to the sender as they come, flushed"
-            + " after every read, so server-sent events arrive one by one and a download of any"
-            + " size passes through without being held. Each request goes into the flow by 'out'"
-            + " as a message (method, path, pathRest, url, query, headers and body, as HTTP In"
-            + " sends it); a path ending in /* receives every path under it, so a proxy sends"
-            + " pathRest on to the upstream with HTTP Request's Path from the message; with"
-            + " Body as: stream the message has no body, and the body goes on the stream output"
-            + " 'body' as it arrives, any size, at the sender's pace (an upload to File Write)."
-            + " A body past Largest body (1024 MiB by default) is answered 413; a body the flow"
-            + " fails to take (a node refused it) is answered 502 without the flow's words (the"
-            + " node log has them); to give the sender an upstream's own answer instead (its 413,"
-            + " say), turn on HTTP Request's 'Treat other statuses as normal', so that answer"
-            + " comes back through the stream reply;"
-            + " with Body as: stream the wait for the first byte counts from the body's end. A"
-            + " proxy is HTTP Stream In → HTTP Request (Answer as: stream) → the stream reply"
-            + " connector. To answer with a plain message instead (a refusal, say), send it"
-            + " through a Stream node into the stream reply connector: its payload is the body."
-            + " The status and headers come from the stream's origin message, by the Status and"
-            + " Headers settings: by default the status and headers HTTP Request put at its result"
-            + " path. Hop-by-hop headers (Connection, Keep-Alive, Transfer-Encoding, TE, Trailer,"
-            + " Upgrade, Proxy-*) are never passed on; Content-Length only when it is the length"
-            + " the stream carries, otherwise the body is chunked. The status and headers are"
-            + " written with the first byte, so until then the sender can still be told"
-            + " otherwise: 504 when no byte comes within the wait for the first byte; 502 when"
-            + " the stream fails before its first byte; 503 when the server has no room for"
-            + " another streamed answer (the words say how many it holds; the server setting"
-            + " modcron.connections.memory raises it); 500 when the status is not a number from"
-            + " 200 to 599 or the headers are not an object, as HTTP In answers (the node log"
-            + " says why). After the first byte a stream that stops"
-            + " moving is ended by the stream idle time (the server setting streamIdleSeconds),"
-            + " and a stream that fails cuts the connection with no clean end, so the sender"
-            + " never takes a part for the whole. A sender that hangs up takes the stream down,"
-            + " and its source is told (HTTP Request stops reading the upstream answer). The"
-            + " output done says how each request ended. A path and method belong to one node,"
-            + " of this type or HTTP In. While the node is disabled, being reset or redeployed,"
-            + " its path answers 503. Simulating streams nothing: a trigger is not simulated,"
-            + " and a simulated HTTP Request or Stream node shows what it would send without"
-            + " opening its stream. A trigger has no error output.")
+        
+        """
+        Receives HTTP requests on a path of the server's HTTP listener for flows, like HTTP In, \
+        and answers each one with a stream: the bytes of a stream that reaches this node's stream \
+        reply connector (on top) are written to the sender as they come, flushed after every read,\
+         so server-sent events arrive one by one and a download of any size passes through without\
+         being held. Each request goes into the flow by `out` as a message. A trigger has no error\
+         output.
+
+        ## Input
+
+        Each request goes into the flow by `out` as a message (`method`, `path`, `pathRest`, \
+        `url`, `query`, `headers` and `body`, as HTTP In sends it). A path ending in `/*` receives\
+         every path under it, so a proxy sends `pathRest` on to the upstream with HTTP Request's \
+        Path from the message.
+
+        With Body as: stream the message has no body, and the body goes on the stream output \
+        `body` as it arrives, any size, at the sender's pace (an upload to File Write).
+
+        ## Output
+
+        The answer is the stream reaching the stream reply connector. The status and headers come \
+        from the stream's origin message, by the Status and Headers settings: by default the \
+        status and headers HTTP Request put at its result path.
+
+        - Hop-by-hop headers (Connection, Keep-Alive, Transfer-Encoding, TE, Trailer, Upgrade, \
+        Proxy-*) are never passed on.
+        - Content-Length is passed on only when it is the length the stream carries, otherwise the\
+         body is chunked.
+
+        To answer with a plain message instead (a refusal, say), send it through a Stream node \
+        into the stream reply connector: its payload is the body. The output `done` says how each \
+        request ended.
+
+        ## Limits
+
+        - A body past Largest body (1024 MB by default) is answered 413.
+        - After the first byte a stream that stops moving is ended by the stream idle time (the \
+        server setting `streamIdleSeconds`).
+        - The server has room for a limited number of streamed answers at once; the server setting\
+         `modcron.connections.memory` raises it.
+
+        ## Errors
+
+        The status and headers are written with the first byte, so until then the sender can still\
+         be told otherwise:
+
+        - 504 when no byte comes within the wait for the first byte;
+        - 502 when the stream fails before its first byte;
+        - 503 when the server has no room for another streamed answer (the words say how many it \
+        holds);
+        - 500 when the status is not a number from 200 to 599 or the headers are not an object, as\
+         HTTP In answers (the node log says why).
+
+        Other cases:
+
+        - A body the flow fails to take (a node refused it) is answered 502 without the flow's \
+        words (the node log has them). To give the sender an upstream's own answer instead (its \
+        413, say), turn on HTTP Request's 'Treat other statuses as normal', so that answer comes \
+        back through the stream reply. With Body as: stream the wait for the first byte counts \
+        from the body's end.
+        - A stream that fails after the first byte cuts the HTTP connection with no clean end, so the \
+        sender never takes a part for the whole.
+        - A sender that hangs up takes the stream down, and its source is told (HTTP Request stops\
+         reading the upstream answer).
+        - While the node is disabled, being reset or redeployed, its path answers 503.
+
+        ## Good to know
+
+        - A proxy is HTTP Stream In → HTTP Request (Answer as: stream) → the stream reply connector.
+        - A path and method belong to one node, of this type or HTTP In.
+        - Simulating streams nothing: a trigger is not simulated, and a simulated HTTP Request or \
+        Stream node shows what it would send without opening its stream.""")
 public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
 
   public record Config(
@@ -89,10 +122,30 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
               kind = FieldKind.TEXT,
               required = true,
               help =
-                  "The path, for example /download. On the default listener it follows"
-                      + " /hooks/<namespace id>; on any other listener it is the whole path. A path"
-                      + " and method belong to one node, of this type or HTTP In."
-                      + ListenPaths.MATCHING_HELP)
+                  """
+                  The path, for example /download. On the default listener it follows \
+                  /hooks/<namespace id>; on any other listener it is the whole path.
+
+                  A path and method belong to one node, of this type or HTTP In.
+
+                  A path ending in /* is a wildcard: /api/* receives /api and every path under it \
+                  (/api/orders/7), and the message's payload.pathRest holds the rest after the \
+                  prefix, with its leading slash and its encoding as sent (/orders/7; empty for \
+                  /api itself; a trailing slash is kept). A proxy sends it on with HTTP Request's \
+                  Path from the message set to payload.pathRest (not in the URL template, where \
+                  {{...}} would encode / as %2F).
+
+                  An exact path on another node wins over a wildcard, and a longer prefix wins \
+                  over a shorter one (/api/orders/* over /api/*).
+
+                  A request whose path has an empty, '.' or '..' segment (/api//x, /api/../x, also\
+                   with ;params such as ..;, and more than one trailing slash) or an encoded slash\
+                   (%2F) is refused with 400, never normalised, so it never leaves its prefix.
+
+                  payload.url is the whole URL as the request reached the listener: the scheme is \
+                  the listener's own and the host is the request's Host header: behind a reverse \
+                  proxy that is the proxy's request to the server, as X-Forwarded-* headers are \
+                  not applied (they are in payload.headers).""")
           String path,
       @Field(
               label = "Method",
@@ -117,10 +170,11 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "30",
               help =
-                  "How long the sender waits for the first byte of the answer; then it gets 504."
-                      + " After the first byte the stream idle time applies instead (the server"
-                      + " setting streamIdleSeconds): a stream that brings nothing for that long is"
-                      + " ended.")
+                  """
+                  How long the sender waits for the first byte of the answer; then it gets 504.
+
+                  After the first byte the stream idle time applies instead (the server setting \
+                  streamIdleSeconds): a stream that brings nothing for that long is ended.""")
           Integer waitSeconds,
       @Field(
               label = "Status",
@@ -139,13 +193,17 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
               defaultValue = "\"{{payload.headers}}\"",
               templates = true,
               help =
-                  "The headers of the answer: a {{path}} to an object of names and values in the"
-                      + " stream's origin message, by default where HTTP Request put them (its"
-                      + " result path, payload). A value that is a list is sent as that header"
-                      + " repeated (Set-Cookie). To change them, set fields on the message before"
-                      + " HTTP Request and name them here: once the stream has started its origin"
-                      + " is fixed. Empty sends only Content-Type (from the stream when known)."
-                      + " Headers that are not an object answer the sender 500.")
+                  """
+                  The headers of the answer: a {{path}} to an object of names and values in the \
+                  stream's origin message, by default where HTTP Request put them (its result \
+                  path, payload).
+
+                  A value that is a list is sent as that header repeated (Set-Cookie).
+
+                  To change them, set fields on the message before HTTP Request and name them \
+                  here: once the stream has started its origin is fixed. Empty sends only \
+                  Content-Type (from the stream when known). Headers that are not an object answer\
+                   the sender 500.""")
           String headers,
       @Field(
               label = "Body as",
@@ -153,22 +211,28 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
               options = {"message", "stream"},
               defaultValue = "\"message\"",
               help =
-                  "message: the request's body in the message on 'out', as HTTP In puts it (up to"
-                      + " the listener's largest body). stream: the message on 'out' has no body,"
-                      + " and the body goes on the stream output 'body' as it arrives, any size, at"
-                      + " the sender's pace (an upload to File Write, or on to HTTP Request).")
+                  """
+                  - message: the request's body in the message on 'out', as HTTP In puts it (up to\
+                   the listener's largest body).
+                  - stream: the message on 'out' has no body, and the body goes on the stream \
+                  output 'body' as it arrives, any size, at the sender's pace (an upload to File \
+                  Write, or on to HTTP Request).""")
           String bodyAs,
       @Field(
-              label = "Largest body (MiB)",
+              label = "Largest body (MB)",
               kind = FieldKind.NUMBER,
               defaultValue = "1024",
               showWhen = "bodyAs=stream",
               help =
-                  "The largest request body taken as a stream, in MiB, counted as it arrives."
-                      + " Empty: no limit, which the operator chooses knowing that any sender"
-                      + " reaching the path may then send as much as it likes. A body declared larger is answered 413 at once and"
-                      + " nothing goes into the flow; a body that runs past it fails its stream,"
-                      + " and the sender gets 413 unless it was answered already.")
+                  """
+                  The largest request body taken as a stream, in MB, counted as it arrives.
+
+                  Empty: no limit, which the operator chooses knowing that any sender reaching the\
+                   path may then send as much as it likes.
+
+                  A body declared larger is answered 413 at once and nothing goes into the flow; a\
+                   body that runs past it fails its stream, and the sender gets 413 unless it was \
+                  answered already.""")
           Integer maxBodyMib) {
 
     Config(String path, String method, Integer waitSeconds) {
