@@ -45,27 +45,61 @@ import tools.jackson.databind.node.JsonNodeFactory;
     icon = "transform",
     simulateSafe = true,
     description =
-        "Encodes or decodes the value at a path and writes the result to the same path or to"
-            + " another one. Operations: base64, base64url (no padding when encoding), hex and URL"
-            + " encoding and decoding of text; JSON text to value and value to JSON text; UTF-8"
-            + " text to attachment and back; base64 text to attachment and back; upper case,"
-            + " lower case and trim; Markdown to HTML. Encoding and decoding work on UTF-8 text."
-            + " Markdown to HTML follows CommonMark with GitHub's tables and strikethrough"
-            + " (commonmark-java); HTML written in the Markdown is shown as text unless Allow raw"
-            + " HTML is on, and a text of more than "
+        """
+        Encodes or decodes the value at a path and writes the result to the same path or to \
+        another one. Nothing is changed except the target (and, for the attachment operations, \
+        one attachment).
+
+        ## What it does
+
+        Operations:
+
+        - base64, base64url (no padding when encoding), hex and URL encoding and decoding of text;
+        - JSON text to value and value to JSON text;
+        - UTF-8 text to attachment and back;
+        - base64 text to attachment and back;
+        - upper case, lower case and trim;
+        - Markdown to HTML.
+
+        Encoding and decoding work on UTF-8 text.
+
+        Markdown to HTML follows CommonMark with GitHub's tables and strikethrough \
+        (commonmark-java); HTML written in the Markdown is shown as text unless Allow raw HTML \
+        is on.
+
+        ## Limits
+
+        A text of more than\s"""
             + Markdown.MAX_CHARS_TEXT
-            + " characters is refused. Nothing is changed"
-            + " except the target (and, for the attachment operations, one attachment). These"
-            + " leave by the error output, with the message unchanged: the source path holds no"
-            + " value; the value is not text where text is needed; the input is not valid for the"
-            + " operation (bad base64, odd-length hex, bad percent escape, invalid JSON, decoded"
-            + " bytes that are not UTF-8 text); the named attachment is missing; the target cannot"
-            + " be written; the server has no working memory for the work now (the words say how"
-            + " much it needs). JSON text to value needs "
+            + """
+         characters is refused in Markdown to HTML.
+
+        JSON text to value needs many times the size of the text in working memory: \
+        """
             + Json.SIZES_HELP
-            + " (on a 128 MB server, about 1 to 1.5 MiB of small records)."
-            + WorkWait.HELP
-            + " It is safe to simulate.")
+            + """
+         (on a 128 MB server, about 1 to 1.5 MB of small records).
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        These leave by the error output, with the message unchanged:
+
+        - the source path holds no value;
+        - the value is not text where text is needed;
+        - the input is not valid for the operation (bad base64, odd-length hex, bad percent \
+        escape, invalid JSON, decoded bytes that are not UTF-8 text);
+        - the named attachment is missing;
+        - the target cannot be written;
+        - the server has no working memory for the work now (the words say how much it needs).
+
+        ## Good to know
+
+        It is safe to simulate.""")
 public class Transform implements ProcessNode<Transform.Config> {
 
   public record Config(
@@ -104,16 +138,17 @@ public class Transform implements ProcessNode<Transform.Config> {
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
               help =
-                  "Where the value to transform is. A message that came by an error output has"
-                      + " its error text at error.what. Not used by attachment-to-text and"
-                      + " attachment-to-base64, which read the attachment named below.")
+                  "Where the value to transform is. Not used by attachment-to-text and"
+                      + " attachment-to-base64, which read the attachment named below."
+                      + "\n\nA message that came by an error output has its error text at"
+                      + " error.what.")
           String sourcePath,
       @Field(
               label = "Target path",
               kind = FieldKind.PATH,
               help =
-                  "Where to write the result. Leave empty to write back to the source path. Only"
-                      + " payload, tags and priority can be written. Not used by"
+                  "Where to write the result. Leave empty to write back to the source path."
+                      + "\n\nOnly payload, tags and priority can be written. Not used by"
                       + " text-to-attachment and base64-to-attachment, which write the attachment"
                       + " named below.")
           String targetPath,
@@ -142,7 +177,7 @@ public class Transform implements ProcessNode<Transform.Config> {
                   "Off (the default): HTML written in the Markdown is shown as text, and link and"
                       + " image addresses other than http, https and mailto (and data, for images)"
                       + " are left empty (links get rel=\"nofollow\"). On: HTML in the Markdown goes"
-                      + " into the result as it is, scripts and all. Turn it on only for Markdown you"
+                      + " into the result as it is, scripts and all.\n\nTurn it on only for Markdown you"
                       + " wrote yourself, never for text from outside (a chat message, a web form, an"
                       + " AI reply) when the HTML is shown in a browser or sent as mail.")
           Boolean allowHtml) {
