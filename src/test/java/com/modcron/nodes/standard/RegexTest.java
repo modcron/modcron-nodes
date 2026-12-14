@@ -56,9 +56,13 @@ class RegexTest {
   static String testOutput(String text, Object... kv) {
     try (var h = node(config(kv))) {
       h.send(text(text), Set.of(), null);
-      for (String o : List.of("matched", "not-matched")) {
-        var m = h.poll(o, Duration.ofSeconds(5));
-        if (m != null) return o;
+      // both outputs in turn, up to 10 s in all: waiting 5 s on "matched" first made every
+      // not-matched case take 5 s
+      long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      while (System.nanoTime() < end) {
+        for (String o : List.of("matched", "not-matched")) {
+          if (h.poll(o, Duration.ofMillis(20)) != null) return o;
+        }
       }
       return "nothing";
     }
