@@ -22,10 +22,13 @@ import java.time.Duration;
  */
 final class WorkWait {
   /** For a node's help: what a large page, file or document may meet. */
-  static final String HELP =
-      " A large page, file or document may wait for working memory while other nodes hold it, up"
+  static final String PARAGRAPH =
+      "A large page, file or document may wait for working memory while other nodes hold it, up"
           + " to 30 seconds or the node's time limit if that is shorter; then it goes to the error"
           + " output in words.";
+
+  /** The same, to follow a sentence in a description that is one run of text. */
+  static final String HELP = " " + PARAGRAPH;
 
   /** The longest wait asked for; the engine shortens it to the node's time limit. */
   static final Duration WAIT = Duration.ofSeconds(30); // keep in step with HELP

@@ -30,26 +30,54 @@ import tools.jackson.databind.ObjectReader;
     category = "logic",
     icon = "template",
     description =
-        "Makes a text from the message: Text is written with {{path}} where a value of the"
-            + " message goes, and the result is written at Write to (payload by default). The"
-            + " rules are those of every {{path}} field: a text value is inserted as it is, any"
-            + " other value as JSON (a list as [\"tea\",\"cake\"], an object as {\"a\":1}), and \\{{"
-            + " writes {{ itself. A path that is not in the message, or holds null, is inserted"
-            + " as nothing, without a warning: check the result with Simulate. Example: Text"
-            + " 'Hello {{payload.name}}, your order of {{payload.items}} is on its way.' With"
-            + " Result JSON the text is read as JSON and the value is written: Template (Result"
-            + " JSON, Text {\"order\": {{payload.id}}, \"items\": {{payload.items}}}) then HTTP"
-            + " Request with Body {{payload}} sends that JSON. A text value is inserted without"
-            + " quotes and nothing in it is escaped, so put a text in quotes yourself, and a"
-            + " quote, backslash or line break in it makes JSON that is not valid. The rendered"
-            + " text may be at most 1 MiB in UTF-8, and the server reserves working memory for"
-            + " it first. Goes to the error output in words, with the message unchanged: with"
-            + " Result JSON, a text that is not valid JSON (with the line, column and the text"
-            + " around the place); a rendered text over 1 MiB (nothing is built); no working"
-            + " memory for it (in the server's words); a Write to that cannot be written. It"
-            + " changes only the message, so it is safe to simulate: Simulate shows the result,"
-            + " and the rendered text in the node log."
-            + WorkWait.HELP,
+        """
+        Makes a text from the message: Text is written with `{{path}}` where a value of the \
+        message goes, and the result is written at Write to (payload by default). With Result \
+        JSON the text is read as JSON and the value is written.
+
+        ## What it does
+
+        The rules are those of every `{{path}}` field:
+
+        - a text value is inserted as it is;
+        - any other value is inserted as JSON (a list as `["tea","cake"]`, an object as \
+        `{"a":1}`);
+        - `\\{{` writes `{{` itself;
+        - a path that is not in the message, or holds null, is inserted as nothing, without a \
+        warning: check the result with Simulate.
+
+        Example: Text 'Hello {{payload.name}}, your order of {{payload.items}} is on its way.'
+
+        With Result JSON: Template (Result JSON, Text `{"order": {{payload.id}}, "items": \
+        {{payload.items}}}`) then HTTP Request with Body `{{payload}}` sends that JSON.
+
+        ## Limits
+
+        A rendered text over 1 MB is refused. It may be at most 1 MB in UTF-8, and the server \
+        reserves working memory for it first.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        These go to the error output in words, with the message unchanged:
+
+        - with Result JSON, a text that is not valid JSON (with the line, column and the text \
+        around the place);
+        - a rendered text over 1 MB (nothing is built);
+        - no working memory for it (in the server's words);
+        - a Write to that cannot be written.
+
+        ## Good to know
+
+        It changes only the message, so it is safe to simulate: Simulate shows the result, and \
+        the rendered text in the node log.
+
+        A text value is inserted without quotes and nothing in it is escaped, so put a text in \
+        quotes yourself, and a quote, backslash or line break in it makes JSON that is not valid.""",
     simulateSafe = true)
 public class Template implements ProcessNode<Template.Config> {
   /** The longest rendered text, in bytes of UTF-8. */
@@ -75,7 +103,7 @@ public class Template implements ProcessNode<Template.Config> {
               kind = FieldKind.MULTILINE,
               templates = true,
               help =
-                  "The text to make, over as many lines as you like. {{path}} inserts the value"
+                  "The text to make, over as many lines as you like.\n\n{{path}} inserts the value"
                       + " at the path: text as it is, other values as JSON, a missing path or"
                       + " null as nothing. \\{{ writes {{ itself.")
           String text,
