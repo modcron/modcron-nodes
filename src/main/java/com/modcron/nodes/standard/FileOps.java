@@ -28,33 +28,55 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "file",
     simulateSafe = true,
     description =
-        "Renames, moves, copies or deletes a file, or lists a folder, in the server's file areas."
-            + " Files are named by an area and a path, such as files:in/a.csv, or by a whole path"
-            + " from the root where the server allows any path; a path may come from the message"
-            + " with {{...}} and is checked when it is used: one leading out of its area with '..',"
-            + " an absolute path where the server does not allow it, and a link that leads out are"
-            + " refused in words. 'move' renames a file or moves it to another folder or area"
-            + " (a folder moves with what is in it, within one disk); 'copy' makes a second file,"
-            + " reading and writing in pieces, so a file of any size is copied in little memory (a"
-            + " folder is not copied); 'delete' removes one file or one empty folder, never a folder"
-            + " with things in it; 'list' lists a folder's names, sizes and times, at most 'Most"
-            + " entries' (up to 1,000) from 'After'. If the target exists: 'fail' (the default)"
-            + " changes nothing and goes to the error output, saying so; 'number' keeps both,"
-            + " naming the new file 'a (1).csv', 'a (2).csv'; 'replace' puts the new file in place of the old"
-            + " in one step (the old one stays whole until the new one is complete; see its help),"
-            + " never onto the same file."
-            + " A folder is not copied. A file a stream is writing cannot be moved, copied or deleted, and"
-            + " nothing is copied onto it: it fails in words, naming the writer; wait for the"
-            + " writer's 'ended'. A copy is whole or not at all. The message goes on by 'out'"
-            + " with payload.file = {area, path, size, operation, from}: the file as it is"
-            + " afterwards (for delete, the one removed), operation 'moved', 'copied' or 'deleted'"
-            + " and, for move and copy, 'from' the file it was; for list, payload.list = {area,"
-            + " path, entries: [{name, kind, size, modified}], next} where 'next' is the name to"
-            + " give 'After' for the next page (null at the end). Simulate changes nothing: the"
-            + " message goes on with"
-            + " payload.file.simulated = true and operation 'move', 'copy' or 'delete', after"
-            + " the same checks, naming the path it would use; list lists as usual. Every failure"
-            + " goes to the error output in words, naming the file.")
+        
+        """
+        Renames, moves, copies or deletes a file, or lists a folder, in the server's file areas. \
+        Files are named by an area and a path, such as `files:in/a.csv`, or by a whole path from \
+        the root where the server allows any path. A path may come from the message with `{{...}}`\
+         and is checked when it is used. Simulate changes nothing, so it is safe to simulate.
+
+        ## Input
+
+        A path is checked when it is used: one leading out of its area with `..`, an absolute path\
+         where the server does not allow it, and a link that leads out are refused in words.
+
+        The operation:
+
+        - 'move' renames a file or moves it to another folder or area (a folder moves with what is\
+         in it, within one disk);
+        - 'copy' makes a second file, reading and writing in pieces, so a file of any size is \
+        copied in little memory (a folder is not copied); a copy is all or nothing;
+        - 'delete' removes one file or one empty folder, never a folder with things in it;
+        - 'list' lists a folder's names, sizes and times, at most 'Most entries' (up to 1,000) \
+        from 'After'.
+
+        If the target exists:
+
+        - 'fail' (the default) changes nothing and goes to the error output, saying so;
+        - 'number' keeps both, naming the new file 'a (1).csv', 'a (2).csv';
+        - 'replace' puts the new file in place of the old in one step (the old one stays whole \
+        until the new one is complete; see its help), never onto the same file.
+
+        ## Output
+
+        The message goes on by `out` with `payload.file` = `{area, path, size, operation, from}`: \
+        the file as it is afterwards (for delete, the one removed), operation 'moved', 'copied' or\
+         'deleted' and, for move and copy, 'from' the file it was.
+
+        For list, `payload.list` = `{area, path, entries: [{name, kind, size, modified}], next}` \
+        where 'next' is the name to give 'After' for the next page (null at the end).
+
+        ## Errors
+
+        Every failure goes to the error output in words, naming the file. A file a stream is \
+        writing cannot be moved, copied or deleted, and nothing is copied onto it: it fails in \
+        words, naming the writer; wait for the writer's 'ended'.
+
+        ## Good to know
+
+        Simulate changes nothing: the message goes on with `payload.file.simulated` = true and \
+        operation 'move', 'copy' or 'delete', after the same checks, naming the path it would use;\
+         list lists as usual.""")
 public class FileOps implements ProcessNode<FileOps.Config> {
   static final int MAX_ENTRIES = 1_000;
   static final int DEFAULT_ENTRIES = 100;
@@ -69,9 +91,11 @@ public class FileOps implements ProcessNode<FileOps.Config> {
               options = {"move", "copy", "delete", "list"},
               defaultValue = "\"move\"",
               help =
-                  "move: rename a file or move it to another folder or area. copy: make a second"
-                      + " file. delete: remove a file or an empty folder (never one with things in"
-                      + " it). list: the names, sizes and times in a folder.")
+                  """
+                  - move: rename a file or move it to another folder or area.
+                  - copy: make a second file.
+                  - delete: remove a file or an empty folder (never one with things in it).
+                  - list: the names, sizes and times in a folder.""")
           String operation,
       @Field(
               label = "File",
@@ -79,11 +103,16 @@ public class FileOps implements ProcessNode<FileOps.Config> {
               required = true,
               templates = true,
               help =
-                  "The file or folder to work on: an area and a path, such as files:in/a.csv; a"
-                      + " whole path from the root, such as /mnt/x/a.csv, where the server allows"
-                      + " any path. For list, the folder. The path may contain {{path}} templates,"
-                      + " such as files:in/{{payload.name}}; it is checked when it is used, and one"
-                      + " leading out of the area goes to the error output.")
+                  """
+                  The file or folder to work on: an area and a path, such as files:in/a.csv; a \
+                  whole path from the root, such as /mnt/x/a.csv, where the server allows any \
+                  path.
+
+                  For list, the folder.
+
+                  The path may contain {{path}} templates, such as files:in/{{payload.name}}; it \
+                  is checked when it is used, and one leading out of the area goes to the error \
+                  output.""")
           String file,
       @Field(
               label = "To",
@@ -91,9 +120,11 @@ public class FileOps implements ProcessNode<FileOps.Config> {
               templates = true,
               showWhen = "operation=move|copy",
               help =
-                  "Where it goes, the whole new name: files:archive/a.csv. To rename a file, give"
-                      + " the same folder and a new name. A file may go to another area this flow"
-                      + " may use. It must name a file, not a folder.")
+                  """
+                  Where it goes, the whole new name: files:archive/a.csv.
+
+                  To rename a file, give the same folder and a new name. A file may go to another \
+                  area this flow may use. It must name a file, not a folder.""")
           String to,
       @Field(
               label = "If the target exists",
@@ -102,17 +133,19 @@ public class FileOps implements ProcessNode<FileOps.Config> {
               defaultValue = "\"fail\"",
               showWhen = "operation=move|copy",
               help =
-                  "fail: nothing is changed and the message goes to the error output. number:"
-                      + " keep both; the new file is called 'a (1).csv', or the next number free."
-                      + " The payload says the path used. replace: the file there is replaced by"
-                      + " the new one in one step: the new file is written beside the old one and"
-                      + " renamed over it, so the old file stays whole until the new one is complete"
-                      + " and a reader finds one or the other, never none. If it fails, the old file"
-                      + " is as it was. Never onto the same file, a folder or a file a stream is"
-                      + " writing, and a folder never replaces a file. On a disk without hard links"
-                      + " (some network or FAT disks) a move or copy to a new name checks that the"
-                      + " name is free and then renames; only two servers sharing the folder could"
-                      + " race that.")
+                  """
+                  - fail: nothing is changed and the message goes to the error output.
+                  - number: keep both; the new file is called 'a (1).csv', or the next number \
+                  free. The payload says the path used.
+                  - replace: the file there is replaced by the new one in one step: the new file \
+                  is written beside the old one and renamed over it, so the old file stays whole \
+                  until the new one is complete and a reader finds one or the other, never none. \
+                  If it fails, the old file is as it was. Never onto the same file, a folder or a \
+                  file a stream is writing, and a folder never replaces a file.
+
+                  On a disk without hard links (some network or FAT disks) a move or copy to a new\
+                   name checks that the name is free and then renames; only two servers sharing \
+                  the folder could race that.""")
           String ifExists,
       @Field(
               label = "Make folders",
