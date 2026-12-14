@@ -153,7 +153,7 @@ class MqttStopTimingTest {
     // each client kept Paho's three threads (Call, Rec, Snd) and its socket for good: close()
     // refuses while a connect is in progress, and nothing else stopped them
     try (var broker = new Hanging()) {
-      for (int round = 1; round <= 5; round++) {
+      for (int round = 1; round <= FullRun.rounds(5); round++) { // 5 in a full run, 1 in the quick run
         int from = broker.held.size();
         List<MqttShared.Link> links = new ArrayList<>();
         for (int i = 0; i < 10; i++)
@@ -181,7 +181,7 @@ class MqttStopTimingTest {
     // stopped at once after open(), while Paho's connect thread (MQTT Con)
     // may still be starting the receiver, and with the stop's interrupt on the closing thread
     try (var broker = new Hanging()) {
-      for (int round = 1; round <= 5; round++) {
+      for (int round = 1; round <= FullRun.rounds(5); round++) { // 5 in a full run, 1 in the quick run
         List<MqttShared.Link> links = new ArrayList<>();
         for (int i = 0; i < 10; i++)
           links.add(
