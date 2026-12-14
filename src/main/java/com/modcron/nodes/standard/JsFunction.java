@@ -7,6 +7,7 @@ import com.modcron.node.DraftView;
 import com.modcron.node.ErrorRecord;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.Snippet;
 import com.modcron.node.Hop;
 import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
@@ -220,6 +221,102 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               required = true,
               defaultValue = "\"return message;\"",
               newNodeValue = STARTING_SCRIPT_JSON,
+              reference = JsFunctionReference.TEXT,
+              snippets = {
+              @Snippet(
+                  label = "Read a payload value, with a fallback",
+                  group = "Message",
+                  code = "const name = message.payload?.name ?? 'unknown';\n"),
+              @Snippet(
+                  label = "Add a tag",
+                  group = "Message",
+                  code = "message.tags.push('checked');\n"),
+              @Snippet(
+                  label = "Send to one named output",
+                  group = "Outputs",
+                  code = "return [['out', message]];\n"),
+              @Snippet(
+                  label = "Send to several outputs",
+                  group = "Outputs",
+                  code = "return [['out', message], ['other', message]];\n"),
+              @Snippet(
+                  label = "Send a copy to every output",
+                  group = "Outputs",
+                  code = "const outputs = ['out', 'other'];\nreturn outputs.map((name) => [name, message]);\n"),
+              @Snippet(
+                  label = "Send nothing",
+                  group = "Outputs",
+                  code = "return null;\n"),
+              @Snippet(
+                  label = "Get a node context value",
+                  group = "Context",
+                  code = "const count = context.node.get('count') ?? 0;\n"),
+              @Snippet(
+                  label = "Set a node context value",
+                  group = "Context",
+                  code = "context.node.set('last', message.payload);\n"),
+              @Snippet(
+                  label = "Get a flow context value",
+                  group = "Context",
+                  code = "const shared = context.flow.get('shared') ?? null;\n"),
+              @Snippet(
+                  label = "Set a flow context value",
+                  group = "Context",
+                  code = "context.flow.set('shared', message.payload);\n"),
+              @Snippet(
+                  label = "Count in node context",
+                  group = "Context",
+                  code = "const count = context.node.update('count', (n) => (n ?? 0) + 1);\n"),
+              @Snippet(
+                  label = "Catch ContextFull",
+                  group = "Context",
+                  code = """
+                try {
+                  context.node.set('last', message.payload);
+                } catch (e) {
+                  if (e.name !== 'ContextFull') throw e;
+                  log.warn('The node context is full: ' + e.message);
+                }
+                """),
+              @Snippet(
+                  label = "Get the previous hop's payload",
+                  group = "History",
+                  code = """
+                const hop = message.previous(1);
+                const before = hop && !hop.payloadNotKept ? hop.payload : null;
+                """),
+              @Snippet(
+                  label = "Get the payload from a named node",
+                  group = "History",
+                  code = """
+                const named = message.previousByName('Fetch');
+                const fetched = named && !named.payloadNotKept ? named.payload : null;
+                """),
+              @Snippet(
+                  label = "Log info with a value",
+                  group = "Log",
+                  code = "log.info('payload: ' + JSON.stringify(message.payload));\n"),
+              @Snippet(
+                  label = "Get a record",
+                  group = "Stores",
+                  code = "const order = store('orders').get('order-1');\n"),
+              @Snippet(
+                  label = "Put a record that is forgotten after 30 days",
+                  group = "Stores",
+                  code = "store('orders').put('order-1', message.payload, { forgetAfter: '30d' });\n"),
+              @Snippet(
+                  label = "Find records where a field has a value",
+                  group = "Stores",
+                  code = "const open = store('orders').find({ where: { status: 'open' }, limit: 10 });\n"),
+              @Snippet(
+                  label = "Throw to the error output with words",
+                  group = "Errors",
+                  code = "throw new Error('The payload has no name');\n"),
+              @Snippet(
+                  label = "Read the error on a message",
+                  group = "Errors",
+                  code = "const why = message.error ? message.error.what : null;\n"),
+              },
               help =
                   """
                   The body of a function (`message`, `context`, `log`). Return the message, an \

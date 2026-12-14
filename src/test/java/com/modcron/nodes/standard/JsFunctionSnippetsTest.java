@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.modcron.node.Context;
 import com.modcron.node.ErrorRecord;
 import com.modcron.node.Hop;
+import com.modcron.node.Snippet;
 import com.modcron.node.NodeError;
 import com.modcron.testing.NodeHarness;
 import java.time.Duration;
@@ -27,8 +28,12 @@ class JsFunctionSnippetsTest {
   static final Duration SOON = Duration.ofSeconds(10);
   static final Duration QUIET = Duration.ofMillis(300);
 
+  /** The snippets the Code field carries, as the editor's Insert menu gets them. */
+  static final List<Snippet> ALL =
+      List.of(JsFunctionStartingScriptTest.codeField().snippets());
+
   static String snippet(String label) {
-    return JsFunctionSnippets.ALL.stream()
+    return ALL.stream()
         .filter(s -> s.label().equals(label))
         .findFirst()
         .orElseThrow(() -> new AssertionError("no snippet labelled " + label))
@@ -90,17 +95,24 @@ class JsFunctionSnippetsTest {
 
   @Test
   void theListIsAtMostTwentyAndEveryEntryIsComplete() {
-    var items = JsFunctionSnippets.ALL;
+    var items = ALL;
     assertThat(items).hasSizeLessThanOrEqualTo(20);
-    assertThat(items.stream().map(JsFunctionSnippets.Item::label).distinct().count())
+    assertThat(items.stream().map(Snippet::label).distinct().count())
         .as("labels are unique")
         .isEqualTo(items.size());
     for (var s : items) {
       assertThat(s.label()).isNotBlank();
       assertThat(s.code()).isNotBlank().endsWith("\n");
     }
-    assertThat(items.stream().map(JsFunctionSnippets.Item::group).distinct().toList())
+    assertThat(items.stream().map(Snippet::group).distinct().toList())
         .containsExactly("Message", "Outputs", "Context", "History", "Log", "Stores", "Errors");
+  }
+
+  @Test
+  void theCodeFieldCarriesTheReference() {
+    assertThat(JsFunctionStartingScriptTest.codeField().reference())
+        .isEqualTo(JsFunctionReference.TEXT)
+        .isNotBlank();
   }
 
   /** Each label is read by a test below; this names them, so a new snippet cannot go unrun. */
@@ -130,7 +142,7 @@ class JsFunctionSnippetsTest {
 
   @Test
   void everySnippetHasATestAndEveryTestHasASnippet() {
-    assertThat(JsFunctionSnippets.ALL.stream().map(JsFunctionSnippets.Item::label).toList())
+    assertThat(ALL.stream().map(Snippet::label).toList())
         .containsExactlyInAnyOrderElementsOf(COVERED);
   }
 
