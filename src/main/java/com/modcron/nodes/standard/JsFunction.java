@@ -809,6 +809,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     volatile org.graalvm.polyglot.Context check;
     volatile Realm realm;
 
+    /** Set when the warm-up's realm was built and ran its made-up message (for tests). */
+    volatile boolean primed;
+
+    /** What ended the warm-up early, if anything did (for tests). */
+    volatile Throwable failure;
+
     void start() {
       try {
         Thread t = Thread.ofPlatform().daemon().name("modcron-js-warmup").unstarted(this::run);
@@ -900,28 +906,23 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           checkWarmed.countDown();
         }
         if (cancelled) return;
-        // Then a realm made and used as a message's is.
-        Realm r = new Realm(scripting, java.time.ZoneOffset.UTC);
+        // Then a realm made as a message's is, which runs a made-up message through it.
+        Realm r =
+            new Realm(
+                scripting,
+                java.time.ZoneOffset.UTC,
+                c -> {
+                  check = c; // a stop closes it
+                  if (cancelled) {
+                    c.close(true);
+                  }
+                });
         realm = r;
-        ScheduledFuture<?> cut =
-            scripting.watchdog().schedule(r::close, WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
-        try {
-          if (!cancelled) {
-            ProxyExecutable none = args -> null;
-            r.run.execute(
-                r.function("return message;"),
-                "{\"id\":\"w\",\"payload\":null,\"tags\":[],\"priority\":0,\"error\":null}",
-                none,
-                none,
-                none,
-                "r:");
-          }
-        } finally {
-          cut.cancel(false);
-          r.close();
-        }
-      } catch (RuntimeException | LinkageError ignored) {
-        // Only a head start.
+        primed = true;
+        r.close();
+      } catch (RuntimeException | LinkageError e) {
+        // Only a head start: kept for tests, so a warm-up that warms nothing is seen.
+        failure = e;
       } finally {
         try {
           if (scripting != null) {
@@ -969,6 +970,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static boolean warmUpBegunOrEnded() {
     WarmUp w = warmUp;
     return w.begun || w.warmed.getCount() == 0;
+  }
+
+  /** The latest warm-up, for tests. */
+  static WarmUp currentWarmUp() {
+    return warmUp;
   }
 
   /** Starts a new warm-up as the plugin's load does (for tests). */
@@ -1470,14 +1476,56 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    */
   static volatile long realmIdleMillis = 60_000;
 
-  /** Run when a realm has been built, before any message uses it: a test makes it slow. */
+  /**
+   * Run when a realm has been built and set up, within its bound and before any message uses it: a
+   * test makes it slow.
+   */
   static volatile Runnable realmBuilt;
+
+  /**
+   * How long building and setting up a realm, and compiling the node's code in it, may take: the
+   * script's time limit does not count it, but a server too busy to do it in this time refuses the
+   * message in words. Not a setting; a test lowers it.
+   */
+  static volatile long realmStartMillis = 30_000;
+
+  /** Run when the node's code has been compiled, before the time limit starts: a test makes it slow. */
+  static volatile Runnable codeCompiled;
+
+  /** How many realm builds or compiles the bound cut off (for tests). */
+  static final java.util.concurrent.atomic.AtomicLong startsCut =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** The made-up message a new realm runs once (see {@link Realm#prime}). */
+  private static final String PRIMING_MESSAGE =
+      "{\"id\":\"p\",\"parentId\":null,\"traceId\":\"p\",\"payload\":{\"n\":1,\"text\":\"a\","
+          + "\"list\":[1,2],\"ok\":true},\"tags\":[],\"priority\":0,\"error\":null}";
+
+  /** Setting up the script took longer than its bound: the message is refused in words. */
+  static final class StartTooSlow extends RuntimeException {
+    StartTooSlow(long boundMillis, Throwable cause) {
+      super(startWords(boundMillis), cause);
+    }
+  }
+
+  static String startWords(long boundMillis) {
+    String bound =
+        boundMillis % 1000 == 0 ? (boundMillis / 1000) + " seconds" : boundMillis + " ms";
+    return "Starting the script took longer than "
+        + bound
+        + ", so it did not run: the server is very busy or slow. This is not the script's time"
+        + " limit; the next message tries again.";
+  }
 
   /**
    * Run when a new realm has become this worker's and its idle release is scheduled, before the
    * message that asked for it runs: a test makes it slow.
    */
   static volatile Runnable realmKept;
+
+  /** How many realms ran their made-up message when they were built (for tests). */
+  static final java.util.concurrent.atomic.AtomicLong realmsPrimed =
+      new java.util.concurrent.atomic.AtomicLong();
 
   /** How many realms were made since the plugin loaded (for tests). */
   static final java.util.concurrent.atomic.AtomicLong realmsMade =
@@ -1522,22 +1570,81 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     int handled;
 
     Realm(Scripting scripting, java.time.ZoneId zone) {
+      this(scripting, zone, c -> {});
+    }
+
+    /**
+     * Builds the realm and runs one made-up message through it, so that the first real message
+     * finds the engine's side of a message (the prelude's run, the JSON both ways) already set up:
+     * the time limit then counts only the script's own run. All of it is bounded by {@link
+     * #realmStartMillis}; past it the realm is closed and {@link StartTooSlow} is thrown. {@code
+     * building} is given the context as soon as it exists, so a stop can close it.
+     */
+    Realm(
+        Scripting scripting,
+        java.time.ZoneId zone,
+        java.util.function.Consumer<org.graalvm.polyglot.Context> building) {
       this.scripting = scripting;
       this.zone = zone;
       this.js = newContext(scripting.engine(), out, err, zone);
+      long bound = realmStartMillis;
+      java.util.concurrent.atomic.AtomicBoolean cutOff =
+          new java.util.concurrent.atomic.AtomicBoolean();
+      ScheduledFuture<?> cut;
       try {
+        cut =
+            scripting
+                .watchdog()
+                .schedule(
+                    () -> {
+                      cutOff.set(true);
+                      startsCut.incrementAndGet();
+                      close();
+                    },
+                    bound,
+                    TimeUnit.MILLISECONDS);
+      } catch (RuntimeException e) {
+        close(); // the engine is being closed: no watchdog left
+        throw e;
+      }
+      try {
+        building.accept(js);
         Value made = js.eval(prelude()).execute(FREEZE);
         this.run = made.getArrayElement(0);
         this.compile = made.getArrayElement(1);
+        prime();
+        Runnable slow = realmBuilt;
+        if (slow != null) {
+          slow.run();
+        }
       } catch (RuntimeException e) {
+        cut.cancel(false);
         close();
+        if (cutOff.get()) {
+          throw new StartTooSlow(bound, e);
+        }
         throw e;
       }
-      Runnable slow = realmBuilt;
-      if (slow != null) {
-        slow.run();
+      cut.cancel(false);
+      if (cutOff.get()) {
+        close();
+        throw new StartTooSlow(bound, null);
       }
       realmsMade.incrementAndGet();
+    }
+
+    /** One made-up message through {@code run}, its output dropped and nothing of it kept. */
+    private void prime() {
+      ProxyExecutable none = args -> null;
+      ProxyExecutable message = args -> PRIMING_MESSAGE;
+      Value back =
+          run.execute(compile.execute("return message;"), message, none, none, none, "p:", null, null);
+      // counted only when the message really went through and came back (for tests)
+      if (back.hasArrayElements()
+          && back.getArrayElement(0).isString()
+          && back.getArrayElement(0).asString().contains("\"traceId\":\"p\"")) {
+        realmsPrimed.incrementAndGet();
+      }
     }
 
     /** The node's code as a function, compiled once while the code stays the same. */
@@ -1876,23 +1983,53 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     try {
       // Made before the time limit starts: a new realm is not the script's time.
       r = claim(scripting, host.timeZone(), token);
+    } catch (StartTooSlow e) {
+      dropRealm();
+      throw new NodeError(e.getMessage(), e);
     } catch (PolyglotException | IllegalStateException e) {
       dropRealm();
       throw new NodeError("The script could not run: " + Why.of(e), e);
     }
+    // Compiling the node's code is not the script's time either: it has the realm's bound.
+    long startBound = realmStartMillis;
     ScheduledFuture<?> cut =
-        scripting.watchdog().schedule(() -> r.end(token), limit, TimeUnit.MILLISECONDS);
+        scripting
+            .watchdog()
+            .schedule(
+                () -> {
+                  if (r.end(token)) {
+                    startsCut.incrementAndGet();
+                  }
+                },
+                startBound,
+                TimeUnit.MILLISECONDS);
+    boolean started = false;
     boolean keep = false;
     try {
       r.out.to(output.stream("info"));
       r.err.to(output.stream("warn"));
-      back = returned(r.run.execute(r.function(code), msg, hop, ctx, log, refusal, shape, st), refusal);
+      Value function = r.function(code);
+      Runnable slowCompile = codeCompiled;
+      if (slowCompile != null) {
+        slowCompile.run();
+      }
+      cut.cancel(false);
+      if (r.call.get() == Realm.ENDED) {
+        throw new NodeError(startWords(startBound));
+      }
+      // The time limit: the script's own run, from here.
+      cut = scripting.watchdog().schedule(() -> r.end(token), limit, TimeUnit.MILLISECONDS);
+      started = true;
+      back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
       keep = true;
     } catch (TooLarge e) {
       keep = FREEZE; // refused in words: nothing ran, or the script has returned
       throw new NodeError(e.getMessage(), e);
     } catch (PolyglotException e) {
       if (r.call.get() == Realm.ENDED) {
+        if (!started) {
+          throw new NodeError(startWords(startBound), e);
+        }
         throw new NodeError("The script ran longer than the time limit of " + limit + " ms");
       }
       if (e.isCancelled() || e.isInterrupted()) {
@@ -1918,6 +2055,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       // The realm was closed while the script was between steps: by the watchdog (the time
       // limit), or by something else, which must not be called the time limit.
       if (r.call.get() == Realm.ENDED) {
+        if (!started) {
+          throw new NodeError(startWords(startBound), e);
+        }
         throw new NodeError("The script ran longer than the time limit of " + limit + " ms", e);
       }
       throw new NodeError(closedWords(), e);
