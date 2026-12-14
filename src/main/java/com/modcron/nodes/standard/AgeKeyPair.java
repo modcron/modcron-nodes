@@ -19,15 +19,26 @@ import java.util.Optional;
     name = "Age key pair",
     icon = "key",
     description =
-        "An age key pair for the Encrypt node: data encrypted to its public key (age1…) can be"
-            + " decrypted only with its secret key. Make one in Operate: right-click an Encrypt"
-            + " node that uses this service › Generate key; the node log shows the public key, to"
-            + " copy to whoever will encrypt for you (Show public key shows it again). Or import"
-            + " an existing secret key (AGE-SECRET-KEY-1…) below. The secret key is kept in the"
-            + " server's encrypted secrets file and is never shown, exported or logged. For a"
-            + " service of the whole server, Generate key and Replace key need a whole-server key."
-            + " Removing the service in a deploy loses a generated key for good: whatever was"
-            + " encrypted to it can then no longer be decrypted.")
+        """
+        An age key pair for the Encrypt node: data encrypted to its public key (`age1…`) can \
+        be decrypted only with its secret key.
+
+        ## What it does
+
+        Make one in Operate: right-click an Encrypt node that uses this service › Generate \
+        key; the node log shows the public key, to copy to whoever will encrypt for you (Show \
+        public key shows it again). Or import an existing secret key (`AGE-SECRET-KEY-1…`) \
+        below.
+
+        For a service of the whole server, Generate key and Replace key need a whole-server key.
+
+        ## Good to know
+
+        Removing the service in a deploy loses a generated key for good: whatever was \
+        encrypted to it can then no longer be decrypted.
+
+        The secret key is kept in the server's encrypted secrets file and is never shown, \
+        exported or logged.""")
 public record AgeKeyPair(
     @Field(
             label = "Import secret key",
