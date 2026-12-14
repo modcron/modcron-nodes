@@ -93,10 +93,11 @@ class MqttFlappingTest {
             return; // drops the connection
           }
           s.setSoTimeout((int) Math.min(left, Integer.MAX_VALUE));
-          int type = in.read() >> 4;
-          if (type < 0) {
-            return;
+          int first = in.read();
+          if (first < 0) {
+            return; // the client closed
           }
+          int type = first >> 4;
           byte[] b = body(in);
           if (type == 8) { // SUBSCRIBE: grant every filter
             int filters = 0;
