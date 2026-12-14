@@ -46,8 +46,8 @@ final class Paging {
       " A file is read as one page: a file with more than one page (more than Limit, or more than"
           + " the page's size as the inboxes count it) is refused, in words, with nothing sent, never"
           + " cut short; set From to read a page from a given start, and the 'done' message then"
-          + " says where the next page starts (its payload.next). The page is sent whole or not at"
-          + " all: when the flow behind cannot take all of it, one error leaves by the error output"
+          + " says where the next page starts (its payload.next). The page is sent all or nothing:"
+          + " when the flow behind cannot take all of it, one error leaves by the error output"
           + " instead."
           + " A file of any size is read with File Read's Read as: stream, into Stream Buffer.";
 
