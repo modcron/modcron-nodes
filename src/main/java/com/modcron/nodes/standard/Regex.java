@@ -359,7 +359,7 @@ public class Regex implements ProcessNode<Regex.Config> {
     MemoryLease lease =
         WorkWait.reserve(host.memory(), RESULT_BASE + 2 * Documents.utf8Size(text), HINT);
     try {
-      WorkBudget budget = new WorkBudget(lease);
+      WorkBudget budget = new WorkBudget(lease, HINT);
       JsonNode value =
           run(
               limitMillis,

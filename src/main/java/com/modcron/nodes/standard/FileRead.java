@@ -594,7 +594,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     }
     List<String> lines = new ArrayList<>();
     // a page's lines are reserved for as they are read (the text twice over, and a part for each)
-    WorkBudget budget = new WorkBudget(WorkWait.reserve(host.memory(), WorkBudget.STEP, HINT));
+    WorkBudget budget = new WorkBudget(WorkWait.reserve(host.memory(), WorkBudget.STEP, HINT), HINT);
     long firstNumber;
     long replaced;
     long nextOffset;

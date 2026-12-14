@@ -72,7 +72,13 @@ class DocumentsSmallHeapTest {
       assertThat(SmallHeapTest.run(kind, 2L << 20))
           .as(kind)
           .singleElement()
-          .satisfies(l -> assertThat(l).startsWith("refused: ").contains("memory"));
+          .satisfies(
+              l ->
+                  assertThat(l)
+                      .startsWith("refused: ")
+                      .contains("memory")
+                      // whether the first reservation or a growth is refused, it says what asks for less
+                      .contains("asks for less"));
   }
 
   static void refusedInTheNodesWords(String kind, long bytes) throws Exception {

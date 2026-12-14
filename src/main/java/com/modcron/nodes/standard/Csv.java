@@ -507,7 +507,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     long first = 24 * Math.min(pageLimit, src.size());
     if (!allRows) first = Math.min(first, 4 * Paging.CSV_PAGE_COST);
     WorkBudget budget = new WorkBudget(
-            WorkWait.reserve(host.memory(), Math.max(WorkBudget.STEP, first), PAGE_HINT));
+            WorkWait.reserve(host.memory(), Math.max(WorkBudget.STEP, first), PAGE_HINT), PAGE_HINT);
     boolean header = c.header() == null || c.header();
     boolean numbers = "numbers-and-booleans".equals(c.types());
     boolean keepEmpty = "keep".equals(c.emptyLines());
