@@ -71,16 +71,23 @@ public final class JsReturnedEstimateMain {
   }
 
   public static void main(String[] args) {
-    for (String name : args) {
-      String json = shape(name);
-      long before = live();
-      JsonNode value = Json.MAPPER.readTree(json);
-      // the engine's copies of the result share its texts and numbers, as deep copies do
-      keep = List.of(value, value.deepCopy(), value.deepCopy());
-      long measured = live() - before + LargeText.held(json.length(), LargeText.wide(json));
-      long asked = JsFunction.held(new JsFunction.Returned(json, List.of(), json.length(), 0));
-      keep = null;
-      System.out.println(name + " measured " + measured + " asked " + asked);
-    }
+    for (String name : args) System.out.println(measure(name));
+  }
+
+  /**
+   * One shape, measured in a method of its own so that nothing of an earlier shape is still held
+   * by a caller's frame when the reading before it is taken; the test runs each shape in a JVM of
+   * its own for the same reason.
+   */
+  static String measure(String name) {
+    String json = shape(name);
+    long before = live();
+    JsonNode value = Json.MAPPER.readTree(json);
+    // the engine's copies of the result share its texts and numbers, as deep copies do
+    keep = List.of(value, value.deepCopy(), value.deepCopy());
+    long measured = live() - before + LargeText.held(json.length(), LargeText.wide(json));
+    long asked = JsFunction.held(new JsFunction.Returned(json, List.of(), json.length(), 0));
+    keep = null;
+    return name + " measured " + measured + " asked " + asked;
   }
 }
