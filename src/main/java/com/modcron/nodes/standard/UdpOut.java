@@ -23,14 +23,30 @@ import java.util.List;
     icon = "send",
     simulateSafe = true,
     description =
-        "Sends the data of a message to a device as one UDP datagram, then passes the message on by"
-            + " 'out' unchanged. The data is the value at Send: text in Encoding, or the raw bytes"
-            + " of an attachment or of {bytes: base64}; exactly those bytes are sent, nothing is"
-            + " added. UDP gives no answer and no word of delivery: 'out' means the datagram was"
-            + " handed to the network. These go to the error output with the message unchanged: a"
-            + " datagram over 65,507 bytes, a name that does not resolve, an address the server does"
-            + " not allow, and a missing value or attachment. When simulated it sends nothing: it logs the"
-            + " device and the first 200 bytes it would send, so this node is safe to simulate.")
+        """
+        Sends the data of a message to a device as one UDP datagram, then passes the message \
+        on by 'out' unchanged. The data is the value at Send: text in Encoding, or the raw \
+        bytes of an attachment or of `{bytes: base64}`; exactly those bytes are sent, nothing \
+        is added.
+
+        ## Output
+
+        UDP gives no answer and no word of delivery: 'out' means the datagram was handed to \
+        the network.
+
+        ## Errors
+
+        These go to the error output with the message unchanged:
+
+        - a datagram over 65,507 bytes;
+        - a name that does not resolve;
+        - an address the server does not allow;
+        - a missing value or attachment.
+
+        ## Good to know
+
+        When simulated it sends nothing: it logs the device and the first 200 bytes it would \
+        send, so this node is safe to simulate.""")
 public class UdpOut implements ProcessNode<UdpOut.Config> {
 
   public record Config(
