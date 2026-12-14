@@ -36,39 +36,77 @@ import tools.jackson.databind.node.ObjectNode;
     outputsNote =
         "With Operation test: 'matched' and 'not-matched'. With extract, replace and split: 'out'.",
     description =
-        "Tests, takes parts out of, replaces parts of or splits the text at a path with a regular"
-            + " expression. The pattern is a Java regular expression (java.util.regex, as in Java's"
-            + " Pattern documentation): not JavaScript's and not PCRE, so for example named groups"
-            + " are (?<name>...) and a group is not referred to with \\1 in a replacement but with $1 or"
-            + " ${name}. Flags: case-insensitive (for all letters of Unicode), multiline (^ and $"
-            + " match at each line), dot matches newline, and Unicode classes (\\w, \\d, \\s and \\b"
-            + " know every script, not only ASCII). Operations: test sends the message, unchanged,"
-            + " to 'matched' or 'not-matched' (by default when the pattern is found anywhere in the"
-            + " text, or only when it matches all of it); extract writes at Result path the first"
-            + " match or a list of all matches, each as the whole match, as a list of its groups"
-            + " (group 0 is the whole match) or as an object of its named groups, a group that took no"
-            + " part being null (no match: null, or an empty list, or an error if you ask); replace"
-            + " writes the text with the first or every match replaced, the replacement referring"
-            + " to groups with $1 or ${name} (\\$ for a dollar sign); split writes a list of the"
-            + " pieces between matches. An empty match splits and replaces as in Java: a replace of"
-            + " x* in abc puts the replacement before each letter and at the end, and a split never"
-            + " cuts off an empty piece at the very start or end for an empty match. The pattern and the"
-            + " replacement are fixed text, checked when the flow is deployed (a pattern that is not"
-            + " valid is a draft error in words): {{path}} is not read in them, because a pattern that"
-            + " comes with a message could be neither checked nor bounded before it runs. A pattern"
-            + " that backtracks without end, such as ((a+)+)+$ on a long run of a's ending in !, cannot"
-            + " hold the node: text over Largest input (1,024 KiB by default, at most 16,384) is"
-            + " refused, and each message is matched within Time limit (1,000 milliseconds by"
-            + " default, at most 60,000; the node's own limit, beside the engine's time limit per"
-            + " message: whichever comes first ends the matching), after which the pattern is stopped and the node goes on"
-            + " with the next message. Goes to the error output in words, with the message unchanged:"
-            + " no text at Property, or a value that is not text; text over the size limit; the time"
-            + " limit passed (naming it); a pattern that needs more nesting than the stack allows for"
-            + " this text; more matches or pieces than Most results (nothing is written); a replaced"
-            + " text longer than the size limit; no match, when No match is an error is on; no working"
-            + " memory for the result (the server reserves for it first, and says who is using the"
-            + " memory); a Result path that cannot be written. It is safe to simulate."
-            + WorkWait.HELP)
+        """
+        Tests, takes parts out of, replaces parts of or splits the text at a path with a \
+        regular expression. The pattern is a Java regular expression, not JavaScript's and not \
+        PCRE. It is fixed text, checked when the flow is deployed.
+
+        ## What it does
+
+        The pattern is a Java regular expression (java.util.regex, as in Java's Pattern \
+        documentation): not JavaScript's and not PCRE, so for example named groups are \
+        `(?<name>...)` and a group is not referred to with \\1 in a replacement but with $1 or \
+        ${name}.
+
+        Flags: case-insensitive (for all letters of Unicode), multiline (^ and $ match at each \
+        line), dot matches newline, and Unicode classes (\\w, \\d, \\s and \\b know every \
+        script, not only ASCII).
+
+        Operations:
+
+        - test sends the message, unchanged, to 'matched' or 'not-matched' (by default when \
+        the pattern is found anywhere in the text, or only when it matches all of it).
+        - extract writes at Result path the first match or a list of all matches, each as the \
+        whole match, as a list of its groups (group 0 is the whole match) or as an object of \
+        its named groups, a group that took no part being null (no match: null, or an empty \
+        list, or an error if you ask).
+        - replace writes the text with the first or every match replaced, the replacement \
+        referring to groups with $1 or ${name} (\\$ for a dollar sign).
+        - split writes a list of the pieces between matches.
+
+        An empty match splits and replaces as in Java: a replace of x* in abc puts the \
+        replacement before each letter and at the end, and a split never cuts off an empty \
+        piece at the very start or end for an empty match.
+
+        The pattern and the replacement are fixed text, checked when the flow is deployed (a \
+        pattern that is not valid is a draft error in words): {{path}} is not read in them, \
+        because a pattern that comes with a message could be neither checked nor bounded \
+        before it runs.
+
+        ## Limits
+
+        A pattern that backtracks without end cannot hold the node. An example is ((a+)+)+$ on \
+        a long run of a's ending in !.
+
+        - Text over Largest input (1,024 KiB by default, at most 16,384) is refused.
+        - Each message is matched within Time limit (1,000 milliseconds by default, at most \
+        60,000; the node's own limit, beside the engine's time limit per message: whichever \
+        comes first ends the matching), after which the pattern is stopped and the node goes \
+        on with the next message.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        Goes to the error output in words, with the message unchanged:
+
+        - no text at Property, or a value that is not text;
+        - text over the size limit;
+        - the time limit passed (naming it);
+        - a pattern that needs more nesting than the stack allows for this text;
+        - more matches or pieces than Most results (nothing is written);
+        - a replaced text longer than the size limit;
+        - no match, when No match is an error is on;
+        - no working memory for the result (the server reserves for it first, and says who is \
+        using the memory);
+        - a Result path that cannot be written.
+
+        ## Good to know
+
+        It is safe to simulate.""")
 public class Regex implements ProcessNode<Regex.Config> {
   /** The default largest text, in KiB. */
   static final int DEFAULT_MAX_KIB = 1024;
@@ -112,19 +150,25 @@ public class Regex implements ProcessNode<Regex.Config> {
               options = {"test", "extract", "replace", "split"},
               defaultValue = "\"test\"",
               help =
-                  "test: the message goes, unchanged, to 'matched' or 'not-matched'. extract: takes"
-                      + " the first match or all matches out of the text. replace: replaces the first"
-                      + " match or every match. split: cuts the text into a list at each match.")
+                  "What to do with the text.\n\n"
+                  + "- test: the message goes, unchanged, to 'matched' or "
+                  + "'not-matched'.\n"
+                  + "- extract: takes the first match or all matches out of the text.\n"
+                  + "- replace: replaces the first match or every match.\n"
+                  + "- split: cuts the text into a list at each match.")
           String operation,
       @Field(
               label = "Pattern",
               kind = FieldKind.TEXT,
               required = true,
               help =
-                  "A Java regular expression (java.util.regex), for example (?<year>\\d{4})-(?<month>\\d\\d)."
-                      + " Fixed text, checked when the flow is deployed: {{path}} is not read in it. Up"
-                      + " to 4,096 characters. Groups are (...), named groups (?<name>...), non-capturing"
-                      + " (?:...), and the flags can also be set inside the pattern, as (?i).")
+                  "A Java regular expression (java.util.regex), for example "
+                  + "`(?<year>\\d{4})-(?<month>\\d\\d)`. Fixed text, checked when the "
+                  + "flow is deployed: {{path}} is not read in it. Up to 4,096 "
+                  + "characters.\n\n"
+                  + "Groups are (...), named groups (?<name>...), non-capturing "
+                  + "(?:...), and the flags can also be set inside the pattern, as "
+                  + "(?i).")
           String pattern,
       @Field(
               label = "Case-insensitive",
@@ -184,10 +228,13 @@ public class Regex implements ProcessNode<Regex.Config> {
               defaultValue = "\"match\"",
               showWhen = "operation=extract",
               help =
-                  "match: the whole match as text. groups: a list of the groups, the first (0) being the"
-                      + " whole match; a group that took no part is null. named groups: an object with a"
-                      + " key for each named group (the pattern needs some, as (?<year>\\d{4})). With"
-                      + " Matches all, you get a list of these.")
+                  "What an extracted match is.\n\n"
+                  + "- match: the whole match as text.\n"
+                  + "- groups: a list of the groups, the first (0) being the whole "
+                  + "match; a group that took no part is null.\n"
+                  + "- named groups: an object with a key for each named group (the "
+                  + "pattern needs some, as (?<year>\\d{4})).\n\n"
+                  + "With Matches all, you get a list of these.")
           String take,
       @Field(
               label = "No match is an error",
@@ -203,10 +250,12 @@ public class Regex implements ProcessNode<Regex.Config> {
               kind = FieldKind.TEXT,
               showWhen = "operation=replace",
               help =
-                  "What each match is replaced with. $1 is the text of group 1, ${name} of a named"
-                      + " group, $0 of the whole match; \\$ is a dollar sign and \\\\ a backslash. Fixed"
-                      + " text, checked when the flow is deployed against the pattern's groups. Up to"
-                      + " 4,096 characters. Empty: the matches are removed.")
+                  "What each match is replaced with. $1 is the text of group 1, "
+                  + "${name} of a named group, $0 of the whole match; \\$ is a dollar "
+                  + "sign and \\\\ a backslash.\n\n"
+                  + "Fixed text, checked when the flow is deployed against the "
+                  + "pattern's groups. Up to 4,096 characters. Empty: the matches "
+                  + "are removed.")
           String replacement,
       @Field(
               label = "Drop empty pieces",
@@ -236,22 +285,26 @@ public class Regex implements ProcessNode<Regex.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "1024",
               help =
-                  "The longest text matched, in KiB of UTF-8, 1 to 16,384 (1,024 by default, which a"
-                      + " server with 128 MB can match). Longer text is refused in words. A replaced"
-                      + " text may not be longer than this many characters either. The server reserves working memory"
-                      + " for the result in proportion.")
+                  "The longest text matched, in KiB of UTF-8, 1 to 16,384 (1,024 by "
+                  + "default, which a server with 128 MB can match). Longer text is "
+                  + "refused in words.\n\n"
+                  + "A replaced text may not be longer than this many characters "
+                  + "either. The server reserves working memory for the result in "
+                  + "proportion.")
           Integer maxKib,
       @Field(
               label = "Time limit (milliseconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "1000",
               help =
-                  "The longest the matching of one message may take, 1 to 60,000 (1,000 by default). A"
-                      + " pattern that backtracks without end is stopped there and the message goes to"
-                      + " the error output in words. It is this node's own limit, and it works beside the"
-                      + " engine's time limit per message (an engine setting of the node): whichever"
-                      + " comes first ends the matching, so a limit here above the engine's has no"
-                      + " effect. Waiting for working memory does not count.")
+                  "The longest the matching of one message may take, 1 to 60,000 "
+                  + "(1,000 by default). A pattern that backtracks without end is "
+                  + "stopped there and the message goes to the error output in words.\n\n"
+                  + "It is this node's own limit, and it works beside the engine's "
+                  + "time limit per message (an engine setting of the node): "
+                  + "whichever comes first ends the matching, so a limit here above "
+                  + "the engine's has no effect. Waiting for working memory does not "
+                  + "count.")
           Integer timeLimitMillis) {}
 
   /** A pattern and what it came to when compiled, kept while the settings do not change. */
