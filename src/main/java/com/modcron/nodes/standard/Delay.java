@@ -31,21 +31,34 @@ import tools.jackson.databind.JsonNode;
     oneWorker = true,
     simulateSafe = true,
     description =
-        "Delays each message, then passes it on unchanged by 'out'. The time is"
-            + " fixed, or read from a path in the message (a number of seconds, fractions"
-            + " allowed; the path must be under payload). It is counted from when the message"
-            + " arrived at this node, so time spent waiting behind earlier messages counts. With"
-            + " a fixed delay the node waits for each message in turn, so they keep their order."
-            + " With a delay from a path, messages leave in the order they fall due: a message"
-            + " with a short delay overtakes an earlier one with a long delay, and messages that"
-            + " are not due stay in the inbox (counted in the inbox depth, and safe over a stop or"
-            + " deploy). A message whose path holds no number, a negative number, or more than"
-            + " the longest delay goes to the error output unchanged. When simulated nothing waits."
-            + " It is safe to simulate."
-            + " A message the node is handling at the moment of a reset goes to the error output"
-            + " ('the node was reset while handling this message'); wire the error output if that"
-            + " matters."
-            + " Runs one worker only.")
+        """
+        Delays each message, then passes it on unchanged by 'out'. The time is fixed, or read \
+        from a path in the message (a number of seconds, fractions allowed; the path must be \
+        under payload). It is counted from when the message arrived at this node, so time spent \
+        waiting behind earlier messages counts.
+
+        ## Output
+
+        With a fixed delay the node waits for each message in turn, so they keep their order.
+
+        With a delay from a path, messages leave in the order they fall due: a message with a \
+        short delay overtakes an earlier one with a long delay, and messages that are not due \
+        stay in the inbox (counted in the inbox depth, and safe over a stop or deploy).
+
+        ## Errors
+
+        A message whose path holds no number, a negative number, or more than the longest delay \
+        goes to the error output unchanged.
+
+        A message the node is handling at the moment of a reset goes to the error output \
+        ('the node was reset while handling this message'); wire the error output if that \
+        matters.
+
+        ## Good to know
+
+        When simulated nothing waits. It is safe to simulate.
+
+        Runs one worker only.""")
 public class Delay implements ProcessNode<Delay.Config> {
 
   public record Config(
