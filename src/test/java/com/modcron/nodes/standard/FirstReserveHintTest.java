@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 
 /** A refusal of a reservation's later growth names the node's setting, as the first one does. */
 class FirstReserveHintTest {
-  static final String HINT = "A lower Max unpacked size (MiB) asks for less.";
+  static final String HINT = "A lower Max unpacked size (MB) asks for less.";
 
   /** Gives the first reservation and refuses every growth, or refuses the first. */
   static NodeMemory memory(boolean refuseFirst) {

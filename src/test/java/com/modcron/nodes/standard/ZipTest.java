@@ -421,7 +421,7 @@ class ZipTest {
     try (Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(Zip.class).build()) {
       engine.start();
       NodeTypeInfo t = engine.monitor().nodeTypes().stream().filter(x -> x.id().equals("zip")).findFirst().orElseThrow();
-      assertThat(t.description()).contains("10,000 entries").contains("64 MiB").contains("100 times");
+      assertThat(t.description()).contains("10,000 entries").contains("64 MB").contains("100 times");
       assertThat(t.fields()).extracting(f -> f.name()).contains("operation", "files", "property", "archiveName", "compression", "entriesMatching", "maxUnpackedMib");
       assertThat(t.fields()).allSatisfy(f -> assertThat(f.help()).isNotBlank());
     }

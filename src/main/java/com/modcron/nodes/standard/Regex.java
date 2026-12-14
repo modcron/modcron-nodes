@@ -78,7 +78,7 @@ import tools.jackson.databind.node.ObjectNode;
         A pattern that backtracks without end cannot hold the node. An example is ((a+)+)+$ on \
         a long run of a's ending in !.
 
-        - Text over Largest input (1,024 KiB by default, at most 16,384) is refused.
+        - Text over Largest input (1,024 KB by default, at most 16,384) is refused.
         - Each message is matched within Time limit (1,000 milliseconds by default, at most \
         60,000; the node's own limit, beside the engine's time limit per message: whichever \
         comes first ends the matching), after which the pattern is stopped and the node goes \
@@ -281,11 +281,11 @@ public class Regex implements ProcessNode<Regex.Config> {
                       + " the text. Only payload, tags and priority can be written. Test writes nothing.")
           String resultPath,
       @Field(
-              label = "Largest input (KiB)",
+              label = "Largest input (KB)",
               kind = FieldKind.NUMBER,
               defaultValue = "1024",
               help =
-                  "The longest text matched, in KiB of UTF-8, 1 to 16,384 (1,024 by "
+                  "The longest text matched, in KB of UTF-8, 1 to 16,384 (1,024 by "
                   + "default, which a server with 128 MB can match). Longer text is "
                   + "refused in words.\n\n"
                   + "A replaced text may not be longer than this many characters "
@@ -464,7 +464,7 @@ public class Regex implements ProcessNode<Regex.Config> {
   private static long maxKib(Config c) throws NodeError {
     int kib = c.maxKib() == null ? DEFAULT_MAX_KIB : c.maxKib();
     if (kib < 1 || kib > HARD_MAX_KIB)
-      throw new NodeError("Largest input (KiB) is " + kib + ": use 1 to " + Sizes.count(HARD_MAX_KIB) + ".");
+      throw new NodeError("Largest input (KB) is " + kib + ": use 1 to " + Sizes.count(HARD_MAX_KIB) + ".");
     return kib;
   }
 

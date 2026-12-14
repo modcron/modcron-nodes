@@ -160,7 +160,7 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
               help = NetworkNodes.QUIET_HELP)
           Double quietSeconds,
       @Field(
-              label = "Max frame size (KiB)",
+              label = "Max frame size (KB)",
               kind = FieldKind.NUMBER,
               defaultValue = "1024",
               help = NetworkNodes.MAX_FRAME_HELP)

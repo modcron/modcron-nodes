@@ -55,8 +55,8 @@ import tools.jackson.databind.node.ObjectNode;
         ## Limits
 
         An archive past a limit is refused, and nothing is emitted. The limits: at most 10,000 \
-        entries, 64 MiB for one entry, 32 MiB unpacked in all (Max unpacked size raises it to \
-        256 MiB), and an entry may unpack to at most 100 times its packed size.
+        entries, 64 MB for one entry, 32 MB unpacked in all (Max unpacked size raises it to \
+        256 MB), and an entry may unpack to at most 100 times its packed size.
 
         What is unpacked counts against the server's memory for messages like any attachment: \
         a result the inboxes have no room for goes to the error output with the engine's words \
@@ -154,17 +154,17 @@ public class Zip implements ProcessNode<Zip.Config> {
                   + "count against the limits.")
           String entriesMatching,
       @Field(
-              label = "Max unpacked size (MiB)",
+              label = "Max unpacked size (MB)",
               kind = FieldKind.NUMBER,
               showWhen = "operation=unzip|gunzip",
               defaultValue = "32",
               help =
-                  "The most everything unpacked may add up to, in MiB: 1 to 256, "
+                  "The most everything unpacked may add up to, in MB: 1 to 256, "
                   + "default 32. An archive that unpacks to more goes to the error "
                   + "output, naming this setting.\n\n"
                   + "The result is held in memory: on a 128 MB server a result over "
-                  + "about 28 MiB is refused (in words), and the limit grows with "
-                  + "the server's memory. One entry may not pass 64 MiB (and a small "
+                  + "about 28 MB is refused (in words), and the limit grows with "
+                  + "the server's memory. One entry may not pass 64 MB (and a small "
                   + "server's memory may refuse less: the error says so), and may "
                   + "not unpack to more than 100 times its packed size, whatever "
                   + "this is.")
@@ -177,7 +177,7 @@ public class Zip implements ProcessNode<Zip.Config> {
     // What is built here is asked for first (working memory). The lease is left open: the result's
     // bytes stay counted until the engine has sent the message, then it gives the lease back.
     MemoryLease lease =
-        new FirstReserve(host.memory(), "A lower Max unpacked size (MiB) asks for less.");
+        new FirstReserve(host.memory(), "A lower Max unpacked size (MB) asks for less.");
     return Outputs.to(
         "out",
         switch (op) {

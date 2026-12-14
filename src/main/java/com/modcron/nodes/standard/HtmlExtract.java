@@ -82,7 +82,7 @@ import tools.jackson.databind.node.ObjectNode;
 
         Other limits: HTML nested deeper than 500 levels, a selector matching more than \
         100,000 elements, Split on matching more than Most messages (1,000 by default), and \
-        values that would come to more than 32 MiB.
+        values that would come to more than 32 MB.
 
         """
             + WorkWait.PARAGRAPH
@@ -94,12 +94,12 @@ import tools.jackson.databind.node.ObjectNode;
         Goes to the error output in words, with the message unchanged:
 
         - no HTML at Property;
-        - HTML over the size limit (2 MiB by default, at most 64 MiB);
+        - HTML over the size limit (2 MB by default, at most 64 MB);
         - HTML nested deeper than 500 levels;
         - a selector matching more than 100,000 elements;
         - Split on matching more than Most messages (1,000 by default), when nothing is sent;
         - a row marked Required that matches nothing, naming its selector;
-        - values that would come to more than 32 MiB, counted before each is built, naming the \
+        - values that would come to more than 32 MB, counted before each is built, naming the \
         selector;
         - no working memory for the page (the server reserves for its tags first, about 2 to \
         15 times its size, and says who is using the memory).
@@ -153,7 +153,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
   static final long RESULT_BASE = 64 * Sizes.KIB;
 
   /** After the server's words, when a wait for working memory ran out. */
-  private static final String HINT = "A lower Largest HTML (MiB) asks for less.";
+  private static final String HINT = "A lower Largest HTML (MB) asks for less.";
 
   /** What jsoup's parser needs besides the tree (its buffers). */
   static final long PARSER_BASE = 256 * Sizes.KIB;
@@ -235,11 +235,11 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
                       + " and the ends are trimmed. On: the text is kept as the page has it.")
           Boolean keepWhitespace,
       @Field(
-              label = "Largest HTML (MiB)",
+              label = "Largest HTML (MB)",
               kind = FieldKind.NUMBER,
               defaultValue = "2",
               help =
-                  "The most HTML read, 1 to 64 MiB (2 by default, which a server "
+                  "The most HTML read, 1 to 64 MB (2 by default, which a server "
                   + "with 128 MB can read; a larger server may set it higher). Needs "
                   + "about 15 times the page's size in working memory.\n\n"
                   + "While it is processing, the server's working memory is reserved "
@@ -442,7 +442,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
   private static long maxBytes(Config c) throws NodeError {
     int mib = c.maxMib() == null ? DEFAULT_MAX_MIB : c.maxMib();
     if (mib < 1 || mib > HARD_MAX_MIB)
-      throw new NodeError("Largest HTML (MiB) is " + mib + ": use 1 to " + HARD_MAX_MIB + ".");
+      throw new NodeError("Largest HTML (MB) is " + mib + ": use 1 to " + HARD_MAX_MIB + ".");
     return mib * Sizes.MIB;
   }
 

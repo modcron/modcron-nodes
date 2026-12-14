@@ -221,7 +221,7 @@ class WorkWaitTest {
         .contains("holder")
         .contains("flow")
         .contains("It waited 1 s for room.")
-        .endsWith("A lower Largest HTML (MiB) asks for less.");
+        .endsWith("A lower Largest HTML (MB) asks for less.");
     assertThat(next("out", Duration.ofMillis(100))).isNull();
   }
 
@@ -259,7 +259,7 @@ class WorkWaitTest {
         .contains("is held by")
         .contains("holder")
         .contains("flow")
-        .endsWith("A lower Largest HTML (MiB) asks for less.");
+        .endsWith("A lower Largest HTML (MB) asks for less.");
     assertThat(next("out", Duration.ofMillis(100))).isNull();
   }
 

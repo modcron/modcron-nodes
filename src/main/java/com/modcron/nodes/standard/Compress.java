@@ -63,7 +63,7 @@ import tools.jackson.databind.JsonNode;
 
         ## Limits
 
-        Decompressing a message stops at Largest result (16 MiB by default); on a stream there \
+        Decompressing a message stops at Largest result (16 MB by default); on a stream there \
         is no such limit. Both refuse data that would decompress to more than 1,000 times its \
         compressed size, as no real data does.
 
@@ -172,12 +172,12 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
               help = "1 (fastest) to 9 (smallest, slowest). Default 6.")
           Integer level,
       @Field(
-              label = "Largest result (MiB)",
+              label = "Largest result (MB)",
               kind = FieldKind.NUMBER,
               defaultValue = "16",
               showWhen = "operation=decompress",
               help =
-                  "For messages: the most the decompressed data may be, in MiB, 1 "
+                  "For messages: the most the decompressed data may be, in MB, 1 "
                   + "to 256, default 16. A stream has no such limit: it flows at the "
                   + "pipe's pace. On both, data may not decompress to more than "
                   + "1,000 times its compressed size.\n\n"
@@ -199,7 +199,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
     MemoryLease lease =
         new FirstReserve(
             host.memory(),
-            decompressing(c) ? "A lower Largest result (MiB) asks for less." : "A smaller input asks for less.");
+            decompressing(c) ? "A lower Largest result (MB) asks for less." : "A smaller input asks for less.");
     Input input = input(in, c, lease);
     Message out = input.attachment() == null ? in : in.withoutAttachment(input.attachment().name());
     if (decompressing(c) && text(c.output())) {
@@ -360,7 +360,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
                   + input.what()
                   + " decompresses to more than "
                   + Sizes.words(limit)
-                  + ", the limit set by Largest result (MiB); nothing was decompressed.");
+                  + ", the limit set by Largest result (MB); nothing was decompressed.");
         if (size > ratioLimit) throw new NodeError(ratioWords(input.what()));
         out.write(buf, 0, r);
       }
@@ -435,7 +435,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
                         + input.what()
                         + " decompresses to more than "
                         + Sizes.words(limit)
-                        + ", the limit set by Largest result (MiB); nothing was decompressed."));
+                        + ", the limit set by Largest result (MB); nothing was decompressed."));
           if (size > ratioLimit) throw new Refused(new NodeError(ratioWords(input.what())));
         }
         return r;

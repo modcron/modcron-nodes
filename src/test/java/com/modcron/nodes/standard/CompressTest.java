@@ -260,7 +260,7 @@ class CompressTest {
       assertThat(h.nextError().error().what())
           .isEqualTo(
               "The gzip data in the attachment over.gz decompresses to more than 1.0 MB, the limit set"
-                  + " by Largest result (MiB); nothing was decompressed.");
+                  + " by Largest result (MB); nothing was decompressed.");
     }
   }
 
@@ -313,7 +313,7 @@ class CompressTest {
       assertThat(h.nextError().error().what())
           .isEqualTo(
               "The gzip data in the attachment over.gz decompresses to more than 1.0 MB, the limit set"
-                  + " by Largest result (MiB); nothing was decompressed.");
+                  + " by Largest result (MB); nothing was decompressed.");
     }
     ByteArrayOutputStream b = new ByteArrayOutputStream();
     try (GZIPOutputStream z = new GZIPOutputStream(b) {
@@ -385,7 +385,7 @@ class CompressTest {
       engine.start();
       NodeTypeInfo t =
           engine.monitor().nodeTypes().stream().filter(x -> x.id().equals("compress")).findFirst().orElseThrow();
-      assertThat(t.description()).contains("1,000 times").contains("16 MiB").contains("safe to simulate");
+      assertThat(t.description()).contains("1,000 times").contains("16 MB").contains("safe to simulate");
       assertThat(t.fields()).allSatisfy(f -> assertThat(f.help()).isNotBlank());
     }
   }

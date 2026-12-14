@@ -219,12 +219,12 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
                       + " output. Default 60.")
           Double timeLimit,
       @Field(
-              label = "Output limit (KiB)",
+              label = "Output limit (KB)",
               kind = FieldKind.NUMBER,
               defaultValue = "1024",
               help =
-                  "The most stdout, and separately stderr, that is kept, in KiB "
-                  + "(1024 is 1 MiB), held in the server's working memory. The rest "
+                  "The most stdout, and separately stderr, that is kept, in KB "
+                  + "(1024 is 1 MB), held in the server's working memory. The rest "
                   + "is read and dropped and the result has truncated: true; the "
                   + "script is not stopped for it.\n\n"
                   + "The server may allow less. Default 1024.")
@@ -364,7 +364,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
 
     boolean attachments = "attachments".equals(c.outputAs());
     Charset cs = TextDecoding.charset(c.outputEncoding());
-    MemoryLease lease = new FirstReserve(host.memory(), "A lower Output limit (KiB) asks for less.");
+    MemoryLease lease = new FirstReserve(host.memory(), "A lower Output limit (KB) asks for less.");
     ObjectNode result = host.json().objectNode();
     result.put("exitCode", r.exitCode());
     Message out = in;

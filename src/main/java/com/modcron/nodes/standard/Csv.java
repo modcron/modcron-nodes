@@ -105,7 +105,7 @@ import tools.jackson.databind.node.ObjectNode;
         in order.""")
 public class Csv implements ProcessNode<Csv.Config> {
   /** After the server's words, when a wait for working memory ran out. */
-  private static final String PAGE_HINT = "A lower Page text limit (MiB) or Limit asks for less.";
+  private static final String PAGE_HINT = "A lower Page text limit (MB) or Limit asks for less.";
 
   private static final String WRITE_HINT = "Fewer rows in one message ask for less.";
 
@@ -305,7 +305,7 @@ public class Csv implements ProcessNode<Csv.Config> {
                       + " output naming its row: usually a quote that is never closed.")
           Integer fieldLimit,
       @Field(
-              label = "Page text limit (MiB)",
+              label = "Page text limit (MB)",
               kind = FieldKind.NUMBER,
               defaultValue = "4",
               showWhen = "direction=parse",

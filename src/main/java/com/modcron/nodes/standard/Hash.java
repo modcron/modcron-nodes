@@ -241,7 +241,7 @@ public class Hash implements ProcessNode<Hash.Config> {
               showWhen = "operation=jwt-verify",
               help =
                   "The largest token in bytes. A larger token is refused before it is read. Default"
-                      + " 8192 (8 KiB); at most 1048576.")
+                      + " 8192 (8 KB); at most 1048576.")
           Integer maxTokenSize) {}
 
   static final Set<String> OPERATIONS = Set.of("hash", "hmac", "jwt-sign", "jwt-verify");

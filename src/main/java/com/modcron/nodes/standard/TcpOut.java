@@ -156,7 +156,7 @@ public class TcpOut implements ProcessNode<TcpOut.Config> {
               help = NetworkNodes.PREFIX_INCLUDES_HELP)
           Boolean prefixIncludesHeader,
       @Field(
-              label = "Max frame size (KiB)",
+              label = "Max frame size (KB)",
               kind = FieldKind.NUMBER,
               defaultValue = "1024",
               help = NetworkNodes.MAX_FRAME_HELP)

@@ -142,7 +142,7 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
               showWhen = "mode=split",
               help =
                   "The longest piece, in bytes, without its delimiter: 1 to "
-                  + "16,777,216 (16 MiB), default 1 MiB.\n\n"
+                  + "16,777,216 (16 MB), default 1 MB.\n\n"
                   + "A longer one fails the stream, in words, with where it starts; "
                   + "the pieces before it have gone on.")
           Integer largestPiece,
@@ -155,12 +155,12 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
                       + " payload.index). Off by default.")
           Boolean skipEmpty,
       @Field(
-              label = "Size limit (MiB)",
+              label = "Size limit (MB)",
               kind = FieldKind.NUMBER,
               defaultValue = "4",
               showWhen = "mode=whole",
               help =
-                  "The most the stream may carry, in MiB (1 to 256, default 4). It is reserved from"
+                  "The most the stream may carry, in MB (1 to 256, default 4). It is reserved from"
                       + " the server's working memory before the stream is read. A longer stream"
                       + " fails, in words, and nothing is sent: it is never cut short. For more, use"
                       + " split.")
@@ -392,7 +392,7 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
         WorkWait.reserve(
             host.memory(),
             MemoryEstimate.bytes(expect) + (asText ? 2 * expect : 0),
-            "A lower Size limit (MiB) asks for less.");
+            "A lower Size limit (MB) asks for less.");
     byte[] all = new byte[(int) Math.min(limit + 1, expect + 1)];
     int size = 0;
     InputStream body = in.body();

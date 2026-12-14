@@ -102,7 +102,7 @@ class ZipLimitTest {
             .orElseThrow()
             .getAnnotation(com.modcron.node.Field.class);
     assertThat(field.help())
-        .contains("128 MB server a result over about 28 MiB is refused")
+        .contains("128 MB server a result over about 28 MB is refused")
         .contains("grows with the server's memory");
   }
 

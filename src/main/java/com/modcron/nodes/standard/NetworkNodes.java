@@ -138,7 +138,7 @@ final class NetworkNodes {
       "For 'whatever arrives': how long the device must be quiet, in seconds, before what has"
           + " arrived counts as one frame.";
   static final String MAX_FRAME_HELP =
-      "The largest frame, in KiB: 1024 (1 MiB) by default, at most 16384 (16 MiB). A device that"
+      "The largest frame, in KB: 1024 (1 MB) by default, at most 16384 (16 MB). A device that"
           + " sends more without ending a frame is cut off and the connection closed; a frame to"
           + " send that is larger goes to the error output.";
   static final String CLOSE_HELP =

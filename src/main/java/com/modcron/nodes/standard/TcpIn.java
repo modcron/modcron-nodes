@@ -64,7 +64,7 @@ import tools.jackson.databind.node.ObjectNode;
 
         ## Limits
 
-        - The largest frame is Max frame size (64 KiB by default): a sender that sends more \
+        - The largest frame is Max frame size (64 KB by default): a sender that sends more \
         without ending a frame is cut off and its connection closed.
         - How many connections may be open at once is Max connections (16 by default): one \
         past it is closed as soon as it is accepted and counted, and the server's status shows \
@@ -191,15 +191,15 @@ public class TcpIn implements TriggerNode<TcpIn.Config> {
                       + " is too busy to take such a message, it is left out.")
           Boolean reportConnections,
       @Field(
-              label = "Max frame size (KiB)",
+              label = "Max frame size (KB)",
               kind = FieldKind.NUMBER,
               defaultValue = "64",
               help =
-                  "The largest frame, in KiB: 64 by default. A sender that sends "
+                  "The largest frame, in KB: 64 by default. A sender that sends "
                   + "more without ending a frame is cut off, its connection closed, "
                   + "counted and said in the node's log.\n\n"
                   + "This can only tighten the socket's own limit (the operator's "
-                  + "max-frame-bytes for it, 64 KiB unless raised, at most 1 MiB), "
+                  + "max-frame-bytes for it, 64 KB unless raised, at most 1 MB), "
                   + "never raise it: a value above it stops the node from starting, "
                   + "and the message says what the socket allows.")
           Integer maxFrameKib,
@@ -214,7 +214,7 @@ public class TcpIn implements TriggerNode<TcpIn.Config> {
                   + "This can only tighten the socket's own limit (the operator's "
                   + "max-connections for it, 100 unless changed), and the server may "
                   + "refuse a connection sooner when its memory for connections has "
-                  + "run out, each open connection being charged 32 KiB and the "
+                  + "run out, each open connection being charged 32 KB and the "
                   + "frame size. A value above the socket's stops the node from "
                   + "starting, and the message says what the socket allows.")
           Integer maxConnections,
