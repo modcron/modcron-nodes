@@ -401,7 +401,8 @@ class MqttTeardownThreadsTest {
       int baseline = total(pahoThreads(id));
       int unclosed = MqttShared.UNCLOSED.get();
       List<Integer> counts = new ArrayList<>();
-      for (int round = 1; round <= 100; round++) {
+      // 100 rounds in a full run, 25 in the quick run (FullRun)
+      for (int round = 1; round <= FullRun.rounds(100); round++) {
         // every other round the stop's interrupt comes late, as on a busy server: 1 to 3 ms, while
         // the client's disconnect from a broker that answers at once is on its way
         h.disable();

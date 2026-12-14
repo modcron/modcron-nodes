@@ -92,6 +92,7 @@ class StreamsSmallHeapTest {
   }
 
   @Test
+  @org.junit.jupiter.api.Tag("slow") // a one-time proof, 64 MiB through JS: not in the quick run
   void twoFilesThroughStreamBufferAFunctionAndStreamCollectAt128MbComeOutByteForByte() throws Exception {
     List<String> out = run("collect");
     long bytes = BYTES / StreamsSmallHeapMain.LINE * StreamsSmallHeapMain.LINE;

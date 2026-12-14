@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
  * its busy threads and, where {@code taskset} exists, pinned to one core. Without the warm-up at
  * plugin load, the first check was refused and the first message failed on valid code.
  */
+@org.junit.jupiter.api.Tag("slow") // a one-time proof, 8 cold JVMs: not in the quick run
 class JsColdStartTest {
   static final int BUSY_THREADS = 4;
 

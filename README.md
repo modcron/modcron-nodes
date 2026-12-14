@@ -433,6 +433,8 @@ Needs Java 26 or newer and Maven. It compiles against the [Modcron Node API](htt
 
 On a machine that has the Node API and Modcron's engine and test harness, `mvn package` builds `target/modcron-nodes-standard-<version>.jar`. Its manifest carries the plugin descriptor (`Modcron-Plugin-Repository: modcron/modcron-nodes`). `release.sh` makes a GitHub release of it. The jar is one self-contained file: the GraalVM JavaScript engine, dnsjava (with slf4j-api) and the Eclipse Paho MQTT client are shaded in; the Node API and Jackson are not, the server provides them. Three of Paho's classes (`CommsReceiver`, `CommsSender`, `CommsCallback`) are our modified copies under EPL-2.0, in `src/main/java/org/eclipse/paho/`, fixing a connect thread left spinning when a connection ends the moment it opens (Paho issue #850); see `NOTICE`. The jar holds the index `META-INF/modcron/node-types`, written by the Node API's annotation processor.
 
+`mvn test` is the quick run: it leaves out the tests tagged `slow` (one-time proofs and slow memory and load tests) and runs a quarter of the rounds of tests that repeat for a race (`FullRun`). `-Dfull` runs everything, as a full run before a release does; that run checks that the tagged tests ran, from the list `scripts/slow-tests.sh` reads off the sources. `-Dquick` asks for the default. A class named with `-Dtest` runs even when tagged.
+
 ## Install
 
 Copy the jar into the server's plugins folder, `<dataDir>/plugins`, and start the server. Plugins are loaded at start-up.
