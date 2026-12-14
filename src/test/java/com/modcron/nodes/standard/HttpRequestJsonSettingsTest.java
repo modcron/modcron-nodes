@@ -185,7 +185,7 @@ class HttpRequestJsonSettingsTest {
     }
     assertThat(o.isError()).isTrue();
     assertThat(o.errorWhat())
-        .contains("as a value needs " + Sizes.bytes(Json.treeEstimate(json(bytes))))
+        .contains("as a value needs " + Sizes.words(Json.treeEstimate(json(bytes))))
         .contains("kept as text at body")
         .contains("The GET request was carried out");
     assertThat(o.errorMessage().payload().get("body").asString()).isEqualTo(json(bytes));

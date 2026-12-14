@@ -130,7 +130,7 @@ class SmallHeapTest {
             .as(kind)
             .startsWith("refused: ")
             .contains(
-                "over the size limit of " + HtmlExtract.DEFAULT_MAX_MIB + " MiB ("
+                "over the size limit of " + Sizes.words(HTML_DEFAULT) + " ("
                     + Sizes.count(HTML_DEFAULT) + " bytes)");
   }
 

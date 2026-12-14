@@ -64,6 +64,6 @@ class TemplateSmallHeapTest {
   @Test
   void twoOverTheLimitAtOnceAreRefusedInWords() throws Exception {
     assertThat(run("over-two"))
-        .allSatisfy(l -> assertThat(l).startsWith("refused: The rendered text would be ").contains("over the size limit of 1 MiB"));
+        .allSatisfy(l -> assertThat(l).startsWith("refused: The rendered text would be ").contains("over the size limit of 1.0 MB"));
   }
 }

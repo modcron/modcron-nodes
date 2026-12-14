@@ -379,7 +379,7 @@ class RegexTest {
     assertThat(errors("pattern", "a", "timeLimitMillis", 0)).containsExactly("Choose 1 to 60,000 milliseconds.");
     assertThat(errors("pattern", "a", "timeLimitMillis", 60_001)).hasSize(1);
     assertThat(errors("pattern", "a", "timeLimitMillis", 60_000)).isEmpty();
-    assertThat(errors("pattern", "a", "maxKib", 0)).containsExactly("Choose 1 to 16,384 KiB.");
+    assertThat(errors("pattern", "a", "maxKib", 0)).containsExactly("Choose 1 to 16,384 KB.");
     assertThat(errors("pattern", "a", "maxKib", 16_385)).hasSize(1);
     assertThat(errors("pattern", "a", "maxKib", 16_384)).isEmpty();
     assertThat(errors("operation", "split", "pattern", "a", "most", 1_000_001)).hasSize(1);
@@ -401,7 +401,7 @@ class RegexTest {
     String at = "a".repeat(1024);
     assertThat(testOutput(at, "pattern", "a", "maxKib", 1)).isEqualTo("matched");
     assertThat(refusal(at + "a", "pattern", "a", "maxKib", 1))
-        .isEqualTo("The text in the text at payload is 1,025 bytes, over the size limit of 1 KiB (1,024 bytes).");
+        .isEqualTo("The text in the text at payload is 1,025 bytes, over the size limit of 1 KB (1,024 bytes).");
     // counted in UTF-8: 513 two-byte characters are 1,026 bytes
     assertThat(refusal("\u00E9".repeat(513), "pattern", "a", "maxKib", 1)).contains("is 1,026 bytes");
   }

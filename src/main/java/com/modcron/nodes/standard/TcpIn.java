@@ -364,7 +364,7 @@ public class TcpIn implements TriggerNode<TcpIn.Config> {
       problems.add(
           Problem.error(
               "maxFrameKib",
-              "A socket's frames are at most 1024 KiB (1 MiB), whatever the operator sets."));
+              "A socket's frames are at most 1024 KB (1 MB), whatever the operator sets."));
     }
     if (c.maxConnections() != null && c.maxConnections() < 1) {
       problems.add(Problem.error("maxConnections", "At least 1 connection must be allowed."));

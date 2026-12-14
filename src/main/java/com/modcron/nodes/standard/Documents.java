@@ -60,9 +60,9 @@ final class Documents {
         + " in "
         + words
         + " is "
-        + Sizes.bytes(documentBytes)
+        + Sizes.words(documentBytes)
         + ": counted before reading, its value and the copy made when the result moves on take about "
-        + Sizes.bytes(reserved)
+        + Sizes.words(reserved)
         + ". A smaller document, or one of fewer and larger elements, asks for less.";
   }
 
@@ -164,7 +164,7 @@ final class Documents {
             + " is "
             + Sizes.count(size)
             + " bytes, over the size limit of "
-            + Sizes.bytes(limit)
+            + Sizes.words(limit)
             + " ("
             + Sizes.count(limit)
             + " bytes).");

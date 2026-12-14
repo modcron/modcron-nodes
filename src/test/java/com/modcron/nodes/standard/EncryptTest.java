@@ -177,7 +177,7 @@ class EncryptTest {
       assertThat(h.nextError().error().what())
           .isEqualTo(
               "The passphrase's work factor is 2^14, above the limit of 2^13 set by Largest work factor: it was"
-                  + " refused, as age does (scrypt would need 16 MiB of memory) (the attachment a.age).");
+                  + " refused, as age does (scrypt would need 16 MB of memory) (the attachment a.age).");
     }
   }
 
@@ -318,7 +318,7 @@ class EncryptTest {
     assertThat(encrypt18).hasSize(1);
     assertThat(encrypt18.getFirst().severity().name()).isEqualTo("WARNING");
     assertThat(encrypt18.getFirst().field()).isEqualTo("workFactor");
-    assertThat(encrypt18.getFirst().message()).startsWith("scrypt at 2^18 needs 256 MiB, more than the 16 MiB of working memory");
+    assertThat(encrypt18.getFirst().message()).startsWith("scrypt at 2^18 needs 256 MB, more than the 16 MB of working memory");
     assertThat(node.validate(cfg("keyFrom", "passphrase", "passphrase", "words", "workFactor", 13), server16)).isEmpty();
     var decrypt = node.validate(cfg("operation", "decrypt", "keyFrom", "passphrase", "passphrase", "words"), server16);
     assertThat(decrypt).extracting(p -> p.field()).containsExactly("largestWorkFactor");

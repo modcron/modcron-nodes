@@ -285,20 +285,20 @@ final class Unpacking {
         "Entry '"
             + shown(name)
             + "' unpacks to more than "
-            + Sizes.bytes(MAX_ENTRY_BYTES)
+            + Sizes.words(MAX_ENTRY_BYTES)
             + ", which is the limit for one entry; nothing was unpacked.");
   }
 
   private static NodeError tooBigTotal(String name, long limit) {
     return new NodeError(
         "The zip unpacks to more than "
-            + Sizes.bytes(limit)
+            + Sizes.words(limit)
             + " (reached at entry '"
             + shown(name)
             + "'), which is the limit set by "
             + TOTAL_SETTING
             + (limit < MAX_TOTAL_MIB * Sizes.MIB
-                ? ": raise it (up to " + Sizes.bytes(MAX_TOTAL_MIB * Sizes.MIB) + ") if you expect this"
+                ? ": raise it (up to " + Sizes.words(MAX_TOTAL_MIB * Sizes.MIB) + ") if you expect this"
                 : " at its largest")
             + "; nothing was unpacked.");
   }
@@ -332,12 +332,12 @@ final class Unpacking {
         if (size > MAX_ENTRY_BYTES)
           throw new NodeError(
               "The gzip data unpacks to more than "
-                  + Sizes.bytes(MAX_ENTRY_BYTES)
+                  + Sizes.words(MAX_ENTRY_BYTES)
                   + ", which is the limit for one unpacked piece; nothing was unpacked.");
         if (size > totalLimit)
           throw new NodeError(
               "The gzip data unpacks to more than "
-                  + Sizes.bytes(totalLimit)
+                  + Sizes.words(totalLimit)
                   + ", which is the limit set by "
                   + TOTAL_SETTING
                   + "; nothing was unpacked.");

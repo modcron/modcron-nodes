@@ -356,8 +356,8 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
               + ", from byte "
               + Sizes.count(sp.start())
               + ", is longer than Largest piece ("
-              + Sizes.bytes(largest)
-              + ") with no delimiter in it: raise Largest piece (at most 16 MiB), or check"
+              + Sizes.words(largest)
+              + ") with no delimiter in it: raise Largest piece (at most 16 MB), or check"
               + " Delimiter and Encoding. "
               + (index == 0
                   ? "Nothing was sent"
@@ -455,10 +455,10 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
         "The stream"
             + (in.info().name() == null ? "" : " " + in.info().name())
             + " is longer than this node's size limit of "
-            + Sizes.bytes(limit)
+            + Sizes.words(limit)
             + (known > limit ? " (it is " + Sizes.count(known) + " bytes)" : "")
             + ": nothing was sent, and the stream was ended. Raise the size limit (at most"
-            + " 256 MiB), or use Mode split.");
+            + " 256 MB), or use Mode split.");
   }
 
   @Override
@@ -485,9 +485,9 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
     }
     if (c.largestPiece() != null && (c.largestPiece() < 1 || c.largestPiece() > MAX_LARGEST_PIECE))
       problems.add(
-          Problem.error("largestPiece", "Largest piece is 1 to 16,777,216 bytes (16 MiB)."));
+          Problem.error("largestPiece", "Largest piece is 1 to 16,777,216 bytes (16 MB)."));
     if (c.sizeLimitMib() != null && (c.sizeLimitMib() < 1 || c.sizeLimitMib() > MAX_SIZE_MIB))
-      problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MiB."));
+      problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MB."));
     else if ("whole".equals(c.mode()))
       Capacity.check(
           problems, draft, "sizeLimitMib", "The size limit",

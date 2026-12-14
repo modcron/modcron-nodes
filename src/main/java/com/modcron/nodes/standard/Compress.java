@@ -359,7 +359,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
               "The gzip data in "
                   + input.what()
                   + " decompresses to more than "
-                  + Sizes.bytes(limit)
+                  + Sizes.words(limit)
                   + ", the limit set by Largest result (MiB); nothing was decompressed.");
         if (size > ratioLimit) throw new NodeError(ratioWords(input.what()));
         out.write(buf, 0, r);
@@ -434,7 +434,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
                     "The gzip data in "
                         + input.what()
                         + " decompresses to more than "
-                        + Sizes.bytes(limit)
+                        + Sizes.words(limit)
                         + ", the limit set by Largest result (MiB); nothing was decompressed."));
           if (size > ratioLimit) throw new Refused(new NodeError(ratioWords(input.what())));
         }
@@ -619,7 +619,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
     if (c.largestResultMib() != null
         && (c.largestResultMib() < 1 || c.largestResultMib() > MAX_LARGEST_MIB))
       problems.add(
-          Problem.error("largestResultMib", "Largest result is 1 to " + MAX_LARGEST_MIB + " MiB."));
+          Problem.error("largestResultMib", "Largest result is 1 to " + MAX_LARGEST_MIB + " MB."));
     else if (decompressing(c))
       Capacity.check(problems, draft, "largestResultMib", "Largest result", largest(c) * Sizes.MIB);
     return problems;

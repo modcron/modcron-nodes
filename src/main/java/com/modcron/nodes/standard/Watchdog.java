@@ -275,11 +275,11 @@ public class Watchdog implements ProcessNode<Watchdog.Config> {
   static String checkKeep(Double kib) {
     if (kib == null) return null;
     if (kib.isNaN() || kib.isInfinite() || kib < 0)
-      return "Keep the last message up to must be 0 or more KiB, not " + kib;
+      return "Keep the last message up to must be 0 or more KB, not " + kib;
     if (kib > MAX_KEEP_KIB)
       return "Keep the last message up to may be at most "
           + (long) MAX_KEEP_KIB
-          + " KiB (1 MiB), as what it keeps is not counted in the server's working memory; not "
+          + " KB (1 MB), as what it keeps is not counted in the server's working memory; not "
           + kib;
     return null;
   }
@@ -291,7 +291,7 @@ public class Watchdog implements ProcessNode<Watchdog.Config> {
   }
 
   static String kib(long bytes) {
-    return (bytes % 1024 == 0 ? String.valueOf(bytes / 1024) : String.format("%.1f", bytes / 1024.0)) + " KiB";
+    return (bytes % 1024 == 0 ? String.valueOf(bytes / 1024) : String.format("%.1f", bytes / 1024.0)) + " KB";
   }
 
   /**

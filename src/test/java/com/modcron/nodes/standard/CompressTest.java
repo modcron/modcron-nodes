@@ -259,7 +259,7 @@ class CompressTest {
       h.send(h.message("{}").withAttachment("over.gz", "application/gzip", gzip(over)));
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "The gzip data in the attachment over.gz decompresses to more than 1 MiB, the limit set"
+              "The gzip data in the attachment over.gz decompresses to more than 1.0 MB, the limit set"
                   + " by Largest result (MiB); nothing was decompressed.");
     }
   }
@@ -312,7 +312,7 @@ class CompressTest {
       h.send(h.message("{}").withAttachment("over.gz", "application/gzip", gzip(utf8("x".repeat((int) Sizes.MIB + 1)))));
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "The gzip data in the attachment over.gz decompresses to more than 1 MiB, the limit set"
+              "The gzip data in the attachment over.gz decompresses to more than 1.0 MB, the limit set"
                   + " by Largest result (MiB); nothing was decompressed.");
     }
     ByteArrayOutputStream b = new ByteArrayOutputStream();
@@ -366,7 +366,7 @@ class CompressTest {
     assertThat(node.validate(cfg("level", 10), null)).extracting(p -> p.message()).contains("Level is 1 to 9.");
     assertThat(node.validate(cfg("operation", "decompress", "largestResultMib", 257), null))
         .extracting(p -> p.message())
-        .contains("Largest result is 1 to 256 MiB.");
+        .contains("Largest result is 1 to 256 MB.");
     assertThat(node.validate(cfg("output", "text", "resultPath", "attachments.x"), null))
         .extracting(p -> p.message())
         .contains("Only payload, tags and priority can be written: attachments.x");

@@ -37,8 +37,8 @@ class HtmlExtractLimitTest {
             "The HTML in the text at payload is "
                 + Sizes.count(limit + 1)
                 + " bytes, over the size limit of "
-                + HtmlExtract.DEFAULT_MAX_MIB
-                + " MiB ("
+                + Sizes.words(limit)
+                + " ("
                 + Sizes.count(limit)
                 + " bytes).");
   }
@@ -59,12 +59,12 @@ class HtmlExtractLimitTest {
     long limit = Sizes.MIB;
     assertThat(HtmlExtractTest.extract(pageOf(limit), rows(row("p", "p", "text")), "maxMib", 1).get("p").asString()).isEqualTo("x");
     assertThat(refusal(pageOf(limit + 1), rows(row("p", "p", "text")), "maxMib", 1))
-        .contains("is 1,048,577 bytes, over the size limit of 1 MiB");
+        .contains("is 1,048,577 bytes, over the size limit of 1.0 MB");
     try (var h = HtmlExtractTest.node(rows(row("p", "p", "text")), "maxMib", 1)) {
       h.send(h.message("null").withAttachment("big.html", "text/html", pageOf(limit + 1).getBytes()));
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "The HTML in the attachment big.html is 1,048,577 bytes, over the size limit of 1 MiB (1,048,576 bytes).");
+              "The HTML in the attachment big.html is 1,048,577 bytes, over the size limit of 1.0 MB (1,048,576 bytes).");
     }
     try (var h = HtmlExtractTest.node(rows(row("p", "p", "text")), "maxMib", 1)) {
       h.send(h.message("null").withAttachment("ok.html", "text/html", pageOf(limit).getBytes()));
@@ -78,7 +78,7 @@ class HtmlExtractLimitTest {
     var ok = new HtmlExtract.Config(null, null, null, HtmlExtractTest.config(row("a", "a", "text")).extractions(), null, null, null, null, null, 64);
     var over = new HtmlExtract.Config(null, null, null, ok.extractions(), null, null, null, null, null, 65);
     assertThat(node.validate(ok, null)).isEmpty();
-    assertThat(node.validate(over, null)).anySatisfy(p -> assertThat(p.message()).isEqualTo("Choose 1 to 64 MiB."));
+    assertThat(node.validate(over, null)).anySatisfy(p -> assertThat(p.message()).isEqualTo("Choose 1 to 64 MB."));
   }
 
   // ---------------------------------------------------------------- depth
@@ -131,7 +131,7 @@ class HtmlExtractLimitTest {
     assertThat(HtmlExtractTest.extract(nestedText(12), rows(row("all", "div", "text", true, false))).get("all").size()).isEqualTo(12);
     assertThat(refusal(nestedText(16), rows(row("all", "div", "text", true, false))))
         .isEqualTo(
-            "The values of the selector 'div' of 'all' would come to more than 32 MiB (the values limit, counted"
+            "The values of the selector 'div' of 'all' would come to more than 32 MB (the values limit, counted"
                 + " before they are built) in the text at payload: nothing was taken. Narrow the selector, take a"
                 + " smaller part (an attribute, or count), or split the page with Split on.");
   }

@@ -1932,7 +1932,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           "JS Function cannot run the script on this message: the message is "
               + Sizes.count(size.chars())
               + " characters of JSON and needs "
-              + Sizes.bytes(need)
+              + Sizes.words(need)
               + " of working memory. "
               + e.getMessage(),
           e);
@@ -2103,7 +2103,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                 + " too big for the server's working memory now: it is "
                 + Sizes.count(back.chars())
                 + " characters of JSON, and reading it and the engine's copies of it need "
-                + Sizes.bytes(more)
+                + Sizes.words(more)
                 + " more than the message given to it. "
                 + e.getMessage()
                 + " "

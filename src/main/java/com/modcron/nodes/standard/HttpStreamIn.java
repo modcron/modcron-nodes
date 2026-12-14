@@ -352,7 +352,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
         r = body.read(b);
       } catch (IOException e) {
         throw new NodeError(
-            "The sender stopped sending the body after " + Sizes.bytes(n) + ": " + e.getMessage(), e);
+            "The sender stopped sending the body after " + Sizes.words(n) + ": " + e.getMessage(), e);
       }
       if (r < 0) break;
       n += r;
@@ -365,15 +365,15 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     if (declared >= 0 && n != declared) {
       throw new NodeError(
           "The request body ended after "
-              + Sizes.bytes(n)
+              + Sizes.words(n)
               + " of the "
-              + Sizes.bytes(declared)
+              + Sizes.words(declared)
               + " it said it had.");
     }
   }
 
   static String tooLarge(long limit) {
-    return "The request body is larger than the limit of " + (limit >> 20) + " MiB.";
+    return "The request body is larger than the limit of " + (limit >> 20) + " MB.";
   }
 
   /** The Content-Length the request declares, or -1. */
@@ -484,7 +484,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
               out.flush(); // as it comes: server-sent events one by one
             } catch (IOException e) {
               throw new NodeError(
-                  "The caller went away after " + Sizes.bytes(written) + " of the answer", e);
+                  "The caller went away after " + Sizes.words(written) + " of the answer", e);
             }
             written += n;
           }
@@ -493,16 +493,16 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
         if (head.length() >= 0 && written != head.length()) {
           throw new NodeError(
               "The stream ended after "
-                  + Sizes.bytes(written)
+                  + Sizes.words(written)
                   + " of the "
-                  + Sizes.bytes(head.length())
+                  + Sizes.words(head.length())
                   + " it said it had; the answer was cut short.");
         }
         try {
           out.close();
         } catch (IOException e) {
           throw new NodeError(
-              "The caller went away at the end of the answer, after " + Sizes.bytes(written), e);
+              "The caller went away at the end of the answer, after " + Sizes.words(written), e);
         }
         clean = true;
       } finally {
@@ -587,7 +587,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       problems.add(Problem.error("bodyAs", "Choose message or stream."));
     }
     if (config.maxBodyMib() != null && config.maxBodyMib() < 1) {
-      problems.add(Problem.error("maxBodyMib", "The largest body is at least 1 MiB, or empty."));
+      problems.add(Problem.error("maxBodyMib", "The largest body is at least 1 MB, or empty."));
     }
     return problems;
   }

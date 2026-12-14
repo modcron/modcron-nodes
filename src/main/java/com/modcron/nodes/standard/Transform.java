@@ -359,14 +359,14 @@ public class Transform implements ProcessNode<Transform.Config> {
           "Cannot json-stringify: the value at "
               + source
               + " is "
-              + Sizes.bytes(n)
+              + Sizes.words(n)
               + " as JSON, more than one text can hold");
     }
     MemoryLease lease =
         reserve(
             host,
             "json-stringify",
-            "the value at " + source + " (" + Sizes.bytes(n) + " as JSON)",
+            "the value at " + source + " (" + Sizes.words(n) + " as JSON)",
             MemoryEstimate.bytes(n) + stringFromUtf8(n));
     try {
       byte[] bytes = new byte[(int) n];
@@ -407,7 +407,7 @@ public class Transform implements ProcessNode<Transform.Config> {
               + " "
               + what
               + " now: it needs "
-              + Sizes.bytes(bytes)
+              + Sizes.words(bytes)
               + " of working memory. "
               + e.getMessage(),
           e);
@@ -626,14 +626,14 @@ public class Transform implements ProcessNode<Transform.Config> {
           "Cannot attachment-to-base64: the attachment '"
               + a.name()
               + "' is "
-              + Sizes.bytes(bytes.length)
+              + Sizes.words(bytes.length)
               + ", more than one text can hold as base64");
     }
     MemoryLease lease =
         reserve(
             host,
             "attachment-to-base64",
-            "the attachment '" + a.name() + "' (" + Sizes.bytes(bytes.length) + ")",
+            "the attachment '" + a.name() + "' (" + Sizes.words(bytes.length) + ")",
             MemoryEstimate.bytes(e) + latin1(e));
     try {
       return Outputs.to(
@@ -653,7 +653,7 @@ public class Transform implements ProcessNode<Transform.Config> {
       Message in, NodeHost<Config> host, Attachment a, String target) throws NodeError {
     byte[] bytes = a.bytesDoNotModify();
     String op = "attachment-to-text";
-    String what = "the attachment '" + a.name() + "' (" + Sizes.bytes(bytes.length) + ")";
+    String what = "the attachment '" + a.name() + "' (" + Sizes.words(bytes.length) + ")";
     MemoryLease lease = null;
     try {
       String t;

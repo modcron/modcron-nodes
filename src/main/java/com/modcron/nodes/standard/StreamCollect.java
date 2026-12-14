@@ -364,7 +364,7 @@ final class StreamCollect {
                       + " s) after "
                       + count(messages())
                       + ", "
-                      + Sizes.bytes(bytes)
+                      + Sizes.words(bytes)
                       + ".");
               return;
             }
@@ -373,7 +373,7 @@ final class StreamCollect {
                 out.write(between);
                 bytes += between.length;
               }
-              log.info(what + " was closed by " + closedBy() + " after " + count(messages()) + ", " + Sizes.bytes(bytes) + ".");
+              log.info(what + " was closed by " + closedBy() + " after " + count(messages()) + ", " + Sizes.words(bytes) + ".");
               return;
             }
             if (!first && between.length > 0) {

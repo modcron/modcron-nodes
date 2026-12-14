@@ -293,9 +293,9 @@ public class FileRead implements ProcessNode<FileRead.Config> {
         "File "
             + f.text()
             + " is "
-            + Sizes.bytes(size)
+            + Sizes.words(size)
             + ", over this node's size limit of "
-            + Sizes.bytes(limit)
+            + Sizes.words(limit)
             + ": "
             + instead);
   }
@@ -307,7 +307,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     // copy; the lease is not closed here, the server takes it back with the handler
     MemoryLease lease =
         WorkWait.reserve(host.memory(), MemoryEstimate.bytes(Math.min(f.size(), limit + 1)), HINT);
-    byte[] bytes = whole(f, limit, "read it as lines or chunks, or raise the limit (at most 256 MiB).");
+    byte[] bytes = whole(f, limit, "read it as lines or chunks, or raise the limit (at most 256 MB).");
     String type =
         c.contentType() == null || c.contentType().isBlank()
             ? FileNodes.contentType(f.path())
@@ -318,7 +318,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
 
   private static Message text(Message in, FileRef f, long limit, Config c, NodeHost<Config> host)
       throws NodeError, IOException {
-    String instead = "read it as lines, or raise the limit (at most 256 MiB).";
+    String instead = "read it as lines, or raise the limit (at most 256 MB).";
     long size = f.size();
     if (size > limit) throw tooLarge(f, size, limit, instead);
     Charset cs = TextDecoding.charset(c.encoding());
@@ -465,7 +465,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               "Stream of "
                   + f.text()
                   + " on 'stream': "
-                  + Sizes.bytes(size)
+                  + Sizes.words(size)
                   + (modified == null ? "" : ", modified " + modified)
                   + "; "
                   + (size > head.length ? "the first " + head.length + " bytes" : "all of it")
@@ -504,7 +504,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               "it ended at byte "
                   + Sizes.count(sent)
                   + ", before the "
-                  + Sizes.bytes(size)
+                  + Sizes.words(size)
                   + " it had when the stream started: it shrank or was replaced");
         if (sent < checked) crc.update(b, 0, (int) Math.min(n, checked - sent));
         out.write(b, 0, n); // waits while the readers are behind; StreamFailed once taken down
@@ -530,9 +530,9 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       throw changed(
           f,
           "it is now "
-              + Sizes.bytes(now)
+              + Sizes.words(now)
               + ", less than the "
-              + Sizes.bytes(size)
+              + Sizes.words(size)
               + " it had when the stream started: it shrank or was replaced");
     if (now == size && modified != null && !modified.equals(then))
       throw changed(f, "it was written to (modified " + then + ", not " + modified + " as at the start)");
@@ -562,7 +562,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
             "File "
                 + f.text()
                 + " is now "
-                + Sizes.bytes(size)
+                + Sizes.words(size)
                 + ", shorter than where this page starts (byte "
                 + Sizes.count(resumeAt)
                 + "): it shrank or was replaced since the last page. Read it again from the start"
@@ -689,8 +689,8 @@ public class FileRead implements ProcessNode<FileRead.Config> {
                     + " of "
                     + f.text()
                     + " take more than this node's size limit of "
-                    + Sizes.bytes(sizeLimit)
-                    + " for one page: lower Limit, or raise the size limit (at most 256 MiB).");
+                    + Sizes.words(sizeLimit)
+                    + " for one page: lower Limit, or raise the size limit (at most 256 MB).");
           pageCost += Paging.partCost(3, line.length());
           budget.add(500 + 4L * line.length());
           lines.add(line);
@@ -707,7 +707,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
                 ? "File "
                     + f.text()
                     + " has more lines than this node reads at once: a page is at most about "
-                    + Sizes.bytes(Paging.LINES_PAGE_COST)
+                    + Sizes.words(Paging.LINES_PAGE_COST)
                     + " as the inboxes count it, which is about "
                     + Sizes.count(lines.size())
                     + " lines of this file (it has about "
@@ -723,7 +723,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
                     + ". Raise Limit (at most "
                     + Sizes.count(MAX_LIMIT)
                     + "; a page is also cut at about "
-                    + Sizes.bytes(Paging.LINES_PAGE_COST)
+                    + Sizes.words(Paging.LINES_PAGE_COST)
                     + " as the inboxes count it), or split the file, or read it as chunks. Nothing"
                     + " was sent.");
       }
@@ -762,7 +762,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
             + " of "
             + f.text()
             + " is longer than this node's line length limit of "
-            + Sizes.bytes(limit)
+            + Sizes.words(limit)
             + ": read the file as chunks, or raise the limit. Lines before it in this page were"
             + " not sent; From "
             + number
@@ -791,9 +791,9 @@ public class FileRead implements ProcessNode<FileRead.Config> {
           "A page of "
               + Sizes.count(limit)
               + " chunks of "
-              + Sizes.bytes(chunk)
+              + Sizes.words(chunk)
               + " is over this node's size limit of "
-              + Sizes.bytes(sizeLimit)
+              + Sizes.words(sizeLimit)
               + ": lower Limit or Chunk size, or raise the size limit.");
     long from = start.from();
     long end = pageStart(f, start, from);
@@ -803,7 +803,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
           "File "
               + f.text()
               + " is "
-              + Sizes.bytes(end)
+              + Sizes.words(end)
               + ", so there is no byte "
               + Sizes.count(from)
               + " to start from.");
@@ -841,7 +841,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               + " has more than one page of chunks: this build reads up to "
               + Sizes.count(limit)
               + " chunks of "
-              + Sizes.bytes(chunk)
+              + Sizes.words(chunk)
               + ", and the file has "
               + Sizes.count((end + chunk - 1) / chunk)
               + ". Raise Limit (and the Size limit, which a page of that many chunks must fit),"
@@ -897,7 +897,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
         && !List.of("attachment", "text", "lines", "chunks", "stream").contains(c.readAs()))
       problems.add(Problem.error("readAs", "Choose attachment, text, lines, chunks or stream."));
     if (c.sizeLimitMib() != null && (c.sizeLimitMib() < 1 || c.sizeLimitMib() > MAX_SIZE_MIB))
-      problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MiB."));
+      problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MB."));
     else
       Capacity.check(
           problems, draft, "sizeLimitMib", "The size limit",
@@ -906,10 +906,10 @@ public class FileRead implements ProcessNode<FileRead.Config> {
       problems.add(Problem.error("limit", "Limit is 1 to 100,000, or empty."));
     if (c.lineLimit() != null && (c.lineLimit() < 1 || c.lineLimit() > MAX_CHUNK))
       problems.add(
-          Problem.error("lineLimit", "The line length limit is 1 to 16,777,216 bytes (16 MiB)."));
+          Problem.error("lineLimit", "The line length limit is 1 to 16,777,216 bytes (16 MB)."));
     if (c.chunkSize() != null && (c.chunkSize() < MIN_CHUNK || c.chunkSize() > MAX_CHUNK))
       problems.add(
-          Problem.error("chunkSize", "The chunk size is 65,536 (64 KiB) to 16,777,216 (16 MiB)."));
+          Problem.error("chunkSize", "The chunk size is 65,536 (64 KB) to 16,777,216 (16 MB)."));
     if ("chunks".equals(c.readAs())
         && c.limit() != null
         && (long) c.limit() * (c.chunkSize() == null ? DEFAULT_CHUNK : c.chunkSize())

@@ -164,7 +164,7 @@ class TcpNodesTest {
       start(TcpOut.class, config(p, "maxFrameKib", 1));
       h.send("\"" + "x".repeat(2000) + "\"");
       assertThat(h.nextError().error().what())
-          .contains("2.0 KiB, more than the largest frame of 1 KiB");
+          .contains("2 KB, more than the largest frame of 1 KB");
     }
   }
 

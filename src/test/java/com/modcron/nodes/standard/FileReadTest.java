@@ -54,8 +54,8 @@ class FileReadTest {
       h.send("{}");
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "File files:big.bin is 1.0 MiB, over this node's size limit of 1 MiB: read it as"
-                  + " lines or chunks, or raise the limit (at most 256 MiB).");
+              "File files:big.bin is 1.0 MB, over this node's size limit of 1.0 MB: read it as"
+                  + " lines or chunks, or raise the limit (at most 256 MB).");
     }
   }
 
@@ -134,8 +134,8 @@ class FileReadTest {
       h.send("{}");
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "File files:over.txt is 1.0 MiB, over this node's size limit of 1 MiB: read it as"
-                  + " lines, or raise the limit (at most 256 MiB).");
+              "File files:over.txt is 1.0 MB, over this node's size limit of 1.0 MB: read it as"
+                  + " lines, or raise the limit (at most 256 MB).");
     }
   }
 
@@ -236,7 +236,7 @@ class FileReadTest {
       h.send("{}");
       assertThat(h.nextError().error().what())
           .startsWith("File files:p.log has more than one page of lines: this node reads up to its Limit of 10 lines, and the file has about 1")
-          .contains("Raise Limit (at most 100,000; a page is also cut at about 1 MiB as the inboxes count it)")
+          .contains("Raise Limit (at most 100,000; a page is also cut at about 1.0 MB as the inboxes count it)")
           .endsWith("Nothing was sent.");
       assertThat(h.poll("out", Duration.ofMillis(100))).isNull();
       assertThat(h.poll("done", Duration.ofMillis(100))).isNull();
@@ -250,7 +250,7 @@ class FileReadTest {
       h.send("{}");
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "File files:d.bin has more than one page of chunks: this build reads up to 4 chunks of 64 KiB, and the file has 5. Raise Limit (and the Size limit, which a page of that many chunks must fit), or Chunk size, or split the file. Nothing was sent.");
+              "File files:d.bin has more than one page of chunks: this build reads up to 4 chunks of 64 KB, and the file has 5. Raise Limit (and the Size limit, which a page of that many chunks must fit), or Chunk size, or split the file. Nothing was sent.");
       assertThat(h.poll("out", Duration.ofMillis(100))).isNull();
     }
   }
@@ -323,7 +323,7 @@ class FileReadTest {
       h.send("{}");
       // the page is cut at what the inboxes count (about 1 MiB), and a file with more is refused
       assertThat(h.nextError().error().what())
-          .startsWith("File files:s.log has more lines than this node reads at once: a page is at most about 1 MiB as the inboxes count it, which is about")
+          .startsWith("File files:s.log has more lines than this node reads at once: a page is at most about 1.0 MB as the inboxes count it, which is about")
           .contains("lines of this file (it has about 1,1")
           .endsWith("and this build cannot raise that. Split the file, or read it as chunks. Nothing was sent.");
     }

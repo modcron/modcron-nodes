@@ -269,7 +269,7 @@ public class Template implements ProcessNode<Template.Config> {
         "The rendered text would be "
             + Sizes.count(size)
             + " bytes or more, over the size limit of "
-            + Sizes.bytes(MAX_BYTES)
+            + Sizes.words(MAX_BYTES)
             + " ("
             + Sizes.count(MAX_BYTES)
             + " bytes): nothing was made. Insert less of the message, a part of a large value"

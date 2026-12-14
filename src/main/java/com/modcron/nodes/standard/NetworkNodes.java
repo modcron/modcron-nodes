@@ -370,7 +370,7 @@ final class NetworkNodes {
       }
       if (maxFrameKib != null && (maxFrameKib < 1 || maxFrameKib > MAX_FRAME_KIB)) {
         problems.add(
-            Problem.error("maxFrameKib", "The largest frame is 1 to " + MAX_FRAME_KIB + " KiB."));
+            Problem.error("maxFrameKib", "The largest frame is 1 to " + MAX_FRAME_KIB + " KB."));
       }
       switch (framingName()) {
         case FRAMING_DELIMITER -> {
@@ -478,9 +478,9 @@ final class NetworkNodes {
       if (body.length > limit) {
         throw new NodeError(
             "The data to send is "
-                + Sizes.bytes(body.length)
+                + Sizes.words(body.length)
                 + ", more than the largest frame of "
-                + Sizes.bytes(limit)
+                + Sizes.words(limit)
                 + ".");
       }
       switch (f) {
@@ -497,7 +497,7 @@ final class NetworkNodes {
           if (body.length != x.bytes()) {
             throw new NodeError(
                 "Fixed length is "
-                    + Sizes.bytes(x.bytes())
+                    + Sizes.words(x.bytes())
                     + "; this message has "
                     + body.length
                     + ".");
@@ -510,7 +510,7 @@ final class NetworkNodes {
           if (length > max) {
             throw new NodeError(
                 "The data to send ("
-                    + Sizes.bytes(body.length)
+                    + Sizes.words(body.length)
                     + ") is too long for a length of "
                     + p.headerBytes()
                     + (p.headerBytes() == 1 ? " byte" : " bytes")
@@ -673,7 +673,7 @@ final class NetworkNodes {
     return "Simulated: nothing is sent. "
         + what
         + " "
-        + Sizes.bytes(p.bytes())
+        + Sizes.words(p.bytes())
         + ", "
         + (p.cut() ? "the first " + PREVIEW_BYTES + " as " : "as ")
         + p.as()

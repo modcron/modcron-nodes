@@ -67,7 +67,7 @@ class StreamBufferLimitTest {
     assertThat(err.error().what())
         .isEqualTo(
             "Piece 1 of the stream in.txt, from byte 11, is longer than Largest piece (1000 bytes)"
-                + " with no delimiter in it: raise Largest piece (at most 16 MiB), or check Delimiter"
+                + " with no delimiter in it: raise Largest piece (at most 16 MB), or check Delimiter"
                 + " and Encoding. The piece before it was sent; the stream failed here.");
     // outputs reach their sinks in no set order: wait for the piece sent and for the end
     StreamFlows.awaitCount("out", 1, Duration.ofSeconds(10));
@@ -80,7 +80,7 @@ class StreamBufferLimitTest {
   void theDefaultLargestPieceIsOneMebibyte() throws Exception {
     run(Map.of(), lines(1 << 20, (1 << 20) + 1));
     Message err = StreamFlows.await("error", Duration.ofSeconds(20));
-    assertThat(err.error().what()).startsWith("Piece 1 of the stream in.txt").contains("(1 MiB)");
+    assertThat(err.error().what()).startsWith("Piece 1 of the stream in.txt").contains("(1.0 MB)");
     StreamFlows.awaitCount("out", 1, Duration.ofSeconds(10));
     StreamFlows.await("ended", Duration.ofSeconds(10));
     assertThat(StreamFlows.all("out")).hasSize(1);
@@ -103,9 +103,9 @@ class StreamBufferLimitTest {
     Message err = StreamFlows.await("error", Duration.ofSeconds(20));
     assertThat(err.error().what())
         .isEqualTo(
-            "The stream in.txt is longer than this node's size limit of 1 MiB (it is 1,048,577 bytes):"
+            "The stream in.txt is longer than this node's size limit of 1.0 MB (it is 1,048,577 bytes):"
                 + " nothing was sent, and the stream was ended. Raise the size limit (at most 256"
-                + " MiB), or use Mode split.");
+                + " MB), or use Mode split.");
     Thread.sleep(200);
     assertThat(StreamFlows.all("out")).isEmpty();
   }

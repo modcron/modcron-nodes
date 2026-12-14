@@ -654,10 +654,10 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + " of "
                   + src.words()
                   + " have more than this node's page text limit of "
-                  + Sizes.bytes(pageLimit)
+                  + Sizes.words(pageLimit)
                   + ": lower Limit"
                   + (allRows ? ", or emit one message per row" : "")
-                  + ", or raise the limit (at most 256 MiB).");
+                  + ", or raise the limit (at most 256 MB).");
         rows.add(toRow(row, names, numbers, counts));
         lines.add(row.line());
       }
@@ -701,7 +701,7 @@ public class Csv implements ProcessNode<Csv.Config> {
               ? "The CSV in "
                   + src.words()
                   + " has more rows than this node reads at once: a page is at most about "
-                  + Sizes.bytes(Paging.CSV_PAGE_COST)
+                  + Sizes.words(Paging.CSV_PAGE_COST)
                   + " as the inboxes count it, which is about "
                   + Sizes.count(rows.size())
                   + " rows of this file (it has about "
@@ -716,7 +716,7 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + ". Raise Limit (at most "
                   + Sizes.count(MAX_LIMIT)
                   + "; a page is also cut at about "
-                  + Sizes.bytes(Paging.CSV_PAGE_COST)
+                  + Sizes.words(Paging.CSV_PAGE_COST)
                   + " as the inboxes count it), or split the file. Nothing was sent.");
     }
     long total = start.total() + rows.size();
@@ -1182,7 +1182,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     if (c.fieldLimit() != null && (c.fieldLimit() < 1 || c.fieldLimit() > 256 * Sizes.MIB))
       problems.add(Problem.error("fieldLimit", "The field length limit is 1 to 268,435,456."));
     if (c.pageLimitMib() != null && (c.pageLimitMib() < 1 || c.pageLimitMib() > 256))
-      problems.add(Problem.error("pageLimitMib", "The page text limit is 1 to 256 MiB."));
+      problems.add(Problem.error("pageLimitMib", "The page text limit is 1 to 256 MB."));
     else
       Capacity.check(
           problems, draft, "pageLimitMib", "The page text limit (this node needs several times the text in working memory)",

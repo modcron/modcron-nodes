@@ -82,7 +82,7 @@ final class YamlReader {
       else if (++run > Documents.MAX_UNBROKEN)
         throw new Documents.LimitError(
             "The YAML in {words} has a single unbroken value (no space or line end) of more than "
-                + Sizes.bytes(Documents.MAX_UNBROKEN)
+                + Sizes.words(Documents.MAX_UNBROKEN)
                 + ", which YAML reads very slowly (the unbroken value limit).");
     }
 

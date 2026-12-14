@@ -72,7 +72,7 @@ class ZipLimitTest {
     assertThat(zip.length).as("a small archive").isLessThan(2 * (int) Sizes.MIB);
     assertThat(refused(config("operation", "unzip", "maxUnpackedMib", 256), zip))
         .isEqualTo(
-            "Entry 'big.bin' unpacks to more than 64 MiB, which is the limit for one entry;"
+            "Entry 'big.bin' unpacks to more than 64 MB, which is the limit for one entry;"
                 + " nothing was unpacked. (attachment in.zip)");
   }
 
@@ -87,8 +87,8 @@ class ZipLimitTest {
     assertThat(zip.length).as("a small archive").isLessThan(3 * (int) Sizes.MIB);
     assertThat(refused(config("operation", "unzip"), zip))
         .isEqualTo(
-            "The zip unpacks to more than 32 MiB (reached at entry 'b.bin'), which is the limit"
-                + " set by Max unpacked size: raise it (up to 256 MiB) if you expect this; nothing"
+            "The zip unpacks to more than 32 MB (reached at entry 'b.bin'), which is the limit"
+                + " set by Max unpacked size: raise it (up to 256 MB) if you expect this; nothing"
                 + " was unpacked. (attachment in.zip)");
   }
 
@@ -118,8 +118,8 @@ class ZipLimitTest {
     half.put("c", new byte[] {1});
     assertThat(refused(cfg, ZipArchives.zip(half)))
         .isEqualTo(
-            "The zip unpacks to more than 1 MiB (reached at entry 'c'), which is the limit set"
-                + " by Max unpacked size: raise it (up to 256 MiB) if you expect this; nothing was"
+            "The zip unpacks to more than 1.0 MB (reached at entry 'c'), which is the limit set"
+                + " by Max unpacked size: raise it (up to 256 MB) if you expect this; nothing was"
                 + " unpacked. (attachment in.zip)");
     // the same archive, with the setting raised, is read
     cfg.put("maxUnpackedMib", 2);
@@ -132,7 +132,7 @@ class ZipLimitTest {
     m.put("skipped.bin", ZipArchives.plain(Sizes.MIB + 1));
     m.put("wanted.txt", new byte[] {1});
     assertThat(refused(config("operation", "unzip", "maxUnpackedMib", 1, "entriesMatching", "*.txt"), ZipArchives.zip(m)))
-        .contains("more than 1 MiB (reached at entry 'skipped.bin')");
+        .contains("more than 1.0 MB (reached at entry 'skipped.bin')");
   }
 
   // ------------------------------------------------------------- ratio
@@ -185,7 +185,7 @@ class ZipLimitTest {
       h.send(h.message("{}").withAttachment("big.gz", "application/gzip", gz));
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "The gzip data unpacks to more than 64 MiB, which is the limit for one unpacked"
+              "The gzip data unpacks to more than 64 MB, which is the limit for one unpacked"
                   + " piece; nothing was unpacked. (attachment big.gz)");
     }
   }
@@ -197,7 +197,7 @@ class ZipLimitTest {
       h.send(h.message("{}").withAttachment("a.gz", "application/gzip", gz));
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "The gzip data unpacks to more than 1 MiB, which is the limit set by Max unpacked"
+              "The gzip data unpacks to more than 1.0 MB, which is the limit set by Max unpacked"
                   + " size; nothing was unpacked. (attachment a.gz)");
     }
   }

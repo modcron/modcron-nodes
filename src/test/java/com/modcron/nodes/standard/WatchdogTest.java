@@ -243,7 +243,7 @@ class WatchdogTest {
         .singleElement()
         .satisfies(p -> {
           assertThat(p.field()).isEqualTo("keepKiB");
-          assertThat(p.message()).contains("at most 1024 KiB").contains("not counted");
+          assertThat(p.message()).contains("at most 1024 KB").contains("not counted");
         });
     assertThat(w.validate(new Watchdog.Config(1.0, null, null, -1.0), null)).hasSize(1);
     assertThat(w.validate(new Watchdog.Config(1.0, null, "sometimes"), null))

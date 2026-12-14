@@ -56,7 +56,7 @@ final class HttpRequestStreamBody {
                   + " "
                   + p.url()
                   + " with the stream as its body"
-                  + (info.length() >= 0 ? " (" + Sizes.bytes(info.length()) + ")" : "")
+                  + (info.length() >= 0 ? " (" + Sizes.words(info.length()) + ")" : "")
                   + "; nothing was sent.");
       return;
     }
@@ -132,7 +132,7 @@ final class HttpRequestStreamBody {
             "The server answered "
                 + response.statusCode()
                 + " after "
-                + Sizes.bytes(sent.get())
+                + Sizes.words(sent.get())
                 + " of the body"
                 + snippet(text)
                 + "."
@@ -168,7 +168,7 @@ final class HttpRequestStreamBody {
           "No answer within "
               + seconds
               + " seconds after the body was sent ("
-              + Sizes.bytes(sent.get())
+              + Sizes.words(sent.get())
               + ")."
               + mayHaveHappened(p.method()),
           e);
@@ -202,7 +202,7 @@ final class HttpRequestStreamBody {
       }
       throw new NodeError(
           "The call failed after "
-              + Sizes.bytes(sent.get())
+              + Sizes.words(sent.get())
               + " of the body: "
               + (cause == null ? e.getMessage() : cause.getMessage())
               + "."
@@ -245,7 +245,7 @@ final class HttpRequestStreamBody {
           r = body.read(b);
         } catch (IOException e) {
           throw new NodeError(
-              "The answer broke off after " + Sizes.bytes(n) + ": " + e.getMessage(), e);
+              "The answer broke off after " + Sizes.words(n) + ": " + e.getMessage(), e);
         }
         if (r < 0) break;
         out.write(b, 0, r);
@@ -254,9 +254,9 @@ final class HttpRequestStreamBody {
       if (length >= 0 && n != length) {
         throw new NodeError(
             "The answer ended after "
-                + Sizes.bytes(n)
+                + Sizes.words(n)
                 + " of the "
-                + Sizes.bytes(length)
+                + Sizes.words(length)
                 + " it said it had.");
       }
     } finally {

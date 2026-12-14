@@ -256,7 +256,7 @@ class AgeTest {
         .isInstanceOfSatisfying(Age.Failed.class, f -> assertThat(f.kind).isEqualTo(Age.Kind.WORK_FACTOR))
         .hasMessage(
             "The passphrase's work factor is 2^16, above the limit of 2^15 set by Largest work factor:"
-                + " it was refused, as age does (scrypt would need 64 MiB of memory).");
+                + " it was refused, as age does (scrypt would need 64 MB of memory).");
     assertThat(asked[0]).isFalse();
   }
 

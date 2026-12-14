@@ -195,7 +195,7 @@ class TemplateTest {
     int n = (int) Template.MAX_BYTES - 1;
     assertThat(error(cfg("<{{payload}}>"), JSON.writeValueAsString("a".repeat(n))))
         .isEqualTo(
-            "The rendered text would be 1,048,577 bytes or more, over the size limit of 1 MiB"
+            "The rendered text would be 1,048,577 bytes or more, over the size limit of 1.0 MB"
                 + " (1,048,576 bytes): nothing was made. Insert less of the message, a part of a"
                 + " large value rather than all of it.");
   }
@@ -207,7 +207,7 @@ class TemplateTest {
     String template = "{{payload.items}}".repeat(20);
     assertThat(error(cfg(template), "{\"items\":" + items + "]}"))
         .startsWith("The rendered text would be ")
-        .contains("over the size limit of 1 MiB");
+        .contains("over the size limit of 1.0 MB");
   }
 
   @Test

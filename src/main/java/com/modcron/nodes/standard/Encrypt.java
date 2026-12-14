@@ -825,9 +825,9 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
                   "scrypt at 2^"
                       + f.getValue()
                       + " needs "
-                      + Sizes.bytes(Scrypt.arrayBytes(1L << f.getValue(), 8))
+                      + Sizes.words(Scrypt.arrayBytes(1L << f.getValue(), 8))
                       + ", more than the "
-                      + Sizes.bytes(memory)
+                      + Sizes.words(memory)
                       + " of working memory this server gives a node while others hold memory:"
                       + " it runs only when nothing else is using it, or is refused in words."));
       }

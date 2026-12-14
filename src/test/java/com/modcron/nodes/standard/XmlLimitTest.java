@@ -84,7 +84,7 @@ class XmlLimitTest {
     String what = refusal(atLimit + " ");
     assertThat(what)
         .isEqualTo(
-            "The XML in the text at payload is 16,777,217 bytes, over the size limit of 16 MiB"
+            "The XML in the text at payload is 16,777,217 bytes, over the size limit of 16 MB"
                 + " (16,777,216 bytes).");
   }
 
@@ -94,7 +94,7 @@ class XmlLimitTest {
     String text = "<a>" + "€".repeat(5_592_405 - 1) + "</a>"; // 7 + 3 * 5,592,404 bytes = 16,777,219
     assertThat(Documents.utf8Size(text)).isGreaterThan(Documents.MAX_BYTES);
     assertThat(text.length()).isLessThan((int) Documents.MAX_BYTES);
-    assertThat(refusal(text)).contains("over the size limit of 16 MiB");
+    assertThat(refusal(text)).contains("over the size limit of 16 MB");
   }
 
   @Test
@@ -108,7 +108,7 @@ class XmlLimitTest {
       h.send(m);
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "The XML in the attachment big.xml is 16,777,217 bytes, over the size limit of 16 MiB"
+              "The XML in the attachment big.xml is 16,777,217 bytes, over the size limit of 16 MB"
                   + " (16,777,216 bytes).");
     }
   }

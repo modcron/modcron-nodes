@@ -676,7 +676,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
                 + "' of '"
                 + r.row().name()
                 + "' would come to more than "
-                + Sizes.bytes(MAX_VALUES_BYTES)
+                + Sizes.words(MAX_VALUES_BYTES)
                 + " (the values limit, counted before they are built) in "
                 + where
                 + ": nothing was taken. Narrow the selector, take a smaller part (an attribute, or count),"
@@ -772,7 +772,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
           Problem.error(
               "encoding", "'" + c.encoding() + "' is not a character encoding this server knows."));
     if (c.maxMib() != null && (c.maxMib() < 1 || c.maxMib() > HARD_MAX_MIB))
-      problems.add(Problem.error("maxMib", "Choose 1 to " + HARD_MAX_MIB + " MiB."));
+      problems.add(Problem.error("maxMib", "Choose 1 to " + HARD_MAX_MIB + " MB."));
     else
       Capacity.check(
           problems, draft, "maxMib", "The size limit (this node needs several times the page in working memory)",

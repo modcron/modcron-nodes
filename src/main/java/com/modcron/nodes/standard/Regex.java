@@ -739,7 +739,7 @@ public class Regex implements ProcessNode<Regex.Config> {
       problems.add(
           Problem.error("timeLimitMillis", "Choose 1 to " + Sizes.count(HARD_MAX_TIME_MILLIS) + " milliseconds."));
     if (c.maxKib() != null && (c.maxKib() < 1 || c.maxKib() > HARD_MAX_KIB))
-      problems.add(Problem.error("maxKib", "Choose 1 to " + Sizes.count(HARD_MAX_KIB) + " KiB."));
+      problems.add(Problem.error("maxKib", "Choose 1 to " + Sizes.count(HARD_MAX_KIB) + " KB."));
     else if (!op.equals("test"))
       Capacity.check(
           problems,

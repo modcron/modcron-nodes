@@ -340,7 +340,7 @@ class HttpRequestStreamTest {
     Message err = StreamFlows.await("error", Duration.ofSeconds(30));
     assertThat(err.error().what()).satisfiesAnyOf(
         w -> assertThat(w).startsWith("The answer broke off after"),
-        w -> assertThat(w).startsWith("The answer ended after 1 MiB of the 4 MiB it said it had"));
+        w -> assertThat(w).startsWith("The answer ended after 1 MB of the 4 MB it said it had"));
     assertThat(err.error().details().get("bytes").asLong()).isEqualTo(1L << 20);
     assertThat(StreamFlows.await("ended", Duration.ofSeconds(10)).payload().get("status").asString())
         .isEqualTo("failed");

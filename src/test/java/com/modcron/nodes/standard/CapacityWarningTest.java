@@ -80,7 +80,7 @@ class CapacityWarningTest {
       List<Problem> problems = validate(c.node(), c.config(), c.big(), 16 * MIB);
       assertThat(problems).as(c.name()).anySatisfy(p -> {
         assertThat(p.severity()).isEqualTo(com.modcron.node.Severity.WARNING);
-        assertThat(p.message()).contains("64 MiB").contains("more than the 16 MiB of working memory this server gives a node while others hold memory");
+        assertThat(p.message()).contains("64 MB").contains("more than the 16 MB of working memory this server gives a node while others hold memory");
       });
       assertThat(problems).as(c.name() + ": no error").noneMatch(p -> p.severity() == com.modcron.node.Severity.ERROR);
     }
@@ -97,9 +97,9 @@ class CapacityWarningTest {
   @Test
   void xmlAndYamlWarnAboutTheirFixedLargestDocumentOnAServerTooSmallForIt() throws Exception {
     assertThat(validate(new Xml(), Xml.Config.class, Map.of(), 8 * MIB))
-        .anySatisfy(p -> assertThat(p.message()).contains("16 MiB").contains("8 MiB of working memory"));
+        .anySatisfy(p -> assertThat(p.message()).contains("16 MB").contains("8.0 MB of working memory"));
     assertThat(validate(new Yaml(), Yaml.Config.class, Map.of(), 8 * MIB))
-        .anySatisfy(p -> assertThat(p.message()).contains("16 MiB").contains("8 MiB of working memory"));
+        .anySatisfy(p -> assertThat(p.message()).contains("16 MB").contains("8.0 MB of working memory"));
     assertThat(validate(new Xml(), Xml.Config.class, Map.of(), 16 * MIB)).isEmpty();
     assertThat(validate(new Yaml(), Yaml.Config.class, Map.of(), 0)).isEmpty();
   }

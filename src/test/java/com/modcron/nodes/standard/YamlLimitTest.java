@@ -95,7 +95,7 @@ class YamlLimitTest {
     accepted(atLimit);
     assertThat(refusal(atLimit + " "))
         .isEqualTo(
-            "The YAML in the text at payload is 16,777,217 bytes, over the size limit of 16 MiB"
+            "The YAML in the text at payload is 16,777,217 bytes, over the size limit of 16 MB"
                 + " (16,777,216 bytes).");
   }
 
@@ -110,7 +110,7 @@ class YamlLimitTest {
       h.send(m);
       assertThat(h.nextError().error().what())
           .isEqualTo(
-              "The YAML in the attachment big.yaml is 16,777,217 bytes, over the size limit of 16 MiB"
+              "The YAML in the attachment big.yaml is 16,777,217 bytes, over the size limit of 16 MB"
                   + " (16,777,216 bytes).");
     }
   }
@@ -171,7 +171,7 @@ class YamlLimitTest {
     assertThat(refusal("a: " + "x".repeat(max + 1)))
         .isEqualTo(
             "The YAML in the text at payload has a single unbroken value (no space or line end) of"
-                + " more than 1 MiB, which YAML reads very slowly (the unbroken value limit).");
+                + " more than 1.0 MB, which YAML reads very slowly (the unbroken value limit).");
     assertThat(refusal("a: \"" + "x".repeat(max + 1) + "\"")).contains("unbroken value limit");
   }
 }

@@ -292,7 +292,7 @@ class ListNodeTest {
             .config(cfg("summarize", "summaries", List.of(row(null, "concatenate", null))))
             .start()) {
       h.send(list, Set.of(), null);
-      assertThat(h.nextError().error().what()).contains("would be over 1 MiB of text");
+      assertThat(h.nextError().error().what()).contains("would be over 1.0 MB of text");
     }
   }
 

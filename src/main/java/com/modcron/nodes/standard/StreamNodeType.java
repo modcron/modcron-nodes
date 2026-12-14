@@ -268,7 +268,7 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
               "Stream"
                   + (name == null ? "" : " " + name)
                   + " on 'stream': "
-                  + Sizes.bytes(bytes.length)
+                  + Sizes.words(bytes.length)
                   + "; "
                   + (bytes.length > NetworkNodes.PREVIEW_BYTES
                       ? "the first " + NetworkNodes.PREVIEW_BYTES + " bytes"

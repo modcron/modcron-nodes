@@ -1139,7 +1139,7 @@ public class HttpRequestNode
         + " with "
         + mb(bytes)
         + " of JSON, which as a value needs "
-        + Sizes.bytes(needs)
+        + Sizes.words(needs)
         + " of working memory the server has no room for now, so it is kept as text at body. The "
         + method
         + " request was carried out.";
@@ -1259,7 +1259,7 @@ public class HttpRequestNode
                   + url
                   + " came with status "
                   + response.statusCode()
-                  + (length >= 0 ? ", " + Sizes.bytes(length) : "")
+                  + (length >= 0 ? ", " + Sizes.words(length) : "")
                   + (type == null ? "" : ", " + type)
                   + "; its body would go on 'stream'; it starts, as "
                   + preview.as()
@@ -1299,7 +1299,7 @@ public class HttpRequestNode
                 + url
                 + " came with status "
                 + response.statusCode()
-                + (length >= 0 ? ", " + Sizes.bytes(length) : "")
+                + (length >= 0 ? ", " + Sizes.words(length) : "")
                 + (type == null ? "" : ", " + type)
                 + "; its body goes on 'stream' as it arrives.");
     ObjectNode answer = head(response);
@@ -1352,9 +1352,9 @@ public class HttpRequestNode
                   nanos = System.nanoTime() - started;
                   broke =
                       "The answer ended after "
-                          + Sizes.bytes(n)
+                          + Sizes.words(n)
                           + " of the "
-                          + Sizes.bytes(length)
+                          + Sizes.words(length)
                           + " it said it had.";
                   throw new NodeError(broke);
                 }
@@ -1407,7 +1407,7 @@ public class HttpRequestNode
     String why = Why.of(e);
     String after =
         "The answer broke off after "
-            + Sizes.bytes(bytes)
+            + Sizes.words(bytes)
             + " and "
             + seconds(nanos)
             + ": ";

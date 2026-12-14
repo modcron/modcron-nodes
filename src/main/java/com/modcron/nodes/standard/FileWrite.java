@@ -228,7 +228,7 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
                   + " "
                   + f.text()
                   + " with "
-                  + Sizes.bytes(content.length())
+                  + Sizes.words(content.length())
                   + ".");
       return Outputs.to("out", withFile(in, result, host));
     }

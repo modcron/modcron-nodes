@@ -409,7 +409,7 @@ class CsvTest {
           .startsWith(
               "The CSV in the attachment data.csv has more than one page of rows: this node reads up to"
                   + " its Limit of 50 rows, and the CSV has about 5")
-          .contains("Raise Limit (at most 100,000; a page is also cut at about 4 MiB as the inboxes count it)")
+          .contains("Raise Limit (at most 100,000; a page is also cut at about 4.0 MB as the inboxes count it)")
           .endsWith("or split the file. Nothing was sent.");
       assertThat(h.poll("out", java.time.Duration.ofMillis(100))).isNull();
       assertThat(h.poll("done", java.time.Duration.ofMillis(100))).isNull();
@@ -424,7 +424,7 @@ class CsvTest {
     try (var h = parse(config("limit", 100_000))) {
       h.send(withCsv(h, sb.toString().getBytes(StandardCharsets.UTF_8)));
       assertThat(h.nextError().error().what())
-          .contains("has more rows than this node reads at once: a page is at most about 4 MiB as the inboxes count it, which is about")
+          .contains("has more rows than this node reads at once: a page is at most about 4.0 MB as the inboxes count it, which is about")
           .contains("rows of this file (it has about 6")
           .endsWith("and this build cannot raise that. Split the file. Nothing was sent.");
     }

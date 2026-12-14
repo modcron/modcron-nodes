@@ -28,9 +28,9 @@ final class Capacity {
             field,
             label
                 + " of "
-                + Sizes.bytes(limitBytes)
+                + Sizes.words(limitBytes)
                 + " is more than the "
-                + Sizes.bytes(memory)
+                + Sizes.words(memory)
                 + " of working memory this server gives a node while others hold memory: a larger"
                 + " input is read only when nothing else is using it, or refused in words."));
   }

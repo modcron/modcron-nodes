@@ -97,7 +97,7 @@ class HttpStreamInBodyFlowTest {
     awaitRoute("/up");
     String[] r = rig.post(2L << 20);
     assertThat(r[0]).isEqualTo("413");
-    assertThat(r[1]).isEqualTo("The request body is larger than the limit of 1 MiB.");
+    assertThat(r[1]).isEqualTo("The request body is larger than the limit of 1 MB.");
     assertThat(FilePagesFlowTest.Sink.of("got").poll(500, TimeUnit.MILLISECONDS)).isNull();
     assertThat(area.resolve("up.bin")).doesNotExist();
   }
@@ -121,7 +121,7 @@ class HttpStreamInBodyFlowTest {
       }
       InputStream in = s.getInputStream();
       String answer = new String(in.readAllBytes(), StandardCharsets.ISO_8859_1);
-      assertThat(answer).startsWith("HTTP/1.1 413").endsWith("The request body is larger than the limit of 1 MiB.");
+      assertThat(answer).startsWith("HTTP/1.1 413").endsWith("The request body is larger than the limit of 1 MB.");
     }
     assertThat(area.resolve("up.bin")).doesNotExist();
   }

@@ -567,7 +567,7 @@ public class ListNode implements ProcessNode<ListNode.Config> {
                 "Summaries: the concatenate of "
                     + label(fg.field)
                     + " would be over "
-                    + Sizes.bytes(MAX_TEXT)
+                    + Sizes.words(MAX_TEXT)
                     + " of text: nothing was made. Group by a field, or summarize a shorter list.");
         }
       }

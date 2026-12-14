@@ -575,7 +575,7 @@ final class Age {
               + ", above the limit of 2^"
               + id.maxLogN()
               + " set by Largest work factor: it was refused, as age does (scrypt would need "
-              + Sizes.bytes(Scrypt.arrayBytes(1L << logN, 8))
+              + Sizes.words(Scrypt.arrayBytes(1L << logN, 8))
               + " of memory).");
     byte[] key = scryptKey(id.passphrase(), b64(s.args().getFirst(), 16), logN, id.memory());
     return open(key, new byte[12], s.body(), 0, s.body().length);
@@ -659,7 +659,7 @@ final class Age {
         if (text.size() > MAX_HEADER)
           throw first
               ? new Failed(Kind.NOT_AGE, "This is not age-encrypted data: it does not start as age data does.")
-              : header("it is longer than " + Sizes.bytes(MAX_HEADER));
+              : header("it is longer than " + Sizes.words(MAX_HEADER));
         if (c == '\n') return b.toString();
         if (c < 32 || c > 126) {
           if (first) throw new Failed(Kind.NOT_AGE, "This is not age-encrypted data: it does not start as age data does.");
