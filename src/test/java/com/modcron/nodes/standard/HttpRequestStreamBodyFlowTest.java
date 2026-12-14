@@ -77,7 +77,12 @@ class HttpRequestStreamBodyFlowTest {
     assertThat(error.error().what())
         .satisfiesAnyOf(
             m -> assertThat(m).contains("The server answered 413", "too large for us"),
-            m -> assertThat(m).contains("The call failed after"))
+            m -> assertThat(m).contains("The call failed after"),
+            // the JDK client may read the reset before the 413: then the node can only say that the
+            // answer could not be read
+            m ->
+                assertThat(m)
+                    .contains("The server closed the connection before the whole body was sent"))
         .contains("not sent again");
     Thread.sleep(1_000);
     assertThat(rig.received).hasSize(1).allMatch(l -> l.endsWith("refused"));
