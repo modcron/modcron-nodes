@@ -49,21 +49,46 @@ import tools.jackson.databind.JsonNode;
     streamInputs = {"in"},
     streamOutputs = {"stream"},
     description =
-        "Compresses data with gzip, or decompresses gzip, on messages and on streams. On a message"
-            + " it reads an attachment, or text at a path, and gives an attachment, or text at a"
-            + " result path (compressed data as text is base64). On a stream, what reaches the"
-            + " stream input 'in' leaves compressed or decompressed on the stream output"
-            + " 'stream', at the pipe's pace, whatever its size. Decompressing a message stops at"
-            + " Largest result (16 MiB by default); on a stream there is no such limit. Both refuse"
-            + " data that would decompress to more than 1,000 times its compressed size, as no"
-            + " real data does. These go to the error output with the message unchanged and the"
-            + " reason in words (on a stream, they fail the stream): the attachment or text is"
-            + " missing; the data is not gzip, is cut short or is damaged; the result would pass"
-            + " Largest result or the 1,000 times guard; decompressed data asked for as text is not"
-            + " valid UTF-8; base64 text that is not base64. A gzip of several members is read as"
-            + " one. It changes nothing outside the message, so it is safe to simulate; simulating"
-            + " opens no stream. For zip archives, use Zip."
-            + WorkWait.HELP)
+        """
+        Compresses data with gzip, or decompresses gzip, on messages and on streams. On a \
+        message it reads an attachment, or text at a path, and gives an attachment, or text at \
+        a result path (compressed data as text is base64).
+
+        ## What it does
+
+        On a stream, what reaches the stream input 'in' leaves compressed or decompressed on \
+        the stream output 'stream', at the pipe's pace, whatever its size.
+
+        A gzip of several members is read as one.
+
+        ## Limits
+
+        Decompressing a message stops at Largest result (16 MiB by default); on a stream there \
+        is no such limit. Both refuse data that would decompress to more than 1,000 times its \
+        compressed size, as no real data does.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        These go to the error output with the message unchanged and the reason in words (on a \
+        stream, they fail the stream):
+
+        - the attachment or text is missing;
+        - the data is not gzip, is cut short or is damaged;
+        - the result would pass Largest result or the 1,000 times guard;
+        - decompressed data asked for as text is not valid UTF-8;
+        - base64 text that is not base64.
+
+        ## Good to know
+
+        It changes nothing outside the message, so it is safe to simulate; simulating opens no \
+        stream.
+
+        For zip archives, use Zip.""")
 public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compress.Config> {
   static final String GZIP_TYPE = "application/gzip";
   static final Set<String> OPERATIONS = Set.of("compress", "decompress");
@@ -89,9 +114,11 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
               options = {"attachment", "text"},
               defaultValue = "\"attachment\"",
               help =
-                  "For messages: where the data is. attachment: an attachment of the message."
-                      + " text: the text at Property; compress takes it as UTF-8, decompress"
-                      + " takes it as base64. A stream on the stream input needs no setting.")
+                  "For messages: where the data is.\n\n"
+                  + "- attachment: an attachment of the message.\n"
+                  + "- text: the text at Property; compress takes it as UTF-8, "
+                  + "decompress takes it as base64.\n\n"
+                  + "A stream on the stream input needs no setting.")
           String input,
       @Field(
               label = "Attachment",
@@ -115,10 +142,11 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
               options = {"attachment", "text"},
               defaultValue = "\"attachment\"",
               help =
-                  "For messages: what the result is. attachment: an attachment named Result"
-                      + " name. text: at Result path; compress writes the gzip as base64,"
-                      + " decompress writes the data as UTF-8 text (data that is not valid UTF-8"
-                      + " goes to the error output).")
+                  "For messages: what the result is.\n\n"
+                  + "- attachment: an attachment named Result name.\n"
+                  + "- text: at Result path; compress writes the gzip as base64, "
+                  + "decompress writes the data as UTF-8 text (data that is not "
+                  + "valid UTF-8 goes to the error output).")
           String output,
       @Field(
               label = "Result path",
@@ -149,13 +177,16 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
               defaultValue = "16",
               showWhen = "operation=decompress",
               help =
-                  "For messages: the most the decompressed data may be, in MiB, 1 to 256, default"
-                      + " 16. The result is passed on whole, so on a small server don't hand a script (a"
-                      + " Function node, say) texts over about a megabyte. A larger result needs a server with the memory for it:"
-                      + " the draft warns when this is more than the server gives a node. Data that decompresses to more goes to the error output, naming this"
-                      + " setting. A stream has no such limit: it flows at the pipe's pace. On"
-                      + " both, data may not decompress to more than 1,000 times its compressed"
-                      + " size.")
+                  "For messages: the most the decompressed data may be, in MiB, 1 "
+                  + "to 256, default 16. A stream has no such limit: it flows at the "
+                  + "pipe's pace. On both, data may not decompress to more than "
+                  + "1,000 times its compressed size.\n\n"
+                  + "The result is passed on whole, so on a small server don't hand "
+                  + "a script (a Function node, say) texts over about a megabyte. A "
+                  + "larger result needs a server with the memory for it: the draft "
+                  + "warns when this is more than the server gives a node. Data that "
+                  + "decompresses to more goes to the error output, naming this "
+                  + "setting.")
           Integer largestResultMib) {}
 
   // ---------------------------------------------------------------- messages
