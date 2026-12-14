@@ -25,19 +25,33 @@ import tools.jackson.databind.node.JsonNodeFactory;
     icon = "arrows-split-2",
     simulateSafe = true,
     description =
-        "Turns one message into several: one for each element of an array, each line or"
-            + " delimiter-separated part of a text, or each key of an object. Each part is a copy"
-            + " of the message (tags, priority and attachments included) with the element as its"
-            + " payload, or written at the 'Part path'. Parts leave by 'out' in order. Every part"
-            + " carries what the Join node needs to put them back: two tags,"
-            + " 'split:<depth>:<index>:<count>:<kind>:<group>' (the place of the part, from 0, how"
-            + " many parts there are, array, string or object, and the id of the message that was"
-            + " split) and, for text and objects, 'split-info:<depth>:<delimiter or key>'. Depth is"
-            + " 1, or one more when a part is split again. Do not change these tags if a Join is"
-            + " to follow. The value at the source path must be an array, text or an object"
-            + " (as the mode says), or the message goes to the error output unchanged. When there"
-            + " is nothing to split, the message is dropped, or goes to the error output if you"
-            + " choose that. It is safe to simulate.")
+        
+        """
+        Turns one message into several: one for each element of an array, each line or \
+        delimiter-separated part of a text, or each key of an object. Each part is a copy of the \
+        message (tags, priority and attachments included) with the element as its payload, or \
+        written at the 'Part path'. Parts leave by 'out' in order.
+
+        ## Input
+
+        The value at the source path must be an array, text or an object (as the mode says), or \
+        the message goes to the error output unchanged. When there is nothing to split, the \
+        message is dropped, or goes to the error output if you choose that.
+
+        ## Output
+
+        Every part carries what the Join node needs to put them back: two tags.
+
+        - `split:<depth>:<index>:<count>:<kind>:<group>`: the place of the part (from 0), how many\
+         parts there are, array, string or object, and the id of the message that was split.
+        - `split-info:<depth>:<delimiter or key>`, for text and objects only.
+
+        Depth is 1, or one more when a part is split again. Do not change these tags if a Join is \
+        to follow.
+
+        ## Good to know
+
+        It is safe to simulate.""")
 public class Split implements ProcessNode<Split.Config> {
 
   public record Config(
@@ -48,9 +62,11 @@ public class Split implements ProcessNode<Split.Config> {
               options = {"array", "string", "object"},
               defaultValue = "\"array\"",
               help =
-                  "array: one part per element. string: one part per line, or per piece between"
-                      + " delimiters. object: one part per key, the value is the payload and the"
-                      + " key is carried in a tag for Join.")
+                  """
+                  - array: one part per element.
+                  - string: one part per line, or per piece between delimiters.
+                  - object: one part per key, the value is the payload and the key is carried in a\
+                   tag for Join.""")
           String mode,
       @Field(
               label = "Source path",
@@ -63,9 +79,11 @@ public class Split implements ProcessNode<Split.Config> {
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
               help =
-                  "Where each part's value is written. 'payload' replaces the whole payload. Any"
-                      + " other path under payload keeps the rest of the payload, with the part's"
-                      + " value at that path. Join reads the parts from the same path.")
+                  """
+                  Where each part's value is written. 'payload' replaces the whole payload.
+
+                  Any other path under payload keeps the rest of the payload, with the part's \
+                  value at that path. Join reads the parts from the same path.""")
           String partPath,
       @Field(
               label = "Delimiter",
@@ -91,8 +109,11 @@ public class Split implements ProcessNode<Split.Config> {
               options = {"drop", "error"},
               defaultValue = "\"drop\"",
               help =
-                  "What happens to a message whose array, text or object gives no parts. drop:"
-                      + " nothing is sent. error: the message goes to the error output.")
+                  """
+                  What happens to a message whose array, text or object gives no parts.
+
+                  - drop: nothing is sent.
+                  - error: the message goes to the error output.""")
           String whenEmpty) {}
 
   @Override
