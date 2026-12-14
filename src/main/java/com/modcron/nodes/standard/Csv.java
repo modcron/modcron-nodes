@@ -45,32 +45,64 @@ import tools.jackson.databind.node.ObjectNode;
     oneWorker = true,
     simulateSafe = true,
     description =
-        "Reads CSV into rows, or writes rows as CSV, as RFC 4180 says: quoted fields may contain the"
-            + " delimiter, doubled quotes and line ends; a byte order mark is dropped. 'parse'"
-            + " reads the CSV from an attachment (the default, so File Read → CSV works as it is)"
-            + " or from text in the payload. With a header row each row becomes an object named by"
-            + " it, otherwise an array. 'one-message-per-row' (the default) sends {row, number,"
-            + " line} per row, at most Limit rows, each marked as"
-            + " Split marks its parts (tags split:<depth>:<index>:<count>:<kind>:<group>, count"
-            + " being the rows sent), so Join or Batch put them back together."
+        """
+        Reads CSV into rows, or writes rows as CSV, as RFC 4180 says: quoted fields may \
+        contain the delimiter, doubled quotes and line ends; a byte order mark is dropped. \
+        'parse' reads the CSV from an attachment (the default, so File Read → CSV works as it \
+        is) or from text in the payload. 'write' turns payload (an array of objects or arrays, \
+        or one row) into CSV text at Text path or into an attachment; quotes are written only \
+        where needed.
+
+        ## What it does
+
+        With a header row each row becomes an object named by it, otherwise an array.
+
+        - 'one-message-per-row' (the default) sends `{row, number, line}` per row, at most \
+        Limit rows, each marked as Split marks its parts (tags \
+        `split:<depth>:<index>:<count>:<kind>:<group>`, count being the rows sent), so Join or \
+        Batch put them back together.
+        - 'all-rows' sends one message with every row in an array.
+        - 'line-in-row-out' reads a CSV file of any size a line at a time: File Read (Read as: \
+        stream) → Stream Buffer (split) → CSV, each message one line (`{text, index}` at Text \
+        path), each leaving as one row `{row, number, line}`, the header taken from the line \
+        with index 0 or given in Columns; a quoted field holding a line end goes to the error \
+        output with the lines up to the one that closes its quote, none of them a row (read \
+        such a file as one page).
+
+        The 'done' message says how many rows there were and how many empty lines were \
+        skipped, ragged rows kept and invalid bytes replaced.
+
+        ## Pages
+
+        In 'one-message-per-row' mode a message reads one page of a file."""
             + Paging.ONE_PAGE_HELP
-            + " The 'done' message says how many rows there were and how many empty lines were"
-            + " skipped, ragged rows kept and invalid bytes replaced. 'all-rows' sends one message"
-            + " with every row in an array. 'line-in-row-out' reads a CSV file of any size a line at"
-            + " a time: File Read (Read as: stream) → Stream Buffer (split) → CSV, each message"
-            + " one line ({text, index} at Text path), each leaving as one row {row, number, line},"
-            + " the header taken from the line with index 0 or given in Columns; a quoted field"
-            + " holding a line end goes to the error output with the lines up to the one that closes"
-            + " its quote, none of them a row (read such a file as one page)."
-            + " 'write' turns payload (an array of objects or arrays,"
-            + " or one row) into CSV text at Text path or into an attachment; quotes are written"
-            + " only where needed. Goes to the error output in words: a quote that is never"
-            + " closed, a field over the field length limit (naming the row and line), a ragged"
-            + " row when Ragged rows is error, more rows than Limit for all-rows, a page over the"
-            + " page text limit, a file with more rows than one page, no attachment or text to read, rows that cannot be written. It is"
-            + " safe to simulate."
-            + " Runs one worker only: line-in-row-out keeps the header per trace and needs the lines in order."
-            + WorkWait.HELP)
+            + """
+
+        ## Limits
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+        ## Errors
+
+        Goes to the error output in words:
+
+        - a quote that is never closed;
+        - a field over the field length limit (naming the row and line);
+        - a ragged row when Ragged rows is error;
+        - more rows than Limit for all-rows;
+        - a page over the page text limit;
+        - a file with more rows than one page;
+        - no attachment or text to read;
+        - rows that cannot be written.
+
+        ## Good to know
+
+        It is safe to simulate.
+
+        Runs one worker only: line-in-row-out keeps the header per trace and needs the lines \
+        in order.""")
 public class Csv implements ProcessNode<Csv.Config> {
   /** After the server's words, when a wait for working memory ran out. */
   private static final String PAGE_HINT = "A lower Page text limit (MiB) or Limit asks for less.";
@@ -89,7 +121,9 @@ public class Csv implements ProcessNode<Csv.Config> {
               kind = FieldKind.SELECT,
               options = {"parse", "write"},
               defaultValue = "\"parse\"",
-              help = "parse: CSV to rows. write: rows to CSV.")
+              help = "Which way.\n\n"
+                  + "- parse: CSV to rows.\n"
+                  + "- write: rows to CSV.")
           String direction,
       @Field(
               label = "Delimiter",
@@ -120,17 +154,21 @@ public class Csv implements ProcessNode<Csv.Config> {
               kind = FieldKind.BOOLEAN,
               defaultValue = "true",
               help =
-                  "parse: the first row names the columns and each row becomes an object; off:"
-                      + " each row is an array (or an object named by Columns). write: a header row"
-                      + " is written first, from Columns or the first row's keys.")
+                  "parse: the first row names the columns and each row becomes an "
+                  + "object; off: each row is an array (or an object named by "
+                  + "Columns).\n\n"
+                  + "write: a header row is written first, from Columns or the first "
+                  + "row's keys.")
           Boolean header,
       @Field(
               label = "Columns",
               kind = FieldKind.LIST,
               help =
-                  "parse with the header row off: names for the columns, in order. write: the"
-                      + " columns and their order (a value a row lacks is written empty). Empty:"
-                      + " from the header row (parse) or the first row's keys (write).")
+                  "parse with the header row off: names for the columns, in order.\n\n"
+                  + "write: the columns and their order (a value a row lacks is "
+                  + "written empty).\n\n"
+                  + "Empty: from the header row (parse) or the first row's keys "
+                  + "(write).")
           List<String> columns,
       @Field(
               label = "Input from",
@@ -139,26 +177,30 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "\"attachment\"",
               showWhen = "direction=parse",
               help =
-                  "attachment: an attachment of the message, as File Read sends it. payload-text:"
-                      + " the text at Text path.")
+                  "Where the CSV comes from.\n\n"
+                  + "- attachment: an attachment of the message, as File Read sends "
+                  + "it.\n"
+                  + "- payload-text: the text at Text path.")
           String inputFrom,
       @Field(
               label = "Attachment name",
               kind = FieldKind.TEXT,
               help =
-                  "parse: which attachment to read; empty for the message's only one. write with"
-                      + " Output to attachment: the name of the attachment made; empty for"
-                      + " data.csv.")
+                  "- parse: which attachment to read; empty for the message's only "
+                  + "one.\n"
+                  + "- write with Output to attachment: the name of the attachment "
+                  + "made; empty for data.csv.")
           String attachmentName,
       @Field(
               label = "Text path",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
               help =
-                  "parse with Input from payload-text: where the CSV text is. line-in-row-out:"
-                      + " where the line is (Input from does not apply), or {text, index} as Stream"
-                      + " Buffer sends it. write with Output to payload-text: where the CSV text is"
-                      + " written.")
+                  "- parse with Input from payload-text: where the CSV text is.\n"
+                  + "- line-in-row-out: where the line is (Input from does not "
+                  + "apply), or {text, index} as Stream Buffer sends it.\n"
+                  + "- write with Output to payload-text: where the CSV text is "
+                  + "written.")
           String textPath,
       @Field(
               label = "Emit",
@@ -167,17 +209,22 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "\"one-message-per-row\"",
               showWhen = "direction=parse",
               help =
-                  "one-message-per-row: a message per row ({row, number, line}), at most Limit"
-                      + " per page. all-rows: one message whose payload is the array of rows."
-                      + " line-in-row-out: each message holds one line of CSV, as Stream Buffer"
-                      + " sends a file's lines ({text, index} at Text path), and leaves as one row,"
-                      + " {row, number, line}: for a CSV file of any size, File Read (Read as:"
-                      + " stream) → Stream Buffer → CSV. With Header row on and no Columns, the"
-                      + " line with index 0 is the header for the lines after it from the same"
-                      + " stream (it sends nothing). A quoted field holding a line end cannot be"
-                      + " read a line at a time: its line and the lines up to the one that closes"
-                      + " the quote go to the error output, none of them a row. Read such a file as"
-                      + " one page (File Read's attachment).")
+                  "What is sent.\n\n"
+                  + "- one-message-per-row: a message per row ({row, number, line}), "
+                  + "at most Limit per page.\n"
+                  + "- all-rows: one message whose payload is the array of rows.\n"
+                  + "- line-in-row-out: each message holds one line of CSV, as "
+                  + "Stream Buffer sends a file's lines ({text, index} at Text "
+                  + "path), and leaves as one row, {row, number, line}: for a CSV "
+                  + "file of any size, File Read (Read as: stream) → Stream Buffer → "
+                  + "CSV.\n\n"
+                  + "With Header row on and no Columns, the line with index 0 is the "
+                  + "header for the lines after it from the same stream (it sends "
+                  + "nothing).\n\n"
+                  + "A quoted field holding a line end cannot be read a line at a "
+                  + "time: its line and the lines up to the one that closes the "
+                  + "quote go to the error output, none of them a row. Read such a "
+                  + "file as one page (File Read's attachment).")
           String emit,
       @Field(
               label = "From",
@@ -186,10 +233,11 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = Paging.FROM_DEFAULT,
               showWhen = "direction=parse",
               help =
-                  "Empty: the whole file is read as one page, and refused if it has more rows than"
-                      + " one page. A number from 1 (the first row after the header), or the 'next'"
-                      + " of a 'done' message ({{payload.next}}, the default): a page from a given"
-                      + " start, which is never refused for having more rows.")
+                  "Empty: the whole file is read as one page, and refused if it "
+                  + "has more rows than one page.\n\n"
+                  + "A number from 1 (the first row after the header), or the 'next' "
+                  + "of a 'done' message ({{payload.next}}, the default): a page "
+                  + "from a given start, which is never refused for having more rows.")
           String from,
       @Field(
               label = "Limit",
@@ -197,12 +245,13 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "10000",
               showWhen = "direction=parse",
               help =
-                  "one-message-per-row: the most rows one page sends (1 to 100,000). The page is also"
-                      + " cut at about 4 MiB as the inboxes count it, which usually comes first:"
-                      + " about 3,700 rows of four short fields, fewer of wide rows, so do not"
-                      + " plan on the 10,000; a CSV with more is refused, in words."
-                      + " all-rows: the most rows the array may have; a CSV with more goes to"
-                      + " the error output.")
+                  "- one-message-per-row: the most rows one page sends (1 to "
+                  + "100,000). The page is also cut at about 4 MB as the inboxes "
+                  + "count it, which usually comes first: about 3,700 rows of four "
+                  + "short fields, fewer of wide rows, so do not plan on the 10,000; "
+                  + "a CSV with more is refused, in words.\n"
+                  + "- all-rows: the most rows the array may have; a CSV with more "
+                  + "goes to the error output.")
           Integer limit,
       @Field(
               label = "Types",
@@ -211,9 +260,11 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "\"text\"",
               showWhen = "direction=parse",
               help =
-                  "text: every value is text. numbers-and-booleans: unquoted 42, -3.5, 1e3, true"
-                      + " and false become numbers and booleans; numbers with leading zeros (007,"
-                      + " postcodes) stay text.")
+                  "What the values become.\n\n"
+                  + "- text: every value is text.\n"
+                  + "- numbers-and-booleans: unquoted 42, -3.5, 1e3, true and false "
+                  + "become numbers and booleans; numbers with leading zeros (007, "
+                  + "postcodes) stay text.")
           String types,
       @Field(
               label = "Empty lines",
@@ -222,8 +273,8 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "\"skip\"",
               showWhen = "direction=parse",
               help =
-                  "skip: empty lines are left out and counted (skipped). keep: each is a row of"
-                      + " empty values.")
+                  "- skip: empty lines are left out and counted (skipped).\n"
+                  + "- keep: each is a row of empty values.")
           String emptyLines,
       @Field(
               label = "Trim spaces",
@@ -239,9 +290,10 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "\"keep\"",
               showWhen = "direction=parse",
               help =
-                  "A row with more or fewer fields than the header. keep: extra fields go in"
-                      + " _extra, missing ones are null, and the row is counted (ragged). error:"
-                      + " the message goes to the error output naming the row.")
+                  "A row with more or fewer fields than the header.\n\n"
+                  + "- keep: extra fields go in _extra, missing ones are null, and "
+                  + "the row is counted (ragged).\n"
+                  + "- error: the message goes to the error output naming the row.")
           String raggedRows,
       @Field(
               label = "Field length limit (characters)",
@@ -249,7 +301,7 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "1048576",
               showWhen = "direction=parse",
               help =
-                  "The longest field (default 1 Mi characters). A longer one goes to the error"
+                  "The longest field (default 1,048,576 characters). A longer one goes to the error"
                       + " output naming its row: usually a quote that is never closed.")
           Integer fieldLimit,
       @Field(
@@ -258,10 +310,10 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "4",
               showWhen = "direction=parse",
               help =
-                  "The most text the rows of one page (or the all-rows array) may have together,"
-                      + " in MiB (1 to 256, default 4, which two CSV nodes at once fit in the smallest"
-                      + " supported memory). Past it the message goes to the error output: lower"
-                      + " Limit.")
+                  "The most text the rows of one page (or the all-rows array) may "
+                  + "have together, in MB (1 to 256, default 4, which two CSV nodes "
+                  + "at once fit in the smallest supported memory).\n\n"
+                  + "Past it the message goes to the error output: lower Limit.")
           Integer pageLimitMib,
       @Field(
               label = "Encoding",
@@ -280,8 +332,8 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "\"payload-text\"",
               showWhen = "direction=write",
               help =
-                  "payload-text: the CSV text at Text path. attachment: an attachment (text/csv),"
-                      + " for File Write or Mail.")
+                  "- payload-text: the CSV text at Text path.\n"
+                  + "- attachment: an attachment (text/csv), for File Write or Mail.")
           String outputTo,
       @Field(
               label = "Line end",
@@ -297,11 +349,12 @@ public class Csv implements ProcessNode<Csv.Config> {
               defaultValue = "false",
               showWhen = "direction=write",
               help =
-                  "On: the header row is written only with the first message, and later messages"
-                      + " write their rows with the same columns, so their texts appended to one"
-                      + " file (File Write, append) make one CSV. The columns are kept in node"
-                      + " context; delete the key 'columns' there to start a new file. Off: each"
-                      + " message's CSV has its own header.")
+                  "On: the header row is written only with the first message, and "
+                  + "later messages write their rows with the same columns, so their "
+                  + "texts appended to one file (File Write, append) make one CSV.\n\n"
+                  + "The columns are kept in node context; delete the key 'columns' "
+                  + "there to start a new file. Off: each message's CSV has its own "
+                  + "header.")
           Boolean appendRows) {}
 
   @Override
