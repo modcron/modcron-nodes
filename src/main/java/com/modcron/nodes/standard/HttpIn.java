@@ -39,25 +39,44 @@ import tools.jackson.databind.node.ObjectNode;
     category = "triggers",
     icon = "world-download",
     description =
-        "Receives HTTP requests on a path of the server's HTTP listener for flows and sends each"
-            + " one into the flow as a message. A path ending in /* (/api/*) receives every path"
-            + " under it as well, and the rest after the prefix is in pathRest. The payload holds"
-            + " method, path, pathRest (on a /* path), url, query, headers (Set-Cookie"
-            + " is always a list of its values, every other header is text, repeats joined with a"
-            + " comma and a space) and"
-            + " body; the body is parsed as JSON when it is JSON. The sender is answered at once"
-            + " with 'accepted' (202), or when the flow answers: by a message sent to this node's"
-            + " reply connector (any node may connect to it). If none comes within the wait time limit"
-            + " the sender gets 504. While the node is"
-            + " disabled, being reset, restarted after a crash or redeployed, its path answers 503"
-            + " with Retry-After: 5, never 404 (so a"
-            + " sender does not take the address for gone); a hard failed node does the same until"
-            + " a reset, and a path the new config drops answers 404 once the new instance is up;"
-            + " while the flow is backed up (its inbox is closed for want of memory) the answer is"
-            + " 503 with Retry-After and the code 'flow-busy', and the node log says which node is"
-            + " backed up. A JSON body of 64 KiB or more is counted as working memory while it is"
-            + " read (about 12 times its size, as a parsed tree takes): it waits for room up to 30"
-            + " seconds, then is answered 503 with Retry-After.")
+        
+        """
+        Receives HTTP requests on a path of the server's HTTP listener for flows and sends each \
+        one into the flow as a message. The sender is answered at once with 'accepted' (202), or \
+        when the flow answers: by a message sent to this node's reply connector (any node may \
+        connect to it). If none comes within the wait time limit the sender gets 504.
+
+        ## Input
+
+        A path ending in `/*` (`/api/*`) receives every path under it as well, and the rest after \
+        the prefix is in `pathRest`.
+
+        ## Output
+
+        The payload holds `method`, `path`, `pathRest` (on a `/*` path), `url`, `query`, `headers`\
+         and `body`:
+
+        - in `headers`, `Set-Cookie` is always a list of its values; every other header is text \
+        (repeats joined with a comma and a space);
+        - the body is parsed as JSON when it is JSON.
+
+        ## Limits
+
+        A JSON body of 64 KB or more is counted as working memory while it is read (about 12 times\
+         its size, as a parsed tree takes): it waits for room up to 30 seconds, then is answered \
+        503 with `Retry-After`.
+
+        ## Errors
+
+        The sender gets:
+
+        - 504 when no answer comes within the wait time limit;
+        - 503 with `Retry-After: 5`, never 404 (so a sender does not take the address for gone), \
+        while the node is disabled, being reset, restarted after a crash or redeployed; a hard \
+        failed node does the same until a reset;
+        - 404 for a path the new config drops, once the changed node is running;
+        - 503 with `Retry-After` and the code `flow-busy` while the flow is backed up (its inbox \
+        is closed for want of memory); the node log says which node is backed up.""")
 public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   public record Config(
@@ -66,13 +85,34 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               kind = FieldKind.TEXT,
               required = true,
               help =
-                  "The path, for example /orders. On the default listener it follows"
-                      + " /hooks/<namespace id>; on any other listener it is the whole path. Unique"
-                      + " per listener. The address is /hooks/<namespace id><path>: the namespace's"
-                      + " ID, never its name, so renaming the namespace changes nothing. An address"
-                      + " the namespace had before (its old name, or a former ID) keeps answering"
-                      + " as a webhook alias until it is removed."
-                      + ListenPaths.MATCHING_HELP)
+                  """
+                  The path, for example /orders. On the default listener it follows \
+                  /hooks/<namespace id>; on any other listener it is the whole path. Unique per \
+                  listener.
+
+                  The address is /hooks/<namespace id><path>: the namespace's ID, never its name, \
+                  so renaming the namespace changes nothing. An address the namespace had before \
+                  (its old name, or a former ID) keeps answering as a webhook alias until it is \
+                  removed.
+
+                  A path ending in /* is a wildcard: /api/* receives /api and every path under it \
+                  (/api/orders/7), and the message's payload.pathRest holds the rest after the \
+                  prefix, with its leading slash and its encoding as sent (/orders/7; empty for \
+                  /api itself; a trailing slash is kept). A proxy sends it on with HTTP Request's \
+                  Path from the message set to payload.pathRest (not in the URL template, where \
+                  {{...}} would encode / as %2F).
+
+                  An exact path on another node wins over a wildcard, and a longer prefix wins \
+                  over a shorter one (/api/orders/* over /api/*).
+
+                  A request whose path has an empty, '.' or '..' segment (/api//x, /api/../x, also\
+                   with ;params such as ..;, and more than one trailing slash) or an encoded slash\
+                   (%2F) is refused with 400, never normalised, so it never leaves its prefix.
+
+                  payload.url is the whole URL as the request reached the listener: the scheme is \
+                  the listener's own and the host is the request's Host header: behind a reverse \
+                  proxy that is the proxy's request to the server, as X-Forwarded-* headers are \
+                  not applied (they are in payload.headers).""")
           String path,
       @Field(
               label = "Method",
@@ -80,9 +120,11 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               options = {"ANY", "GET", "POST", "PUT", "PATCH", "DELETE"},
               defaultValue = "\"POST\"",
               help =
-                  "Only requests with this method are received. ANY receives all methods. The names"
-                      + " offered are the usual ones; another method name can be typed (the"
-                      + " listener reads it in any case, except ANY, which must be in capitals).")
+                  """
+                  Only requests with this method are received. ANY receives all methods.
+
+                  The names offered are the usual ones; another method name can be typed (the \
+                  listener reads it in any case, except ANY, which must be in capitals).""")
           String method,
       @Field(
               label = "Reply",
@@ -92,12 +134,16 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               defaultValue = "\"accepted\"",
               newNodeValue = "\"connector\"",
               help =
-                  "connector: hold the request until a message reaches this node's reply connector;"
-                      + " its payload is the answer (by default status 200 and the payload as the"
-                      + " body; see the Answer settings). Any node of the flow may connect to the"
-                      + " reply connector, and the output done says how each request ended. accepted:"
-                      + " answer 202 at once. A saved node set to wait (an older setting) is held"
-                      + " for the reply connector too.")
+                  """
+                  How the sender is answered:
+
+                  - connector: hold the request until a message reaches this node's reply \
+                  connector; its payload is the answer (by default status 200 and the payload as \
+                  the body; see the Answer settings). Any node of the flow may connect to the \
+                  reply connector, and the output done says how each request ended.
+                  - accepted: answer 202 at once.
+
+                  A saved node set to wait (an older setting) is held for the reply connector too.""")
           String reply,
       @Field(
               label = "Wait time limit (seconds)",
@@ -112,11 +158,13 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               pathField = "path",
               methodField = "method",
               help =
-                  "Which HTTP listener for flows receives the requests. Empty is the standard one:"
-                      + " http://<host>:8081/hooks/<namespace id>/<path>. Any other listener (a"
-                      + " server setting, each on its own port) is reached at http://<host>:<its"
-                      + " port>/<path>: the path is the whole address path, with no /hooks and no"
-                      + " namespace, and is unique across namespaces.")
+                  """
+                  Which HTTP listener for flows receives the requests. Empty is the standard one: \
+                  http://<host>:8081/hooks/<namespace id>/<path>.
+
+                  Any other listener (a server setting, each on its own port) is reached at \
+                  http://<host>:<its port>/<path>: the path is the whole address path, with no \
+                  /hooks and no namespace, and is unique across namespaces.""")
           String listener,
       @Field(
               label = "Answer status",
@@ -144,9 +192,11 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               templates = true,
               showWhen = "reply!=accepted",
               help =
-                  "The body of the answer. May use {{path}}, such as {{payload.result}}. If left"
-                      + " out, the whole payload is sent. A Content-Type header is added if you do"
-                      + " not set one: JSON when the body looks like JSON, otherwise plain text.")
+                  """
+                  The body of the answer. May use {{path}}, such as {{payload.result}}.
+
+                  If left out, the whole payload is sent. A Content-Type header is added if you do\
+                   not set one: JSON when the body looks like JSON, otherwise plain text.""")
           String answerBody) {
 
     /** On the standard listener, the answer as the payload with status 200. */
