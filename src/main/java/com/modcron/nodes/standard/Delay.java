@@ -179,10 +179,10 @@ public class Delay implements ProcessNode<Delay.Config> {
         Comparator.comparing((Due d) -> d.due)
             .thenComparing(d -> d.arrived)
             .thenComparingLong(d -> d.seq));
-    Outputs out = Outputs.none();
-    for (Due d : due) {
-      out = out.and("out", d.message);
-    }
+    Outputs out =
+        due.isEmpty()
+            ? Outputs.none()
+            : Outputs.toAllAsRoomAllows("out", due.stream().map(Due::message).toList());
     if (firstDue.isAfter(now)) {
       // its own due time, rounded up
       out = out.andNotYet(first, Duration.between(now, firstDue).plusMillis(1));

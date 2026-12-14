@@ -44,6 +44,42 @@ class DelayAndBatchTest {
   }
 
   @Test
+  void theMessagesThatFallDueTogetherAreSentOnAsTheFlowBehindHasRoom() throws Exception {
+    Instant base = Instant.now().minusSeconds(60);
+    var host = new TestHost<>(new Delay.Config("path", null, "payload.wait", null));
+    for (int i = 0; i < 200; i++) {
+      String id = String.format("w%03d", i);
+      host.inbox.add(
+          ((TestMessage) TestMessage.of("{\"wait\":" + (i % 2 == 0 ? "1" : "0.5") + "}"))
+              .withId(id));
+      host.arrivals.put(id, base.plusMillis(i));
+    }
+    // offered: not due for a long time, so it is handed back after the share of the due ones
+    var out = new Delay().onMessage(arrivedAgo("{\"wait\":600}", Duration.ZERO), host);
+    assertThat(out.isAsRoomAllows()).isTrue();
+    assertThat(out.emissions()).hasSize(200);
+    // in due order: the odd ones (0.5 s) first, then the even ones (1 s), each by arrival
+    List<String> expected = new java.util.ArrayList<>();
+    for (int parity : new int[] {1, 0}) {
+      for (int i = parity; i < 200; i += 2) {
+        expected.add(String.format("w%03d", i));
+      }
+    }
+    assertThat(out.emissions()).allMatch(e -> e.output().equals("out"));
+    assertThat(out.emissions().stream().map(e -> e.message().id()).toList())
+        .containsExactlyElementsOf(expected);
+    assertThat(out.notYet()).hasSize(1);
+  }
+
+  @Test
+  void nothingDueIsNotAResultToSendOn() throws Exception {
+    var host = new TestHost<>(new Delay.Config("path", null, "payload.wait", null));
+    var out = new Delay().onMessage(arrivedAgo("{\"wait\":600}", Duration.ZERO), host);
+    assertThat(out.isAsRoomAllows()).isFalse();
+    assertThat(out.emissions()).isEmpty();
+  }
+
+  @Test
   void aFixedDelayIsCountedFromTheArrival() throws Exception {
     var host = new TestHost<>(new Delay.Config("fixed", 5.0, null, null));
     var out = new Delay().onMessage(arrivedAgo("{\"a\":1}", Duration.ofSeconds(2)), host);
