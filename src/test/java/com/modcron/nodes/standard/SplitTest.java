@@ -132,6 +132,27 @@ class SplitTest {
   }
 
   @Test
+  void partsAreSentOnAsTheFlowBehindHasRoom() throws Exception {
+    StringBuilder json = new StringBuilder("[");
+    for (int i = 0; i < 500; i++) {
+      json.append(i == 0 ? "" : ",").append(i);
+    }
+    Outputs o =
+        node.onMessage(
+            TestMessage.of(json.append("]").toString()),
+            new TestHost<>(config("array", null, null, null)));
+    assertThat(o.isAsRoomAllows()).isTrue();
+    var parts = o.emissions().stream().map(Outputs.Emission::message).toList();
+    assertThat(parts).hasSize(500);
+    for (int i = 0; i < parts.size(); i++) {
+      assertThat(o.emissions().get(i).output()).isEqualTo("out");
+      assertThat(parts.get(i).payload().asInt()).isEqualTo(i);
+      assertThat(SplitParts.find(parts.get(i)).index()).isEqualTo(i);
+      assertThat(SplitParts.find(parts.get(i)).count()).isEqualTo(500);
+    }
+  }
+
+  @Test
   void partsKeepTheOtherTagsAndPriorityAndTheRestOfThePayloadAtAPartPath() throws Exception {
     Message in =
         TestMessage.of("{\"id\":7,\"items\":[1,2]}").withTags(Set.of("keep")).withPriority(2);

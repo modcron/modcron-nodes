@@ -204,7 +204,6 @@ public class Split implements ProcessNode<Split.Config> {
       return Outputs.none();
     }
 
-    Outputs out = null;
     String group = in.id();
     Path partPath;
     try {
@@ -237,10 +236,7 @@ public class Split implements ProcessNode<Split.Config> {
       String info = kind.equals("object") ? infos.get(i) : delimiterInfo;
       parts.add(SplitParts.mark(part, group, i, values.size(), kind, info));
     }
-    for (Message part : parts) {
-      out = out == null ? Outputs.to("out", part) : out.and("out", part);
-    }
-    return out;
+    return Outputs.toAllAsRoomAllows("out", parts);
   }
 
   /** Splits on a literal delimiter, keeping empty pieces (also a trailing one). */
