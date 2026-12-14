@@ -237,7 +237,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
 
   @ControlAction(
       value = "generate-key",
-      level = ActionLevel.CONFIGURE,
+      level = ActionLevel.CREDENTIAL_UPKEEP,
       label = "Generate key",
       description =
           "Generate the key of this node's Age key pair service (refused if it has one) and write"
@@ -248,7 +248,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
 
   @ControlAction(
       value = "replace-key",
-      level = ActionLevel.CONFIGURE,
+      level = ActionLevel.CREDENTIAL_UPKEEP,
       label = "Replace key",
       description =
           "Replace the generated key of this node's Age key pair service with a new one and write"

@@ -10,8 +10,10 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * An action that sets or replaces a secret needs a key that may configure the namespace; the ones
- * that only read, or change what the node does while it runs, stay at Operate.
+ * An action that makes or replaces the node's own key is credential upkeep: it needs what changing
+ * a credential at the server needs (a key that may configure the namespace; on a locked-down server
+ * a whole-server key). The ones that only read, or change what the node does while it runs, stay at
+ * Operate.
  */
 class KeyActionsLevelTest {
 
@@ -25,10 +27,10 @@ class KeyActionsLevelTest {
   }
 
   @Test
-  void generatingAndReplacingAKeyNeedConfigure() {
+  void generatingAndReplacingAKeyAreCredentialUpkeep() {
     for (Class<?> node : List.of(Sign.class, Encrypt.class)) {
-      assertThat(levelOf(node, "generate-key")).as("%s generate-key", node.getSimpleName()).isEqualTo(ActionLevel.CONFIGURE);
-      assertThat(levelOf(node, "replace-key")).as("%s replace-key", node.getSimpleName()).isEqualTo(ActionLevel.CONFIGURE);
+      assertThat(levelOf(node, "generate-key")).as("%s generate-key", node.getSimpleName()).isEqualTo(ActionLevel.CREDENTIAL_UPKEEP);
+      assertThat(levelOf(node, "replace-key")).as("%s replace-key", node.getSimpleName()).isEqualTo(ActionLevel.CREDENTIAL_UPKEEP);
     }
   }
 

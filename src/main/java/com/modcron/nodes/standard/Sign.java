@@ -175,7 +175,7 @@ public class Sign implements ProcessNode<Sign.Config> {
 
   @ControlAction(
       value = "generate-key",
-      level = ActionLevel.CONFIGURE,
+      level = ActionLevel.CREDENTIAL_UPKEEP,
       label = "Generate key",
       description =
           "Generate the key of this node's Signing key service, of its Algorithm (refused if it has"
@@ -186,7 +186,7 @@ public class Sign implements ProcessNode<Sign.Config> {
 
   @ControlAction(
       value = "replace-key",
-      level = ActionLevel.CONFIGURE,
+      level = ActionLevel.CREDENTIAL_UPKEEP,
       label = "Replace key",
       description =
           "Replace the generated key of this node's Signing key service with a new one and write"
