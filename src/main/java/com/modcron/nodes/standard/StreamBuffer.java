@@ -39,27 +39,54 @@ import tools.jackson.databind.node.ObjectNode;
     streamInputs = {"in"},
     simulateSafe = true,
     description =
-        "Turns a stream into messages: connect a stream output, such as File Read's 'stream', to"
-            + " its stream input. 'split' (the default) sends one message per piece of the stream,"
-            + " cut on a delimiter (a line end by default): payload {text, index}, or {index, size}"
-            + " with the piece as an attachment. It sends each piece only when the flow behind has"
-            + " room, and reads no further while it waits, so the source waits too: nothing is"
-            + " refused or lost, and a file of any size goes through the smallest server. This is how"
-            + " a large file is read: File Read (Read as: stream) → Stream Buffer → any node. 'whole'"
-            + " sends one message when the stream has ended, with all of it as text"
-            + " ({text, size}) or as an attachment ({size, name}), up to its size limit. Each message"
-            + " descends from the message the stream started from (its tags and trace go on), and"
-            + " pieces are numbered from 0 in payload.index. When the stream has ended, 'ended' says"
-            + " how it ended, with the bytes read and the messages sent. A piece longer than Largest"
-            + " piece, or a stream over the size limit in 'whole', fails the stream, in words, to the"
-            + " error output: never cut short, and the pieces before it have gone on. A message"
-            + " sent to it (not a stream) goes to the error output. The last message made of a"
-            + " stream carries the tag end-of-stream (Mark the end: on the last piece by default, or"
-            + " an empty message after it for a stream that arrives slowly), and"
-            + " delimiter-at-end too when the stream ended with the delimiter, so a Stream node"
-            + " collecting the messages back into a stream knows where it ends. It changes nothing outside, so"
-            + " it is safe to simulate (simulating opens no stream)."
-            + WorkWait.HELP)
+        """
+        Turns a stream into messages: connect a stream output, such as File Read's 'stream', \
+        to its stream input. This is how a large file is read: File Read (Read as: stream) → \
+        Stream Buffer → any node.
+
+        ## What it does
+
+        - 'split' (the default) sends one message per piece of the stream, cut on a delimiter \
+        (a line end by default): payload `{text, index}`, or `{index, size}` with the piece as \
+        an attachment. It sends each piece only when the flow behind has room, and reads no \
+        further while it waits, so the source waits too: nothing is refused or lost, and a \
+        file of any size goes through the smallest server.
+        - 'whole' sends one message when the stream has ended, with all of it as text (`{text, \
+        size}`) or as an attachment (`{size, name}`), up to its size limit.
+
+        ## Output
+
+        Each message descends from the message the stream started from (its tags and trace go \
+        on), and pieces are numbered from 0 in `payload.index`.
+
+        When the stream has ended, 'ended' says how it ended, with the bytes read and the \
+        messages sent.
+
+        The last message made of a stream carries the tag `end-of-stream` (Mark the end: on \
+        the last piece by default, or an empty message after it for a stream that arrives \
+        slowly), and `delimiter-at-end` too when the stream ended with the delimiter, so a \
+        Stream node collecting the messages back into a stream knows where it ends.
+
+        ## Limits
+
+        A piece longer than Largest piece, or a stream over the size limit in 'whole', fails \
+        the stream: never cut short, and the pieces before it have gone on.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        A piece longer than Largest piece, or a stream over the size limit in 'whole', fails \
+        the stream, in words, to the error output.
+
+        A message sent to it (not a stream) goes to the error output.
+
+        ## Good to know
+
+        It changes nothing outside, so it is safe to simulate (simulating opens no stream).""")
 public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNode<StreamBuffer.Config> {
   static final int DEFAULT_LARGEST_PIECE = (int) Sizes.MIB;
   static final int MAX_LARGEST_PIECE = (int) (16 * Sizes.MIB);
@@ -92,11 +119,13 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
               defaultValue = "\"\\\\n\"",
               showWhen = "mode=split",
               help =
-                  "What ends a piece; it is not part of the piece. As text: \\r, \\n, \\t, \\0 and"
-                      + " \\\\ stand for themselves, and the text is encoded in Encoding. The"
-                      + " default, \\n, is a line end: a CR before it is left out too, so lines"
-                      + " ending in CRLF (Windows) come out the same as lines ending in LF. As hex:"
-                      + " pairs of digits, such as 1e or 0d 0a.")
+                  "What ends a piece; it is not part of the piece. The default, "
+                  + "\\n, is a line end: a CR before it is left out too, so lines "
+                  + "ending in CRLF (Windows) come out the same as lines ending in "
+                  + "LF.\n\n"
+                  + "As text: \\r, \\n, \\t, \\0 and \\\\ stand for themselves, and the "
+                  + "text is encoded in Encoding. As hex: pairs of digits, such as "
+                  + "1e or 0d 0a.")
           String delimiter,
       @Field(
               label = "Delimiter is",
@@ -112,9 +141,10 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
               defaultValue = "1048576",
               showWhen = "mode=split",
               help =
-                  "The longest piece, in bytes, without its delimiter: 1 to 16,777,216 (16 MiB),"
-                      + " default 1 MiB. A longer one fails the stream, in words, with where it"
-                      + " starts; the pieces before it have gone on.")
+                  "The longest piece, in bytes, without its delimiter: 1 to "
+                  + "16,777,216 (16 MiB), default 1 MiB.\n\n"
+                  + "A longer one fails the stream, in words, with where it starts; "
+                  + "the pieces before it have gone on.")
           Integer largestPiece,
       @Field(
               label = "Skip empty pieces",
@@ -141,9 +171,11 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
               options = {"text", "attachment"},
               defaultValue = "\"text\"",
               help =
-                  "text: the piece (or the whole stream) as text in payload.text, decoded in"
-                      + " Encoding. attachment: its bytes as they are, as an attachment named after"
-                      + " the stream (such as the file's name), for binary data.")
+                  "What each message holds.\n\n"
+                  + "- text: the piece (or the whole stream) as text in "
+                  + "payload.text, decoded in Encoding.\n"
+                  + "- attachment: its bytes as they are, as an attachment named "
+                  + "after the stream (such as the file's name), for binary data.")
           String sendAs,
       @Field(
               label = "Encoding",
@@ -151,12 +183,16 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
               options = {"UTF-8", "Windows-1252", "ISO-8859-1", "UTF-16"},
               defaultValue = "\"UTF-8\"",
               help =
-                  "The character encoding of the text: the stream's for Send as text, and the"
-                      + " Delimiter's when it is written as text. UTF-8 for most files;"
-                      + " Windows-1252 for files saved by Excel on Windows in Western Europe;"
-                      + " ISO-8859-1 for older Latin-1 files; UTF-16 for files with a UTF-16 byte"
-                      + " order mark (big-endian without one). A byte order mark at the start is"
-                      + " dropped from text. Bytes not valid in the encoding become �.")
+                  "The character encoding of the text: the stream's for Send as "
+                  + "text, and the Delimiter's when it is written as text.\n\n"
+                  + "- UTF-8 for most files.\n"
+                  + "- Windows-1252 for files saved by Excel on Windows in Western "
+                  + "Europe.\n"
+                  + "- ISO-8859-1 for older Latin-1 files.\n"
+                  + "- UTF-16 for files with a UTF-16 byte order mark (big-endian "
+                  + "without one).\n\n"
+                  + "A byte order mark at the start is dropped from text. Bytes not "
+                  + "valid in the encoding become �.")
           String encoding,
       @Field(
               label = "Mark the end",
@@ -165,19 +201,24 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
               defaultValue = "\"last-piece\"",
               newNodeValue = "\"empty-message\"",
               help =
-                  "Puts the tag end-of-stream at the end of the messages made of a stream, so a"
-                      + " Stream node collecting them back into one stream knows where it ends."
-                      + " empty-message (new nodes start with it): each piece leaves at once, and"
-                      + " one message with no text ({index}) carries the tag after the last piece,"
-                      + " for event streams and other slow sources. last-piece (nodes saved before"
-                      + " keep it): the last message carries the tag. Each piece waits for the next"
-                      + " one, so a slow stream delivers a piece late; choose 'empty-message' or"
-                      + " 'no' to get pieces at once. If the stream fails, the piece being held is"
-                      + " sent first, without the tag (the stream did not end cleanly), and then"
-                      + " the failure. no: no tag. When the stream ended with the delimiter (a file"
-                      + " whose last line ends in a line end), the tagged message also gets the tag"
-                      + " delimiter-at-end, and Stream writes its separator after the last line, so"
-                      + " a file passes through unchanged. Other messages never carry these tags.")
+                  "Puts the tag end-of-stream at the end of the messages made of a "
+                  + "stream, so a Stream node collecting them back into one stream "
+                  + "knows where it ends.\n\n"
+                  + "- empty-message (new nodes start with it): each piece leaves at "
+                  + "once, and one message with no text ({index}) carries the tag "
+                  + "after the last piece, for event streams and other slow sources.\n"
+                  + "- last-piece (nodes saved before keep it): the last message "
+                  + "carries the tag. Each piece waits for the next one, so a slow "
+                  + "stream delivers a piece late; choose 'empty-message' or 'no' to "
+                  + "get pieces at once. If the stream fails, the piece being held "
+                  + "is sent first, without the tag (the stream did not end "
+                  + "cleanly), and then the failure.\n"
+                  + "- no: no tag.\n\n"
+                  + "When the stream ended with the delimiter (a file whose last "
+                  + "line ends in a line end), the tagged message also gets the tag "
+                  + "delimiter-at-end, and Stream writes its separator after the "
+                  + "last line, so a file passes through unchanged. Other messages "
+                  + "never carry these tags.")
           String markEnd) {
     /** How the end is marked: last-piece (also for a node saved before), empty-message or no. */
     String endMark() {
