@@ -90,8 +90,9 @@ class TcpNodesTest {
 
   @Test
   void outSendsTextInItsEncodingAndRawBytesAsTheyAre() throws Exception {
-    assertThat(wire(Map.of("encoding", "ISO-8859-1"), "\"caf\u00e9\"", 6)).isEqualTo("caf\u00e9\n");
-    assertThat(wire(Map.of("encoding", "UTF-8"), "\"caf\u00e9\"", 7))
+    // the byte counts are exact: one more made each wait its full 5 s
+    assertThat(wire(Map.of("encoding", "ISO-8859-1"), "\"caf\u00e9\"", 5)).isEqualTo("caf\u00e9\n");
+    assertThat(wire(Map.of("encoding", "UTF-8"), "\"caf\u00e9\"", 6))
         .isEqualTo("caf\u00c3\u00a9\n");
     // {bytes base64} and an attachment are sent as they are; the framing still adds its end
     assertThat(
