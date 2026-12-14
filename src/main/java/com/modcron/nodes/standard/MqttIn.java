@@ -28,51 +28,80 @@ import tools.jackson.databind.node.ObjectNode;
     category = "triggers",
     icon = "antenna-bars-5",
     description =
-        "Subscribes to a topic on an MQTT broker and sends each message it receives into the flow."
-            + " The payload holds topic, qos, retain, duplicate and payload (the message body, read"
-            + " as set by 'Payload as'). A body that is not text, or when 'binary' is set, goes"
-            + " into an attachment named payload, and the payload field is left out. The topic may"
-            + " use the wildcards + and #. The connection is shared with every node that uses a"
-            + " service with the same settings, is a clean session unless the service has 'Keep"
-            + " messages while away' on (then the broker keeps QoS 1 and 2 messages while the node"
-            + " is disabled, redeploying, reconnecting or the server is down, and sends them"
-            + " afterwards, within its own limits), and is made again with a wait of 1 to 60"
-            + " seconds between tries when it is lost, with the subscription renewed; this is"
-            + " written to the node log. The wait starts again from 1 second only once a connection"
-            + " has stayed up 30 seconds: a broker that accepts the connection and drops it again"
-            + " (for example because two clients use one client id) gets a growing wait, and the"
-            + " node's alarm says how many drops in a row and when the next try is. A broker that"
-            + " cannot be reached at all (a wrong address, no answer, a refused connection, a"
-            + " certificate this server does not trust) raises one alarm from the first failed try,"
-            + " naming the cause in short (the node log has it whole), and it ends at the next"
-            + " connection. The node"
-            + " reports a failure to the engine (a crash of the listener) only when it cannot"
-            + " recover: the broker refuses the sign-in or the subscription, or 'Give up after' has"
-            + " passed. A trigger has no error output: a message that cannot be turned into a flow"
-            + " message is logged and dropped. At QoS 1 or 2 a message is acknowledged to the"
-            + " broker only once the flow has taken it. When the flow is too busy to take it (an"
-            + " inbox closed for want of memory) it is not dropped: it waits at the broker, and the"
-            + " node offers it again after 1, 2, 4 ... up to 30 seconds; the node's alarm says"
-            + " 'waiting for the flow to take messages: N held at the broker' and ends when it is"
-            + " taken, and messages then arrive in order. Every node on the same broker connection"
-            + " (the same service settings) waits too at QoS 1 or 2, with an alarm saying so (QoS 0"
-            + " messages are not held and may overtake them): give a node that"
-            + " must not wait its own service with its own client id. Delivery is at least once: a"
-            + " message taken just before a stop or a lost connection is sent again by the broker,"
-            + " so it may arrive twice; use the message id to drop a repeat if that matters. At most"
-            + " 10 messages (1 MB) wait for the flow on one broker connection: a broker that sends"
-            + " more before the flow takes them (one that lets more than 10 wait unacknowledged)"
-            + " gets the others acknowledged and dropped; the node log says so (one line per 10"
-            + " seconds at most, counting the ones in between) and the node's alarm says how many"
-            + " since when, until 10 minutes after the last such drop. Some brokers send more"
-            + " (EMQX lets 32 wait by default); to avoid such drops, set the broker's in-flight"
-            + " (or receive) window for this client to 10 or less. At QoS"
-            + " 0 a message the flow is too busy to take is dropped: the node log says so (one"
-            + " line per 10 seconds at most) and the node's alarm says how many were dropped since"
-            + " when; it ends when a message is taken again. The broker-connection alarm wins"
-            + " while that is up. While disabled it is disconnected from the broker; messages"
-            + " published meanwhile are delivered after enable only with 'Keep messages while"
-            + " away' on and QoS 1 or 2.")
+        """
+        Subscribes to a topic on an MQTT broker and sends each message it receives into the \
+        flow. The payload holds topic, qos, retain, duplicate and payload (the message body, \
+        read as set by 'Payload as'). A body that is not text, or when 'binary' is set, goes \
+        into an attachment named payload, and the payload field is left out. The topic may use \
+        the wildcards + and #.
+
+        ## What it does
+
+        The connection:
+
+        - is shared with every node that uses a service with the same settings;
+        - is a clean session unless the service has 'Keep messages while away' on (then the \
+        broker keeps QoS 1 and 2 messages while the node is disabled, redeploying, \
+        reconnecting or the server is down, and sends them afterwards, within its own limits);
+        - is made again with a wait of 1 to 60 seconds between tries when it is lost, with the \
+        subscription renewed; this is written to the node log.
+
+        The wait starts again from 1 second only once a connection has stayed up 30 seconds: a \
+        broker that accepts the connection and drops it again (for example because two clients \
+        use one client id) gets a growing wait, and the node's alarm says how many drops in a \
+        row and when the next try is.
+
+        ## When the flow is busy
+
+        At QoS 1 or 2 a message is acknowledged to the broker only once the flow has taken it. \
+        When the flow is too busy to take it (an inbox closed for want of memory) it is not \
+        dropped: it waits at the broker, and the node offers it again after 1, 2, 4 ... up to \
+        30 seconds; the node's alarm says 'waiting for the flow to take messages: N held at \
+        the broker' and ends when it is taken, and messages then arrive in order.
+
+        Every node on the same broker connection (the same service settings) waits too at QoS \
+        1 or 2, with an alarm saying so (QoS 0 messages are not held and may overtake them): \
+        give a node that must not wait its own service with its own client id.
+
+        At QoS 0 a message the flow is too busy to take is dropped: the node log says so (one \
+        line per 10 seconds at most) and the node's alarm says how many were dropped since \
+        when; it ends when a message is taken again. The broker-connection alarm wins while \
+        that is up.
+
+        Delivery is at least once: a message taken just before a stop or a lost connection is \
+        sent again by the broker, so it may arrive twice; use the message id to drop a repeat \
+        if that matters.
+
+        ## Limits
+
+        A broker that sends more than 10 messages before the flow takes them loses the others. \
+        At most 10 messages (1 MB) wait for the flow on one broker connection: a broker that \
+        sends more before the flow takes them (one that lets more than 10 wait unacknowledged) \
+        gets the others acknowledged and dropped; the node log says so (one line per 10 \
+        seconds at most, counting the ones in between) and the node's alarm says how many \
+        since when, until 10 minutes after the last such drop.
+
+        Some brokers send more (EMQX lets 32 wait by default); to avoid such drops, set the \
+        broker's in-flight (or receive) window for this client to 10 or less.
+
+        ## Errors
+
+        A trigger has no error output: a message that cannot be turned into a flow message is \
+        logged and dropped.
+
+        A broker that cannot be reached at all (a wrong address, no answer, a refused \
+        connection, a certificate this server does not trust) raises one alarm from the first \
+        failed try, naming the cause in short (the node log has it whole), and it ends at the \
+        next connection.
+
+        The node reports a failure to the engine (a crash of the listener) only when it cannot \
+        recover: the broker refuses the sign-in or the subscription, or 'Give up after' has \
+        passed.
+
+        ## Good to know
+
+        While disabled it is disconnected from the broker; messages published meanwhile are \
+        delivered after enable only with 'Keep messages while away' on and QoS 1 or 2.""")
 public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   public record Config(
@@ -95,12 +124,13 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "0",
               help =
-                  "The quality of service to ask for: 0 at most once, 1 at least once, 2 exactly"
-                      + " once between broker and server. The broker may give less. At 1 and 2 a"
-                      + " message is acknowledged only once the flow has taken it, so none is lost"
-                      + " when the flow is busy, and one may arrive twice after a stop (at least"
-                      + " once into the flow, also at 2). 0: a message the busy flow cannot take is"
-                      + " dropped.")
+                  "The quality of service to ask for: 0 at most once, 1 at least "
+                  + "once, 2 exactly once between broker and server. The broker may "
+                  + "give less.\n\n"
+                  + "At 1 and 2 a message is acknowledged only once the flow has "
+                  + "taken it, so none is lost when the flow is busy, and one may "
+                  + "arrive twice after a stop (at least once into the flow, also at "
+                  + "2). 0: a message the busy flow cannot take is dropped.")
           Integer qos,
       @Field(
               label = "Payload as",
@@ -108,20 +138,24 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               options = {"auto", "text", "json", "binary"},
               defaultValue = "\"auto\"",
               help =
-                  "auto: a JSON object or array if the body is one, otherwise text, and an"
-                      + " attachment if it is not text. text: always text (UTF-8). json: any JSON"
-                      + " value, or text if the body is not JSON (a warning is logged). binary:"
-                      + " always an attachment.")
+                  "How the message body is read.\n\n"
+                  + "- auto: a JSON object or array if the body is one, otherwise "
+                  + "text, and an attachment if it is not text.\n"
+                  + "- text: always text (UTF-8).\n"
+                  + "- json: any JSON value, or text if the body is not JSON (a "
+                  + "warning is logged).\n"
+                  + "- binary: always an attachment.")
           String payloadAs,
       @Field(
               label = "Give up after (minutes)",
               kind = FieldKind.NUMBER,
               defaultValue = "0",
               help =
-                  "If the broker cannot be reached for this long, report the trigger as failed."
-                      + " 0 never gives up: the node keeps trying and only logs. A broker that"
-                      + " accepts the connection and drops it again counts as not reached until a"
-                      + " connection has stayed up 30 seconds.")
+                  "If the broker cannot be reached for this long, report the "
+                  + "trigger as failed. 0 never gives up: the node keeps trying and "
+                  + "only logs.\n\n"
+                  + "A broker that accepts the connection and drops it again counts "
+                  + "as not reached until a connection has stayed up 30 seconds.")
           Integer giveUpMinutes) {}
 
   private static final JsonMapper JSON = Json.MAPPER;
