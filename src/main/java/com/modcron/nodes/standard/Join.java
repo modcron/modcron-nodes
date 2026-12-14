@@ -31,32 +31,59 @@ import tools.jackson.databind.node.ObjectNode;
     oneWorker = true,
     simulateSafe = true,
     description =
-        "Puts several messages back together as one. 'split' mode reverses a Split node: it reads"
-            + " the marks Split left on each part (tags beginning split:), finds the other parts of"
-            + " the same split waiting in the inbox, and joins them by index into an array, a text"
-            + " (with the delimiter the Split used) or an object (with the keys the Split read), as"
-            + " the Split made them. 'count' mode joins every n messages, in the order they wait"
-            + " (the order they arrived in, also when the message the engine offers is a later"
-            + " one), and 'key' mode joins the messages that have the same value at a key path"
-            + " (under payload), n at a time. The joined message is the first of the parts (in"
-            + " split mode the one with the lowest index, in count and key modes the one that"
-            + " arrived first) with the result written at the result path, its tags are the tags of"
-            + " all the parts (without the split marks of the level just joined), and it lists all"
-            + " the parts as its sources. A message that is not a part of a split (in split mode)"
-            + " passes on unchanged by 'out'. A group that is not complete yet is left waiting in"
-            + " the inbox (it counts in the inbox depth); other groups that are complete leave at"
-            + " once. The time limit is counted from when the oldest message of a group arrived."
-            + " When it is up, as 'When time runs out' says, the group is joined from the parts"
-            + " that came (tagged join-incomplete; missing parts are left out), or its parts go to"
-            + " the error output unchanged, and only that group's. A part that cannot be read (a"
-            + " part path with no value is joined as null; an object part with no key, or a key"
-            + " mode message with no key) goes to the error output with its group. Nothing stays"
-            + " processing between messages, so a stop or deploy loses nothing. When simulated each"
-            + " message is joined alone. It is safe to simulate."
-            + " A message the node is handling at the moment of a reset goes to the error output"
-            + " ('the node was reset while handling this message'); wire the error output if that"
-            + " matters."
-            + " Runs one worker only.")
+        """
+        Puts several messages back together as one, in one of three modes: 'split' reverses a \
+        Split node, 'count' joins every n messages, and 'key' joins the messages that have the \
+        same value at a key path. The joined message is the first of the parts, with the result \
+        written at the result path.
+
+        ## What it does
+
+        - 'split' mode reverses a Split node: it reads the marks Split left on each part (tags \
+        beginning `split:`), finds the other parts of the same split waiting in the inbox, and \
+        joins them by index into an array, a text (with the delimiter the Split used) or an \
+        object (with the keys the Split read), as the Split made them.
+        - 'count' mode joins every n messages, in the order they wait (the order they arrived \
+        in, also when the message the engine offers is a later one).
+        - 'key' mode joins the messages that have the same value at a key path (under payload), \
+        n at a time.
+
+        ## Output
+
+        The joined message is the first of the parts (in split mode the one with the lowest \
+        index, in count and key modes the one that arrived first) with the result written at \
+        the result path, its tags are the tags of all the parts (without the split marks of the \
+        level just joined), and it lists all the parts as its sources.
+
+        A message that is not a part of a split (in split mode) passes on unchanged by 'out'.
+
+        ## Groups that wait
+
+        A group that is not complete yet is left waiting in the inbox (it counts in the inbox \
+        depth); other groups that are complete leave at once.
+
+        The time limit is counted from when the oldest message of a group arrived. When it is \
+        up, as 'When time runs out' says, the group is joined from the parts that came (tagged \
+        `join-incomplete`; missing parts are left out), or its parts go to the error output \
+        unchanged, and only that group's.
+
+        ## Errors
+
+        A part that cannot be read goes to the error output with its group: a part path with no \
+        value is joined as null, but an object part with no key, or a key mode message with no \
+        key, cannot be read.
+
+        A message the node is handling at the moment of a reset goes to the error output \
+        ('the node was reset while handling this message'); wire the error output if that \
+        matters.
+
+        ## Good to know
+
+        Nothing stays processing between messages, so a stop or deploy loses nothing.
+
+        When simulated each message is joined alone. It is safe to simulate.
+
+        Runs one worker only.""")
 public class Join implements ProcessNode<Join.Config> {
 
   public record Config(
@@ -66,8 +93,9 @@ public class Join implements ProcessNode<Join.Config> {
               options = {"split", "count", "key"},
               defaultValue = "\"split\"",
               help =
-                  "split: put back the parts of a Split. count: join every n messages. key: join"
-                      + " messages with the same key, n at a time.")
+                  "Which messages are put together.\n\n- split: put back the parts of a Split.\n"
+                      + "- count: join every n messages.\n"
+                      + "- key: join messages with the same key, n at a time.")
           String mode,
       @Field(
               label = "Count",
