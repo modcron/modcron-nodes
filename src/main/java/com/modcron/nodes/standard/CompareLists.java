@@ -38,35 +38,71 @@ import tools.jackson.databind.node.ObjectNode;
       CompareLists.DIFFERENT
     },
     description =
-        "Compares two lists of the same message, List A and List B, matching their elements on"
-            + " a Key field (and optionally a second one): who is in both lists, who is only in"
-            + " one, and whose other fields differ. Four outputs, each carrying its set as a list"
-            + " at Result path (payload by default): 'in-both' (the key is in both lists and the"
-            + " elements are the same in every field: A's elements), 'only-in-a', 'only-in-b' and"
-            + " 'different' (the key is in both lists, other fields differ: a list of {a, b}, A's"
-            + " element and B's). A set that is empty sends no message, so a message may leave"
-            + " by some outputs and not others, or by none when both lists are empty. Keys match"
-            + " exactly: text with the same characters (case counts), numbers of the same value"
-            + " (1 and 1.0), lists and objects the same in every field; elements are the same"
-            + " whatever the order of their fields. An element without the key matches nothing:"
-            + " it is only in its own list. A key that is more than once in a list: each of its"
-            + " elements is compared with the first element of that key in the other list, so"
-            + " every element of A and B is in one set (a later one of B that is the same as A's"
-            + " is put in 'in-both')."
-            + " Example: who's in both lists: List A payload.subscribers, List B payload.customers,"
-            + " Key field email; 'only-in-a' are subscribers who are not customers."
-            + " Goes to the error output in words, with the message unchanged and nothing sent on"
-            + " the other outputs: a list that is not in the message or is not a list (naming the"
-            + " path and what was found), a Key field that is not valid, a Result path that cannot"
-            + " be written, no working memory for the sets (in the server's words). The sets are"
-            + " sent all or nothing: if one cannot be delivered for want of memory, none is, and"
-            + " the message leaves by the error output. The server reserves working memory for the"
-            + " sets before they are made; on the smallest server (128 MB) lists of about "
+        """
+        Compares two lists of the same message, List A and List B, matching their elements on \
+        a Key field (and optionally a second one): who is in both lists, who is only in one, \
+        and whose other fields differ.
+
+        ## Output
+
+        Four outputs, each carrying its set as a list at Result path (payload by default):
+
+        - 'in-both': the key is in both lists and the elements are the same in every field: \
+        A's elements.
+        - 'only-in-a' and 'only-in-b': the elements whose key is only in List A, or only in \
+        List B.
+        - 'different': the key is in both lists, other fields differ: a list of `{a, b}`, A's \
+        element and B's.
+
+        A set that is empty sends no message, so a message may leave by some outputs and not \
+        others, or by none when both lists are empty.
+
+        The sets are sent all or nothing: if one cannot be delivered for want of memory, none \
+        is, and the message leaves by the error output.
+
+        Example: who's in both lists: List A `payload.subscribers`, List B \
+        `payload.customers`, Key field `email`; 'only-in-a' are subscribers who are not \
+        customers.
+
+        ## What it does
+
+        Keys match exactly: text with the same characters (case counts), numbers of the same \
+        value (1 and 1.0), lists and objects the same in every field; elements are the same \
+        whatever the order of their fields. An element without the key matches nothing: it is \
+        only in its own list.
+
+        A key that is more than once in a list: each of its elements is compared with the \
+        first element of that key in the other list, so every element of A and B is in one set \
+        (a later one of B that is the same as A's is put in 'in-both').
+
+        ## Limits
+
+        The server reserves working memory for the sets before they are made; on the smallest \
+        server (128 MB) lists of about\s"""
             + CompareLists.SMALLEST_RECORDS_TEXT
-            + " small records each are compared, also two arriving together (one may wait for the"
-            + " other's working memory)."
-            + WorkWait.HELP
-            + " It changes only the message, so it is safe to simulate.")
+            + """
+        \040small records each are compared, also two arriving together (one may wait for the \
+        other's working memory).
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        Goes to the error output in words, with the message unchanged and nothing sent on the \
+        other outputs:
+
+        - a list that is not in the message or is not a list (naming the path and what was \
+        found);
+        - a Key field that is not valid;
+        - a Result path that cannot be written;
+        - no working memory for the sets (in the server's words).
+
+        ## Good to know
+
+        It changes only the message, so it is safe to simulate.""")
 public class CompareLists implements ProcessNode<CompareLists.Config> {
   static final String IN_BOTH = "in-both";
   static final String ONLY_IN_A = "only-in-a";
