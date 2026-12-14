@@ -41,38 +41,67 @@ import tools.jackson.databind.node.ObjectNode;
     streamInputs = {"stream"},
     simulateSafe = true,
     description =
-        "Writes a file named by an area and a path, such as files:out/a.csv, or by a whole path from"
-            + " the root, such as /mnt/x/a.csv, where the server allows any path,"
-            + " from an attachment of the message (the default) or from text in its payload."
-            + " 'replace' writes a new file and puts it in place in one step, so a reader never"
-            + " sees half of it, and a write that fails part-way leaves the old file as it was;"
-            + " 'append' adds to the end (for logs, or CSV rows one message at a time), making the"
-            + " file if needed, and a failed append may leave part of what it was adding at the"
-            + " end; 'create-new' refuses a file that exists. The"
-            + " message goes on by 'out' with payload.file = {area, path, size, written} (a whole path"
-            + " has no area: {path, size, written}): the"
-            + " file's size after the write and the bytes written (a payload that is not an"
-            + " object becomes {file}). Every failure goes to the error output in words, naming the"
-            + " file: a path leading out of the area, no attachment or text to write, a file that"
-            + " exists for create-new, a missing folder when 'Make folders' is off, a character the"
-            + " encoding cannot encode, and the area's disk below the free space the server keeps."
-            + " Simulate writes nothing: the message goes on with payload.file saying what would"
-            + " be written (simulated: true, the target, mode and size, and the start of the"
-            + " content in 'contentStart'), so it is safe to simulate. Its stream input 'stream'"
-            + " writes a stream of any size, such as File Read's (Read as: stream), at the pace of"
-            + " the disk: File is filled in from the message the stream started from (File Read's"
-            + " sets payload.file to the file it reads, so give File a name of its own), and Write"
-            + " applies as above. With replace and create-new the file is put in place only when"
-            + " the whole stream has been written: a stream that fails part-way, or is stopped,"
-            + " leaves no file (and the old one, for replace, as it was). With append a failed"
-            + " stream may leave part of what it was adding at the end. Content from, Text path,"
-            + " Add a newline and Encoding are for messages only: a stream is written as its bytes."
-            + " Once the file is in place, a message (the one the stream started from) goes on by"
-            + " 'out' with payload.file as above, and 'ended' says how the stream ended. Any"
-            + " failure fails the stream, in words, to the error output."
-            + " While a stream writes a file, no other stream or message may write it: they fail to"
-            + " the error output, naming who is writing. Messages appending to one file take turns."
-            + " With several workers, append writes whole messages in no set order.")
+        
+        """
+        Writes a file named by an area and a path, such as `files:out/a.csv`, or by a whole path \
+        from the root, such as `/mnt/x/a.csv`, where the server allows any path, from an \
+        attachment of the message (the default) or from text in its payload. The message goes on \
+        by `out` once the file is in place. Its stream input `stream` writes a stream of any size.\
+         Simulate writes nothing, so it is safe to simulate.
+
+        ## Input
+
+        Write chooses how the file is written:
+
+        - 'replace' writes a new file and puts it in place in one step, so a reader never sees \
+        half of it, and a write that fails part-way leaves the old file as it was;
+        - 'append' adds to the end (for logs, or CSV rows one message at a time), making the file \
+        if needed, and a failed append may leave part of what it was adding at the end;
+        - 'create-new' refuses a file that exists.
+
+        The stream input `stream` writes a stream of any size, such as File Read's (Read as: \
+        stream), at the pace of the disk. File is filled in from the message the stream started \
+        from (File Read's sets `payload.file` to the file it reads, so give File a name of its \
+        own), and Write applies as above.
+
+        - With replace and create-new the file is put in place only when the whole stream has been\
+         written: a stream that fails part-way, or is stopped, leaves no file (and the old one, \
+        for replace, as it was).
+        - With append a failed stream may leave part of what it was adding at the end.
+        - Content from, Text path, Add a newline and Encoding are for messages only: a stream is \
+        written as its bytes.
+
+        ## Output
+
+        The message goes on by `out` with `payload.file` = `{area, path, size, written}` (a whole \
+        path has no area: `{path, size, written}`): the file's size after the write and the bytes \
+        written (a payload that is not an object becomes `{file}`).
+
+        For a stream, once the file is in place, a message (the one the stream started from) goes \
+        on by `out` with `payload.file` as above, and 'ended' says how the stream ended.
+
+        ## Errors
+
+        Every failure goes to the error output in words, naming the file:
+
+        - a path leading out of the area;
+        - no attachment or text to write;
+        - a file that exists for create-new;
+        - a missing folder when 'Make folders' is off;
+        - a character the encoding cannot encode;
+        - the area's disk below the free space the server keeps.
+
+        Any failure of a stream fails the stream, in words, to the error output. While a stream \
+        writes a file, no other stream or message may write it: they fail to the error output, \
+        naming who is writing.
+
+        ## Good to know
+
+        - Simulate writes nothing: the message goes on with `payload.file` saying what would be \
+        written (`simulated: true`, the target, mode and size, and the start of the content in \
+        `contentStart`).
+        - Messages appending to one file take turns. With several workers, append writes whole \
+        messages in no set order.""")
 public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<FileWrite.Config> {
   /** How much of the content simulate shows. */
   static final int SHOWN_LINES = 10;
@@ -87,13 +116,16 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
               required = true,
               templates = true,
               help =
-                  "The file: an area and a path, such as files:out/report.csv; a whole path from the"
-                      + " root, such as /mnt/x/report.csv, where the server allows any path. The"
-                      + " path may contain {{path}} templates, such as"
-                      + " files:out/{{payload.date}}.csv; the area is written as it is. A path from"
-                      + " the message is checked when it is written: one leading out of the area"
-                      + " (or, where the server does not allow any path, a whole path) goes to the"
-                      + " error output.")
+                  """
+                  The file: an area and a path, such as files:out/report.csv; a whole path from \
+                  the root, such as /mnt/x/report.csv, where the server allows any path.
+
+                  The path may contain {{path}} templates, such as files:out/{{payload.date}}.csv;\
+                   the area is written as it is.
+
+                  A path from the message is checked when it is written: one leading out of the \
+                  area (or, where the server does not allow any path, a whole path) goes to the \
+                  error output.""")
           String file,
       @Field(
               label = "Write",
@@ -101,11 +133,12 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
               options = {"replace", "append", "create-new"},
               defaultValue = "\"replace\"",
               help =
-                  "replace: the file as a whole, put in place in one step (a reader never sees"
-                      + " half; a failed write leaves the old file as it was). append: added to the"
-                      + " end; the file is made if it does not exist; a failed append may leave"
-                      + " part of what it was adding at the end. create-new: a new file; one that"
-                      + " exists goes to the error output.")
+                  """
+                  - replace: the file as a whole, put in place in one step (a reader never sees \
+                  half; a failed write leaves the old file as it was).
+                  - append: added to the end; the file is made if it does not exist; a failed \
+                  append may leave part of what it was adding at the end.
+                  - create-new: a new file; one that exists goes to the error output.""")
           String write,
       @Field(
               label = "Content from",
@@ -113,8 +146,9 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
               options = {"attachment", "payload-text"},
               defaultValue = "\"attachment\"",
               help =
-                  "attachment: the bytes of an attachment of the message. payload-text: the value"
-                      + " at Text path: text as it is, any other value as JSON.")
+                  """
+                  - attachment: the bytes of an attachment of the message.
+                  - payload-text: the value at Text path: text as it is, any other value as JSON.""")
           String contentFrom,
       @Field(
               label = "Attachment name",
