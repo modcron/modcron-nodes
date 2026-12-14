@@ -25,26 +25,47 @@ import tools.jackson.databind.JsonNode;
     category = "output",
     icon = "antenna-bars-5",
     description =
-        "Publishes a value from the message to a topic on an MQTT broker, then passes the message"
-            + " on by 'out' unchanged. The topic may use {{path}}. The body is the value at the"
-            + " payload path: text as it is, anything else as JSON text; or, if an attachment name"
-            + " is set, that attachment's bytes. The connection is shared with every node that has"
-            + " the same broker settings and is made again, with a wait of 1 to 60 seconds, when it"
-            + " is lost; the wait starts again from 1 second only once a connection has stayed up"
-            + " 30 seconds, and while the broker accepts and drops connections the node's alarm"
-            + " says how many drops in a row and when the next try is. A broker that cannot be"
-            + " reached at all (a wrong address, no answer, a refused connection, a certificate"
-            + " this server does not trust), or that refuses the sign-in, raises one alarm from the"
-            + " first failed try, naming the cause in short (the node log has it whole); it ends at"
-            + " the next connection. If the connection is not"
-            + " there the node waits for it up to the time limit. These go to the error output with"
-            + " the message unchanged: no connection within the time limit, the broker refusing the"
-            + " sign-in, a publish that the broker does not acknowledge within the time limit (QoS"
-            + " 1 and 2; at most 10 publishes wait for the broker's acknowledgement at once on a"
-            + " connection, the others wait for a place within the same limit), a topic that is empty"
-            + " or holds wildcards, a missing value or attachment,"
-            + " and a missing service. The message is really published even when simulated, so this"
-            + " node is not safe to simulate.")
+        """
+        Publishes a value from the message to a topic on an MQTT broker, then passes the \
+        message on by 'out' unchanged. The topic may use `{{path}}`. The body is the value at \
+        the payload path: text as it is, anything else as JSON text; or, if an attachment name \
+        is set, that attachment's bytes.
+
+        ## What it does
+
+        The connection is shared with every node that has the same broker settings and is made \
+        again, with a wait of 1 to 60 seconds, when it is lost. The wait starts again from 1 \
+        second only once a connection has stayed up 30 seconds, and while the broker accepts \
+        and drops connections the node's alarm says how many drops in a row and when the next \
+        try is.
+
+        A broker that cannot be reached at all (a wrong address, no answer, a refused \
+        connection, a certificate this server does not trust), or that refuses the sign-in, \
+        raises one alarm from the first failed try, naming the cause in short (the node log \
+        has it whole); it ends at the next connection.
+
+        If the connection is not there the node waits for it up to the time limit.
+
+        ## Limits
+
+        At most 10 publishes wait for the broker's acknowledgement at once on a connection \
+        (QoS 1 and 2). The others wait for a place within the same time limit.
+
+        ## Errors
+
+        These go to the error output with the message unchanged:
+
+        - no connection within the time limit;
+        - the broker refusing the sign-in;
+        - a publish that the broker does not acknowledge within the time limit (QoS 1 and 2);
+        - a topic that is empty or holds wildcards;
+        - a missing value or attachment;
+        - a missing service.
+
+        ## Good to know
+
+        The message is really published even when simulated, so this node is not safe to \
+        simulate.""")
 public class MqttOut implements ProcessNode<MqttOut.Config> {
 
   public record Config(
