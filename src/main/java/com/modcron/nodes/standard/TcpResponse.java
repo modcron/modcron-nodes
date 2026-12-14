@@ -24,20 +24,37 @@ import java.util.List;
     icon = "corner-up-left",
     simulateSafe = true,
     description =
-        "Answers a sender that TCP In or UDP In received a message from, on the same connection."
-            + " It sends the value at Send (text in Encoding or raw bytes) on the connection named"
-            + " by Connection, which is the 'connection' of the message TCP In or UDP In made"
-            + " ({{payload.connection}} by default), and the message goes on by 'out'. On a TCP"
-            + " connection the data is framed as Framing says (use the same framing as the TCP In"
-            + " node, or the one the device expects); a UDP sender gets one datagram, with no"
-            + " framing. These go to the error output with the message unchanged: no connection"
-            + " named, a connection that is closed or gone (when TCP In stops, on a redeploy, its"
-            + " connections close; a message kept from before a server restart names none that is"
-            + " still open), a UDP sender not heard from in the last 10 minutes, data not fitting"
-            + " the framing, a missing value or attachment, and a peer too slow to take the data."
-            + " With Close after reply on, the TCP connection is closed once the answer is"
-            + " written. A simulated run sends nothing and closes nothing: the message goes on"
-            + " unchanged and the log says what would have been sent, and on which connection.")
+        """
+        Answers a sender that TCP In or UDP In received a message from, on the same \
+        connection. It sends the value at Send (text in Encoding or raw bytes) on the \
+        connection named by Connection, which is the 'connection' of the message TCP In or UDP \
+        In made (`{{payload.connection}}` by default), and the message goes on by 'out'.
+
+        ## What it does
+
+        On a TCP connection the data is framed as Framing says (use the same framing as the \
+        TCP In node, or the one the device expects); a UDP sender gets one datagram, with no \
+        framing.
+
+        With Close after reply on, the TCP connection is closed once the answer is written.
+
+        ## Errors
+
+        These go to the error output with the message unchanged:
+
+        - no connection named;
+        - a connection that is closed or gone (when TCP In stops, on a redeploy, its \
+        connections close; a message kept from before a server restart names none that is \
+        still open);
+        - a UDP sender not heard from in the last 10 minutes;
+        - data not fitting the framing;
+        - a missing value or attachment;
+        - a peer too slow to take the data.
+
+        ## Good to know
+
+        A simulated run sends nothing and closes nothing: the message goes on unchanged and \
+        the log says what would have been sent, and on which connection.""")
 public class TcpResponse implements ProcessNode<TcpResponse.Config> {
 
   public record Config(
