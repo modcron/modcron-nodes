@@ -84,10 +84,11 @@ final class NetworkNodes {
   static final String PORT_HELP = "The device's TCP port, 1 to 65535.";
   static final String UDP_PORT_HELP = "The device's UDP port, 1 to 65535.";
   static final String TLS_HELP =
-      "Speak TLS. The device's certificate is checked against the authorities this server trusts"
-          + " (Java's own, or one in modcron.tls.extra-certificates) and its name against Host,"
-          + " so a device with a self-signed certificate is refused until its certificate is put"
-          + " there, or 'Don't check the server's certificate' is on.";
+      "Speak TLS. The device's certificate is checked against the authorities this "
+      + "server trusts (Java's own, or one in modcron.tls.extra-certificates) and "
+      + "its name against Host.\n\n"
+      + "So a device with a self-signed certificate is refused until its certificate "
+      + "is put there, or 'Don't check the server's certificate' is on.";
   static final String SKIP_TLS_HELP =
       "Off (the default): the device's certificate is checked, as TLS says. On: it is not checked"
           + " at all (any issuer, self-signed, expired, any name), for a device whose certificate"
@@ -95,29 +96,37 @@ final class NetworkNodes {
           + " then read or change what is sent and answered. The draft check and the node log say"
           + " so.";
   static final String SEND_HELP =
-      "Where the data to send is in the message; payload by default. A string is sent as text in"
-          + " Encoding. An attachment (attachments.name) or an object {bytes: <base64 text>} is"
-          + " sent as raw bytes. Any other value is sent as its JSON text. A missing value is an"
-          + " error.";
+      "Where the data to send is in the message; payload by default.\n\n"
+      + "- A string is sent as text in Encoding.\n"
+      + "- An attachment (attachments.name) or an object {bytes: <base64 text>} is "
+      + "sent as raw bytes.\n"
+      + "- Any other value is sent as its JSON text.\n\n"
+      + "A missing value is an error.";
   static final String ENCODING_HELP =
       "How text is turned into bytes (and, for an answer, bytes into text): UTF-8, ISO-8859-1,"
           + " Windows-1252, US-ASCII or UTF-16 (big-endian, no byte order mark). A character the"
           + " encoding cannot hold is an error.";
   static final String FRAMING_HELP =
-      "How the stream is cut into frames. Examples: lines: a text protocol where each message is"
-          + " a line, such as 'PING' answered by 'PONG' (LF is added on sending; on reading a CR"
-          + " before the LF is dropped). delimiter: frames ending in chosen bytes, such as hex"
-          + " 03 (ETX) or the text \\r\\n. fixed length: every frame the"
-          + " same size, such as an 8-byte reading; nothing is added on sending. length prefix:"
-          + " the frame starts with its length in 1, 2 or 4 bytes (big-endian), as a typical"
-          + " industrial device does with 2: the bytes 00 05 then 5 bytes of data. whatever"
-          + " arrives: for a stream with no framing of its own, one frame is a burst of bytes,"
-          + " ended when the device has been quiet for Quiet time; on sending the bytes go as they"
-          + " are. The frame never includes the framing's own end or length.";
+      "How the stream is cut into frames. The frame never includes the framing's "
+      + "own end or length.\n\n"
+      + "- lines: a text protocol where each message is a line, such as 'PING' "
+      + "answered by 'PONG' (LF is added on sending; on reading a CR before the LF "
+      + "is dropped).\n"
+      + "- delimiter: frames ending in chosen bytes, such as hex 03 (ETX) or the "
+      + "text \\r\\n.\n"
+      + "- fixed length: every frame the same size, such as an 8-byte reading; "
+      + "nothing is added on sending.\n"
+      + "- length prefix: the frame starts with its length in 1, 2 or 4 bytes "
+      + "(big-endian), as a typical industrial device does with 2: the bytes 00 05 "
+      + "then 5 bytes of data.\n"
+      + "- whatever arrives: for a stream with no framing of its own, one frame is a "
+      + "burst of bytes, ended when the device has been quiet for Quiet time; on "
+      + "sending the bytes go as they are.";
   static final String DELIMITER_HELP =
-      "The bytes that end a frame, for example ETX. As text: \\r, \\n, \\t, \\0 and \\\\ stand for"
-          + " themselves, and the text is encoded in Encoding. As hex: pairs of digits, such as 03"
-          + " or 0d 0a. Not part of the data on reading; added on sending.";
+      "The bytes that end a frame, for example ETX. Not part of the data on "
+      + "reading; added on sending.\n\n"
+      + "As text: \\r, \\n, \\t, \\0 and \\\\ stand for themselves, and the text is "
+      + "encoded in Encoding. As hex: pairs of digits, such as 03 or 0d 0a.";
   static final String DELIMITER_AS_HELP = "Whether Delimiter is written as text or as hex digits.";
   static final String FIXED_HELP = "The exact size of every frame, in bytes.";
   static final String PREFIX_BYTES_HELP =
