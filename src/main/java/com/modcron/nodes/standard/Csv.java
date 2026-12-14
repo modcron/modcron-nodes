@@ -188,8 +188,8 @@ public class Csv implements ProcessNode<Csv.Config> {
               help =
                   "Empty: the whole file is read as one page, and refused if it has more rows than"
                       + " one page. A number from 1 (the first row after the header), or the 'next'"
-                      + " of a 'done' message ({{payload.next}}, the default): a slice on purpose,"
-                      + " which is never refused for having more rows.")
+                      + " of a 'done' message ({{payload.next}}, the default): a page from a given"
+                      + " start, which is never refused for having more rows.")
           String from,
       @Field(
               label = "Limit",

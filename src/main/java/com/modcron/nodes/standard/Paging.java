@@ -13,8 +13,8 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * How File Read and CSV read a file as one bounded page (a handler's result is all or nothing): at
  * most Limit parts, and no more than about a fixed cost as the inboxes count it, then one message
- * on 'done'. A file with more is refused in words unless From names a slice on purpose, and the
- * slice's 'done' message says where the next one starts ({@code next}).
+ * on 'done'. A file with more is refused in words unless From names where a page starts, and that
+ * page's 'done' message says where the next one starts ({@code next}).
  */
 final class Paging {
   private Paging() {}
@@ -36,7 +36,7 @@ final class Paging {
     return 600 + 60 * values + 2 * chars;
   }
 
-  /** Whether this start is the whole file's (From empty), not a slice a flow asked for. */
+  /** Whether this start is the whole file's (From empty), not a page a flow asked for by From. */
   static boolean wholeFile(Start s) {
     return !s.given();
   }
@@ -45,9 +45,10 @@ final class Paging {
   static final String ONE_PAGE_HELP =
       " A file is read as one page: a file with more than one page (more than Limit, or more than"
           + " the page's size as the inboxes count it) is refused, in words, with nothing sent, never"
-          + " cut short; set From to read a slice on purpose, and the 'done' message then says where"
-          + " the next slice starts (its payload.next). The page is sent whole or not at all: when"
-          + " the flow behind cannot take all of it, one error leaves by the error output instead."
+          + " cut short; set From to read a page from a given start, and the 'done' message then"
+          + " says where the next page starts (its payload.next). The page is sent whole or not at"
+          + " all: when the flow behind cannot take all of it, one error leaves by the error output"
+          + " instead."
           + " A file of any size is read with File Read's Read as: stream, into Stream Buffer.";
 
   /**

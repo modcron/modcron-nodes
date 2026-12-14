@@ -269,7 +269,7 @@ class FileReadTest {
   }
 
   @Test
-  void aSliceFromANumberIsReadOnPurposeAndSaysWhereTheNextStarts() throws Exception {
+  void aPageFromANumberIsReadFromThatStartAndSaysWhereTheNextStarts() throws Exception {
     StringBuilder sb = new StringBuilder();
     for (int i = 1; i <= 25; i++) sb.append("line ").append(i).append('\n');
     Files.writeString(area.resolve("p.log"), sb);
@@ -279,7 +279,7 @@ class FileReadTest {
       int pages = 1;
       while (!p.page().payload().get("done").asBoolean()) {
         all.addAll(texts(p));
-        // a flow that wants the next slice feeds the page message back in itself
+        // a flow that wants the next page feeds the page message back in itself
         p = page(h, p.page());
         pages++;
       }

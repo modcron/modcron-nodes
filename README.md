@@ -382,7 +382,7 @@ A handler's result is all or nothing (one bounded set of messages per message ha
 
 **A file with more than one page is refused**, in words, to the error output, with nothing sent, never cut short: "This file has more than one page of lines: this build reads up to N lines (Limit …), and the file has about M. Raise Limit (at most 100,000), or split the file." The page is sent whole or not at all (`Outputs.allOrNothing()`): when the flow behind cannot take every part, one error leaves instead, in the server's words.
 
-**A slice on purpose:** when *From* is set (a number, or a message's `payload.next`), the node reads that slice and is never refused for having more: its `done` message says where the next slice starts (`payload.next`, `done: false`), and a flow can feed that back. A shrunk or replaced file is an error, a grown one is read to the size it had when the slice started.
+**A page from a given start:** when *From* is set (a number, or a message's `payload.next`), the node reads that page and is never refused for having more: its `done` message says where the next page starts (`payload.next`, `done: false`), and a flow can feed that back. A shrunk or replaced file is an error, a grown one is read to the size it had when the page started.
 
 **A large file is read as a stream** (below), not in pages: a loop with `more` ran into the message hop limit and a full flow behind it.
 

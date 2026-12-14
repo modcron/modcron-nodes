@@ -250,13 +250,13 @@ class CsvTest {
     assertThat(all).hasSize(5);
     try (var h = parse(config("limit", 2))) {
       List<JsonNode> paged = new ArrayList<>();
-      // a flow that reads slices on purpose names where the first starts: payload.next is 1
+      // a flow that reads pages from a given start names where the first starts: payload.next is 1
       var p = page(h, withCsv(h, bytes).withPayload(JSON.valueToTree(Map.of("next", 1))));
       int pages = 1;
       while (!p.page().payload().get("done").asBoolean()) {
         paged.addAll(rows(p));
         assertThat(p.page().payload().get("next").get("offset").asLong()).isPositive();
-        // a flow reading slices on purpose feeds the next place in itself, with the CSV again
+        // a flow reading pages from a given start feeds the next place in itself, with the CSV again
         p = page(h, withCsv(h, bytes).withPayload(p.page().payload()));
         pages++;
       }
@@ -431,7 +431,7 @@ class CsvTest {
   }
 
   @Test
-  void aSliceNamedOnPurposeSaysWhereTheNextStartsAndIsNeverRefused() {
+  void aPageFromAGivenStartSaysWhereTheNextStartsAndIsNeverRefused() {
     try (var h = parse(config("limit", 20))) {
       var p = page(h, withCsv(h, numbered(50)).withPayload(JSON.valueToTree(Map.of("next", 1))));
       assertThat(p.lines()).hasSize(20);
