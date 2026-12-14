@@ -19,14 +19,23 @@ import java.util.Optional;
     name = "Signing key",
     icon = "signature",
     description =
-        "A key pair for the Sign node: Ed25519 (the default) or RSA. What it signs can be checked"
-            + " by anyone with its public key. Make one in Operate: right-click a Sign node that"
-            + " uses this service › Generate key; the node log shows the public key in OpenSSH and"
-            + " PEM form, to copy to whoever checks your signatures (Show public key shows it"
-            + " again). Or import an existing private key (PEM, or an OpenSSH private key file"
-            + " without a passphrase) below. The private key is kept in the server's encrypted"
-            + " secrets file and is never shown, exported or logged. For a service of the whole"
-            + " server, Generate key and Replace key need a whole-server key.")
+        """
+        A key pair for the Sign node: Ed25519 (the default) or RSA. What it signs can be \
+        checked by anyone with its public key.
+
+        ## What it does
+
+        Make one in Operate: right-click a Sign node that uses this service › Generate key; \
+        the node log shows the public key in OpenSSH and PEM form, to copy to whoever checks \
+        your signatures (Show public key shows it again). Or import an existing private key \
+        (PEM, or an OpenSSH private key file without a passphrase) below.
+
+        For a service of the whole server, Generate key and Replace key need a whole-server key.
+
+        ## Good to know
+
+        The private key is kept in the server's encrypted secrets file and is never shown, \
+        exported or logged.""")
 public record SigningKey(
     @Field(
             label = "Algorithm",
@@ -42,11 +51,13 @@ public record SigningKey(
             label = "Import private key",
             kind = FieldKind.SECRET,
             help =
-                "Optional: an existing private key, Ed25519 or RSA: PEM (-----BEGIN PRIVATE"
-                    + " KEY----- or -----BEGIN RSA PRIVATE KEY-----) or an OpenSSH private key file"
-                    + " (-----BEGIN OPENSSH PRIVATE KEY-----), without a passphrase. Kept in the server's encrypted"
-                    + " secrets file and never shown again; when set, it is used instead of a"
-                    + " generated key. Paste the whole text, including the BEGIN and END lines.")
+                "Optional: an existing private key, Ed25519 or RSA: PEM "
+                + "(-----BEGIN PRIVATE KEY----- or -----BEGIN RSA PRIVATE KEY-----) "
+                + "or an OpenSSH private key file (-----BEGIN OPENSSH PRIVATE "
+                + "KEY-----), without a passphrase. Paste the whole text, including "
+                + "the BEGIN and END lines.\n\n"
+                + "Kept in the server's encrypted secrets file and never shown "
+                + "again; when set, it is used instead of a generated key.")
         String importedKey) {
 
   /** The name of the generated private key in the service's own secrets. */
