@@ -49,32 +49,64 @@ import tools.jackson.databind.JsonNode;
     streamInputs = {"in"},
     streamOutputs = {"stream"},
     description =
-        "Encrypts and decrypts data in the age format (age-encryption.org/v1), which the age and"
-            + " rage command-line tools read and write: on messages (an attachment, or text) and on"
-            + " streams of any size, in 64 KiB chunks each sealed with ChaCha20-Poly1305. It"
-            + " encrypts to the public key of an Age key pair service and to public keys (age1…)"
-            + " given in Recipients, or to a passphrase from a Secret key service (scrypt; a"
-            + " passphrase is never mixed with keys, as age does). A passphrase needs working memory"
-            + " for scrypt (32 MiB at the default work factor; 256 MiB for files from age -p), which"
-            + " a small server may refuse in words; key pairs need none and are the better choice"
-            + " for flows. Encrypting text gives ASCII armor"
-            + " (-----BEGIN AGE ENCRYPTED FILE-----), which fits in JSON or a mail; an attachment"
-            + " or a stream is binary unless Armor says armor. Decrypting reads either. On a"
-            + " stream, each 64 KiB chunk is passed on only once it has been checked, and a chunk"
-            + " that fails its check, or a stream that ends before its last chunk, fails the stream"
-            + " in words and never ends it cleanly, so File Write after it keeps no file. Act on the"
-            + " result only when the stream ends cleanly; File Write already does. These go to the"
-            + " error output with the message unchanged and the reason in words (on a stream, they"
-            + " fail it): this was encrypted for another key; the data is not age data; the data"
-            + " was changed or cut short; a passphrase mixed with other recipients; a passphrase's"
-            + " work factor above Largest work factor; no key yet (Generate key); a public key that"
-            + " is not one; the input is missing; decrypted data asked for as text that is not"
-            + " valid UTF-8; no working memory for scrypt or the result. No key or passphrase is"
-            + " ever in an error, a log or a simulated result. Right-click the node › Generate key"
-            + " makes the Age key pair's key and writes its public key to the node log (Replace key,"
-            + " Show public key). It changes nothing outside the message, so it is safe to"
-            + " simulate; simulating opens no stream and generates no key."
-            + WorkWait.HELP)
+        """
+        Encrypts and decrypts data in the age format (age-encryption.org/v1), which the age \
+        and rage command-line tools read and write: on messages (an attachment, or text) and \
+        on streams of any size, in 64 KB chunks each sealed with ChaCha20-Poly1305.
+
+        ## What it does
+
+        It encrypts to the public key of an Age key pair service and to public keys (`age1…`) \
+        given in Recipients, or to a passphrase from a Secret key service (scrypt; a \
+        passphrase is never mixed with keys, as age does).
+
+        Encrypting text gives ASCII armor (-----BEGIN AGE ENCRYPTED FILE-----), which fits in \
+        JSON or a mail; an attachment or a stream is binary unless Armor says armor. \
+        Decrypting reads either.
+
+        ## Limits
+
+        A passphrase needs working memory for scrypt: 32 MB at the default work factor, 256 MB \
+        for files from `age -p`. A small server may refuse in words; key pairs need none and \
+        are the better choice for flows.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Streams
+
+        On a stream, each 64 KB chunk is passed on only once it has been checked, and a chunk \
+        that fails its check, or a stream that ends before its last chunk, fails the stream in \
+        words and never ends it cleanly, so File Write after it keeps no file. Act on the \
+        result only when the stream ends cleanly; File Write already does.
+
+        ## Errors
+
+        These go to the error output with the message unchanged and the reason in words (on a \
+        stream, they fail it):
+
+        - this was encrypted for another key;
+        - the data is not age data;
+        - the data was changed or cut short;
+        - a passphrase mixed with other recipients;
+        - a passphrase's work factor above Largest work factor;
+        - no key yet (Generate key);
+        - a public key that is not one;
+        - the input is missing;
+        - decrypted data asked for as text that is not valid UTF-8;
+        - no working memory for scrypt or the result.
+
+        ## Good to know
+
+        No key or passphrase is ever in an error, a log or a simulated result.
+
+        Right-click the node › Generate key makes the Age key pair's key and writes its public \
+        key to the node log (Replace key, Show public key).
+
+        It changes nothing outside the message, so it is safe to simulate; simulating opens no \
+        stream and generates no key.""")
 public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.Config> {
   static final Set<String> OPERATIONS = Set.of("encrypt", "decrypt");
   static final int DEFAULT_WORK_FACTOR = 15;
@@ -98,9 +130,11 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
               options = {"key-pair", "passphrase"},
               defaultValue = "\"key-pair\"",
               help =
-                  "key-pair: an Age key pair service; encrypt uses its public key, decrypt its"
-                      + " secret key. passphrase: a passphrase in a Secret key service (kind text"
-                      + " or base64), with scrypt, as age -p does.")
+                  "Where the key comes from.\n\n"
+                  + "- key-pair: an Age key pair service; encrypt uses its public "
+                  + "key, decrypt its secret key.\n"
+                  + "- passphrase: a passphrase in a Secret key service (kind text "
+                  + "or base64), with scrypt, as age -p does.")
           String keyFrom,
       @Field(
               label = "Age key pair",
@@ -149,11 +183,14 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
               options = {"attachment", "text"},
               defaultValue = "\"attachment\"",
               help =
-                  "For messages: where the data is, and the result goes to the same kind."
-                      + " attachment: an attachment of the message; the result is an attachment."
-                      + " text: the text at Property (decrypt: age armor); the result is text at"
-                      + " Result path (encrypt: armor; decrypt: the text, which must be valid"
-                      + " UTF-8). A stream on the stream input needs no setting.")
+                  "For messages: where the data is, and the result goes to the "
+                  + "same kind.\n\n"
+                  + "- attachment: an attachment of the message; the result is an "
+                  + "attachment.\n"
+                  + "- text: the text at Property (decrypt: age armor); the result "
+                  + "is text at Result path (encrypt: armor; decrypt: the text, "
+                  + "which must be valid UTF-8).\n\n"
+                  + "A stream on the stream input needs no setting.")
           String input,
       @Field(
               label = "Attachment",
@@ -191,11 +228,13 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
               defaultValue = "15",
               showWhen = "keyFrom=passphrase",
               help =
-                  "Encrypt with a passphrase: scrypt's cost as a power of two, 10 to 20; default"
-                      + " 15, which needs 32 MiB of working memory and so works on the smallest"
-                      + " server. Each step doubles the time and the memory. 18 (256 MiB), what age"
-                      + " -p uses, is the stronger choice when the server has room. A key pair needs"
-                      + " no such memory and is the better choice for flows.")
+                  "Encrypt with a passphrase: scrypt's cost as a power of two, 10 "
+                  + "to 20; default 15, which needs 32 MB of working memory and so "
+                  + "works on the smallest server. Each step doubles the time and "
+                  + "the memory.\n\n"
+                  + "18 (256 MB), what age -p uses, is the stronger choice when the "
+                  + "server has room. A key pair needs no such memory and is the "
+                  + "better choice for flows.")
           Integer workFactor,
       @Field(
               label = "Largest work factor (log2)",
@@ -203,12 +242,13 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
               defaultValue = "20",
               showWhen = "keyFrom=passphrase",
               help =
-                  "Decrypt with a passphrase: the highest scrypt cost accepted, as a power of two,"
-                      + " 10 to 20; default 20, as age does. Data whose passphrase asks for more is"
-                      + " refused in words before any work. The memory is 1 KiB times 2 to this"
-                      + " power: a file from age -p (18) needs 256 MiB of working memory, which a"
-                      + " small server refuses in words. A key pair needs no such memory and is the"
-                      + " better choice for flows.")
+                  "Decrypt with a passphrase: the highest scrypt cost accepted, as "
+                  + "a power of two, 10 to 20; default 20, as age does. Data whose "
+                  + "passphrase asks for more is refused in words before any work.\n\n"
+                  + "The memory is 1 KB times 2 to this power: a file from age -p "
+                  + "(18) needs 256 MB of working memory, which a small server "
+                  + "refuses in words. A key pair needs no such memory and is the "
+                  + "better choice for flows.")
           Integer largestWorkFactor) {}
 
   // ---------------------------------------------------------------- actions
