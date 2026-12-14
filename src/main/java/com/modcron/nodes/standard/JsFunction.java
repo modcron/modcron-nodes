@@ -50,96 +50,150 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "brand-javascript",
     outputs = {"out"},
     description =
-        "Runs your JavaScript on each message, in a sandbox with no access to Java, files or the"
-            + " network, and a time limit. Each worker keeps its JavaScript globals and built-ins"
-            + " from message to message, and makes them anew after the time limit, a failure that"
-            + " is not the script's own error, 10,000 messages, or when the server's heap is three"
-            + " quarters full after a garbage collection. They are frozen, so nothing one message"
-            + " does is left for the next: a name assigned without let, const or var (total = 0)"
-            + " is an error that names it, as is setting a new global, and the draft check warns"
-            + " about such a name; a change to a built-in or a global that is there is ignored (an"
-            + " error in strict mode), and the draft check warns about one it can see"
-            + " (Array.prototype.last = …, Math.random = …). A script that changes a built-in"
-            + " through another name (var m = Math; m.random = …) sees the change ignored without"
-            + " an error. A"
-            + " script's own let, const, var and functions are its"
-            + " message's; keep state in context.flow or context.node. A worker's globals are let"
-            + " go after a minute without a message. The first message after a start, or after a"
-            + " minute idle, takes a little longer (up to about half a second) while the script's"
-            + " realm is built. In a JS Function, local-time methods of Date follow the"
-            + " server's time zone setting (modcron.time-zone), and so does Intl. The code is the body of a function with three arguments:"
-            + " 'message' (payload, tags, priority, id, traceId, parentId, error (the error record,"
-            + " read-only, null unless the message left a node by its error output), and the"
-            + " methods valueAt(path), previous(n), previousByType(typeId) and previousByName(name)"
-            + " for earlier hops), 'context' (context.node and context.flow, each with get, set,"
-            + " delete, keys and update) and 'log' (debug, info, warn, error). Every console method"
-            + " and print write to the node log at info, console.debug at debug, console.warn at"
-            + " warn, console.error, console.assert and printErr at error (arguments joined by"
-            + " spaces, objects as JSON); nothing a script writes reaches the server's own output."
-            + " Per message a script writes at most 1,000 lines or 256 KB to the log, its own log"
-            + " included; one line then says how many more were left out. Return the message"
-            + " (change message.payload, message.tags or message.priority first), or an array of"
-            + " [outputName, message] pairs to send to several outputs, or null to send nothing. A"
-            + " script that throws, runs past the time limit, or returns something else leaves by"
-            + " the error output with the reason. Numbers the script does not change are passed on"
-            + " exactly; numbers it computes with are JavaScript doubles (whole numbers above 2^53"
-            + " lose precision: carry big ids as text). A script has no memory limit: one that"
-            + " keeps growing can use all the server's memory, and the server then exits, stopping"
-            + " every flow. It starts again only if something restarts it (systemd, Docker)."
-            + " Messages waiting in inboxes are lost. A script that builds very large values can"
-            + " run a small server out of memory; more workers make that easier. The copies the"
-            + " node makes of the message are counted before the script runs (about 4 bytes a"
-            + " character of its JSON, 8 when a text in it has a character outside Latin-1): a"
-            + " message too big for the server's working memory goes to the error output in"
-            + " words. On the smallest server (128 MB) a script is given about 6 MiB of text with"
-            + " characters outside Latin-1, or about 8 MiB of plain text, depending on what else"
-            + " the server holds; above that it is refused in words. The message handed to the"
-            + " script, the message"
-            + " it returns and each context value it writes may be at most 16 million characters of"
-            + " JSON; more goes to the error output, and a value near the cap takes up to about 4"
-            + " times its size in memory. The script may change context, so this node is not safe"
-            + " to simulate. If the node's context is full, a context.set or context.update that"
-            + " would make it larger throws an ordinary JavaScript Error named ContextFull (its"
-            + " message says what is full and what to do), which the script can catch with"
-            + " try/catch; the value before stays. A delete, or a value no larger than the one it"
-            + " replaces, is never refused. A script that does not catch it fails, and its message"
-            + " goes to the error output with those words. With the server setting"
-            + " modcron.message.history-payload-bytes an older hop may have lost its payload:"
-            + " previous(n), previousByType and previousByName still give its nodeName, output, at"
-            + " and the rest, with payloadNotKept ({reason, bytes}) and no payload, and reading its"
-            + " .payload throws an Error named PayloadNotKept (as does valueAt of a history path to"
-            + " it); check payloadNotKept first where an old payload is optional. A hop that does"
-            + " not exist gives null."
-            + " With several workers, scripts updating node context must use the atomic update."
-            + " Stores: store(name) gives a store the Stores field lists (orders for the"
-            + " namespace's, server/rates for the server's): records of a text key and a JSON"
-            + " value, kept on disk and shared by every flow that lists the store. One value or a"
-            + " little state per node or flow belongs in context; a collection of records looked up"
-            + " by key belongs in a store. Its calls: get(key) (null when missing), has(key),"
-            + " record(key) ({key, value, updatedAt, expiresAt, version}, or null), put(key, value,"
-            + " {forgetAfter: '30d', ifVersion}) (gives the record's new version), putIfAbsent(key,"
-            + " value, {forgetAfter}) (true if it was set), delete(key, {ifVersion}) (true if there"
-            + " was a record), increment(key, by, {field, start, forgetAfter}) (the new number, in"
-            + " one write; a missing record starts at 0), update(key, fn, {forgetAfter}) (fn gets"
-            + " the value, null when missing, and returns the new one, or null to delete it; it runs"
-            + " again if another write got there first, up to 5 times: fn may run more than once,"
-            + " so it must not send, count or call out),"
-            + " find({prefix, where, text, sortBy, descending, limit}) (a list of records, 100 when"
-            + " no limit is given and at most 10,000; the list's cut is true when more matched) and"
-            + " count({prefix, where, text}). where tests fields of the value: {status: 'open'} or"
-            + " {total: {'>': 10}}, with =, !=, <, <=, >, >=, contains and exists; text finds"
-            + " records with that text anywhere in the value. A store that is not in the Stores list"
-            + " throws an Error named StoreUnavailable (\"store 'x' is not in this node's Stores"
-            + " list: add it there\"), as does a store that cannot be opened; a full store throws"
-            + " StoreFull, a key or value the store refuses (empty, a key over 256 characters, a"
-            + " value over 256 KiB of JSON) ValueRefused, and a record that changed (ifVersion, or"
-            + " update after 5 tries) VersionConflict: ordinary Errors a script can catch, like"
-            + " ContextFull. The draft check warns about a store('x') in the code that the Stores"
-            + " list does not have. What find and get (and record and update) return is charged to"
-            + " the node's working memory like message data; a result too large for it is refused in"
-            + " words, never an exit: the read throws an Error named NotEnoughMemory, which the"
-            + " script can catch. In a simulated run, store writes go"
-            + " to a scratch copy that is thrown away.")
+        """
+        Runs your JavaScript on each message, in a sandbox with no access to Java, files or the \
+        network, and a time limit. The code is the body of a function with three arguments: \
+        `message`, `context` and `log`. Return the message, an array of [outputName, message] \
+        pairs to send to several outputs, or null to send nothing.
+
+        ## Input
+
+        - `message`: payload, tags, priority, id, traceId, parentId, `error` (the error record, \
+        read-only, null unless the message left a node by its error output), and the methods \
+        `valueAt(path)`, `previous(n)`, `previousByType(typeId)` and `previousByName(name)` \
+        (the most recent hop through a node with that name) for earlier hops.
+        - `context`: `context.node` and `context.flow`, each with get, set, delete, keys and \
+        update.
+        - `log`: debug, info, warn, error.
+        - `store(name)`: a store the Stores field lists (see Stores).
+
+        With the server setting `modcron.message.history-payload-bytes` an older hop may have \
+        lost its payload: `previous(n)`, `previousByType` and `previousByName` still give its \
+        nodeName, output, at and the rest, with `payloadNotKept` ({reason, bytes}) and no \
+        payload, and reading its .payload throws an Error named `PayloadNotKept` (as does \
+        `valueAt` of a history path to it); check `payloadNotKept` first where an old payload is\
+         optional. A hop that does not exist gives null.
+
+        ## Output
+
+        Return the message (change `message.payload`, `message.tags` or `message.priority` \
+        first), or an array of [outputName, message] pairs to send to several outputs, or null \
+        to send nothing. A script that throws, runs past the time limit, or returns something \
+        else leaves by the error output with the reason.
+
+        Every console method and print write to the node log at info, console.debug at debug, \
+        console.warn at warn, console.error, console.assert and printErr at error (arguments \
+        joined by spaces, objects as JSON); nothing a script writes reaches the server's own \
+        output.
+
+        Numbers the script does not change are passed on exactly; numbers it computes with are \
+        JavaScript doubles (whole numbers above 2^53 lose precision: carry big ids as text).
+
+        ## Stores
+
+        `store(name)` gives a store the Stores field lists (`orders` for the namespace's, \
+        `server/rates` for the server's): records of a text key and a JSON value, kept on disk \
+        and shared by every flow that lists the store. One value or a little state per node or \
+        flow belongs in context; a collection of records looked up by key belongs in a store. \
+        Its calls:
+
+        - `get(key)`: the value (null when missing);
+        - `has(key)`;
+        - `record(key)`: `{key, value, updatedAt, expiresAt, version}`, or null;
+        - `put(key, value, {forgetAfter: '30d', ifVersion})`: gives the record's new version;
+        - `putIfAbsent(key, value, {forgetAfter})`: true if it was set;
+        - `delete(key, {ifVersion})`: true if there was a record;
+        - `increment(key, by, {field, start, forgetAfter})`: the new number, in one write; a \
+        missing record starts at 0;
+        - `update(key, fn, {forgetAfter})`: fn gets the value, null when missing, and returns \
+        the new one, or null to delete it; it runs again if another write got there first, up to\
+         5 times: fn may run more than once, so it must not send, count or call out;
+        - `find({prefix, where, text, sortBy, descending, limit})`: a list of records, 100 when \
+        no limit is given and at most 10,000; `cut` on the list is true when more matched;
+        - `count({prefix, where, text})`.
+
+        `where` tests fields of the value: `{status: 'open'}` or `{total: {'>': 10}}`, with `=`,\
+         `!=`, `<`, `<=`, `>`, `>=`, `contains` and `exists`; `text` finds records with that \
+        text anywhere in the value.
+
+        ## Limits
+
+        A script has no memory limit: one that keeps growing can stop the whole server.
+
+        - Time: a script is stopped after the time limit.
+        - Log: per message a script writes at most 1,000 lines or 256 KB to the log, its own log\
+         included; one line then says how many more were left out.
+        - Message size: the message handed to the script, the message it returns and each \
+        context value it writes may be at most 16 million characters of JSON; more goes to the \
+        error output, and a value near the cap takes up to about 4 times its size in memory.
+        - Store keys and values: a key may be at most 256 characters and a value at most 256 KB \
+        of JSON.
+
+        A script has no memory limit: one that keeps growing can use all the server's memory, \
+        and the server then exits, stopping every flow. It starts again only if something \
+        restarts it (systemd, Docker). Messages waiting in inboxes are lost, except for nodes with Keep waiting messages on disk. A script that \
+        builds very large values can run a small server out of memory; more workers make that \
+        easier.
+
+        The copies the node makes of the message are counted before the script runs (about 4 \
+        bytes a character of its JSON, 8 when a text in it has a character outside Latin-1): a \
+        message too big for the server's working memory goes to the error output in words. On \
+        the smallest server (128 MB) a script is given about 6 MB of text with characters \
+        outside Latin-1, or about 8 MB of plain text, depending on what else the server holds; \
+        above that it is refused in words.
+
+        What `find` and `get` (and `record` and `update`) return is charged to the node's \
+        working memory like message data; a result too large for it is refused in words, never \
+        an exit.
+
+        ## Errors
+
+        These are ordinary JavaScript Errors a script can catch with try/catch:
+
+        - `ContextFull`: a `context.set` or `context.update` that would make a full node context\
+         larger throws it (its message says what is full and what to do); the value before \
+        stays. A delete, or a value no larger than the one it replaces, is never refused. A \
+        script that does not catch it fails, and its message goes to the error output with those\
+         words.
+        - `StoreUnavailable`: a store that is not in the Stores list ("store 'x' is not in this \
+        node's Stores list: add it there"), or a store that cannot be opened.
+        - `StoreFull`: the store is full.
+        - `ValueRefused`: a key or value the store refuses (empty, a key over 256 characters, a \
+        value over 256 KB of JSON).
+        - `VersionConflict`: a record that changed (`ifVersion`, or `update` after 5 tries).
+        - `NotEnoughMemory`: a read whose result is too large for the node's working memory.
+        - `PayloadNotKept`: reading the payload of an older hop that lost it.
+
+        ## Good to know
+
+        Globals don't carry from one message to the next; keep state in context.
+
+        Each worker keeps its JavaScript globals and built-ins from message to message, and \
+        makes them anew after the time limit, a failure that is not the script's own error, \
+        10,000 messages, or when the server's heap is three quarters full after a garbage \
+        collection. They are frozen, so nothing one message does is left for the next:
+
+        - a name assigned without let, const or var (`total = 0`) is an error that names it, as \
+        is setting a new global, and the draft check warns about such a name;
+        - a change to a built-in or a global that is there is ignored (an error in strict mode),\
+         and the draft check warns about one it can see (`Array.prototype.last = …`, \
+        `Math.random = …`);
+        - a script that changes a built-in through another name (`var m = Math; m.random = …`) \
+        sees the change ignored without an error.
+
+        A script's own let, const, var and functions are its message's; keep state in \
+        `context.flow` or `context.node`. A worker's globals are let go after a minute without a\
+         message. The first message after a start, or after a minute idle, takes a little longer\
+         (up to about half a second) while the script's environment is set up.
+
+        In a JS Function, local-time methods of Date follow the server's time zone setting \
+        (`modcron.time-zone`), and so does Intl.
+
+        - The script may change context, so this node is not safe to simulate.
+        - With several workers, scripts updating node context must use `update`, not get then set.
+        - The draft check warns about a `store('x')` in the code that the Stores list does not \
+        have.
+        - In a simulated run, store writes go to a scratch copy that is thrown away.""")
 public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   public record Config(
@@ -150,18 +204,23 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               required = true,
               defaultValue = "\"return message;\"",
               help =
-                  "The body of a function (message, context, log). Return the message, an array of"
-                      + " [output, message] pairs, or null. Globals and built-ins cannot be"
-                      + " changed: keep state in context.flow or context.node. A script is limited"
-                      + " in time but not in memory: a runaway script can stop the server.")
+                  """
+                  The body of a function (`message`, `context`, `log`). Return the message, an \
+                  array of [output, message] pairs, or null.
+
+                  Globals and built-ins cannot be changed: keep state in context.flow or \
+                  context.node. A script is limited in time but not in memory: a runaway script \
+                  can stop the server.""")
           String code,
       @Field(
               label = "Stores",
               kind = FieldKind.STORE,
               help =
-                  "The stores this script may use with `store('name')`. A new name makes a"
-                      + " namespace store at deploy. A server store is `Server › name` here and"
-                      + " `store('server/name')` in code.")
+                  """
+                  The stores this script may use with `store('name')`.
+
+                  A new name makes a namespace store at deploy. A server store is \
+                  `Server › name` here and `store('server/name')` in code.""")
           List<String> stores,
       @Field(
               label = "Output names",

@@ -520,10 +520,12 @@ class JsFunctionTest {
     String sentence =
         "A script is limited in time but not in memory: a runaway script can stop the server.";
     assertThat(JsFunction.class.getAnnotation(com.modcron.node.NodeType.class).description())
-        .contains(
-            "A script has no memory limit: one that keeps growing can use all the server's"
-                + " memory, and the server then exits, stopping every flow. It starts again only if"
-                + " something restarts it (systemd, Docker). Messages waiting in inboxes are lost.")
+        .contains("A script has no memory limit")
+        .contains("the server then exits, stopping every flow")
+        .contains("It starts again only if something restarts it (systemd, Docker)")
+        .contains("Messages waiting in inboxes are lost")
+        .contains("Keep waiting messages on disk")
+        .contains("previousByName(name)` (the most recent hop through a node with that name)")
         .contains(
             "A script that builds very large values can run a small server out of memory; more"
                 + " workers make that easier.")
