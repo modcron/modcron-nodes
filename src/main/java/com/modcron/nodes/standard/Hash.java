@@ -36,22 +36,44 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "hash",
     simulateSafe = true,
     description =
-        "Hashes, signs and checks. Operations: hash (a digest of text or of an attachment; SHA-256,"
-            + " SHA-384, SHA-512, and SHA-1 and MD5 for checksums only), hmac (a keyed digest; with"
-            + " 'Compare with' it is a constant-time check that gives {valid: true|false}),"
-            + " jwt-sign (a signed JSON Web Token from the claims; HS256, HS384, HS512, RS256,"
-            + " ES256) and jwt-verify (checks a token and gives its claims). The key of hmac and"
-            + " the tokens comes from a Secret key service, so it is never in the flow. The token"
-            + " algorithm is the node's setting, never the token's; a token that names another"
-            + " algorithm, or none, is refused. These leave by the error output, with the message"
-            + " unchanged and the reason in words: the input is missing or is not text; the"
-            + " attachment is missing; the text cannot be written in the chosen encoding; the"
-            + " Secret key is missing, empty or of the wrong kind for the operation; for"
-            + " jwt-verify: the token is larger than Max token size, is not a signed token, names"
-            + " another algorithm or none, has a signature that does not match, has expired, is not"
-            + " valid yet, or has another issuer or audience. A comparison that fails is not an"
-            + " error: it gives {valid: false}. No secret is ever in an error, a log or a preview."
-            + " It is safe to simulate.")
+        """
+        Hashes, signs and checks, in four operations: hash, hmac, jwt-sign and jwt-verify. The \
+        key of hmac and the tokens comes from a Secret key service, so it is never in the \
+        flow.
+
+        ## What it does
+
+        Operations:
+
+        - hash: a digest of text or of an attachment; SHA-256, SHA-384, SHA-512, and SHA-1 and \
+        MD5 for checksums only.
+        - hmac: a keyed digest; with 'Compare with' it is a constant-time check that gives \
+        `{valid: true|false}`.
+        - jwt-sign: a signed JSON Web Token from the claims; HS256, HS384, HS512, RS256, ES256.
+        - jwt-verify: checks a token and gives its claims.
+
+        The token algorithm is the node's setting, never the token's; a token that names \
+        another algorithm, or none, is refused.
+
+        ## Errors
+
+        These leave by the error output, with the message unchanged and the reason in words:
+
+        - the input is missing or is not text;
+        - the attachment is missing;
+        - the text cannot be written in the chosen encoding;
+        - the Secret key is missing, empty or of the wrong kind for the operation;
+        - for jwt-verify: the token is larger than Max token size, is not a signed token, \
+        names another algorithm or none, has a signature that does not match, has expired, is \
+        not valid yet, or has another issuer or audience.
+
+        A comparison that fails is not an error: it gives `{valid: false}`.
+
+        ## Good to know
+
+        No secret is ever in an error, a log or a preview.
+
+        It is safe to simulate.""")
 public class Hash implements ProcessNode<Hash.Config> {
 
   static final String HASH_ONLY = "operation=hash|hmac";
@@ -65,11 +87,13 @@ public class Hash implements ProcessNode<Hash.Config> {
               defaultValue = "\"hash\"",
               options = {"hash", "hmac", "jwt-sign", "jwt-verify"},
               help =
-                  "hash: a digest of text or of an attachment. hmac: a keyed digest, with the key"
-                      + " from a Secret key service; with 'Compare with' it checks a given value"
-                      + " instead. jwt-sign: makes a signed JSON Web Token from the claims object"
-                      + " at Property. jwt-verify: checks the token at Property and gives its"
-                      + " claims.")
+                  "What to do.\n\n"
+                  + "- hash: a digest of text or of an attachment.\n"
+                  + "- hmac: a keyed digest, with the key from a Secret key service; "
+                  + "with 'Compare with' it checks a given value instead.\n"
+                  + "- jwt-sign: makes a signed JSON Web Token from the claims "
+                  + "object at Property.\n"
+                  + "- jwt-verify: checks the token at Property and gives its claims.")
           String operation,
       @Field(
               label = "Algorithm",
@@ -89,20 +113,24 @@ public class Hash implements ProcessNode<Hash.Config> {
               defaultValue = "\"HS256\"",
               showWhen = JWT_ONLY,
               help =
-                  "The algorithm of the token. HS256, HS384 and HS512 use a shared secret (kind"
-                      + " text or base64 in the Secret key). RS256 (RSA) and ES256 (ECDSA on P-256)"
-                      + " use a PEM key: a private key to sign, a public key to check. When"
-                      + " checking, the token's own header is never trusted for this: a token that"
-                      + " names another algorithm, or none, is refused.")
+                  "The algorithm of the token.\n\n"
+                  + "- HS256, HS384 and HS512 use a shared secret (kind text or "
+                  + "base64 in the Secret key).\n"
+                  + "- RS256 (RSA) and ES256 (ECDSA on P-256) use a PEM key: a "
+                  + "private key to sign, a public key to check.\n\n"
+                  + "When checking, the token's own header is never trusted for "
+                  + "this: a token that names another algorithm, or none, is refused.")
           String jwtAlgorithm,
       @Field(
               label = "Property",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
               help =
-                  "Where the input is. hash and hmac: the text to hash (not used when an"
-                      + " attachment name is set). jwt-sign: the claims, an object. jwt-verify: the"
-                      + " token, a text. A path such as payload.token.")
+                  "Where the input is. A path such as payload.token.\n\n"
+                  + "- hash and hmac: the text to hash (not used when an attachment "
+                  + "name is set).\n"
+                  + "- jwt-sign: the claims, an object.\n"
+                  + "- jwt-verify: the token, a text.")
           String property,
       @Field(
               label = "Attachment",
@@ -158,11 +186,12 @@ public class Hash implements ProcessNode<Hash.Config> {
               kind = FieldKind.PATH,
               showWhen = "operation=hmac",
               help =
-                  "Where a given digest is, in the form of Output. When set, hmac does not give"
-                      + " the digest but checks it: the result is {valid: true} or {valid: false},"
-                      + " and the comparison takes the same time whatever the values. A value that"
-                      + " is not valid hex or base64 is {valid: false}. Leave empty to get the"
-                      + " digest.")
+                  "Where a given digest is, in the form of Output. When set, hmac "
+                  + "does not give the digest but checks it: the result is {valid: "
+                  + "true} or {valid: false}, and the comparison takes the same time "
+                  + "whatever the values.\n\n"
+                  + "A value that is not valid hex or base64 is {valid: false}. "
+                  + "Leave empty to get the digest.")
           String compareWith,
       @Field(
               label = "Issuer (iss)",
