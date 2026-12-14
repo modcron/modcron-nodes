@@ -174,7 +174,7 @@ public final class TransformSmallHeapMain {
     many(Transform.class, config, n, h -> h.send(h.message("{}").withPayload(payload)));
   }
 
-  /** CSV parse of an attachment, all rows in one message (as the sweep's csv-all). */
+  /** CSV parse of an attachment, all rows in one message (a CSV parse that emits all rows in one message). */
   static Map<String, Object> csvAll() {
     return Map.of("direction", "parse", "inputFrom", "attachment", "emit", "all-rows", "limit", 100000);
   }
