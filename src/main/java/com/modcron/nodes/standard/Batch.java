@@ -31,26 +31,44 @@ import tools.jackson.databind.node.JsonNodeFactory;
     oneWorker = true,
     simulateSafe = true,
     description =
-        "Groups messages and sends each group on as one message whose payload is the array of the"
-            + " payloads (or of the values at 'Value path'), in the order the messages were taken."
-            + " A group ends when it has the set number of messages, when the interval is over, or"
-            + " whichever comes first, as the mode says. The interval starts when the group's first"
-            + " message is taken, so a group is never empty. The new message is the first message"
-            + " of the group with the array as payload; its tags are the tags of all of them, it"
-            + " lists all of them as its sources, and it keeps the first message's priority and"
-            + " attachments. A message that has no value at the value path puts null in its place."
-            + " Nothing leaves while a group is open; its messages are shown as processing. If the"
-            + " server is stopped or the flow is deployed meanwhile those messages go back to the"
-            + " inbox and a new group starts. With a key path there is a batch for each key, and"
-            + " the messages of a key wait in the inbox (counted in its depth, nothing processing"
-            + " between messages) until their batch is full or its oldest message has waited the"
-            + " interval. If the node is paused the group waits. Nothing goes to the error output"
-            + " unless a path is not valid. When simulated a message is its own batch. It is safe to"
-            + " simulate."
-            + " A message the node is handling at the moment of a reset goes to the error output"
-            + " ('the node was reset while handling this message'); wire the error output if that"
-            + " matters."
-            + " Runs one worker only.")
+        
+        """
+        Groups messages and sends each group on as one message whose payload is the array of the \
+        payloads (or of the values at 'Value path'), in the order the messages were taken. A group\
+         ends when it has the set number of messages, when the interval is over, or whichever \
+        comes first, as the mode says. The interval starts when the group's first message is \
+        taken, so a group is never empty.
+
+        ## Output
+
+        The new message is the first message of the group with the array as payload:
+
+        - its tags are the tags of all of them;
+        - it lists all of them as its sources;
+        - it keeps the first message's priority and attachments;
+        - a message that has no value at the value path puts null in its place.
+
+        Nothing leaves while a group is open; its messages are shown as processing.
+
+        ## Settings
+
+        With a key path there is a batch for each key, and the messages of a key wait in the inbox\
+         (counted in its depth, nothing processing between messages) until their batch is full or \
+        its oldest message has waited the interval.
+
+        ## Errors
+
+        Nothing goes to the error output unless a path is not valid. A message the node is \
+        handling at the moment of a reset goes to the error output ('the node was reset while \
+        handling this message'); wire the error output if that matters.
+
+        ## Good to know
+
+        - If the server is stopped or the flow is deployed meanwhile, the messages of an open \
+        group go back to the inbox and a new group starts.
+        - If the node is paused the group waits.
+        - When simulated a message is its own batch. It is safe to simulate.
+        - Runs one worker only.""")
 public class Batch implements ProcessNode<Batch.Config> {
 
   public record Config(
@@ -60,8 +78,10 @@ public class Batch implements ProcessNode<Batch.Config> {
               options = {"count", "time", "either"},
               defaultValue = "\"count\"",
               help =
-                  "count: a group ends at the set number of messages. time: it ends when the"
-                      + " interval is over. either: whichever comes first.")
+                  """
+                  - count: a group ends at the set number of messages.
+                  - time: it ends when the interval is over.
+                  - either: whichever comes first.""")
           String mode,
       @Field(
               label = "Number of messages",
@@ -89,9 +109,12 @@ public class Batch implements ProcessNode<Batch.Config> {
               label = "Key path",
               kind = FieldKind.PATH,
               help =
-                  "Optional. Batch separately for each different value here, for example"
-                      + " payload.topic. Must be under payload. The interval then counts from when"
-                      + " the oldest message of that key arrived. Leave empty for one batch.")
+                  """
+                  Optional. Batch separately for each different value here, for example \
+                  payload.topic.
+
+                  Must be under payload. The interval then counts from when the oldest message of \
+                  that key arrived. Leave empty for one batch.""")
           String keyPath) {
 
     /** Without a key path (one batch). */
