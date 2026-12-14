@@ -314,6 +314,9 @@ class HttpRequestStreamTest {
    */
   String get = "get";
 
+  /** The grace a deploy gives running streams in this test, or null for the engine's (30 s). */
+  Duration grace;
+
   StreamFlows holding(String whileOpen, int workers, String path) {
     get = "get-" + java.util.UUID.randomUUID();
     assertThat(HttpRequestNode.open(get)).isZero();
@@ -321,7 +324,12 @@ class HttpRequestStreamTest {
     config.put("url", base + path);
     config.put("answerAs", "stream");
     if (whileOpen != null) config.put("whileOpen", whileOpen);
-    return new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
+    return new StreamFlows(
+            area,
+            b -> {
+              b.nodeTypes(HttpRequestNode.class);
+              if (grace != null) b.limits(StreamFlows.grace(grace));
+            })
         .node(
             get,
             "http-request",
@@ -442,7 +450,9 @@ class HttpRequestStreamTest {
   @Test
   void aRedeployThatChangesTheNodeEndsItsOpenStreamAndANewMessageCallsAgain() throws Exception {
     // the count lives as long as the stream: a deploy that changes the node takes its stream
-    // down (after the grace), and the new node's next message opens a stream again
+    // down (after the grace, 2 s here: the engine's 30 s proves nothing more), and the new node's
+    // next message opens a stream again
+    grace = Duration.ofSeconds(2);
     f = holding("is ignored", 1, "/hold");
     f.deploy();
     f.fire(Map.of());
