@@ -34,39 +34,65 @@ import tools.jackson.databind.node.ObjectNode;
     streamOutputs = {"stream"},
     simulateSafe = true,
     description =
-        "Reads a file named by an area and a path, such as files:in/a.csv, or by a whole path from"
-            + " the root, such as /mnt/x/a.csv, where the server allows any path. Read"
-            + " as 'attachment' (the default) sends the whole file on as an attachment named after"
-            + " the file, with {area, path, size, modified} as the payload; 'text' sends it as text"
-            + " in payload.text. Both refuse a file larger than the size limit. Text with characters"
-            + " beyond Latin-1 is held at two bytes a character, twice over while it is made: on a"
-            + " 128 MB server, read such text over about 10 MiB as lines. 'lines' and"
-            + " 'chunks' read the file as one page: one message per line ({line, number, path}) or"
-            + " per chunk of bytes (an attachment, with {index, offset, size, last, path}), at most"
-            + " Limit of them, each marked as Split marks its parts"
-            + " (tags split:<depth>:<index>:<count>:<kind>:<group>), so Join puts them back"
-            + " together. After the parts one message leaves by 'done' with the totals."
+        
+        """
+        Reads a file named by an area and a path, such as `files:in/a.csv`, or by a whole path \
+        from the root, such as `/mnt/x/a.csv`, where the server allows any path. Read as chooses \
+        what is sent: the whole file as an attachment (the default) or as text, one page of lines \
+        or chunks, or a stream of any size. It only reads, so it is safe to simulate.
+
+        ## Output
+
+        - 'attachment' (the default) sends the whole file on as an attachment named after the \
+        file, with `{area, path, size, modified}` as the payload.
+        - 'text' sends it as text in `payload.text`.
+        - 'lines' and 'chunks' read the file as one page: one message per line (`{line, number, \
+        path}`) or per chunk of bytes (an attachment, with `{index, offset, size, last, path}`), \
+        at most Limit of them, each marked as Split marks its parts (tags \
+        `split:<depth>:<index>:<count>:<kind>:<group>`), so Join puts them back together. After \
+        the parts one message leaves by 'done' with the totals."""
             + Paging.ONE_PAGE_HELP
-            + " 'stream' reads a file of any size: it sends the whole file, as bytes in order, on"
-            + " the stream output 'stream', at the pace of the slowest node reading it, and nothing"
-            + " on 'out'. To make messages of it, connect Stream Buffer (one message per line, say);"
-            + " to copy it, File Write's stream input. The stream starts from the message, with"
-            + " payload.file, payload.size and payload.modified set (other payload fields stay)."
-            + " A file that shrinks, or is changed or replaced while it streams, fails the stream"
-            + " whole, in words: nothing after it treats what it had as whole, and File Write"
-            + " leaves no file. When it has ended, 'ended' says how, with the bytes."
-            + " A file that grows while it is read (a log being written) is read up to the size it"
-            + " had when it started. A file being appended to is read as far as it has been"
-            + " written. Every failure goes to the error output in words, naming the file: a missing"
-            + " file (unless 'If missing' is skip), a path leading out of the area, a file over the"
-            + " size limit, a line over the line length limit, a page over the size limit. It only"
-            + " reads, so it is safe to simulate; simulating 'stream' opens no stream, and the"
-            + " node log shows the file, its size and its first 200 bytes."
-            + WorkWait.HELP)
+            + """
+
+        - 'stream' reads a file of any size: it sends the whole file, as bytes in order, on the \
+        stream output 'stream', at the pace of the slowest node reading it, and nothing on 'out'. \
+        To make messages of it, connect Stream Buffer (one message per line, say); to copy it, \
+        File Write's stream input. The stream starts from the message, with `payload.file`, \
+        `payload.size` and `payload.modified` set (other payload fields stay). When it has ended, \
+        'ended' says how, with the bytes.
+
+        ## Limits
+
+        - 'attachment' and 'text' refuse a file larger than the size limit.
+        - Text with characters beyond Latin-1 is held at two bytes a character, twice over while \
+        it is made: on a 128 MB server, read such text over about 10 MB as lines."""
+            + WorkWait.HELP
+            + """
+
+
+        ## Errors
+
+        Every failure goes to the error output in words, naming the file:
+
+        - a missing file (unless 'If missing' is skip);
+        - a path leading out of the area;
+        - a file over the size limit;
+        - a line over the line length limit;
+        - a page over the size limit.
+
+        A file that shrinks, or is changed or replaced while it streams, fails the stream whole, \
+        in words: nothing after it treats what it had as whole, and File Write leaves no file.
+
+        ## Good to know
+
+        - A file that grows while it is read (a log being written) is read up to the size it had \
+        when it started. A file being appended to is read as far as it has been written.
+        - Simulating 'stream' opens no stream, and the node log shows the file, its size and its \
+        first 200 bytes.""")
 public class FileRead implements ProcessNode<FileRead.Config> {
   /** After the server's words, when a wait for working memory ran out. */
   private static final String HINT =
-      "A lower Size limit (MiB), or reading by lines or in chunks, asks for less.";
+      "A lower Size limit (MB), or reading by lines or in chunks, asks for less.";
 
   static final int DEFAULT_SIZE_MIB = 16;
   static final int MAX_SIZE_MIB = 256;
@@ -87,27 +113,36 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               templates = true,
               defaultValue = "\"{{payload.file}}\"",
               help =
-                  "The file: an area and a path, such as files:in/orders.csv; a whole path from the"
-                      + " root, such as /mnt/x/a.csv, where the server allows any path. The default,"
-                      + " {{payload.file}}, is the file the message names (File Watch sends it as"
-                      + " payload.file): the message chooses the file, in any area this namespace"
-                      + " may use, or anywhere on the machine if the server allows any path; to"
-                      + " allow only one area, set Only in area. Otherwise the path may contain"
-                      + " {{path}} templates, such as files:in/{{payload.name}}. A path from the"
-                      + " message is checked when it is read: one leading out of the area, or in an"
-                      + " area this namespace may not use, or (where the server does not allow any"
-                      + " path) a whole path, goes to the error output.")
+                  """
+                  The file: an area and a path, such as files:in/orders.csv; a whole path from the\
+                   root, such as /mnt/x/a.csv, where the server allows any path.
+
+                  The default, {{payload.file}}, is the file the message names (File Watch sends \
+                  it as payload.file): the message chooses the file, in any area this namespace \
+                  may use, or anywhere on the machine if the server allows any path; to allow only\
+                   one area, set Only in area.
+
+                  Otherwise the path may contain {{path}} templates, such as \
+                  files:in/{{payload.name}}.
+
+                  A path from the message is checked when it is read: one leading out of the area,\
+                   or in an area this namespace may not use, or (where the server does not allow \
+                  any path) a whole path, goes to the error output.""")
           String file,
       @Field(
               label = "Only in area",
               kind = FieldKind.TEXT,
               help =
-                  "Optional: the name of one file area, such as files. A message that names a file"
-                      + " in another area goes to the error output, in words, and so does a whole"
-                      + " path such as /mnt/x/a.csv, which names no area. Empty (the default):"
-                      + " any area this namespace may use, and a whole path where the server allows"
-                      + " any path. Set it when File is taken from a message"
-                      + " you do not control, such as an HTTP In request.")
+                  """
+                  Optional: the name of one file area, such as files. A message that names a file \
+                  in another area goes to the error output, in words, and so does a whole path \
+                  such as /mnt/x/a.csv, which names no area.
+
+                  Empty (the default): any area this namespace may use, and a whole path where the\
+                   server allows any path.
+
+                  Set it when File is taken from a message you do not control, such as an HTTP In \
+                  request.""")
           String onlyInArea,
       @Field(
               label = "Read as",
@@ -115,20 +150,23 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               options = {"attachment", "text", "lines", "chunks", "stream"},
               defaultValue = "\"attachment\"",
               help =
-                  "attachment: the whole file as an attachment (for CSV, Mail, HTTP Request)."
-                      + " text: the whole file as text in payload.text. lines: one message per"
-                      + " line, in pages. chunks: one message per chunk of bytes, in pages."
-                      + " stream: the whole file, any size, as a stream on the output 'stream'"
-                      + " (to Stream Buffer or File Write); this is how a large file is read.")
+                  """
+                  - attachment: the whole file as an attachment (for CSV, Mail, HTTP Request).
+                  - text: the whole file as text in payload.text.
+                  - lines: one message per line, in pages.
+                  - chunks: one message per chunk of bytes, in pages.
+                  - stream: the whole file, any size, as a stream on the output 'stream' (to \
+                  Stream Buffer or File Write); this is how a large file is read.""")
           String readAs,
       @Field(
-              label = "Size limit (MiB)",
+              label = "Size limit (MB)",
               kind = FieldKind.NUMBER,
               defaultValue = "16",
               help =
-                  "attachment and text: the largest file read, in MiB (1 to 256): a larger one"
-                      + " goes to the error output; read it as lines or chunks instead. lines and"
-                      + " chunks: the most one page may have together.")
+                  """
+                  - attachment and text: the largest file read, in MB (1 to 256): a larger one \
+                  goes to the error output; read it as lines or chunks instead.
+                  - lines and chunks: the most one page may have together.""")
           Integer sizeLimitMib,
       @Field(
               label = "From",
@@ -137,10 +175,13 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               defaultValue = Paging.FROM_DEFAULT,
               showWhen = "readAs=lines|chunks",
               help =
-                  "Empty: the whole file is read as one page, and refused if it has more lines or"
-                      + " chunks than one page. A line number (lines, from 1) or a byte (chunks, from"
-                      + " 0), or the 'next' of a 'done' message ({{payload.next}}, the default): a"
-                      + " slice on purpose, which is never refused for having more.")
+                  """
+                  Empty: the whole file is read as one page, and refused if it has more lines or \
+                  chunks than one page.
+
+                  A line number (lines, from 1) or a byte (chunks, from 0), or the 'next' of a \
+                  'done' message ({{payload.next}}, the default): where a page starts, on \
+                  purpose; never refused for having more.""")
           String from,
       @Field(
               label = "Limit",
@@ -156,7 +197,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               defaultValue = "1048576",
               showWhen = "readAs=lines",
               help =
-                  "The longest line, in bytes (default 1 MiB). A longer line goes to the error"
+                  "The longest line, in bytes (default 1 MB). A longer line goes to the error"
                       + " output with its line number; read the file as chunks instead.")
           Integer lineLimit,
       @Field(
@@ -164,7 +205,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "1048576",
               showWhen = "readAs=chunks",
-              help = "The bytes in each chunk: 65,536 (64 KiB) to 16,777,216 (16 MiB). Default 1 MiB.")
+              help = "The bytes in each chunk: 65,536 (64 KB) to 16,777,216 (16 MB). Default 1 MB.")
           Integer chunkSize,
       @Field(
               label = "Encoding",
@@ -188,8 +229,9 @@ public class FileRead implements ProcessNode<FileRead.Config> {
               options = {"error", "skip"},
               defaultValue = "\"error\"",
               help =
-                  "error: a missing file goes to the error output. skip: nothing is sent, and"
-                      + " the node log says so.")
+                  """
+                  - error: a missing file goes to the error output.
+                  - skip: nothing is sent, and the node log says so.""")
           String ifMissing) {}
 
   @Override
