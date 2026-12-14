@@ -120,7 +120,10 @@ import tools.jackson.databind.node.ObjectNode;
 
         A script has no memory limit: one that keeps growing can stop the whole server.
 
-        - Time: a script is stopped after the time limit.
+        - Time: a script is stopped after the time limit. The limit counts the script's own run \
+        only: setting up its environment first (on the first message after a start, a deploy \
+        or a minute idle) is not counted, and is given up to 30 seconds, past which the \
+        message goes to the error output in words that say so.
         - Log: per message a script writes at most 1,000 lines or 256 KB to the log, its own log\
          included; one line then says how many more were left out.
         - Message size: the message handed to the script, the message it returns and each \
@@ -184,7 +187,8 @@ import tools.jackson.databind.node.ObjectNode;
         A script's own let, const, var and functions are its message's; keep state in \
         `context.flow` or `context.node`. A worker's globals are let go after a minute without a\
          message. The first message after a start, or after a minute idle, takes a little longer\
-         (up to about half a second) while the script's environment is set up.
+         (up to about half a second, more on a small or busy machine) while the script's \
+        environment is set up; the time limit does not count it.
 
         In a JS Function, local-time methods of Date follow the server's time zone setting \
         (`modcron.time-zone`), and so does Intl.
@@ -344,7 +348,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               label = "Time limit (milliseconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "1000",
-              help = "A script still running after this long is stopped and the message errors.")
+              help =
+                  "A script still running after this long is stopped and the message goes to the"
+                      + " error output."
+                      + " Setting up the script's environment first is not counted.")
           Integer timeoutMillis) {}
 
   private static final JsonMapper JSON = Json.MAPPER;
