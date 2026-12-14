@@ -43,27 +43,51 @@ import tools.jackson.databind.node.ObjectNode;
     simulateSafe = true,
     outputs = {"out", "silent"},
     description =
-        "A watchdog that must be fed: every message passes on unchanged by 'out' and starts the"
-            + " count again. When no message has come for Seconds, one new message leaves by"
-            + " 'silent' (with Repeat on, one every Seconds until a message comes). Use it to"
-            + " notice that a heartbeat, a sensor or a feed has gone quiet. The 'silent' message"
-            + " carries the last message seen: its payload is {\"watchdog\": {\"silentSeconds\":"
-            + " 30.0, \"lastSeenAt\": \"2026-12-10T12:00:00Z\", \"count\": 1, \"lastKept\": true}, \"last\": <the last"
-            + " message's payload>}, with the last message's tags and the tag 'watchdog', its"
-            + " priority and its attachments. silentSeconds is the time since the last message"
-            + " (or since the start, if none came), count the number of silences since it (always"
-            + " 1 without Repeat), lastKept whether the last message was kept. Before any message has come, 'last' and lastSeenAt are left"
-            + " out, and the message has no tags but 'watchdog'. The last message is kept only up"
-            + " to 'Keep the last message up to' (64 KiB by default, at most 1 MiB), as what it"
-            + " holds is not counted in the server's working memory: a larger one is passed on"
-            + " but not kept, and the next 'silent' message then has lastKept false, the last"
-            + " message's tags and priority, and no 'last', attachments or source. Start says whether the count"
-            + " begins when the node starts or only once the first message has come. While the"
-            + " node is paused or disabled its clock stops, and the time left carries on when it"
-            + " resumes. A stop, a redeploy, a reset or a server restart forgets the last message"
-            + " seen and the count, and the node starts afresh, as Start says. Nothing goes to the"
-            + " error output. Safe to simulate: a simulation never wakes, so 'silent' never"
-            + " sends there. Runs one worker only.")
+        """
+        A watchdog that must be fed: every message passes on unchanged by 'out' and starts the \
+        count again. When no message has come for Seconds, one new message leaves by 'silent' \
+        (with Repeat on, one every Seconds until a message comes). Use it to notice that a \
+        heartbeat, a sensor or a feed has gone quiet.
+
+        ## Output
+
+        The 'silent' message carries the last message seen: its payload is \
+        `{"watchdog": {"silentSeconds": 30.0, "lastSeenAt": "2025-01-01T12:00:00Z", "count": 1, \
+        "lastKept": true}, "last": <the last message's payload>}`, with the last message's tags \
+        and the tag 'watchdog', its priority and its attachments.
+
+        - `silentSeconds` is the time since the last message (or since the start, if none came);
+        - `count` is the number of silences since it (always 1 without Repeat);
+        - `lastKept` is whether the last message was kept.
+
+        Before any message has come, 'last' and `lastSeenAt` are left out, and the message has \
+        no tags but 'watchdog'.
+
+        Start says whether the count begins when the node starts or only once the first message \
+        has come.
+
+        ## Limits
+
+        The last message is kept only up to 'Keep the last message up to' (64 KB by default, at \
+        most 1 MB), as what it holds is not counted in the server's working memory. A last \
+        message over that size is passed on but not kept: the next 'silent' message then has `lastKept` \
+        false, the last message's tags and priority, and no 'last', attachments or source.
+
+        ## Errors
+
+        Nothing goes to the error output.
+
+        ## Good to know
+
+        Safe to simulate: a simulation never wakes, so 'silent' never sends there.
+
+        While the node is paused or disabled its clock stops, and the time left carries on when \
+        it resumes.
+
+        A stop, a redeploy, a reset or a server restart forgets the last message seen and the \
+        count, and the node starts afresh, as Start says.
+
+        Runs one worker only.""")
 public class Watchdog implements ProcessNode<Watchdog.Config> {
 
   /** The tag on every message that leaves by 'silent'. */
@@ -82,7 +106,7 @@ public class Watchdog implements ProcessNode<Watchdog.Config> {
 
   static final double DEFAULT_KEEP_KIB = 64;
 
-  /** The most Keep the last message up to allows, in KiB: 1 MiB. */
+  /** The most Keep the last message up to allows, in KB: 1 MB. */
   static final double MAX_KEEP_KIB = 1024;
 
   public record Config(
@@ -119,9 +143,9 @@ public class Watchdog implements ProcessNode<Watchdog.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "64",
               help =
-                  "The largest last message the node keeps to send with 'silent', in KiB (its"
+                  "The largest last message the node keeps to send with 'silent', in KB (its"
                       + " payload, attachments and history, as held in memory); at most 1024 (1"
-                      + " MiB), 0 keeps none. What the node keeps is not counted in the server's"
+                      + " MB), 0 keeps none.\n\nWhat the node keeps is not counted in the server's"
                       + " working memory, so it is capped. A larger message is passed on as usual"
                       + " but not kept: the next 'silent' message says lastKept false and has no"
                       + " 'last'.")
