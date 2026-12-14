@@ -75,8 +75,8 @@ class HtmlExtractLimitTest {
   @Test
   void limitTestTheSizeLimitCannotBeSetOverSixtyFourMib() {
     var node = new HtmlExtract();
-    var ok = new HtmlExtract.Config(null, null, null, HtmlExtractTest.config(row("a", "a", "text")).extractions(), null, null, null, null, null, 64);
-    var over = new HtmlExtract.Config(null, null, null, ok.extractions(), null, null, null, null, null, 65);
+    var ok = new HtmlExtract.Config(null, null, null, HtmlExtractTest.config(row("a", "a", "text")).extractions(), null, null, null, null, null, 64, null);
+    var over = new HtmlExtract.Config(null, null, null, ok.extractions(), null, null, null, null, null, 65, null);
     assertThat(node.validate(ok, null)).isEmpty();
     assertThat(node.validate(over, null)).anySatisfy(p -> assertThat(p.message()).isEqualTo("Choose 1 to 64 MB."));
   }
@@ -166,9 +166,9 @@ class HtmlExtractLimitTest {
     }
     var rows = HtmlExtractTest.config(row("a", "a", "text")).extractions();
     var node = new HtmlExtract();
-    assertThat(node.validate(new HtmlExtract.Config(null, null, null, rows, null, null, "li", 100_000, null, null), null)).isEmpty();
-    assertThat(node.validate(new HtmlExtract.Config(null, null, null, rows, null, null, "li", 100_001, null, null), null))
+    assertThat(node.validate(new HtmlExtract.Config(null, null, null, rows, null, null, "li", 100_000, null, null, null), null)).isEmpty();
+    assertThat(node.validate(new HtmlExtract.Config(null, null, null, rows, null, null, "li", 100_001, null, null, null), null))
         .anySatisfy(p -> assertThat(p.message()).isEqualTo("Choose 1 to 100,000 messages."));
-    assertThat(node.validate(new HtmlExtract.Config(null, null, null, rows, null, null, "li", 0, null, null), null)).isNotEmpty();
+    assertThat(node.validate(new HtmlExtract.Config(null, null, null, rows, null, null, "li", 0, null, null, null), null)).isNotEmpty();
   }
 }

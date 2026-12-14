@@ -169,6 +169,62 @@ class HtmlExtractTest {
   }
 
   @Test
+  void withThePageNotKeptAPartDoesNotCarryThePageItWasCutFrom() throws Exception {
+    String page = "<ul><li>one</li><li>two</li></ul>";
+    var rowsOf = List.of(new HtmlExtract.Extraction("t", "li", "text", false, false));
+    var in = TestMessage.of("{\"page\":\"" + page + "\",\"id\":3}");
+    java.util.function.BiFunction<String, Boolean, List<Message>> run =
+        (result, keep) -> {
+          try {
+            var c =
+                new HtmlExtract.Config(
+                    "payload.page", null, null, rowsOf, result, null, "li", null, null, null, keep);
+            return new HtmlExtract()
+                .onMessage(in, new TestHost<>(c)).emissions().stream()
+                    .map(com.modcron.node.Outputs.Emission::message)
+                    .toList();
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+        };
+    var off = run.apply("payload.row", false);
+    assertThat(off).hasSize(2);
+    for (var m : off) {
+      assertThat(m.payload().has("page")).isFalse();
+      assertThat(m.payload().get("id").asInt()).isEqualTo(3);
+    }
+    assertThat(off.get(1).payload().get("row").get("t").asString()).isEqualTo("two");
+    // a saved node (no setting) and "on" keep the page, as before
+    for (Boolean keep : new Boolean[] {null, true}) {
+      assertThat(run.apply("payload.row", keep).get(0).payload().get("page").asString())
+          .isEqualTo(page);
+    }
+    // the result written where the page was replaces it, whatever the setting
+    for (Boolean keep : new Boolean[] {null, true, false}) {
+      assertThat(run.apply("payload.page", keep).get(0).payload().get("page").get("t").asString())
+          .isEqualTo("one");
+    }
+    // without Split on the page stays even with the setting off
+    var single =
+        new HtmlExtract.Config(
+            "payload.page", null, null, rowsOf, "payload.row", null, null, null, null, null, false);
+    var q = new HtmlExtract().onMessage(in, new TestHost<>(single));
+    assertThat(q.emissions().getFirst().message().payload().has("page")).isTrue();
+  }
+
+  @Test
+  void theSettingIsOnForSavedNodesAndOffForNewOnes() {
+    var field =
+        java.util.Arrays.stream(HtmlExtract.Config.class.getRecordComponents())
+            .filter(c -> c.getName().equals("keepHtml"))
+            .findFirst()
+            .orElseThrow()
+            .getAnnotation(com.modcron.node.Field.class);
+    assertThat(field.defaultValue()).isEqualTo("true");
+    assertThat(field.newNodeValue()).isEqualTo("false");
+  }
+
+  @Test
   void aSplitPageWithNoMatchSendsNothing() {
     try (var h = node(rows(row("t", "a", "text")), "splitOn", "li.nothing-like-this")) {
       h.send(JSON.valueToTree(fixture("product-list.html")), Set.of(), null);
@@ -404,6 +460,6 @@ class HtmlExtractTest {
       list.add(
           new HtmlExtract.Extraction(
               (String) r.get("name"), (String) r.get("selector"), (String) r.get("what"), (Boolean) r.get("many"), (Boolean) r.get("required")));
-    return new HtmlExtract.Config(null, null, null, list, null, null, null, null, null, null);
+    return new HtmlExtract.Config(null, null, null, list, null, null, null, null, null, null, null);
   }
 }

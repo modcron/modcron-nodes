@@ -74,6 +74,10 @@ import tools.jackson.databind.node.ObjectNode;
         extractions run inside that element, marked as Split marks its parts so Join can put \
         them back.
 
+        With Keep the HTML in each part off (the default for new nodes), a part does not carry \
+        the HTML it was cut from, unless Result path is the HTML's own path; nodes saved before \
+        the setting existed keep it.
+
         ## Limits
 
         A page over 2 MB (the default; at most 64 MB) is refused. The server reserves \
@@ -245,7 +249,19 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
                   + "While it is processing, the server's working memory is reserved "
                   + "for the page's tree, 2 to 15 times its size by how many tags it "
                   + "has, so a small server refuses a large page in words.")
-          Integer maxMib) {}
+          Integer maxMib,
+      @Field(
+              label = "Keep the HTML in each part",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "true",
+              newNodeValue = "false",
+              help =
+                  "Only with Split on, and when Result path is another path than Property.\n\n"
+                  + "On: each part also carries the HTML text. Off: a part holds only its own "
+                  + "result and the rest of the message.\n\n"
+                  + "Keeping the HTML costs memory: every part is charged for a copy of the "
+                  + "whole HTML. Nodes saved before this setting existed keep it on.")
+          Boolean keepHtml) {}
 
   public record Extraction(
       @Field(
@@ -343,6 +359,17 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
     try {
       String path = Documents.blank(c.resultPath()) ? "payload" : c.resultPath();
       Message base = Documents.withoutRead(in, src);
+      if (splitOn != null && !src.isAttachment() && c.keepHtml() != null && !c.keepHtml()) {
+        // A part does not carry the HTML it was cut from, unless the part is written there.
+        try {
+          Path from = Path.parse(property);
+          if (from.root().equals("payload") && !from.equals(Path.parse(path))) {
+            base = from.write(base, null);
+          }
+        } catch (IllegalArgumentException e) {
+          // a path that cannot be taken out is left as it is
+        }
+      }
       Outputs out;
       if (splitOn == null) {
         out = Outputs.to("out", Documents.write(base, path, "payload", values.getFirst()));
