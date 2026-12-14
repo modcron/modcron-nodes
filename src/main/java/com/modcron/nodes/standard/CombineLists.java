@@ -31,32 +31,63 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "arrows-join",
     simulateSafe = true,
     description =
-        "Combines two lists of the same message, List A and List B, into one list written at"
-            + " Result path (payload by default); one message leaves by 'out'. Modes: append (A's"
-            + " elements, then B's); by-position (element 1 of A with element 1 of B, and so on:"
-            + " their fields together in one object; the shorter list decides how many, and the"
-            + " rest of the longer one is left out); by-key (elements of A and B whose Key field"
-            + " is equal, their fields together; Keep says what else: only-matches, all-of-a (A's"
-            + " elements without a match as they are) or everything (and then B's without a match,"
-            + " in their order)). When both have a field, B's value wins. By key, an element of A"
-            + " with several matches in B is combined with each, in B's order, so the result can"
-            + " be longer than both lists; an element without the key matches nothing. Keys match"
-            + " exactly: text with the same characters (case counts), numbers of the same value."
-            + " Example: add each order's customer: List A payload.orders, List B"
-            + " payload.customers, by-key on customerId, Keep all-of-a."
-            + " Goes to the error output in words, with the message unchanged: a list that is not"
-            + " in the message or is not a list (naming the path and what was found); by position"
-            + " or by key, an element that is not an object (naming the list and the element);"
-            + " a result over 1,000,000 elements, counted before anything is built (by key the"
-            + " words name the Key field and the value with the most matches); a Result path"
-            + " that cannot be written; no working memory for the result (in the server's words)."
-            + " The server reserves working memory for the result before it is built; on the"
-            + " smallest server (128 MB) lists of about "
+        """
+        Combines two lists of the same message, List A and List B, into one list written at \
+        Result path (payload by default); one message leaves by 'out'. In three modes: append, \
+        by-position and by-key. When both have a field, B's value wins.
+
+        ## What it does
+
+        Modes:
+
+        - append: A's elements, then B's.
+        - by-position: element 1 of A with element 1 of B, and so on: their fields together in \
+        one object; the shorter list decides how many, and the rest of the longer one is left \
+        out.
+        - by-key: elements of A and B whose Key field is equal, their fields together; Keep \
+        says what else: only-matches, all-of-a (A's elements without a match as they are) or \
+        everything (and then B's without a match, in their order).
+
+        By key, an element of A with several matches in B is combined with each, in B's order, \
+        so the result can be longer than both lists; an element without the key matches \
+        nothing. Keys match exactly: text with the same characters (case counts), numbers of \
+        the same value.
+
+        Example: add each order's customer: List A `payload.orders`, List B \
+        `payload.customers`, by-key on `customerId`, Keep all-of-a.
+
+        ## Limits
+
+        A result over 1,000,000 elements is refused, counted before anything is built (by key \
+        the words name the Key field and the value with the most matches).
+
+        The server reserves working memory for the result before it is built; on the smallest \
+        server (128 MB) lists of about\s"""
             + CombineLists.SMALLEST_RECORDS_TEXT
-            + " small records each are combined, also two arriving together (one may wait for the"
-            + " other's working memory)."
-            + WorkWait.HELP
-            + " It changes only the message, so it is safe to simulate.")
+            + """
+        \040small records each are combined, also two arriving together (one may wait for the \
+        other's working memory).
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        Goes to the error output in words, with the message unchanged:
+
+        - a list that is not in the message or is not a list (naming the path and what was \
+        found);
+        - by position or by key, an element that is not an object (naming the list and the \
+        element);
+        - a result over 1,000,000 elements;
+        - a Result path that cannot be written;
+        - no working memory for the result (in the server's words).
+
+        ## Good to know
+
+        It changes only the message, so it is safe to simulate.""")
 public class CombineLists implements ProcessNode<CombineLists.Config> {
   static final String APPEND = "append";
   static final String BY_POSITION = "by-position";
