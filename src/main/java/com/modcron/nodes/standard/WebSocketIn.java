@@ -37,49 +37,80 @@ import tools.jackson.databind.node.ObjectNode;
     category = "triggers",
     icon = "plug-connected",
     description =
-        "Receives WebSocket messages and sends each one into the flow. In 'listen' mode it accepts"
-            + " connections on a path of the server's HTTP listener for flows"
-            + " (ws://host:port/hooks/<namespace id>/<path>); in 'connect' mode it connects out to"
-            + " a WebSocket server; for a wss:// URL its certificate is checked unless 'Don't check"
-            + " the server's certificate' is on, and one this server does not trust is said in"
-            + " words naming both ways out (log, alarm). Each text or binary frame becomes one message by 'out', with"
-            + " the payload {connectionId, path, payload}: the text, parsed as JSON when it is a"
-            + " JSON object or array (see 'Text as'), and a binary frame as an attachment named"
-            + " payload with the payload field left out and size added. The connection id lets a"
-            + " WebSocket Out node answer on the same connection. Two optional outputs, 'connected'"
-            + " and 'disconnected', carry one message each time a connection opens or closes:"
-            + " {event, connectionId, path, query, headers} and {event, connectionId, path, code,"
-            + " reason}. In connect mode the node reconnects after 1, 2, 4 ... up to 60 seconds if"
-            + " asked; with reconnecting off, a connection that closes or cannot be made reports"
-            + " the trigger as failed (a crash of the listener). The exception is a connection the"
-            + " server itself refuses or drops (close code 4013) because outbound WebSocket"
-            + " connections are using too much of its connections share (setting"
-            + " modcron.connections.memory): the node raises its alarm (with the server's reason"
-            + " and how many times in a row) and connects again after 1, 2, 4 ... up to 5 minutes,"
-            + " a little earlier or later at random, even with reconnecting off; it ends the alarm"
-            + " once a connection has stayed open 30 seconds. (A refused connection may open before"
-            + " it is closed, so an open alone does not end the wait's growth: thousands of refused"
-            + " nodes would otherwise retry every second.) With reconnecting on, a node that cannot"
-            + " connect raises the same alarm after 3 failed tries in a row ('Not connected since"
-            + " ...'), and keeps one alarm while it is not connected, whatever the cause; alarm and"
-            + " log lines never show the address's path, query or user name. While the trigger is"
-            + " disabled, being reset, restarted after a crash or redeployed, its paths stay"
-            + " reserved: a client that connects is closed at once with 1013 (try again later), and"
-            + " so are the clients open at a disable, a reset, a crash's restart or a redeploy with"
-            + " a new config (1001 only when the node leaves the running configuration or its path"
-            + " is dropped). A hard failed trigger's paths do the same until a reset. A path the"
-            + " new config drops is free again once the new instance is up. A disabled trigger"
-            + " ignores frames. A trigger has no error output: a frame that cannot be turned into a"
-            + " message is written to the node log and dropped. When the flow is too busy to take a"
-            + " message (an inbox closed for want of memory) the frame is dropped and the sender is"
-            + " told. In listen mode the setting 'When the flow is busy' decides: 'close' (the"
-            + " default) closes that client's connection with code 1013, 'reply' keeps it and sends"
-            + " the client one text frame, {\"error\":{\"code\":\"flow-busy\",...}}. In connect"
-            + " mode the remote is the sender, so the connection stays and the node raises its"
-            + " alarm, with how many messages were dropped since when; the alarm ends when a"
-            + " message is taken again, and it gives way to the 'Not connected' alarm. What the"
-            + " client is told never names a node; the node log has the full reason, one line per"
-            + " 10 seconds at most.")
+        """
+        Receives WebSocket messages and sends each one into the flow. In 'listen' mode it \
+        accepts connections on a path of the server's HTTP listener for flows \
+        (`ws://host:port/hooks/<namespace id>/<path>`); in 'connect' mode it connects out to a \
+        WebSocket server.
+
+        ## What it does
+
+        For a wss:// URL its certificate is checked unless 'Don't check the server's \
+        certificate' is on, and one this server does not trust is said in words naming both \
+        ways out (log, alarm).
+
+        In connect mode the node reconnects after 1, 2, 4 ... up to 60 seconds if asked; with \
+        reconnecting off, a connection that closes or cannot be made reports the trigger as \
+        failed (a crash of the listener).
+
+        ## Output
+
+        Each text or binary frame becomes one message by 'out', with the payload \
+        `{connectionId, path, payload}`: the text, parsed as JSON when it is a JSON object or \
+        array (see 'Text as'), and a binary frame as an attachment named payload with the \
+        payload field left out and size added. The connection id lets a WebSocket Out node \
+        answer on the same connection.
+
+        Two optional outputs, 'connected' and 'disconnected', carry one message each time a \
+        connection opens or closes: `{event, connectionId, path, query, headers}` and `{event, \
+        connectionId, path, code, reason}`.
+
+        ## When the flow is busy
+
+        When the flow is too busy to take a message (an inbox closed for want of memory) the \
+        frame is dropped and the sender is told.
+
+        - In listen mode the setting 'When the flow is busy' decides: 'close' (the default) \
+        closes that client's connection with code 1013, 'reply' keeps it and sends the client \
+        one text frame, `{"error":{"code":"flow-busy",...}}`.
+        - In connect mode the remote is the sender, so the connection stays and the node \
+        raises its alarm, with how many messages were dropped since when; the alarm ends when \
+        a message is taken again, and it gives way to the 'Not connected' alarm.
+
+        What the client is told never names a node; the node log has the full reason, one line \
+        per 10 seconds at most.
+
+        ## Limits
+
+        A connection the server itself refuses or drops (close code 4013) because outbound \
+        WebSocket connections are using too much of its connections share (setting \
+        `modcron.connections.memory`) is tried again later, even with reconnecting off. The \
+        node raises its alarm (with the server's reason and how many times in a row) and \
+        connects again after 1, 2, 4 ... up to 5 minutes, a little earlier or later at random; \
+        it ends the alarm once a connection has stayed open 30 seconds. (A refused connection \
+        may open before it is closed, so an open alone does not end the wait's growth: \
+        thousands of refused nodes would otherwise retry every second.)
+
+        With reconnecting on, a node that cannot connect raises the same alarm after 3 failed \
+        tries in a row ('Not connected since ...'), and keeps one alarm while it is not \
+        connected, whatever the cause; alarm and log lines never show the address's path, \
+        query or user name.
+
+        ## Errors
+
+        A trigger has no error output: a frame that cannot be turned into a message is written \
+        to the node log and dropped.
+
+        ## Good to know
+
+        While the trigger is disabled, being reset, restarted after a crash or redeployed, its \
+        paths stay reserved: a client that connects is closed at once with 1013 (try again \
+        later), and so are the clients open at a disable, a reset, a crash's restart or a \
+        redeploy with a new config (1001 only when the node leaves the running configuration \
+        or its path is dropped). A hard failed trigger's paths do the same until a reset. A \
+        path the new config drops is free again once the new instance is up.
+
+        A disabled trigger ignores frames.""")
 public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
 
   public record Config(
@@ -97,12 +128,13 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
               kind = FieldKind.TEXT,
               showWhen = "mode=listen",
               help =
-                  "The path, for example /chat. On the default listener it follows"
-                      + " /hooks/<namespace id>; on any other listener it is the whole path. Unique"
-                      + " per listener; separate from HTTP paths. The namespace's ID, never its"
-                      + " name, is in the address: renaming the namespace changes nothing, and an"
-                      + " address it had before (its old name, or a former ID) keeps answering as a"
-                      + " webhook alias until it is removed.")
+                  "The path, for example /chat. On the default listener it follows "
+                  + "/hooks/<namespace id>; on any other listener it is the whole "
+                  + "path. Unique per listener; separate from HTTP paths.\n\n"
+                  + "The namespace's ID, never its name, is in the address: renaming "
+                  + "the namespace changes nothing, and an address it had before "
+                  + "(its old name, or a former ID) keeps answering as a webhook "
+                  + "alias until it is removed.")
           String path,
       @Field(
               label = "URL",
@@ -122,14 +154,16 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
               defaultValue = "true",
               showWhen = "mode=connect",
               help =
-                  "Connect again, after a wait that grows from 1 to 60 seconds, when the connection"
-                      + " closes or cannot be made. Off: the trigger is reported as failed. Either"
-                      + " way, a connection the server refuses for want of memory (outbound"
-                      + " WebSocket connections use too much of it, close code 4013) raises the"
-                      + " node's alarm and is tried again after a wait that grows up to 5 minutes,"
-                      + " even with Reconnect off: Off applies to the remote end closing, not to a"
-                      + " refusal by this server. The wait starts again from 1 second only once a"
-                      + " connection has stayed open 30 seconds.")
+                  "Connect again, after a wait that grows from 1 to 60 seconds, "
+                  + "when the connection closes or cannot be made. Off: the trigger "
+                  + "is reported as failed.\n\n"
+                  + "Either way, a connection the server refuses for want of memory "
+                  + "(outbound WebSocket connections use too much of it, close code "
+                  + "4013) raises the node's alarm and is tried again after a wait "
+                  + "that grows up to 5 minutes, even with Reconnect off: Off "
+                  + "applies to the remote end closing, not to a refusal by this "
+                  + "server. The wait starts again from 1 second only once a "
+                  + "connection has stayed open 30 seconds.")
           Boolean reconnect,
       @Field(
               label = "Text as",
@@ -161,11 +195,12 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
               webSocket = true,
               showWhen = "mode=listen",
               help =
-                  "Which HTTP listener for flows accepts the connections. Empty is the standard"
-                      + " one: ws://<host>:8081/hooks/<namespace id>/<path>. Any other listener (a"
-                      + " server setting, each on its own port) is reached at ws://<host>:<its"
-                      + " port>/<path>: the path is the whole address path, with no /hooks and no"
-                      + " namespace, and is unique across namespaces.")
+                  "Which HTTP listener for flows accepts the connections. Empty is "
+                  + "the standard one: ws://<host>:8081/hooks/<namespace id>/<path>.\n\n"
+                  + "Any other listener (a server setting, each on its own port) is "
+                  + "reached at ws://<host>:<its port>/<path>: the path is the whole "
+                  + "address path, with no /hooks and no namespace, and is unique "
+                  + "across namespaces.")
           String listener,
       @Field(
               label = "When the flow is busy",
@@ -174,16 +209,18 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
               defaultValue = "\"close\"",
               showWhen = "mode=listen",
               help =
-                  "What a client is told when the flow cannot take its message now (an inbox is"
-                      + " closed for want of memory). close: that client's connection is closed"
-                      + " with code 1013 (\"the flow is busy: try again shortly\"), the usual sign"
-                      + " to try again later. reply: the connection stays open and the client gets"
-                      + " one text frame, {\"error\":{\"code\":\"flow-busy\",\"message\":\"The flow"
-                      + " is not taking messages now; try again later.\"}}, for each message"
-                      + " refused; the next message goes through once the flow has room. Either way"
-                      + " the message is dropped, and the node log says so. In connect mode the"
-                      + " remote is the sender: the connection stays and the node's alarm says how"
-                      + " many messages were dropped.")
+                  "What a client is told when the flow cannot take its message now "
+                  + "(an inbox is closed for want of memory).\n\n"
+                  + "- close: that client's connection is closed with code 1013 "
+                  + "(\"the flow is busy: try again shortly\"), the usual sign to try "
+                  + "again later.\n"
+                  + "- reply: the connection stays open and the client gets one text "
+                  + "frame, {\"error\":{\"code\":\"flow-busy\",\"message\":\"The flow is not "
+                  + "taking messages now; try again later.\"}}, for each message "
+                  + "refused; the next message goes through once the flow has room.\n\n"
+                  + "Either way the message is dropped, and the node log says so. In "
+                  + "connect mode the remote is the sender: the connection stays and "
+                  + "the node's alarm says how many messages were dropped.")
           String whenBusy,
       @Field(
               label = "Don't check the server's certificate",
