@@ -29,6 +29,7 @@ public final class ListSmallHeapMain {
   private ListSmallHeapMain() {}
 
   public static void main(String[] args) throws Exception {
+    ForkedWait.shorten();
     ServerJvm.requireImageCollector();
     List<String> gcs = new ArrayList<>();
     for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans())

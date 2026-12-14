@@ -80,6 +80,7 @@ public final class JsFunctionSmallHeapMain {
           + " message.payload.text = c; delete message.payload.big; return message;";
 
   public static void main(String[] args) throws Exception {
+    ForkedWait.shorten();
     // the image's collector at this heap, or the one a server is given with MODCRON_GC (G1 at 128 MB
     // is a valid setting): JsFunctionSmallHeapTest forks with ServerJvm.collectorFor(heap, gc)
     if (System.getProperty("js.small-heap.gc") == null) ServerJvm.requireImageCollector();
