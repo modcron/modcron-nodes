@@ -42,22 +42,43 @@ import tools.jackson.databind.JsonNode;
     icon = "calendar-time",
     simulateSafe = true,
     description =
-        "Works with dates and times, on java.time. 'now' is the current time. 'parse' reads the"
-            + " value (an ISO-8601 text, a text in the Format pattern, or epoch milliseconds or"
-            + " seconds) and gives it as ISO text with its offset, or as epoch. 'format' writes it"
-            + " as a pattern (dd/MM/yyyy HH:mm) or a style (short, medium, long, full) in a"
-            + " Locale. 'add' adds or subtracts years, months, weeks, days, hours, minutes or"
-            + " seconds: calendar units follow the time zone, so one day across a clock change is"
-            + " 23 or 25 hours, as people mean it, and 31 January + 1 month is the end of"
-            + " February. 'difference' says how long it is from the value to Other value, in a"
-            + " unit or as an ISO duration. 'convert zone' gives the same moment in another time"
-            + " zone. 'start of' gives the start of the day, week, month or year in the time zone."
-            + " A time without a zone is read in Time zone; empty, that is the server's time zone, and the"
-            + " result says which it was. A local time that does not exist (the clock goes"
-            + " forward) moves to the later valid time, and one that happens twice (the clock goes"
-            + " back) takes the earlier offset, or the later by setting. A value that cannot be"
-            + " read goes to the error output with the value and the format expected. It changes"
-            + " nothing outside the message, so it is safe to simulate.")
+        """
+        Works with dates and times, on java.time. 'now' is the current time, 'parse' reads a \
+        value, 'format' writes one, and 'add', 'difference', 'convert zone' and 'start of' \
+        work out another.
+
+        ## What it does
+
+        Operations:
+
+        - 'now' is the current time.
+        - 'parse' reads the value (an ISO-8601 text, a text in the Format pattern, or epoch \
+        milliseconds or seconds) and gives it as ISO text with its offset, or as epoch.
+        - 'format' writes it as a pattern (`dd/MM/yyyy HH:mm`) or a style (short, medium, \
+        long, full) in a Locale.
+        - 'add' adds or subtracts years, months, weeks, days, hours, minutes or seconds: \
+        calendar units follow the time zone, so one day across a clock change is 23 or 25 \
+        hours, as people mean it, and 31 January + 1 month is the end of February.
+        - 'difference' says how long it is from the value to Other value, in a unit or as an \
+        ISO duration.
+        - 'convert zone' gives the same moment in another time zone.
+        - 'start of' gives the start of the day, week, month or year in the time zone.
+
+        ## Good to know
+
+        A time without a zone is read in Time zone; empty, that is the server's time zone, and \
+        the result says which it was.
+
+        A local time that does not exist (the clock goes forward) moves to the later valid \
+        time, and one that happens twice (the clock goes back) takes the earlier offset, or \
+        the later by setting.
+
+        ## Errors
+
+        A value that cannot be read goes to the error output with the value and the format \
+        expected.
+
+        It changes nothing outside the message, so it is safe to simulate.""")
 public class DateTime implements ProcessNode<DateTime.Config> {
   static final List<String> OPERATIONS =
       List.of("now", "parse", "format", "add", "difference", "convert zone", "start of");
@@ -82,10 +103,14 @@ public class DateTime implements ProcessNode<DateTime.Config> {
               },
               defaultValue = "\"now\"",
               help =
-                  "now: the current time. parse: read the value. format: write it as text."
-                      + " add: add or subtract an amount. difference: from the value to Other"
-                      + " value. convert zone: the same moment in Time zone. start of: the start of"
-                      + " the day, week, month or year.")
+                  "What to do.\n\n"
+                  + "- now: the current time.\n"
+                  + "- parse: read the value.\n"
+                  + "- format: write it as text.\n"
+                  + "- add: add or subtract an amount.\n"
+                  + "- difference: from the value to Other value.\n"
+                  + "- convert zone: the same moment in Time zone.\n"
+                  + "- start of: the start of the day, week, month or year.")
           String operation,
       @Field(
               label = "Value",
@@ -93,22 +118,24 @@ public class DateTime implements ProcessNode<DateTime.Config> {
               defaultValue = "\"payload\"",
               showWhen = "operation!=now",
               help =
-                  "The path of the value to work on: an ISO-8601 text such as 2026-06-15T14:30:00Z,"
-                      + " 2026-06-15T14:30 or 2026-06-15 (a space may stand for the T), a text in"
-                      + " the Format pattern, or a number of epoch milliseconds or seconds (see"
-                      + " Epoch unit). Empty: the current time.")
+                  "The path of the value to work on: an ISO-8601 text such as "
+                  + "2026-06-15T14:30:00Z, 2026-06-15T14:30 or 2026-06-15 (a space "
+                  + "may stand for the T), a text in the Format pattern, or a number "
+                  + "of epoch milliseconds or seconds (see Epoch unit).\n\n"
+                  + "Empty: the current time.")
           String value,
       @Field(
               label = "Format",
               kind = FieldKind.TEXT,
               showWhen = "operation=parse|format",
               help =
-                  "parse: how the value is written: iso (the default, any ISO-8601 form), epoch"
-                      + " (a number, or text holding one, in Epoch unit), an ISO name such as"
-                      + " ISO_LOCAL_DATE_TIME, or a pattern such as dd/MM/yyyy HH:mm (letters as"
-                      + " java.time.format.DateTimeFormatter says; text in 'single quotes'). format:"
-                      + " the pattern to write, or a style: short, medium, long or full. Empty:"
-                      + " ISO text.")
+                  "parse: how the value is written: iso (the default, any ISO-8601 "
+                  + "form), epoch (a number, or text holding one, in Epoch unit), an "
+                  + "ISO name such as ISO_LOCAL_DATE_TIME, or a pattern such as "
+                  + "dd/MM/yyyy HH:mm (letters as java.time.format.DateTimeFormatter "
+                  + "says; text in 'single quotes').\n\n"
+                  + "format: the pattern to write, or a style: short, medium, long "
+                  + "or full. Empty: ISO text.")
           String format,
       @Field(
               label = "Epoch unit",
@@ -132,12 +159,14 @@ public class DateTime implements ProcessNode<DateTime.Config> {
               label = "Time zone",
               kind = FieldKind.TEXT,
               help =
-                  "A time zone name such as Europe/London or America/New_York, or an offset such"
-                      + " as +02:00. Empty (the default): the server's time zone (the server's modcron.time-zone setting);"
-                      + " the result's zone says which (for example UTC, the server's time zone). A time"
-                      + " with no zone of its own is read in it, and results are written in it."
-                      + " With a zone named, clock changes apply; with it empty, a value that"
-                      + " carries an offset keeps that offset.")
+                  "A time zone name such as Europe/London or America/New_York, or "
+                  + "an offset such as +02:00. Empty (the default): the server's "
+                  + "time zone (the server's modcron.time-zone setting); the "
+                  + "result's zone says which (for example UTC, the server's time "
+                  + "zone).\n\n"
+                  + "A time with no zone of its own is read in it, and results are "
+                  + "written in it. With a zone named, clock changes apply; with it "
+                  + "empty, a value that carries an offset keeps that offset.")
           String timeZone,
       @Field(
               label = "Local time that happens twice",
@@ -146,12 +175,14 @@ public class DateTime implements ProcessNode<DateTime.Config> {
               defaultValue = "\"earlier\"",
               showWhen = "operation!=now",
               help =
-                  "When the clock goes back, a local time such as 01:30 happens twice. earlier"
-                      + " (the default) takes the first one (before the change); later takes the"
-                      + " second. For example in Europe/London on 25 October 2026, 01:30 is"
-                      + " +01:00 (earlier) or +00:00 (later). A local time that does not exist"
-                      + " (the clock goes forward: 01:30 on 29 March 2026 in Europe/London) moves"
-                      + " to the later valid time, 02:30, whichever you choose.")
+                  "When the clock goes back, a local time such as 01:30 happens "
+                  + "twice. earlier (the default) takes the first one (before the "
+                  + "change); later takes the second.\n\n"
+                  + "For example in Europe/London on 25 October 2026, 01:30 is "
+                  + "+01:00 (earlier) or +00:00 (later). A local time that does not "
+                  + "exist (the clock goes forward: 01:30 on 29 March 2026 in "
+                  + "Europe/London) moves to the later valid time, 02:30, whichever "
+                  + "you choose.")
           String ambiguous,
       @Field(
               label = "Amount",
@@ -170,9 +201,11 @@ public class DateTime implements ProcessNode<DateTime.Config> {
               defaultValue = "\"days\"",
               showWhen = "operation=add",
               help =
-                  "years, months, weeks and days follow the calendar of the time zone (a day is"
-                      + " 23 or 25 hours across a clock change; 31 January + 1 month is the last"
-                      + " day of February). hours, minutes and seconds are exact time.")
+                  "How much a unit is.\n\n"
+                  + "- years, months, weeks and days follow the calendar of the time "
+                  + "zone (a day is 23 or 25 hours across a clock change; 31 January "
+                  + "+ 1 month is the last day of February).\n"
+                  + "- hours, minutes and seconds are exact time.")
           String unit,
       @Field(
               label = "Other value",
@@ -238,11 +271,13 @@ public class DateTime implements ProcessNode<DateTime.Config> {
               kind = FieldKind.BOOLEAN,
               defaultValue = "true",
               help =
-                  "On (the default): the time zone the node worked in is put beside the result as"
-                      + " {name, source}, such as {name: UTC, source: the server's time zone}, at"
-                      + " Result at followed by Zone (payload.date gives payload.dateZone). When"
-                      + " simulated it shows it, so you see which zone an empty Time zone meant. Nothing is"
-                      + " put beside a result that is the whole payload.")
+                  "On (the default): the time zone the node worked in is put "
+                  + "beside the result as {name, source}, such as {name: UTC, "
+                  + "source: the server's time zone}, at Result at followed by Zone "
+                  + "(payload.date gives payload.dateZone).\n\n"
+                  + "When simulated it shows it, so you see which zone an empty Time "
+                  + "zone meant. Nothing is put beside a result that is the whole "
+                  + "payload.")
           Boolean writeZone,
       @Field(
               label = "Zone at",
