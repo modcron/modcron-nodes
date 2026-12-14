@@ -24,10 +24,18 @@ import tools.jackson.databind.JsonNode;
     category = "logic",
     icon = "adjustments-horizontal",
     description =
-        "Sets or removes values at paths in the message, adds and removes tags, and sets the"
-            + " priority, without code. Rules run in order, top to bottom. A text value may use"
-            + " {{path}} to take a value from the message. A message that cannot be changed (for"
-            + " example a path that goes past the end of an array) leaves by the error output.",
+        """
+        Sets or removes values at paths in the message, adds and removes tags, and sets the \
+        priority, without code. Rules run in order, top to bottom.
+
+        ## Input
+
+        A text value may use `{{path}}` to take a value from the message.
+
+        ## Errors
+
+        A message that cannot be changed (for example a path that goes past the end of an \
+        array) leaves by the error output.""",
     simulateSafe = true)
 public class Change implements ProcessNode<Change.Config> {
 
@@ -37,7 +45,7 @@ public class Change implements ProcessNode<Change.Config> {
               kind = FieldKind.ROWS,
               help =
                   "Path and value pairs, applied in order. Only payload, tags and priority can be"
-                      + " written. A row with no value removes the field at the path.")
+                      + " written.\n\nA row with no value removes the field at the path.")
           List<SetRule> set,
       @Field(label = "Add tags", kind = FieldKind.LIST, help = "Tags to add to the message.")
           List<String> addTags,
@@ -48,7 +56,7 @@ public class Change implements ProcessNode<Change.Config> {
           List<String> removeTags,
       @Field(
               label = "Priority",
-              help = "Set the priority, 0 to 9. 0 is the most urgent. Leave empty to keep it.")
+              help = "Set the priority, 0 to 9. 0 is the most urgent.\n\nLeave empty to keep it.")
           Integer priority) {}
 
   public record SetRule(
