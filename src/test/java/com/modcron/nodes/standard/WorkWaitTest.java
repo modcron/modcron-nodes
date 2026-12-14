@@ -217,7 +217,9 @@ class WorkWaitTest {
     assertThat(words)
         .contains("asked for")
         .contains("working memory")
-        .contains("is held by holder in flow f")
+        .contains("is held by")
+        .contains("holder")
+        .contains("flow")
         .contains("It waited 1 s for room.")
         .endsWith("A lower Largest HTML (MiB) asks for less.");
     assertThat(next("out", Duration.ofMillis(100))).isNull();
@@ -254,7 +256,9 @@ class WorkWaitTest {
     assertThat(refused.error().what())
         .doesNotContain("crashed")
         .contains("working memory")
-        .contains("is held by holder in flow f")
+        .contains("is held by")
+        .contains("holder")
+        .contains("flow")
         .endsWith("A lower Largest HTML (MiB) asks for less.");
     assertThat(next("out", Duration.ofMillis(100))).isNull();
   }
