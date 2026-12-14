@@ -39,25 +39,46 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "file-zip",
     simulateSafe = true,
     description =
-        "Packs and unpacks zip and gzip data, in memory, with no files written. 'zip' packs the"
-            + " attachments named in Files (all of them when empty), or the text at Property, into"
-            + " one zip attachment called Archive name; Compression is 0 (stored) to 9. 'unzip'"
-            + " turns a zip attachment into one attachment per entry (a folder shows only in the"
-            + " names of the entries in it: nothing is written to disk, File Write does that),"
-            + " and sets payload.entries to [{name, size, modified}]; Only entries matching is a"
-            + " glob. 'gzip' and 'gunzip' take one attachment or text and give one (a gzip of several"
-            + " members is read as one stream). Limits: at most 10,000 entries, 64 MiB for one"
-            + " entry, 32 MiB unpacked in all (Max unpacked size raises it to 256 MiB), and an"
-            + " entry may unpack to at most 100 times its packed size. A name with '..', an"
-            + " absolute path or a drive letter, and an encrypted entry (there is no password"
-            + " setting) are refused. Anything past a limit goes to the error output in words,"
-            + " naming the entry and the limit, and nothing is emitted. What is unpacked counts"
-            + " against the server's memory for messages like any attachment: a result the inboxes"
-            + " have no room for goes to the error output with the engine's words (on a small server,"
-            + " two large results at once may not both fit in the inboxes: the second is refused in"
-            + " words). It changes"
-            + " nothing outside the message, so it is safe to simulate."
-            + WorkWait.HELP)
+        """
+        Packs and unpacks zip and gzip data, in memory, with no files written.
+
+        ## What it does
+
+        - 'zip' packs the attachments named in Files (all of them when empty), or the text at \
+        Property, into one zip attachment called Archive name; Compression is 0 (stored) to 9.
+        - 'unzip' turns a zip attachment into one attachment per entry (a folder shows only in \
+        the names of the entries in it: nothing is written to disk, File Write does that), and \
+        sets `payload.entries` to `[{name, size, modified}]`; Only entries matching is a glob.
+        - 'gzip' and 'gunzip' take one attachment or text and give one (a gzip of several \
+        members is read as one stream).
+
+        ## Limits
+
+        An archive past a limit is refused, and nothing is emitted. The limits: at most 10,000 \
+        entries, 64 MiB for one entry, 32 MiB unpacked in all (Max unpacked size raises it to \
+        256 MiB), and an entry may unpack to at most 100 times its packed size.
+
+        What is unpacked counts against the server's memory for messages like any attachment: \
+        a result the inboxes have no room for goes to the error output with the engine's words \
+        (on a small server, two large results at once may not both fit in the inboxes: the \
+        second is refused in words).
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        Anything past a limit goes to the error output in words, naming the entry and the \
+        limit, and nothing is emitted.
+
+        A name with '..', an absolute path or a drive letter, and an encrypted entry (there is \
+        no password setting) are refused.
+
+        ## Good to know
+
+        It changes nothing outside the message, so it is safe to simulate.""")
 public class Zip implements ProcessNode<Zip.Config> {
   static final String ZIP_TYPE = "application/zip";
   static final String GZIP_TYPE = "application/gzip";
@@ -79,20 +100,24 @@ public class Zip implements ProcessNode<Zip.Config> {
               label = "Files",
               kind = FieldKind.LIST,
               help =
-                  "The names of the attachments to use. zip: the ones to pack; empty (the default)"
-                      + " packs all of the message's attachments (unless Property is set). The"
-                      + " others: the one attachment to read; empty takes the message's only"
-                      + " attachment, and a message with several needs its name here.")
+                  "The names of the attachments to use.\n\n"
+                  + "- zip: the ones to pack; empty (the default) packs all of the "
+                  + "message's attachments (unless Property is set).\n"
+                  + "- The others: the one attachment to read; empty takes the "
+                  + "message's only attachment, and a message with several needs its "
+                  + "name here.")
           List<String> files,
       @Field(
               label = "Property",
               kind = FieldKind.PATH,
               showWhen = "operation=zip|gzip|gunzip",
               help =
-                  "A path in the payload, such as payload.text. zip and gzip: the text there is"
-                      + " packed (as UTF-8) instead of attachments. gunzip: the result is put there"
-                      + " as text (it must be valid UTF-8) instead of as an attachment. Empty (the"
-                      + " default): attachments only.")
+                  "A path in the payload, such as payload.text.\n\n"
+                  + "- zip and gzip: the text there is packed (as UTF-8) instead of "
+                  + "attachments.\n"
+                  + "- gunzip: the result is put there as text (it must be valid "
+                  + "UTF-8) instead of as an attachment.\n\n"
+                  + "Empty (the default): attachments only.")
           String property,
       @Field(
               label = "Archive name",
@@ -122,10 +147,11 @@ public class Zip implements ProcessNode<Zip.Config> {
               kind = FieldKind.TEXT,
               showWhen = "operation=unzip",
               help =
-                  "A glob on the entry names, such as *.csv or reports/**/*.pdf. A glob without a"
-                      + " '/' matches the file name in any folder, so *.csv takes a.csv and"
-                      + " in/b.csv. Empty (the default): every entry. Entries it leaves out still"
-                      + " count against the limits.")
+                  "A glob on the entry names, such as *.csv or reports/**/*.pdf. A "
+                  + "glob without a '/' matches the file name in any folder, so "
+                  + "*.csv takes a.csv and in/b.csv.\n\n"
+                  + "Empty (the default): every entry. Entries it leaves out still "
+                  + "count against the limits.")
           String entriesMatching,
       @Field(
               label = "Max unpacked size (MiB)",
@@ -133,12 +159,15 @@ public class Zip implements ProcessNode<Zip.Config> {
               showWhen = "operation=unzip|gunzip",
               defaultValue = "32",
               help =
-                  "The most everything unpacked may add up to, in MiB: 1 to 256, default 32. An"
-                      + " archive that unpacks to more goes to the error output, naming this"
-                      + " setting. The result is held in memory: on a 128 MB server a result over"
-                      + " about 28 MiB is refused (in words), and the limit grows with the server's"
-                      + " memory. One entry may not pass 64 MiB (and a small server's memory may refuse less: the error says so), and may not unpack to more than"
-                      + " 100 times its packed size, whatever this is.")
+                  "The most everything unpacked may add up to, in MiB: 1 to 256, "
+                  + "default 32. An archive that unpacks to more goes to the error "
+                  + "output, naming this setting.\n\n"
+                  + "The result is held in memory: on a 128 MB server a result over "
+                  + "about 28 MiB is refused (in words), and the limit grows with "
+                  + "the server's memory. One entry may not pass 64 MiB (and a small "
+                  + "server's memory may refuse less: the error says so), and may "
+                  + "not unpack to more than 100 times its packed size, whatever "
+                  + "this is.")
           Integer maxUnpackedMib) {}
 
   @Override
