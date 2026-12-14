@@ -34,29 +34,61 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "code",
     simulateSafe = true,
     description =
-        "Reads XML into a value, or writes a value as XML. 'parse' reads the XML from text at"
-            + " Property (default payload) or from an attachment (File Read sends a file as one, so"
-            + " File Read → XML works with Direction parse). An element becomes a key; an element"
-            + " that repeats becomes a list; attributes become keys that start with the Attribute"
-            + " prefix (default @); the text of an element that also has attributes or child"
-            + " elements goes under the Text key (default #text). An element with only text is"
-            + " that text, and an empty one is an empty text. Values stay text: 42 is \"42\". Names"
-            + " are kept as written, prefix and all (ns:tag); Strip namespaces drops the prefixes"
-            + " and the xmlns attributes. 'build' turns a value into XML by the same conventions;"
-            + " an object with one key uses it as the root element, and anything else is put under"
-            + " Root element. 'auto' parses text (or the attachment named in Attachment name) and"
-            + " builds everything else. The result is written at Result path, or back at Property."
-            + " Only the JDK's XML parser is used, and a document with a DOCTYPE is refused, so"
-            + " nothing is loaded from a file or an address. A document is read to at most 16 MiB,"
-            + " 500 levels deep and 1,000,000 elements. Goes to the error output in words, with the"
-            + " message unchanged: no text or attachment to read; XML that is not well-formed (with"
-            + " its line and column); a DOCTYPE; a document over the size, depth or element limit;"
-            + " a value that cannot be written (a key that is not an XML name, a list in a list, a"
-            + " character XML cannot hold, a list at the top); no working memory for the document (the"
-            + " document is counted first, and the server reserves about 7 to 17 times its size for records of a"
-            + " few fields, up to about 50 times for many small elements, and says who holds the memory). It is"
-            + " safe to simulate."
-            + WorkWait.HELP)
+        """
+        Reads XML into a value, or writes a value as XML. 'parse' reads the XML from text at \
+        Property (default payload) or from an attachment (File Read sends a file as one, so \
+        File Read → XML works with Direction parse); 'build' turns a value into XML; 'auto' \
+        does the one that fits.
+
+        ## What it does
+
+        - 'parse' follows these conventions: an element becomes a key; an element that repeats \
+        becomes a list; attributes become keys that start with the Attribute prefix (default \
+        @); the text of an element that also has attributes or child elements goes under the \
+        Text key (default #text). An element with only text is that text, and an empty one is \
+        an empty text.
+        - Values stay text: 42 is "42".
+        - Names are kept as written, prefix and all (ns:tag); Strip namespaces drops the \
+        prefixes and the xmlns attributes.
+        - 'build' turns a value into XML by the same conventions; an object with one key uses \
+        it as the root element, and anything else is put under Root element.
+        - 'auto' parses text (or the attachment named in Attachment name) and builds \
+        everything else.
+
+        The result is written at Result path, or back at Property.
+
+        ## Limits
+
+        A document over 16 MB, 500 levels or 1,000,000 elements is refused. A document is read \
+        to at most 16 MB, 500 levels deep and 1,000,000 elements.
+
+        The server reserves about 7 to 17 times the document's size in working memory for \
+        records of a few fields, up to about 50 times for many small elements, and says who \
+        holds the memory. The document is counted first.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        Goes to the error output in words, with the message unchanged:
+
+        - no text or attachment to read;
+        - XML that is not well-formed (with its line and column);
+        - a DOCTYPE;
+        - a document over the size, depth or element limit;
+        - a value that cannot be written (a key that is not an XML name, a list in a list, a \
+        character XML cannot hold, a list at the top);
+        - no working memory for the document.
+
+        ## Good to know
+
+        Only the JDK's XML parser is used, and a document with a DOCTYPE is refused, so \
+        nothing is loaded from a file or an address.
+
+        It is safe to simulate.""")
 public class Xml implements ProcessNode<Xml.Config> {
   static final String DEFAULT_ATTRIBUTE_PREFIX = "@";
   static final String DEFAULT_TEXT_KEY = "#text";
