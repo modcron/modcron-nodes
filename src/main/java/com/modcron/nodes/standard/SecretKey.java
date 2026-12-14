@@ -21,11 +21,16 @@ import java.util.Base64;
     name = "Secret key",
     icon = "key",
     description =
-        "A secret for signing and checking: a shared secret (text or base64) for HMAC and HS256,"
-            + " HS384 and HS512 tokens, or a PEM private or public key for RS256 and ES256"
-            + " tokens. The secret is kept in the server's encrypted secrets file. It is never shown again after"
-            + " saving, and never appears in the configuration, an error, a log or a preview. To"
-            + " change it, enter a new one.")
+        """
+        A secret for signing and checking: a shared secret (text or base64) for HMAC and \
+        HS256, HS384 and HS512 tokens, or a PEM private or public key for RS256 and ES256 \
+        tokens.
+
+        ## Good to know
+
+        The secret is kept in the server's encrypted secrets file. It is never shown again \
+        after saving, and never appears in the configuration, an error, a log or a preview. To \
+        change it, enter a new one.""")
 public record SecretKey(
     @Field(
             label = "Kind",
@@ -33,13 +38,14 @@ public record SecretKey(
             options = {"text", "base64", "pem"},
             defaultValue = "\"text\"",
             help =
-                "What the secret is. text: a shared secret written as text (used as its UTF-8"
-                    + " bytes). base64: a shared secret of arbitrary bytes, in base64 (the"
-                    + " base64url alphabet and missing padding are accepted). pem: a PEM key,"
-                    + " for RS256 and ES256: a private key (-----BEGIN PRIVATE KEY----- or"
-                    + " -----BEGIN RSA PRIVATE KEY-----) to sign and a public key"
-                    + " (-----BEGIN PUBLIC KEY----- or -----BEGIN RSA PUBLIC KEY-----) to check"
-                    + " tokens. Encrypted keys are not supported.")
+                "What the secret is.\n\n"
+                + "- text: a shared secret written as text (used as its UTF-8 bytes).\n"
+                + "- base64: a shared secret of arbitrary bytes, in base64 (the "
+                + "base64url alphabet and missing padding are accepted).\n"
+                + "- pem: a PEM key, for RS256 and ES256: a private key (-----BEGIN "
+                + "PRIVATE KEY----- or -----BEGIN RSA PRIVATE KEY-----) to sign and "
+                + "a public key (-----BEGIN PUBLIC KEY----- or -----BEGIN RSA PUBLIC "
+                + "KEY-----) to check tokens. Encrypted keys are not supported.")
         String kind,
     @Field(
             label = "Secret",
