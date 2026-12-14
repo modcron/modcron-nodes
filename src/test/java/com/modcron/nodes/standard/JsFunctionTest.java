@@ -120,6 +120,36 @@ class JsFunctionTest {
   }
 
   @Test
+  void aThousandPairsToTwoOutputsAreSentOnAsTheFlowBehindHasRoomInTheOrderReturned()
+      throws Exception {
+    var config =
+        new JsFunction.Config(
+            "var r = []; for (var i = 0; i < 1000; i++) {"
+                + " r.push([i % 3 == 0 ? 'two' : 'one', {payload: i}]); } return r;",
+            null,
+            List.of("one", "two"),
+            JsTestLimits.GENEROUS_MILLIS);
+    Outputs o = node.onMessage(TestMessage.of("{}"), new TestHost<>(config));
+    assertThat(o.isAsRoomAllows()).isTrue();
+    assertThat(o.emissions()).hasSize(1000);
+    for (int i = 0; i < 1000; i++) {
+      assertThat(o.emissions().get(i).output()).isEqualTo(i % 3 == 0 ? "two" : "one");
+      assertThat(o.emissions().get(i).message().payload().asInt()).isEqualTo(i);
+    }
+  }
+
+  @Test
+  void aSingleReturnedMessageAndAnEmptyArrayAreNotSentOnAsTheFlowBehindHasRoom()
+      throws Exception {
+    Outputs one = run("return message;", "{}");
+    assertThat(one.isAsRoomAllows()).isFalse();
+    assertThat(one.emissions()).hasSize(1);
+    Outputs none = run("return [null];", "{}");
+    assertThat(none.isAsRoomAllows()).isFalse();
+    assertThat(none.emissions()).isEmpty();
+  }
+
+  @Test
   void seesHistoryAndLogs() throws Exception {
     var hop =
         new Hop(

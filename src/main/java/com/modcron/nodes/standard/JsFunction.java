@@ -2210,8 +2210,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   private static Outputs toOutputs(
       Message in, JsonNode returned, List<String> outputNames, Restorer restorer) throws NodeError {
     if (returned.isArray()) {
-      Outputs out = Outputs.none();
-      boolean first = true;
+      List<Outputs.Emission> emissions = new ArrayList<>();
       for (JsonNode pair : returned) {
         if (pair.isNull()) {
           continue;
@@ -2226,11 +2225,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           throw new NodeError(
               "There is no output named '" + name + "'; outputs are " + outputNames);
         }
-        Message m = toMessage(in, pair.get(1), restorer);
-        out = first ? Outputs.to(name, m) : out.and(name, m);
-        first = false;
+        emissions.add(new Outputs.Emission(name, toMessage(in, pair.get(1), restorer)));
       }
-      return out;
+      return emissions.isEmpty() ? Outputs.none() : Outputs.toAllAsRoomAllows(emissions);
     }
     if (returned.isObject()) {
       String name = outputNames.getFirst();
