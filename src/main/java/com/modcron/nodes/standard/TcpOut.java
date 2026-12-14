@@ -24,26 +24,48 @@ import java.util.List;
     icon = "plug-connected",
     simulateSafe = true,
     description =
-        "Sends the data of a message to a device over TCP, then passes the message on by 'out'"
-            + " unchanged. The data is the value at Send: text in Encoding, or the raw bytes of an"
-            + " attachment or of {bytes: base64}. The framing adds its own end (a line end, the"
-            + " delimiter or the length in front). It only writes: nothing is read back (use TCP"
-            + " Request for a question and its answer). One connection per node is kept open between"
-            + " messages and made again on the next message after it is lost (or after each message,"
-            + " if so set). Before a message that follows a pause of 0.2 seconds or more the node looks at the"
-            + " kept connection and connects again if the device has closed it. The look sees"
-            + " nothing once the device has sent this node any data (this node reads none; use TCP"
-            + " Request for a device that answers). That narrows the gap but does not close"
-            + " it: TCP only tells a sender that the device closed its end when a message is written"
-            + " after it, so a message written just after the device closed can still be reported"
-            + " sent and never arrive, and none is sent again. Where each message must"
-            + " be known to have arrived, set it to close after each message, or ask with TCP"
-            + " Request. These go to the error output with the message unchanged: a refused or"
-            + " lost connection, a name that does not resolve, a time limit passed, TLS that does"
-            + " not trust the device's certificate (in words naming both ways out), data larger than the largest frame or not fitting the framing,"
-            + " a missing value or attachment, and a connection the server has no room for. When"
-            + " simulated it connects to nothing and sends nothing: it logs the device, TLS, the framing and"
-            + " the first 200 bytes it would send, so this node is safe to simulate.")
+        """
+        Sends the data of a message to a device over TCP, then passes the message on by 'out' \
+        unchanged. The data is the value at Send: text in Encoding, or the raw bytes of an \
+        attachment or of `{bytes: base64}`. The framing adds its own end (a line end, the \
+        delimiter or the length in front).
+
+        ## What it does
+
+        It only writes: nothing is read back (use TCP Request for a question and its answer).
+
+        One connection per node is kept open between messages and made again on the next \
+        message after it is lost (or after each message, if so set). Before a message that \
+        follows a pause of 0.2 seconds or more the node looks at the kept connection and \
+        connects again if the device has closed it. The look sees nothing once the device has \
+        sent this node any data (this node reads none; use TCP Request for a device that \
+        answers).
+
+        ## Limits
+
+        A message written just after the device closed can be reported sent and never arrive, \
+        and none is sent again. The look narrows the gap but does not close it: TCP only tells \
+        a sender that the device closed its end when a message is written after it.
+
+        Where each message must be known to have arrived, set it to close after each message, \
+        or ask with TCP Request.
+
+        ## Errors
+
+        These go to the error output with the message unchanged:
+
+        - a refused or lost connection;
+        - a name that does not resolve;
+        - a time limit passed;
+        - TLS that does not trust the device's certificate (in words naming both ways out);
+        - data larger than the largest frame or not fitting the framing;
+        - a missing value or attachment;
+        - a connection the server has no room for.
+
+        ## Good to know
+
+        When simulated it connects to nothing and sends nothing: it logs the device, TLS, the \
+        framing and the first 200 bytes it would send, so this node is safe to simulate.""")
 public class TcpOut implements ProcessNode<TcpOut.Config> {
 
   public record Config(
