@@ -44,6 +44,7 @@ public final class TextSmallHeapMain {
   static final String AGE_SECRET = Age.newSecretKey();
 
   public static void main(String[] args) throws Exception {
+    ForkedWait.shorten();
     ServerJvm.requireImageCollector();
     try {
       System.out.println(run(args[0], args[1], (long) (Double.parseDouble(args[2]) * (1 << 20))));

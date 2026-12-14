@@ -23,6 +23,7 @@ public final class SignSmallHeapMain {
   static final Map<String, Object> SIGN = Map.of("signingKey", "ed", "input", "attachment");
 
   public static void main(String[] args) throws Exception {
+    ForkedWait.shorten();
     try {
       byte[] data = random(16 << 20);
       switch (args[0]) {

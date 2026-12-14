@@ -29,6 +29,7 @@ public final class EncryptSmallHeapMain {
   static final String SECRET = Age.newSecretKey();
 
   public static void main(String[] args) throws Exception {
+    ForkedWait.shorten();
     try {
       switch (args[0]) {
         case "encrypt" -> System.out.println(one(Map.of("keyPair", "mine"), "in.bin", random(16 << 20)));

@@ -64,6 +64,7 @@ public final class HeldResultSmallHeapMain {
   }
 
   public static void main(String[] args) throws Exception {
+    ForkedWait.shorten();
     String mode = args[0];
     Path area = Files.createTempDirectory("held-result");
     try {
