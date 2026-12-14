@@ -44,28 +44,69 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "code",
     simulateSafe = true,
     description =
-        "Parses HTML it is given and pulls data out with CSS selectors. It never fetches: HTTP"
-            + " Request does that (its answer's HTML is at payload.body), and File Read sends a file"
-            + " as an attachment. The HTML is read from the text at Property (default payload) or"
-            + " from an attachment, as text only: no script runs and nothing is loaded. Each"
-            + " extraction row has a name, a CSS selector (jsoup's syntax), what to take (text,"
-            + " html, outer-html, attribute <name> such as attribute href, or count) and whether to"
-            + " take the first match or all of them as a list. The result is an object with a key for"
-            + " each row, written at Result path (default payload). A row that matches nothing gives"
-            + " null (an empty list for all matches, 0 for count). Base URL, with attribute abs:href,"
-            + " gives absolute addresses. Text is whitespace-normalised unless Keep whitespace is on."
-            + " Split on is a selector: each element it matches becomes its own message, carrying the"
-            + " extractions run inside that element, marked as Split marks its parts so Join can put"
-            + " them back. Encoding is read from the attachment's content type or the page's meta"
-            + " charset, else UTF-8. Goes to the error output in words, with the message unchanged:"
-            + " no HTML at Property; HTML over the size limit (2 MiB by default, at most 64 MiB); HTML nested"
-            + " deeper than 500 levels; a selector matching more than 100,000 elements; Split on"
-            + " matching more than Most messages (1,000 by default), when nothing is sent; a row marked"
-            + " Required that matches nothing, naming its selector; values that would come to more than 32 MiB,"
-            + " counted before each is built, naming the selector; no working memory for the page"
-            + " (the server reserves for its tags first, about 2 to 15 times its size, and says who is using the"
-            + " memory). It is safe to simulate."
-            + WorkWait.HELP)
+        """
+        Parses HTML it is given and pulls data out with CSS selectors. It never fetches: HTTP \
+        Request does that (its answer's HTML is at `payload.body`), and File Read sends a file \
+        as an attachment.
+
+        ## Input
+
+        The HTML is read from the text at Property (default payload) or from an attachment, as \
+        text only: no script runs and nothing is loaded.
+
+        Each extraction row has a name, a CSS selector (jsoup's syntax), what to take (text, \
+        html, outer-html, attribute <name> such as attribute href, or count) and whether to \
+        take the first match or all of them as a list.
+
+        Encoding is read from the attachment's content type or the page's meta charset, else \
+        UTF-8.
+
+        ## Output
+
+        The result is an object with a key for each row, written at Result path (default \
+        payload). A row that matches nothing gives null (an empty list for all matches, 0 for \
+        count).
+
+        Base URL, with attribute abs:href, gives absolute addresses. Text is \
+        whitespace-normalised unless Keep whitespace is on.
+
+        Split on is a selector: each element it matches becomes its own message, carrying the \
+        extractions run inside that element, marked as Split marks its parts so Join can put \
+        them back.
+
+        ## Limits
+
+        A page over 2 MB (the default; at most 64 MB) is refused. The server reserves \
+        working memory for the page's tags first, about 2 to 15 times its size, and says who \
+        is using the memory.
+
+        Other limits: HTML nested deeper than 500 levels, a selector matching more than \
+        100,000 elements, Split on matching more than Most messages (1,000 by default), and \
+        values that would come to more than 32 MiB.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        Goes to the error output in words, with the message unchanged:
+
+        - no HTML at Property;
+        - HTML over the size limit (2 MiB by default, at most 64 MiB);
+        - HTML nested deeper than 500 levels;
+        - a selector matching more than 100,000 elements;
+        - Split on matching more than Most messages (1,000 by default), when nothing is sent;
+        - a row marked Required that matches nothing, naming its selector;
+        - values that would come to more than 32 MiB, counted before each is built, naming the \
+        selector;
+        - no working memory for the page (the server reserves for its tags first, about 2 to \
+        15 times its size, and says who is using the memory).
+
+        ## Good to know
+
+        It is safe to simulate.""")
 public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
   /**
    * The default largest HTML, in MiB. At the smallest server (128 MB) a page of this size of table
@@ -139,9 +180,10 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
               kind = FieldKind.TEXT,
               defaultValue = "\"auto\"",
               help =
-                  "For an attachment: auto takes it from the attachment's content type, or the"
-                      + " page's meta charset, else UTF-8. Or a name such as UTF-8, Windows-1252,"
-                      + " ISO-8859-1 or Shift_JIS. Text already is text: this does not apply to it.")
+                  "For an attachment: auto takes it from the attachment's content "
+                  + "type, or the page's meta charset, else UTF-8. Or a name such as "
+                  + "UTF-8, Windows-1252, ISO-8859-1 or Shift_JIS.\n\n"
+                  + "Text already is text: this does not apply to it.")
           String encoding,
       @Field(
               label = "Extractions",
@@ -197,11 +239,12 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "2",
               help =
-                  "The most HTML read, 1 to 64 MiB (2 by default, which a server with 128 MB can"
-                      + " read; a larger server may set it higher). Needs about 15 times the page's"
-                      + " size in working memory. While it is processing, the server's working memory"
-                      + " is reserved for the page's tree, 2 to 15 times its size by how many tags it"
-                      + " has, so a small server refuses a large page in words.")
+                  "The most HTML read, 1 to 64 MiB (2 by default, which a server "
+                  + "with 128 MB can read; a larger server may set it higher). Needs "
+                  + "about 15 times the page's size in working memory.\n\n"
+                  + "While it is processing, the server's working memory is reserved "
+                  + "for the page's tree, 2 to 15 times its size by how many tags it "
+                  + "has, so a small server refuses a large page in words.")
           Integer maxMib) {}
 
   public record Extraction(
