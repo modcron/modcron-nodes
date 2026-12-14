@@ -34,21 +34,37 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "radar",
     simulateSafe = false,
     description =
-        "Sends ICMP echo requests (ping) to a host and writes what came back to the result path:"
-            + " host, address, method, reachable, transmitted, received, lossPercent, replies"
-            + " (each round-trip time in milliseconds) and rttMin, rttAvg, rttMax, rttMdev"
-            + " (milliseconds, absent when nothing came back). Java cannot send ICMP without"
-            + " privileges, so the node runs the system's ping command (never through a shell;"
-            + " the host is looked up first and only its address is passed on) and reads its"
-            + " report; 'method' says 'system-ping'. Where there is no usable ping command it"
-            + " falls back to Java's InetAddress.isReachable and 'method' says"
-            + " 'java-isreachable': that sends ICMP only if the server has the privilege, and"
-            + " otherwise tries a TCP connection to port 7, so it is a weaker test, and its times"
-            + " include the node's own overhead. A host that does not answer is a normal result"
-            + " (reachable false, 100% loss) and leaves by 'out', unless 'Treat no reply as an"
-            + " error' is on. A host name that cannot be looked up, a bad count or an interrupted"
-            + " ping go to the error output with the message unchanged. The pings really are sent"
-            + " even when simulated, so this node is not safe to simulate.")
+        """
+        Sends ICMP echo requests (ping) to a host and writes what came back to the result \
+        path. A host that does not answer is a normal result (reachable false, 100% loss).
+
+        ## Output
+
+        The result has `host`, `address`, `method`, `reachable`, `transmitted`, `received`, \
+        `lossPercent`, `replies` (each round-trip time in milliseconds) and `rttMin`, \
+        `rttAvg`, `rttMax`, `rttMdev` (milliseconds, absent when nothing came back).
+
+        A host that does not answer leaves by 'out', unless 'Treat no reply as an error' is on.
+
+        ## What it does
+
+        Java cannot send ICMP without privileges, so the node runs the system's ping command \
+        (never through a shell; the host is looked up first and only its address is passed on) \
+        and reads its report; 'method' says 'system-ping'.
+
+        Where there is no usable ping command it falls back to Java's InetAddress.isReachable \
+        and 'method' says 'java-isreachable': that sends ICMP only if the server has the \
+        privilege, and otherwise tries a TCP connection to port 7, so it is a weaker test, and \
+        its times include the node's own overhead.
+
+        ## Errors
+
+        A host name that cannot be looked up, a bad count or an interrupted ping go to the \
+        error output with the message unchanged.
+
+        ## Good to know
+
+        The pings really are sent even when simulated, so this node is not safe to simulate.""")
 public class Ping implements ProcessNode<Ping.Config> {
 
   public record Config(
