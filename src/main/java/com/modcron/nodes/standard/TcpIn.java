@@ -34,28 +34,48 @@ import tools.jackson.databind.node.ObjectNode;
     outputsNote =
         "'out' for each frame received, plus 'opened' and 'closed' when Report connections is on.",
     description =
-        "Receives frames over TCP on a socket the server's operator has named, and sends each one"
-            + " into the flow by 'out'. You pick the socket; the operator chose its port, which"
-            + " devices and flows then use, and which namespaces may listen on it. One node at a"
-            + " time listens on a socket. The stream of each connection is cut into frames as"
-            + " Framing says (lines, delimiter, fixed length, length prefix or whatever arrives),"
-            + " and each frame is one message with the payload {payload, peer: {address, port},"
-            + " connection, sequence}: payload is the frame as text in Encoding, or, if As bytes is"
-            + " on, an attachment named payload (and the payload has size instead of the text)."
-            + " connection names the connection the frame came in on; sequence counts the frames"
-            + " of that connection from 1. The message is tagged tcp-in. When the flow cannot take"
-            + " more, the node stops reading that connection until it can: the sender is slowed"
-            + " and nothing is lost. Bytes that do not fit Encoding are replaced by \uFFFD and"
-            + " logged. The largest frame is Max frame size (64 KiB by"
-            + " default): a sender that sends more without ending a frame is cut off and its"
-            + " connection closed. How many connections may be open at once is Max connections (16"
-            + " by default): one past it is closed as soon as it is accepted and counted, and the"
-            + " server's status shows the count. These two settings and Idle close can only"
-            + " tighten what the socket's own settings (the operator's) allow. A connection stays"
-            + " open until the sender closes it, has been silent for Idle close (5 minutes by"
-            + " default) or the node stops; when"
-            + " the node stops, is disabled or is replaced (as in a deploy), all its connections"
-            + " close. A simulated run does not run a trigger: nothing is listened on.")
+        """
+        Receives frames over TCP on a socket the server's operator has named, and sends each \
+        one into the flow by 'out'. You pick the socket; the operator chose its port, which \
+        devices and flows then use, and which namespaces may listen on it. One node at a time \
+        listens on a socket.
+
+        ## What it does
+
+        The stream of each connection is cut into frames as Framing says (lines, delimiter, \
+        fixed length, length prefix or whatever arrives), and each frame is one message.
+
+        A connection stays open until the sender closes it, has been silent for Idle close (5 \
+        minutes by default) or the node stops; when the node stops, is disabled or is replaced \
+        (as in a deploy), all its connections close.
+
+        When the flow cannot take more, the node stops reading that connection until it can: \
+        the sender is slowed and nothing is lost.
+
+        ## Output
+
+        The payload is `{payload, peer: {address, port}, connection, sequence}`: payload is \
+        the frame as text in Encoding, or, if As bytes is on, an attachment named payload (and \
+        the payload has size instead of the text). connection names the connection the frame \
+        came in on; sequence counts the frames of that connection from 1. The message is \
+        tagged `tcp-in`.
+
+        Bytes that do not fit Encoding are replaced by � and logged.
+
+        ## Limits
+
+        - The largest frame is Max frame size (64 KiB by default): a sender that sends more \
+        without ending a frame is cut off and its connection closed.
+        - How many connections may be open at once is Max connections (16 by default): one \
+        past it is closed as soon as it is accepted and counted, and the server's status shows \
+        the count.
+
+        These two settings and Idle close can only tighten what the socket's own settings (the \
+        operator's) allow.
+
+        ## Good to know
+
+        A simulated run does not run a trigger: nothing is listened on.""")
 public class TcpIn implements TriggerNode<TcpIn.Config> {
 
   /** The tag on every message. */
@@ -82,22 +102,29 @@ public class TcpIn implements TriggerNode<TcpIn.Config> {
               options = {"lines", "delimiter", "fixed length", "length prefix", "whatever arrives"},
               defaultValue = "\"lines\"",
               help =
-                  "How each connection's stream is cut into frames. lines: each line is a frame (LF"
-                      + " ends it; a CR before it is dropped). delimiter: frames ending in chosen"
-                      + " bytes, such as hex 03 (ETX). fixed length: every frame the same size."
-                      + " length prefix: each frame starts with its length in 1, 2 or 4 bytes"
-                      + " (big-endian). whatever arrives: for a stream with no framing of its own,"
-                      + " one frame is a burst of bytes, ended when the sender has been quiet for"
-                      + " Quiet time. The frame never includes the framing's own end or length.")
+                  "How each connection's stream is cut into frames. The frame "
+                  + "never includes the framing's own end or length.\n\n"
+                  + "- lines: each line is a frame (LF ends it; a CR before it is "
+                  + "dropped).\n"
+                  + "- delimiter: frames ending in chosen bytes, such as hex 03 "
+                  + "(ETX).\n"
+                  + "- fixed length: every frame the same size.\n"
+                  + "- length prefix: each frame starts with its length in 1, 2 or 4 "
+                  + "bytes (big-endian).\n"
+                  + "- whatever arrives: for a stream with no framing of its own, "
+                  + "one frame is a burst of bytes, ended when the sender has been "
+                  + "quiet for Quiet time.")
           String framing,
       @Field(
               label = "Delimiter",
               kind = FieldKind.TEXT,
               showWhen = "framing=delimiter",
               help =
-                  "The bytes that end a frame, for example ETX. As text: \\r, \\n, \\t, \\0 and"
-                      + " \\\\ stand for themselves, and the text is encoded in Encoding. As hex:"
-                      + " pairs of digits, such as 03 or 0d 0a. Not part of the frame.")
+                  "The bytes that end a frame, for example ETX. Not part of the "
+                  + "frame.\n\n"
+                  + "As text: \\r, \\n, \\t, \\0 and \\\\ stand for themselves, and the "
+                  + "text is encoded in Encoding. As hex: pairs of digits, such as "
+                  + "03 or 0d 0a.")
           String delimiter,
       @Field(
               label = "Delimiter is",
@@ -168,26 +195,28 @@ public class TcpIn implements TriggerNode<TcpIn.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "64",
               help =
-                  "The largest frame, in KiB: 64 by default. A sender that sends more without"
-                      + " ending a frame is cut off, its connection closed, counted and said in the"
-                      + " node's log. This can only tighten the socket's own limit (the operator's"
-                      + " max-frame-bytes for it, 64 KiB unless raised, at most 1 MiB), never raise"
-                      + " it: a value above it stops the node from starting, and the message says"
-                      + " what the socket allows.")
+                  "The largest frame, in KiB: 64 by default. A sender that sends "
+                  + "more without ending a frame is cut off, its connection closed, "
+                  + "counted and said in the node's log.\n\n"
+                  + "This can only tighten the socket's own limit (the operator's "
+                  + "max-frame-bytes for it, 64 KiB unless raised, at most 1 MiB), "
+                  + "never raise it: a value above it stops the node from starting, "
+                  + "and the message says what the socket allows.")
           Integer maxFrameKib,
       @Field(
               label = "Max connections",
               kind = FieldKind.NUMBER,
               defaultValue = "16",
               help =
-                  "The most connections open at once on this node: 16 by default. One past it is"
-                      + " closed as soon as it is accepted and counted, and the server's status"
-                      + " shows the count. This can only tighten the socket's own limit (the"
-                      + " operator's max-connections for it, 100 unless changed), and the server"
-                      + " may refuse a connection sooner when its memory for connections has run"
-                      + " out, each open connection being charged 32 KiB and the frame size. A"
-                      + " value above the socket's stops the node from starting, and the message"
-                      + " says what the socket allows.")
+                  "The most connections open at once on this node: 16 by default. "
+                  + "One past it is closed as soon as it is accepted and counted, "
+                  + "and the server's status shows the count.\n\n"
+                  + "This can only tighten the socket's own limit (the operator's "
+                  + "max-connections for it, 100 unless changed), and the server may "
+                  + "refuse a connection sooner when its memory for connections has "
+                  + "run out, each open connection being charged 32 KiB and the "
+                  + "frame size. A value above the socket's stops the node from "
+                  + "starting, and the message says what the socket allows.")
           Integer maxConnections,
       @Field(
               label = "Idle close (minutes)",
