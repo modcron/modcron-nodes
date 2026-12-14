@@ -30,28 +30,58 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "file-code",
     simulateSafe = true,
     description =
-        "Reads YAML (version 1.2) into a value, or writes a value as YAML. 'parse' reads the YAML"
-            + " from text at Property (default payload) or from an attachment (File Read sends a"
-            + " file as one, so File Read → YAML works with Direction parse). The result is made"
-            + " of objects, lists, text, numbers, booleans and null: a tag that would build"
-            + " anything else (!!binary, !!timestamp, a class name) is refused, and nothing is run"
-            + " or loaded. Keys that are numbers or booleans become text. Anchors and aliases are"
-            + " expanded. A file of several documents (separated by ---) is read as a list when"
-            + " Multiple documents is on, and refused when it is off. 'build' writes the value in"
-            + " block style with the Indent set; with Multiple documents on, each item of a list"
-            + " is a document. 'auto' parses text (or the attachment named in Attachment name) and"
-            + " builds everything else. The result is written at Result path, or back at"
-            + " Property. A document is read to at most 16 MiB, 500 levels deep and 1,000,000"
-            + " nodes after its aliases are expanded, and with at most 50 aliases of lists or"
-            + " maps. Goes to the error output in words, with the message unchanged: no text or"
-            + " attachment to read; YAML that is not valid (with its line and column); a tag"
-            + " that is refused; a key twice in one map; more than one document with Multiple"
-            + " documents off; a document over the size, depth, node or alias limit; a value that"
-            + " is too deep or too large to write. A document is read into memory the server must give"
-            + " first, counted from the document: about 11 to 19 times its size for records of a few fields, up"
-            + " to about 70 times for many small or nested maps. When it cannot, the message goes to the error output"
-            + " in the server's words. It is safe to simulate."
-            + WorkWait.HELP)
+        """
+        Reads YAML (version 1.2) into a value, or writes a value as YAML. 'parse' reads the \
+        YAML from text at Property (default payload) or from an attachment (File Read sends a \
+        file as one, so File Read → YAML works with Direction parse); 'build' writes a value \
+        as YAML; 'auto' does the one that fits.
+
+        ## What it does
+
+        - 'parse': the result is made of objects, lists, text, numbers, booleans and null: a \
+        tag that would build anything else (!!binary, !!timestamp, a class name) is refused, \
+        and nothing is run or loaded. Keys that are numbers or booleans become text. Anchors \
+        and aliases are expanded.
+        - A file of several documents (separated by ---) is read as a list when Multiple \
+        documents is on, and refused when it is off.
+        - 'build' writes the value in block style with the Indent set; with Multiple documents \
+        on, each item of a list is a document.
+        - 'auto' parses text (or the attachment named in Attachment name) and builds \
+        everything else.
+
+        The result is written at Result path, or back at Property.
+
+        ## Limits
+
+        A document over 16 MB, 500 levels, 1,000,000 nodes or 50 aliases is refused. A \
+        document is read to at most 16 MB, 500 levels deep and 1,000,000 nodes after its \
+        aliases are expanded, and with at most 50 aliases of lists or maps.
+
+        A document is read into memory the server must give first, counted from the document: \
+        about 11 to 19 times its size for records of a few fields, up to about 70 times for \
+        many small or nested maps. When it cannot, the message goes to the error output in the \
+        server's words.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        Goes to the error output in words, with the message unchanged:
+
+        - no text or attachment to read;
+        - YAML that is not valid (with its line and column);
+        - a tag that is refused;
+        - a key twice in one map;
+        - more than one document with Multiple documents off;
+        - a document over the size, depth, node or alias limit;
+        - a value that is too deep or too large to write.
+
+        ## Good to know
+
+        It is safe to simulate.""")
 public class Yaml implements ProcessNode<Yaml.Config> {
   static final int DEFAULT_INDENT = 2;
 
