@@ -39,34 +39,67 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "list-details",
     simulateSafe = true,
     description =
-        "Works on the list at List (payload by default) and writes the result at Result path (the"
-            + " same place if empty); one message leaves by 'out'. Operations: sort (by a field of"
-            + " each element, or the element itself, ascending or descending, with an optional"
-            + " second field; stable, so equal elements keep their order), limit (keep the first or"
-            + " last Count elements: 'keep the newest 10' is sort by time descending, then limit"
-            + " 10), remove duplicates (compare whole elements or chosen fields; the first of each"
-            + " is kept; the number removed can be written at Count path), aggregate (one list per"
-            + " field: Fields customer.name and total give {\"customer.name\": [...], \"total\":"
-            + " [...]}, a list for each field, in the order of the elements) and summarize (count,"
-            + " count unique, sum, average, min, max or concatenate of fields, for the whole list"
-            + " or for each value of Group by). To make one list of many messages use Batch or"
-            + " Join; this node works on a list a message already holds."
-            + Lists.ORDER_HELP
-            + " Goes to the error output in words, with the message unchanged: List is not in the"
-            + " message or is not a list (the words name the path and what was found); a field"
-            + " that is not valid; sum or average of a value that is not a number (naming the"
-            + " field and the element); a result over 1,000,000 elements or a concatenated text"
-            + " over 1 MiB; a Result path or Count path that cannot be written; no working memory"
-            + " for the result (in the server's words). The server reserves working memory for the"
-            + " result before it is built; summarize with Group by asks for the result's memory"
-            + " once the groups are counted, and is refused in words if there is none then. On the"
-            + " smallest server (128 MB) a list of about "
+        """
+        Works on the list at List (payload by default) and writes the result at Result path \
+        (the same place if empty); one message leaves by 'out'. To make one list of many \
+        messages use Batch or Join; this node works on a list a message already holds.
+
+        ## What it does
+
+        Operations:
+
+        - sort: by a field of each element, or the element itself, ascending or descending, \
+        with an optional second field; stable, so equal elements keep their order.
+        - limit: keep the first or last Count elements: 'keep the newest 10' is sort by time \
+        descending, then limit 10.
+        - remove duplicates: compare whole elements or chosen fields; the first of each is \
+        kept; the number removed can be written at Count path.
+        - aggregate: one list per field: Fields `customer.name` and `total` give \
+        `{"customer.name": [...], "total": [...]}`, a list for each field, in the order of the \
+        elements.
+        - summarize: count, count unique, sum, average, min, max or concatenate of fields, for \
+        the whole list or for each value of Group by.
+
+        Values of different kinds sort numbers first, then text, then true/false, then lists \
+        and objects (which keep their order among themselves); a missing field or null always \
+        comes last, in either order. Text sorts by character code, not by language, so "B" \
+        sorts before "a" and "Z" before "a". Numbers are equal when their values are (1 and \
+        1.0).
+
+        ## Limits
+
+        A result over 1,000,000 elements or a concatenated text over 1 MB is refused. The \
+        server reserves working memory for the result before it is built; summarize with Group \
+        by asks for the result's memory once the groups are counted, and is refused in words \
+        if there is none then.
+
+        On the smallest server (128 MB) a list of about\s"""
             + ListNode.SMALLEST_RECORDS_TEXT
-            + " small records (about half a MiB as JSON) is worked on, also two arriving together"
-            + " (one may wait for the other's working memory); a longer list may wait for working"
-            + " memory or be refused it."
-            + WorkWait.HELP
-            + " It changes only the message, so it is safe to simulate.")
+            + """
+        \040small records (about half a MB as JSON) is worked on, also two arriving together \
+        (one may wait for the other's working memory); a longer list may wait for working \
+        memory or be refused it.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        Goes to the error output in words, with the message unchanged:
+
+        - List is not in the message or is not a list (the words name the path and what was \
+        found);
+        - a field that is not valid;
+        - sum or average of a value that is not a number (naming the field and the element);
+        - a result over 1,000,000 elements or a concatenated text over 1 MB;
+        - a Result path or Count path that cannot be written;
+        - no working memory for the result (in the server's words).
+
+        ## Good to know
+
+        It changes only the message, so it is safe to simulate.""")
 public class ListNode implements ProcessNode<ListNode.Config> {
   static final String SORT = "sort";
   static final String LIMIT = "limit";
@@ -108,10 +141,14 @@ public class ListNode implements ProcessNode<ListNode.Config> {
               options = {SORT, LIMIT, REMOVE_DUPLICATES, AGGREGATE, SUMMARIZE},
               defaultValue = "\"" + SORT + "\"",
               help =
-                  "sort: put the elements in order. limit: keep the first or last few."
-                      + " remove-duplicates: keep the first of each element that is the same."
-                      + " aggregate: one list per field. summarize: count, sum, average and more,"
-                      + " for the whole list or per group.")
+                  "What to do with the list.\n\n"
+                  + "- sort: put the elements in order.\n"
+                  + "- limit: keep the first or last few.\n"
+                  + "- remove-duplicates: keep the first of each element that is the "
+                  + "same.\n"
+                  + "- aggregate: one list per field.\n"
+                  + "- summarize: count, sum, average and more, for the whole list "
+                  + "or per group.")
           String operation,
       @Field(
               label = "List",
@@ -188,10 +225,11 @@ public class ListNode implements ProcessNode<ListNode.Config> {
               kind = FieldKind.LIST,
               showWhen = "operation=remove-duplicates|aggregate",
               help =
-                  "Fields of each element, for example email or customer.id. remove-duplicates"
-                      + " (with Compare chosen-fields): the fields to compare. aggregate: the"
-                      + " fields to make lists of; each becomes a key of the result, named as"
-                      + " written here.")
+                  "Fields of each element, for example email or customer.id.\n\n"
+                  + "- remove-duplicates (with Compare chosen-fields): the fields to "
+                  + "compare.\n"
+                  + "- aggregate: the fields to make lists of; each becomes a key of "
+                  + "the result, named as written here.")
           List<String> fields,
       @Field(
               label = "Count path",
@@ -208,9 +246,9 @@ public class ListNode implements ProcessNode<ListNode.Config> {
               defaultValue = "false",
               showWhen = "operation=aggregate",
               help =
-                  "Off: an element without the field puts null in that field's list, so the"
-                      + " lists stay in step (the third value of each is from the third element)."
-                      + " On: it is left out.")
+                  "Off: an element without the field puts null in that field's "
+                  + "list, so the lists stay in step (the third value of each is "
+                  + "from the third element). On: it is left out.")
           Boolean skipMissing,
       @Field(
               label = "Summaries",
@@ -225,11 +263,12 @@ public class ListNode implements ProcessNode<ListNode.Config> {
               kind = FieldKind.TEXT,
               showWhen = "operation=summarize",
               help =
-                  "A field to group by, for example customer.id. Empty: one result for the whole"
-                      + " list, an object. Given: a list with one object per value of the field,"
-                      + " in the order the values first appear, each holding the value (named as"
-                      + " written here) and its figures. Elements without the field form a group"
-                      + " of null.")
+                  "A field to group by, for example customer.id. Empty: one result "
+                  + "for the whole list, an object.\n\n"
+                  + "Given: a list with one object per value of the field, in the "
+                  + "order the values first appear, each holding the value (named as "
+                  + "written here) and its figures. Elements without the field form "
+                  + "a group of null.")
           String groupBy,
       @Field(
               label = "Separator",
@@ -253,12 +292,16 @@ public class ListNode implements ProcessNode<ListNode.Config> {
               options = {"count", "count-unique", "sum", "average", "min", "max", "concatenate"},
               defaultValue = "\"count\"",
               help =
-                  "count: elements that have the field. count-unique: different values of it."
-                      + " sum and average: of its numbers, worked out exactly (0.1 + 0.2 is 0.3)."
-                      + " min and max: by the sort order."
-                      + " concatenate: its values in one text, with the Separator between (text"
-                      + " as it is, other values as JSON). Elements without the field are left"
-                      + " out of all of them; with none, average, min and max are null.")
+                  "What to work out.\n\n"
+                  + "- count: elements that have the field.\n"
+                  + "- count-unique: different values of it.\n"
+                  + "- sum and average: of its numbers, worked out exactly (0.1 + "
+                  + "0.2 is 0.3).\n"
+                  + "- min and max: by the sort order.\n"
+                  + "- concatenate: its values in one text, with the Separator "
+                  + "between (text as it is, other values as JSON).\n\n"
+                  + "Elements without the field are left out of all of them; with "
+                  + "none, average, min and max are null.")
           String operation,
       @Field(
               label = "Name",
