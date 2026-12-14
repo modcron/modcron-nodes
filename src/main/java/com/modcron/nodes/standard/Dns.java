@@ -50,22 +50,41 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "dns",
     simulateSafe = false,
     description =
-        "Looks up a name in the DNS, in the manner of dig. The name may use {{path}}. The answer is"
-            + " written to the result path as name, type, rcode (NOERROR, NXDOMAIN and so on),"
-            + " authoritative, answers (each with name, type, ttl in seconds, class, data as dig"
-            + " would print it, and for MX, SRV and TXT the priority, weight, port, target or"
-            + " strings), server (the address and port that answered), protocol and timeMillis."
-            + " Name servers are tried in the order given (or the system's, if none) and the next"
-            + " is tried only if one does not answer in time or cannot be reached; the first"
-            + " answer received is the result. These rules apply: a name that has no records of"
-            + " the type (NOERROR with no answers) leaves by 'out' with an empty answers list;"
-            + " NXDOMAIN (the name does not exist) leaves by 'out' with rcode NXDOMAIN, or by the"
-            + " error output if 'Treat NXDOMAIN as an error' is on; any other rcode (SERVFAIL,"
-            + " REFUSED and so on) goes to the error output with the answer written at the result"
-            + " path. A bad name or type, a name server that cannot be found, no answer from any"
-            + " name server within the time limit, and a network failure go to the error output"
-            + " with the message unchanged. A name server may refuse or shorten ANY answers. The"
-            + " lookup really happens even when simulated, so this node is not safe to simulate.")
+        """
+        Looks up a name in the DNS, in the manner of dig. The name may use `{{path}}`. The \
+        answer is written to the result path.
+
+        ## Output
+
+        The answer is written as `name`, `type`, `rcode` (NOERROR, NXDOMAIN and so on), \
+        `authoritative`, `answers`, `server` (the address and port that answered), `protocol` \
+        and `timeMillis`. Each answer has name, type, ttl in seconds, class, data as dig would \
+        print it, and for MX, SRV and TXT the priority, weight, port, target or strings.
+
+        Name servers are tried in the order given (or the system's, if none) and the next is \
+        tried only if one does not answer in time or cannot be reached; the first answer \
+        received is the result.
+
+        These rules apply:
+
+        - a name that has no records of the type (NOERROR with no answers) leaves by 'out' \
+        with an empty answers list;
+        - NXDOMAIN (the name does not exist) leaves by 'out' with rcode NXDOMAIN, or by the \
+        error output if 'Treat NXDOMAIN as an error' is on;
+        - any other rcode (SERVFAIL, REFUSED and so on) goes to the error output with the \
+        answer written at the result path.
+
+        ## Errors
+
+        A bad name or type, a name server that cannot be found, no answer from any name server \
+        within the time limit, and a network failure go to the error output with the message \
+        unchanged.
+
+        ## Good to know
+
+        A name server may refuse or shorten ANY answers.
+
+        The lookup really happens even when simulated, so this node is not safe to simulate.""")
 public class Dns implements ProcessNode<Dns.Config> {
 
   static final List<String> TYPES =
