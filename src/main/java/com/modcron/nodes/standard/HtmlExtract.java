@@ -379,12 +379,12 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
           result.close();
           return Outputs.none();
         }
-        out = null;
+        List<Message> parts = new ArrayList<>(values.size());
         for (int i = 0; i < values.size(); i++) {
           Message part = Documents.write(base, path, "payload", values.get(i));
-          part = SplitParts.mark(part, in.id(), i, values.size(), "array", null);
-          out = out == null ? Outputs.to("out", part) : out.and("out", part);
+          parts.add(SplitParts.mark(part, in.id(), i, values.size(), "array", null));
         }
+        out = Outputs.toAllAsRoomAllows("out", parts);
       }
       return out;
     } catch (NodeError | RuntimeException e) {

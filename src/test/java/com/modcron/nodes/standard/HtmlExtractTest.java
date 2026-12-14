@@ -225,6 +225,59 @@ class HtmlExtractTest {
   }
 
   @Test
+  void theMessagesOfSplitOnAreSentOnAsTheFlowBehindHasRoom() throws Exception {
+    StringBuilder html = new StringBuilder("<ul>");
+    for (int i = 0; i < 300; i++) {
+      html.append("<li>item ").append(i).append("</li>");
+    }
+    html.append("</ul>");
+    var config =
+        new HtmlExtract.Config(
+            null,
+            null,
+            null,
+            List.of(new HtmlExtract.Extraction("t", "li", "text", false, false)),
+            null,
+            null,
+            "li",
+            null,
+            null,
+            null,
+            null);
+    var in = TestMessage.of("\"" + html + "\"");
+    var o = new HtmlExtract().onMessage(in, new TestHost<>(config));
+    assertThat(o.isAsRoomAllows()).isTrue();
+    assertThat(o.emissions()).hasSize(300);
+    for (int i = 0; i < 300; i++) {
+      var part = o.emissions().get(i).message();
+      assertThat(o.emissions().get(i).output()).isEqualTo("out");
+      assertThat(part.payload().get("t").asString()).isEqualTo("item " + i);
+      assertThat(SplitParts.find(part).index()).isEqualTo(i);
+      assertThat(SplitParts.find(part).count()).isEqualTo(300);
+    }
+  }
+
+  @Test
+  void withoutSplitOnTheOneResultIsNotSentOnAsTheFlowBehindHasRoom() throws Exception {
+    var config =
+        new HtmlExtract.Config(
+            null,
+            null,
+            null,
+            List.of(new HtmlExtract.Extraction("t", "li", "text", false, false)),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null);
+    var o = new HtmlExtract().onMessage(TestMessage.of("\"<li>a</li>\""), new TestHost<>(config));
+    assertThat(o.isAsRoomAllows()).isFalse();
+    assertThat(o.emissions()).hasSize(1);
+  }
+
+  @Test
   void aSplitPageWithNoMatchSendsNothing() {
     try (var h = node(rows(row("t", "a", "text")), "splitOn", "li.nothing-like-this")) {
       h.send(JSON.valueToTree(fixture("product-list.html")), Set.of(), null);
