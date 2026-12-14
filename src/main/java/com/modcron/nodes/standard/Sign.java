@@ -35,25 +35,53 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "signature",
     simulateSafe = true,
     description =
-        "Signs data, or checks a signature, with detached signatures: on messages, of text at a"
-            + " path or of an attachment. Keys: Ed25519 (the default) or RSA, from a Signing key"
-            + " service; to check, the public key may also be given as text or {{path}} (an"
-            + " OpenSSH line or PEM). Format raw: the signature's bytes as base64 (Ed25519, or"
-            + " RSA-PSS with SHA-256). Format ssh: an SSH signature (-----BEGIN SSH"
-            + " SIGNATURE-----, with a namespace) that ssh-keygen -Y verify checks; SSH signatures"
-            + " with an RSA key use rsa-sha2-512 (PKCS#1 v1.5), as ssh-keygen does; raw signatures"
-            + " use RSA-PSS. Ed25519 in format raw holds the data twice while it signs or checks"
-            + " (the JDK's own copy): on a 128 MB server, use Format ssh (which signs a hash) for"
-            + " data over about 14 MiB. sign writes the signature at Result path. verify writes {valid,"
-            + " reason} at Verdict path: a signature that does not match the data or the key is"
-            + " a verdict, valid false, never an error. These go to the error output with the"
-            + " message unchanged and the reason in words: the input or the signature is missing;"
-            + " a signature or a public key that cannot be read; no key yet (Generate key). No"
-            + " private key is ever in an error, a log or a simulated result. Right-click the node"
-            + " › Generate key makes the Signing key's key and writes its public key to the node"
-            + " log (Replace key, Show public key). It changes nothing outside the message, so it"
-            + " is safe to simulate; simulating generates no key."
-            + WorkWait.HELP)
+        """
+        Signs data, or checks a signature, with detached signatures: on messages, of text at a \
+        path or of an attachment. Keys: Ed25519 (the default) or RSA, from a Signing key \
+        service; to check, the public key may also be given as text or `{{path}}` (an OpenSSH \
+        line or PEM).
+
+        ## What it does
+
+        - sign writes the signature at Result path.
+        - verify writes `{valid, reason}` at Verdict path: a signature that does not match the \
+        data or the key is a verdict, valid false, never an error.
+
+        Formats:
+
+        - Format raw: the signature's bytes as base64 (Ed25519, or RSA-PSS with SHA-256).
+        - Format ssh: an SSH signature (-----BEGIN SSH SIGNATURE-----, with a namespace) that \
+        `ssh-keygen -Y verify` checks; SSH signatures with an RSA key use rsa-sha2-512 (PKCS#1 \
+        v1.5), as ssh-keygen does; raw signatures use RSA-PSS.
+
+        ## Limits
+
+        Ed25519 in format raw holds the data twice while it signs or checks (the JDK's own \
+        copy): on a 128 MB server, use Format ssh (which signs a hash) for data over about 14 \
+        MB.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        These go to the error output with the message unchanged and the reason in words:
+
+        - the input or the signature is missing;
+        - a signature or a public key that cannot be read;
+        - no key yet (Generate key).
+
+        ## Good to know
+
+        No private key is ever in an error, a log or a simulated result.
+
+        Right-click the node › Generate key makes the Signing key's key and writes its public \
+        key to the node log (Replace key, Show public key).
+
+        It changes nothing outside the message, so it is safe to simulate; simulating \
+        generates no key.""")
 public class Sign implements ProcessNode<Sign.Config> {
   static final Set<String> OPERATIONS = Set.of("sign", "verify");
 
@@ -80,9 +108,10 @@ public class Sign implements ProcessNode<Sign.Config> {
               templates = true,
               showWhen = "operation=verify",
               help =
-                  "verify: the public key to check with, instead of the Signing key's: an OpenSSH"
-                      + " line (ssh-ed25519 AAAA… or ssh-rsa AAAA…) or a PEM PUBLIC KEY, as text or"
-                      + " {{path}}. Empty: the Signing key's public key.")
+                  "verify: the public key to check with, instead of the Signing "
+                  + "key's: an OpenSSH line (ssh-ed25519 AAAA… or ssh-rsa AAAA…) or "
+                  + "a PEM PUBLIC KEY, as text or {{path}}.\n\n"
+                  + "Empty: the Signing key's public key.")
           String publicKey,
       @Field(
               label = "Format",
@@ -90,10 +119,12 @@ public class Sign implements ProcessNode<Sign.Config> {
               options = {"raw", "ssh"},
               defaultValue = "\"raw\"",
               help =
-                  "raw: the signature's bytes as base64 (Ed25519, or RSA-PSS with SHA-256). ssh: an"
-                      + " SSH signature (-----BEGIN SSH SIGNATURE-----) that ssh-keygen -Y verify"
-                      + " checks; with an RSA key it uses rsa-sha2-512 (PKCS#1 v1.5), as ssh-keygen"
-                      + " does.")
+                  "Which signature.\n\n"
+                  + "- raw: the signature's bytes as base64 (Ed25519, or RSA-PSS "
+                  + "with SHA-256).\n"
+                  + "- ssh: an SSH signature (-----BEGIN SSH SIGNATURE-----) that "
+                  + "ssh-keygen -Y verify checks; with an RSA key it uses "
+                  + "rsa-sha2-512 (PKCS#1 v1.5), as ssh-keygen does.")
           String format,
       @Field(
               label = "Namespace",
