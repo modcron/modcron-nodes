@@ -223,10 +223,9 @@ public class Xml implements ProcessNode<Xml.Config> {
     }
     {
       // not closed here: the server takes it back when the handler returns, after it has copied the result onto the message
-      MemoryLease lease =
-          WorkWait.reserve(
-              host.memory(), reserve, Documents.memoryWords("XML", src.words(), size, reserve));
-      WorkBudget budget = new WorkBudget(lease);
+      String hint = Documents.memoryWords("XML", src.words(), size, reserve);
+      MemoryLease lease = WorkWait.reserve(host.memory(), reserve, hint);
+      WorkBudget budget = new WorkBudget(lease, hint);
       if (src.isAttachment()) {
         try (InputStream s = src.attachment().openStream()) {
           value = XmlReader.parse(new InputSource(s), o, src.words(), budget);

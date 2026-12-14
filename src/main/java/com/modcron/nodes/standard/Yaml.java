@@ -168,10 +168,9 @@ public class Yaml implements ProcessNode<Yaml.Config> {
     }
     {
       // not closed here: the server takes it back when the handler returns, after it has copied the result onto the message
-      MemoryLease lease =
-          WorkWait.reserve(
-              host.memory(), reserve, Documents.memoryWords("YAML", src.words(), size, reserve));
-      docs = YamlReader.read(opener, all, src.words(), new WorkBudget(lease));
+      String hint = Documents.memoryWords("YAML", src.words(), size, reserve);
+      MemoryLease lease = WorkWait.reserve(host.memory(), reserve, hint);
+      docs = YamlReader.read(opener, all, src.words(), new WorkBudget(lease, hint));
     }
     JsonNode value;
     if (all) {

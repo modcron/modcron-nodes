@@ -113,6 +113,32 @@ class ReservationGrowsTest {
   }
 
   @Test
+  void aBudgetWithAHintEndsARefusedGrowthWithIt() {
+    String hint = "A smaller document asks for less.";
+    for (String doc : List.of(distinctNames(), wideText()))
+      assertThatThrownBy(
+              () ->
+                  XmlReader.parse(
+                      new InputSource(new StringReader(doc)),
+                      PLAIN,
+                      "the test",
+                      new WorkBudget(counted(DocumentCount.xml(new StringReader(doc)), true), hint)))
+          .isInstanceOf(Overloaded.class)
+          .hasMessageStartingWith("no room for ")
+          .hasMessageEndingWith(hint);
+    String doc = aliases();
+    assertThatThrownBy(
+            () ->
+                YamlReader.read(
+                    () -> new StringReader(doc),
+                    false,
+                    "the test",
+                    new WorkBudget(counted(DocumentCount.yaml(new StringReader(doc)), true), hint)))
+        .isInstanceOf(Overloaded.class)
+        .hasMessageEndingWith(hint);
+  }
+
+  @Test
   void aServerWithNoMoreRoomRefusesInItsOwnWordsPartWay() {
     for (String doc : List.of(distinctNames(), wideText()))
       assertThatThrownBy(
