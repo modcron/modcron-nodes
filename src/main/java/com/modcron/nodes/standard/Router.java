@@ -26,13 +26,24 @@ import tools.jackson.databind.JsonNode;
     category = "logic",
     icon = "arrows-split-2",
     description =
-        "Sends a message down one of several outputs, by the value at a path or by a tag. Each"
-            + " rule names the output it sends to. Choose whether the first matching rule wins or"
-            + " every matching rule sends a copy. Messages that match no rule leave by the"
-            + " 'otherwise' output, if it is switched on, and are dropped otherwise. The outputs"
-            + " follow the rules. A path that cannot be compared (for example a number against"
-            + " text) simply does not match. A message leaves by the error output only if a rule's"
-            + " path is not valid.",
+        """
+        Sends a message down one of several outputs, by the value at a path or by a tag. Each \
+        rule names the output it sends to. Choose whether the first matching rule wins or \
+        every matching rule sends a copy.
+
+        ## Output
+
+        Messages that match no rule leave by the 'otherwise' output, if it is switched on, and \
+        are dropped otherwise. The outputs follow the rules.
+
+        ## Errors
+
+        A message leaves by the error output only if a rule's path is not valid.
+
+        ## Good to know
+
+        A path that cannot be compared (for example a number against text) simply does not \
+        match.""",
     simulateSafe = true)
 public class Router implements ProcessNode<Router.Config> {
 
@@ -65,9 +76,9 @@ public class Router implements ProcessNode<Router.Config> {
               label = "Path",
               kind = FieldKind.PATH,
               help =
-                  "The value to test, for example payload.type. A message that came by an error"
-                      + " output can be tested on error.what or error.nodeName. Not used by 'has"
-                      + " tag'.")
+                  "The value to test, for example payload.type. Not used by 'has tag'."
+                      + "\n\nA message that came by an error output can be tested on error.what"
+                      + " or error.nodeName.")
           String path,
       @Field(
               label = "Operator",
@@ -83,10 +94,11 @@ public class Router implements ProcessNode<Router.Config> {
               },
               defaultValue = "\"equals\"",
               help =
-                  "equals and not equals compare JSON values (1 equals 1.0). contains: text"
-                      + " contains text, or an array holds a value. exists: the path has a"
-                      + " value. greater and less compare numbers, or text alphabetically."
-                      + " has tag: the message carries the tag in Value.")
+                  "equals and not equals compare JSON values (1 equals 1.0).\n\n"
+                      + "- contains: text contains text, or an array holds a value.\n"
+                      + "- exists: the path has a value.\n"
+                      + "- greater and less compare numbers, or text alphabetically.\n"
+                      + "- has tag: the message carries the tag in Value.")
           String operator,
       @Field(
               label = "Value",
