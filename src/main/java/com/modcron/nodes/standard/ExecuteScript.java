@@ -38,29 +38,57 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "terminal-2",
     simulateSafe = true,
     description =
-        "A script runs as Modcron's own user and can do whatever that user can. Only scripts in"
-            + " folders the server's operator has named can run; keep those folders read-only. A server"
-            + " with no script folders runs none: the operator names them in modcron.scripts."
-            + " This node runs one script from such a folder, never a command line you"
-            + " type in a flow. Folder is one of the server's script folders and Script a name in"
-            + " it (no path, no '/' and no '..'; a name from the message is checked against the"
-            + " folder's scripts when it runs). Each Argument is passed to the script as it is, never"
-            + " through a shell, so spaces, quotes and $ need no care. Stdin can come from text of"
-            + " the message or an attachment. The script gets a clean environment (PATH, LANG and"
-            + " HOME) and the Environment rows; a secret comes only from a Script secret service."
-            + " The script and its children are stopped at the Time limit, and when the node stops."
-            + " Output limit is the most of stdout, and of stderr, kept: the rest is dropped and"
-            + " 'truncated' is true, and the script is not stopped for it. The result is put at"
-            + " Result path as {exitCode, stdout, stderr, truncated, timedOut, tookMs}, with"
-            + " stdout and stderr as text, or as attachments called stdout and stderr, and the"
-            + " message goes on by 'out'. A script that ends with a non-zero exit code is a result,"
-            + " unless 'Non-zero exit is an error' is on: then it goes to the error output with the"
-            + " exit code and the last lines of stderr. A script that runs past its time limit, or"
-            + " is stopped, a script not in the folder, a folder this node may not use, a server"
-            + " with no script folders, and one with too many scripts running at once, always go to"
-            + " the error output in words. A script that may have started is never run again by"
-            + " this node. Safe to simulate: simulate runs nothing and shows the folder, the script,"
-            + " the arguments and the names of the environment variables (never a secret).")
+        """
+        A script runs as Modcron's own user and can do whatever that user can. Only scripts in \
+        folders the server's operator has named can run; keep those folders read-only. A \
+        server with no script folders runs none: the operator names them in modcron.scripts.
+
+        This node runs one script from such a folder, never a command line you type in a flow.
+
+        ## Input
+
+        - Folder is one of the server's script folders and Script a name in it (no path, no \
+        '/' and no '..'; a name from the message is checked against the folder's scripts when \
+        it runs).
+        - Each Argument is passed to the script as it is, never through a shell, so spaces, \
+        quotes and $ need no care.
+        - Stdin can come from text of the message or an attachment.
+        - The script gets a clean environment (PATH, LANG and HOME) and the Environment rows; \
+        a secret comes only from a Script secret service.
+
+        ## Output
+
+        The result is put at Result path as `{exitCode, stdout, stderr, truncated, timedOut, \
+        tookMs}`, with stdout and stderr as text, or as attachments called stdout and stderr, \
+        and the message goes on by 'out'.
+
+        A script that ends with a non-zero exit code is a result, unless 'Non-zero exit is an \
+        error' is on: then it goes to the error output with the exit code and the last lines \
+        of stderr.
+
+        ## Limits
+
+        The script and its children are stopped at the Time limit, and when the node stops.
+
+        Output limit is the most of stdout, and of stderr, kept: the rest is dropped and \
+        'truncated' is true, and the script is not stopped for it.
+
+        ## Errors
+
+        These always go to the error output in words:
+
+        - a script that runs past its time limit, or is stopped;
+        - a script not in the folder;
+        - a folder this node may not use;
+        - a server with no script folders;
+        - one with too many scripts running at once.
+
+        ## Good to know
+
+        A script that may have started is never run again by this node.
+
+        Safe to simulate: simulate runs nothing and shows the folder, the script, the \
+        arguments and the names of the environment variables (never a secret).""")
 public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
   static final long DEFAULT_OUTPUT_KIB = 1024;
   static final double DEFAULT_TIME_LIMIT_SECONDS = 60;
@@ -117,22 +145,24 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
               optionsDependOn = {"folder"},
               required = true,
               help =
-                  "The script's name in the folder, such as backup.sh. No path, no '/' and no"
-                      + " '..' (scripts in a subfolder of the folder are not offered or run: put the"
-                      + " script in the folder itself). It may contain {{path}} templates; the filled-in name is checked"
-                      + " against the folder's scripts when it runs, and one that is not there is"
-                      + " refused in words.")
+                  "The script's name in the folder, such as backup.sh. No path, no "
+                  + "'/' and no '..' (scripts in a subfolder of the folder are not "
+                  + "offered or run: put the script in the folder itself).\n\n"
+                  + "It may contain {{path}} templates; the filled-in name is "
+                  + "checked against the folder's scripts when it runs, and one that "
+                  + "is not there is refused in words.")
           String script,
       @Field(
               label = "Arguments",
               kind = FieldKind.LIST,
               templates = true,
               help =
-                  "The script's arguments, one value each, which may contain {{path}} templates."
-                      + " Each is passed exactly as it is, never through a shell: spaces, quotes,"
-                      + " $ and ; mean nothing special, so there is no quoting and no injection."
-                      + " A script that treats an argument starting with '-' as an option still"
-                      + " does.")
+                  "The script's arguments, one value each, which may contain "
+                  + "{{path}} templates.\n\n"
+                  + "Each is passed exactly as it is, never through a shell: spaces, "
+                  + "quotes, $ and ; mean nothing special, so there is no quoting "
+                  + "and no injection. A script that treats an argument starting "
+                  + "with '-' as an option still does.")
           List<String> arguments,
       @Field(
               label = "Stdin from",
@@ -140,9 +170,11 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
               options = {"none", "payload-text", "attachment"},
               defaultValue = "\"none\"",
               help =
-                  "What the script reads on stdin. none: nothing. payload-text: the value at Text"
-                      + " path, text as it is, any other value as JSON. attachment: the bytes of an"
-                      + " attachment of the message.")
+                  "What the script reads on stdin.\n\n"
+                  + "- none: nothing.\n"
+                  + "- payload-text: the value at Text path, text as it is, any "
+                  + "other value as JSON.\n"
+                  + "- attachment: the bytes of an attachment of the message.")
           String stdinFrom,
       @Field(
               label = "Text path",
@@ -191,10 +223,11 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "1024",
               help =
-                  "The most stdout, and separately stderr, that is kept, in KiB (1024 is 1 MiB), held"
-                      + " in the server's working memory. The rest is read and dropped and the"
-                      + " result has truncated: true; the script is not stopped for it. The server"
-                      + " may allow less. Default 1024.")
+                  "The most stdout, and separately stderr, that is kept, in KiB "
+                  + "(1024 is 1 MiB), held in the server's working memory. The rest "
+                  + "is read and dropped and the result has truncated: true; the "
+                  + "script is not stopped for it.\n\n"
+                  + "The server may allow less. Default 1024.")
           Long outputLimit,
       @Field(
               label = "Result path",
