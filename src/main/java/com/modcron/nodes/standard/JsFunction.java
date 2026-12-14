@@ -46,7 +46,6 @@ import tools.jackson.databind.node.ObjectNode;
         "One output per entry in Output names, in that order; 'out' when the list is empty. The"
             + " script picks the output by returning [outputName, message] pairs.",
     name = "JS Function",
-    shortName = "JS f()",
     category = "logic",
     icon = "brand-javascript",
     outputs = {"out"},

@@ -324,7 +324,7 @@ class WebSocketTest {
     assertThat(WebSocketOut.class.getAnnotation(com.modcron.node.NodeType.class).simulateSafe())
         .isFalse();
     assertThat(JsFunction.class.getAnnotation(com.modcron.node.NodeType.class).shortName())
-        .isEqualTo("JS f()");
+        .isEqualTo("");
   }
 
   @Test

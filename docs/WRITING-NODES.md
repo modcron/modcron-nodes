@@ -40,7 +40,7 @@ Rules that bite:
 - **Icons are Tabler outline names** (`mail`, `world-upload`, `clock-pause`).
 - **`category`** is the palette section: `triggers`, `logic`, `flow-control`, `output`, or your plugin's own (`microsoft-365`).
 - **Label your own category once per plugin** with `@NodeCategory(id = "microsoft-365", label = "Microsoft 365")`, in the plugin's `package-info.java` (the annotation processor indexes it; `<proc>full</proc>` needed). Without it the label is made from the id (`whatsapp` → "Whatsapp"). Built-in categories cannot be relabelled. Rules: `docs/spec/node-api.md`, "Palette categories".
-- **`shortName`** (optional) is a shorter name for tight places such as the canvas (`JS f()`).
+- **`shortName`** (optional) is a shorter name for tight places such as the canvas.
 
 ## 2. Config records, field kinds, groups and show-when
 

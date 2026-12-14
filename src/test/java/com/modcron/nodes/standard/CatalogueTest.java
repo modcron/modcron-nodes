@@ -115,7 +115,7 @@ class CatalogueTest {
                 .findFirst()
                 .orElseThrow()
                 .shortName())
-        .isEqualTo("JS f()");
+        .isEqualTo("JS Function");
   }
 
   @Test
