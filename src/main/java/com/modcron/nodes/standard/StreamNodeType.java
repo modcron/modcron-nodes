@@ -30,30 +30,55 @@ import java.util.List;
     simulateSafe = true,
     oneWorker = true,
     description =
-        "Sends a message's content as a stream on its stream output 'stream', for a node that takes"
-            + " a stream, such as File Write's stream input: an attachment of the message (its bytes"
-            + " as they are, the stream named after it with its content type), or text at a path"
-            + " (encoded in Encoding; any other value as its JSON text). The stream starts from the"
-            + " message, so a File Write behind it fills its File from this message. When the"
-            + " stream has ended, 'ended' says how, with the bytes. A missing attachment or text, or"
-            + " a character the encoding cannot encode, goes to the error output in words, and no"
-            + " stream is opened. The content is already in the message, so the stream is as large"
-            + " as a message may be; for a file of any size use File Read's Read as: stream. It"
-            + " changes nothing outside, so it is safe to simulate; simulating opens no stream, and"
-            + " the node log shows the size and the first 200 bytes. Streams: collect gathers many"
-            + " messages into one stream: the first message of a group (by default, of one run)"
-            + " opens it, the next ones add their content with a separator between them, and it is"
-            + " closed cleanly by the first rule ticked: a message with the end tag, no message for"
-            + " a time, or a count of messages. So File Read (stream) → Stream Buffer → a function"
-            + " → Stream (collect, Text path payload.text) → File Write changes each line of a file"
-            + " of any size: Stream Buffer tags its last piece end-of-stream. The rule: you can"
-            + " empty a message (it adds nothing), but don't drop it. A node that drops the tagged"
-            + " last message loses the end: the stream then closes by the idle rule, or fails at"
-            + " the stream's idle time and leaves no file. The node log says which rule closed each"
-            + " stream, after how many messages and bytes. With no room for another stream, the"
-            + " message that would open it goes to the error output, and so do the rest of its"
-            + " group; running streams carry on. On a server too busy to start a stream within 10"
-            + " seconds, a collected stream may fail; it says so in words. Stream runs one worker.")
+        """
+        Sends a message's content as a stream on its stream output 'stream', for a node that \
+        takes a stream, such as File Write's stream input. The stream starts from the message, \
+        so a File Write behind it fills its File from this message. When the stream has ended, \
+        'ended' says how, with the bytes.
+
+        ## What it does
+
+        The content is an attachment of the message (its bytes as they are, the stream named \
+        after it with its content type), or text at a path (encoded in Encoding; any other \
+        value as its JSON text).
+
+        ## Limits
+
+        The content is already in the message, so the stream is as large as a message may be; \
+        for a file of any size use File Read's Read as: stream.
+
+        ## Errors
+
+        A missing attachment or text, or a character the encoding cannot encode, goes to the \
+        error output in words, and no stream is opened.
+
+        With no room for another stream, the message that would open it goes to the error \
+        output, and so do the rest of its group; running streams carry on. On a server too \
+        busy to start a stream within 10 seconds, a collected stream may fail; it says so in \
+        words.
+
+        ## Collecting
+
+        Streams: collect gathers many messages into one stream: the first message of a group \
+        (by default, of one run) opens it, the next ones add their content with a separator \
+        between them, and it is closed cleanly by the first rule ticked: a message with the \
+        end tag, no message for a time, or a count of messages. The node log says which rule \
+        closed each stream, after how many messages and bytes.
+
+        So File Read (stream) → Stream Buffer → a function → Stream (collect, Text path \
+        `payload.text`) → File Write changes each line of a file of any size: Stream Buffer \
+        tags its last piece end-of-stream.
+
+        The rule: you can empty a message (it adds nothing), but don't drop it. A node that \
+        drops the tagged last message loses the end: the stream then closes by the idle rule, \
+        or fails at the stream's idle time and leaves no file.
+
+        ## Good to know
+
+        It changes nothing outside, so it is safe to simulate; simulating opens no stream, and \
+        the node log shows the size and the first 200 bytes.
+
+        Stream runs one worker.""")
 public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
   public record Config(
       @Field(
@@ -106,12 +131,14 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
               options = {"one-per-message", "collect"},
               defaultValue = "\"one-per-message\"",
               help =
-                  "one-per-message: each message is a stream of its own. collect: collect messages"
-                      + " into one stream, the first message opening it and a rule below closing"
-                      + " it, such as the end-of-stream tag Stream Buffer puts on its last piece."
-                      + " To drop a line, empty the message (its text missing or null, or no"
-                      + " attachment): it writes nothing, not even a separator; never drop the"
-                      + " message itself.")
+                  "How messages become streams.\n\n"
+                  + "- one-per-message: each message is a stream of its own.\n"
+                  + "- collect: collect messages into one stream, the first message "
+                  + "opening it and a rule below closing it, such as the "
+                  + "end-of-stream tag Stream Buffer puts on its last piece.\n\n"
+                  + "To drop a line, empty the message (its text missing or null, or "
+                  + "no attachment): it writes nothing, not even a separator; never "
+                  + "drop the message itself.")
           String streams,
       @Field(
               label = "Between messages",
@@ -187,10 +214,11 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
               defaultValue = "\"run\"",
               showWhen = "streams=collect",
               help =
-                  "Which messages go into the same stream. run (the default): those of one run"
-                      + " (one trace), so two files read at once make two streams. value: those with"
-                      + " the same Value, one open stream per value. nothing: one stream for"
-                      + " everything.")
+                  "Which messages go into the same stream.\n\n"
+                  + "- run (the default): those of one run (one trace), so two files "
+                  + "read at once make two streams.\n"
+                  + "- value: those with the same Value, one open stream per value.\n"
+                  + "- nothing: one stream for everything.")
           String keepApartBy,
       @Field(
               label = "Value",
