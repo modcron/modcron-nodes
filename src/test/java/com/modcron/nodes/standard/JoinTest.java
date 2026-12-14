@@ -27,7 +27,7 @@ class JoinTest {
   }
 
   Split.Config splitConfig(String mode, String delimiter) {
-    return new Split.Config(mode, null, null, delimiter, null, null);
+    return new Split.Config(mode, null, null, delimiter, null, null, null);
   }
 
   static List<Message> parts(Split.Config c, String json) throws Exception {
@@ -154,7 +154,7 @@ class JoinTest {
 
   @Test
   void aPartPathAndAResultPathKeepTheRestOfThePayload() throws Exception {
-    var sc = new Split.Config("array", "payload.items", "payload.item", null, null, null);
+    var sc = new Split.Config("array", "payload.items", "payload.item", null, null, null, null);
     var p = new ArrayList<>(parts(sc, "{\"id\":7,\"items\":[1,2]}"));
     p.set(0, p.get(0).withValueAt("payload.item", TestMessage.JSON.readTree("10")));
     var c =

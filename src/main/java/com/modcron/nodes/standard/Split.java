@@ -40,6 +40,11 @@ import tools.jackson.databind.node.JsonNodeFactory;
 
         ## Output
 
+        With 'Keep the original in each part' off (the default for new nodes), a part does not \
+        carry the value it was split from, unless the part is written at the same path; the rest \
+        of the message is kept. Nodes saved before the setting existed keep the original in each \
+        part.
+
         Every part carries what the Join node needs to put them back: two tags.
 
         - `split:<depth>:<index>:<count>:<kind>:<group>`: the place of the part (from 0), how many\
@@ -114,7 +119,20 @@ public class Split implements ProcessNode<Split.Config> {
 
                   - drop: nothing is sent.
                   - error: the message goes to the error output.""")
-          String whenEmpty) {}
+          String whenEmpty,
+      @Field(
+              label = "Keep the original in each part",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "true",
+              newNodeValue = "false",
+              help =
+                  "On: each part also carries the value it was split from (at Source path), when"
+                      + " Part path is another path. Off: a part holds only its own value and the"
+                      + " rest of the message. Keeping the original costs memory: every part is"
+                      + " charged for a copy of the whole original, so an original of 1,000 elements"
+                      + " split into 1,000 parts is held 1,000 times over. Nodes saved before this"
+                      + " setting existed keep it on.")
+          Boolean keepOriginal) {}
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -194,12 +212,25 @@ public class Split implements ProcessNode<Split.Config> {
     } catch (IllegalArgumentException e) {
       throw new NodeError("Bad part path: " + e.getMessage(), e);
     }
+    // Unless asked to keep it (as saved nodes do), a part does not carry the value it was split
+    // from; where the part goes at that same path, it replaces it either way.
+    Message base = in;
+    if (c.keepOriginal() != null && !c.keepOriginal()) {
+      try {
+        Path sourceAt = Path.parse(source);
+        if (sourceAt.root().equals("payload") && !sourceAt.equals(partPath)) {
+          base = sourceAt.write(in, null);
+        }
+      } catch (IllegalArgumentException e) {
+        throw new NodeError("Cannot take the source out of a part: " + e.getMessage(), e);
+      }
+    }
     // Build the parts first, so a bad part path sends nothing.
     List<Message> parts = new ArrayList<>(values.size());
     for (int i = 0; i < values.size(); i++) {
       Message part;
       try {
-        part = partPath.write(in, values.get(i));
+        part = partPath.write(base, values.get(i));
       } catch (IllegalArgumentException e) {
         throw new NodeError("Cannot write a part: " + e.getMessage(), e);
       }
