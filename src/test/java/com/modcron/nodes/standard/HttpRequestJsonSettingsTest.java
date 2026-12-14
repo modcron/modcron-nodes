@@ -109,7 +109,7 @@ class HttpRequestJsonSettingsTest {
   @Test
   void theHelpSaysWhatAMbSetsAside() {
     long mib = Math.round(Json.typical(1_000_000) / (double) Sizes.MIB);
-    assertThat(HttpRequestNode.LARGEST_JSON_COST_TEXT).isEqualTo("about " + mib + " MiB for each MB");
+    assertThat(HttpRequestNode.LARGEST_JSON_COST_TEXT).isEqualTo("about " + mib + " MB of memory for each 1,000,000 bytes");
   }
 
   /** What is set aside before sending covers a list of small records as it is counted. */

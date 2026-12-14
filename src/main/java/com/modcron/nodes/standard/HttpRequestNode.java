@@ -42,69 +42,108 @@ import tools.jackson.databind.node.ObjectNode;
     streamInputs = {"body"},
     streamOutputs = {"stream"},
     description =
-        "Calls an outside HTTP API and puts the answer into the message. Header values and body"
-            + " may use {{path}} to take values from the message. The URL may too, and its values"
-            + " are URL-encoded: in the path and query, {{path}} is inserted as one encoded piece"
-            + " (a space becomes %20, and / ? & = # are encoded), {{{path}}} inserts the value raw,"
-            + " a URL that is only {{path}} is inserted as it is, and {{path}} in the host or port"
-            + " is an error (use {{{path}}}). The answer is written to the"
-            + " result path (the payload by default) as status, headers and body; Set-Cookie is"
-            + " always a list of its values, every other header is text (repeats joined with a"
-            + " comma and a space); the body is parsed as JSON when it is JSON. A reply with a status outside 200 to 299 goes to"
-            + " the error output with the answer attached, unless 'Treat other statuses as normal'"
-            + " is on. An answer over 10 MB is an error. A JSON answer is read into a value only"
-            + " when the server has the working memory for it, "
+        
+        """
+        Calls an outside HTTP API and puts the answer into the message. Header values, the body \
+        and the URL may use `{{path}}` to take values from the message. The answer is written to \
+        the result path (the payload by default) as status, headers and body. A reply with a \
+        status outside 200 to 299 goes to the error output with the answer attached, unless 'Treat\
+         other statuses as normal' is on.
+
+        ## Input
+
+        Header values and body may use `{{path}}` to take values from the message. The URL may \
+        too, and its values are URL-encoded:
+
+        - in the path and query, `{{path}}` is inserted as one encoded piece (a space becomes \
+        `%20`, and `/ ? & = #` are encoded);
+        - `{{{path}}}` inserts the value raw;
+        - a URL that is only `{{path}}` is inserted as it is;
+        - `{{path}}` in the host or port is an error (use `{{{path}}}`).
+
+        A method that is not GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS is refused in words on\
+         the error output. GET and HEAD have no body.
+
+        Headers from the message leave out the ones that belong to one connection (Connection, \
+        Keep-Alive, Transfer-Encoding, TE, Trailer, Upgrade, Proxy-*) and Host, Content-Length, \
+        Expect and Accept-Encoding.
+
+        A stream reaching the stream input `body` is sent as the request's body, as it arrives, \
+        any size: the request is made from the stream's origin message as the settings make it for\
+         a message (Body is not used), with the stream's length when it is known, else chunked, \
+        and its content type unless a Content-Type header is set; the time limit then counts from \
+        the body's end. The answer goes on as below, a message on `out` or the stream `stream`. A \
+        request with a body from a stream is sent once and never again, whatever happens: a \
+        refusal or a failure after it started goes to the error output in words, saying it may or \
+        may not have been carried out. A body from a stream is never sent when simulated.
+
+        Connect either the message input or the body stream, not both: each one makes a call.
+
+        ## Output
+
+        The answer is written to the result path (the payload by default) as status, headers and \
+        body:
+
+        - `Set-Cookie` is always a list of its values; every other header is text (repeats joined \
+        with a comma and a space);
+        - the body is parsed as JSON when it is JSON.
+
+        Answer as 'stream' sends the answer's body as it arrives, any size, on the stream output \
+        `stream` (to File Write or Stream Buffer, say), at the pace of the slowest node reading \
+        it, and nothing on `out`: the stream starts from the message with status and headers at \
+        the result path, once they have come within the time limit. A status outside 200 to 299 \
+        goes to the error output as below, with no stream; an answer that breaks off fails the \
+        stream in words, so nothing after it treats it as whole (File Write leaves no file).
+
+        ## Limits
+
+        - An answer over 10 MB is an error.
+        - A JSON answer is read into a value only when the server has the working memory for it, \
+        and when it is no larger than 'Largest JSON answer'; otherwise it goes to the error output\
+         as text at `body`, in words saying the request was carried out.
+        - The memory a value takes is\040"""
             + Json.SIZES_HELP
-            + " (on a 128 MB server, about 1 to 1.5 MB of small records), and when it is no larger"
-            + " than 'Largest JSON answer'; otherwise it goes to the error output as text at body,"
-            + " in words saying the request was carried out. Network failures, a bad URL, a missing"
-            + " secret and the time limit also go to the error output. If the server drops the"
-            + " connection before any answer, a GET or a HEAD is sent again by Java's own client,"
-            + " up to 5 attempts within moments (it only reads, and the setting is Java's, not"
-            + " this node's); POST, PUT, PATCH, DELETE and OPTIONS are never sent again by anything"
-            + " in this node, and a failure after one was sent says it may or may not have been"
-            + " carried out. A GET whose connection drops may be sent again by Java's HTTP client:"
-            + " don't use GET for something that mustn't happen twice (a trigger link, a device"
-            + " toggle). Calls go through the"
-            + " server's outbound proxy, if it has one, signing in to it when the server has a"
-            + " proxy password (when the server's proxy is changed, a node already started uses the"
-            + " new one from its next call, within a couple of seconds); a proxy that cannot be reached, refuses the host (403) or wants a"
-            + " sign-in it did not get (407) is an error in words, never a 407 answer. An https"
-            + " server's certificate is checked; one this server does not trust goes to the error"
-            + " output, naming both ways out (see 'Don't check the server's certificate'). Answer as"
-            + " 'stream' sends the answer's body as it arrives, any size, on the stream output"
-            + " 'stream' (to File Write or Stream Buffer, say), at the pace of the slowest node"
-            + " reading it, and nothing on 'out': the stream starts from the message with status"
-            + " and headers at the result path, once they have come within the time limit. A"
-            + " status outside 200 to 299 goes to the error output as above, with no stream; an"
-            + " answer that breaks off fails the stream in words, so nothing after it treats it as"
-            + " whole (File Write leaves no file). A stream reaching the stream input 'body' is"
-            + " sent as the request's body, as it arrives, any size: the request is made from the"
-            + " stream's origin message as the settings make it for a message (Body is not used),"
-            + " with the stream's length when it is known, else chunked, and its content type"
-            + " unless a Content-Type header is set; the time limit then counts from the body's"
-            + " end. The answer goes on as above, a message on 'out' or the stream 'stream'. A"
-            + " request with a body from a stream is sent once and never again, whatever happens:"
-            + " a refusal or a failure after it started goes to the error output in words, saying"
-            + " it may or may not have been carried out. GET and HEAD have no body. Connect either"
-            + " the message input or the body stream, not both: each one makes a call. A proxied"
-            + " upload is HTTP Stream In (Body as: stream) → HTTP Request (its body from the"
-            + " stream, Answer as: stream) → HTTP Stream In's stream reply. A proxy that sends on what"
-            + " it was sent, whatever the method: HTTP In or HTTP Stream In (any method) → HTTP"
-            + " Request with Method 'From the message' (payload.method), Path from the message"
-            + " payload.pathRest (which HTTP In and HTTP Stream In fill when their path ends in /*:"
-            + " the rest of the path, with its leading slash), Query from the message payload.query, Headers from the message"
-            + " payload.headers, and Body {{payload.body}} (or HTTP Stream In's body stream) → the"
-            + " reply. The path is not part of the URL template because {{path}} encodes / as %2F;"
-            + " Path from the message takes an already encoded path, keeps what is encoded and the slashes. A method that is not"
-            + " GET, POST, PUT, PATCH, DELETE,"
-            + " HEAD or OPTIONS is refused in words on the error output. Headers from the message"
-            + " leave out the ones that belong to one connection (Connection, Keep-Alive,"
-            + " Transfer-Encoding, TE, Trailer, Upgrade, Proxy-*) and Host, Content-Length, Expect"
-            + " and Accept-Encoding. The call really happens"
-            + " even when simulated (with stream, it shows the start of the body and reads no"
-            + " more), so this node is not safe to simulate; a body from a stream is never sent"
-            + " when simulated.")
+            + """
+        . On a 128 MB server that is about 1 to 1.5 MB of small records.
+
+        ## Errors
+
+        These go to the error output:
+
+        - a reply with a status outside 200 to 299, with the answer attached, unless 'Treat other \
+        statuses as normal' is on;
+        - network failures, a bad URL, a missing secret and the time limit;
+        - an https server's certificate that this server does not trust: it names both ways out \
+        (see 'Don't check the server's certificate');
+        - a proxy that cannot be reached, refuses the host (403) or wants a sign-in it did not get\
+         (407): an error in words, never a 407 answer.
+
+        Retries: if the server drops the connection before any answer, a GET or a HEAD is sent \
+        again by Java's own client, up to 5 attempts within moments (it only reads, and the \
+        setting is Java's, not this node's). POST, PUT, PATCH, DELETE and OPTIONS are never sent \
+        again by anything in this node, and a failure after one was sent says it may or may not \
+        have been carried out. A GET whose connection drops may be sent again by Java's HTTP \
+        client: don't use GET for something that mustn't happen twice (a trigger link, a device \
+        toggle).
+
+        ## Good to know
+
+        - Calls go through the server's outbound proxy, if it has one, signing in to it when the \
+        server has a proxy password (when the server's proxy is changed, a node already started \
+        uses the new one from its next call, within a couple of seconds).
+        - An https server's certificate is checked.
+        - A proxied upload is HTTP Stream In (Body as: stream) → HTTP Request (its body from the \
+        stream, Answer as: stream) → HTTP Stream In's stream reply.
+        - A proxy that sends on what it was sent, whatever the method: HTTP In or HTTP Stream In \
+        (any method) → HTTP Request with Method 'From the message' (`payload.method`), Path from \
+        the message `payload.pathRest` (which HTTP In and HTTP Stream In fill when their path ends\
+         in `/*`: the rest of the path, with its leading slash), Query from the message \
+        `payload.query`, Headers from the message `payload.headers`, and Body `{{payload.body}}` \
+        (or HTTP Stream In's body stream) → the reply.
+        - The path is not part of the URL template because `{{path}}` encodes `/` as `%2F`; Path \
+        from the message takes an already encoded path, keeps what is encoded and the slashes.
+        - The call really happens even when simulated (with stream, it shows the start of the body\
+         and reads no more), so this node is not safe to simulate.""")
 public class HttpRequestNode
     implements ProcessNode<HttpRequestNode.Config>, StreamNode<HttpRequestNode.Config> {
 
@@ -125,11 +164,13 @@ public class HttpRequestNode
               required = true,
               templates = true,
               help =
-                  "The full address, http or https. May use {{path}}: its value is URL-encoded in"
-                      + " the path and query (a space becomes %20), and a field that is only"
-                      + " {{path}} is inserted as it is. {{{path}}} inserts the value raw, for a"
-                      + " host, a base URL or a piece that is already encoded. {{path}} in the host"
-                      + " or port is refused: use {{{path}}}.")
+                  """
+                  The full address, http or https. May use {{path}}: its value is URL-encoded in \
+                  the path and query (a space becomes %20), and a field that is only {{path}} is \
+                  inserted as it is.
+
+                  {{{path}}} inserts the value raw, for a host, a base URL or a piece that is \
+                  already encoded. {{path}} in the host or port is refused: use {{{path}}}.""")
           String url,
       @Field(
               label = "Headers",
@@ -164,10 +205,12 @@ public class HttpRequestNode
               kind = FieldKind.BOOLEAN,
               defaultValue = "false",
               help =
-                  "Off: a status outside 200 to 299 goes to the error output. On: every status"
-                      + " leaves by 'out' and the flow looks at the status itself. The server's"
-                      + " outbound proxy wanting a sign-in (407) is not the server's answer: it is"
-                      + " always an error.")
+                  """
+                  Off: a status outside 200 to 299 goes to the error output. On: every status \
+                  leaves by 'out' and the flow looks at the status itself.
+
+                  The server's outbound proxy wanting a sign-in (407) is not the server's answer: \
+                  it is always an error.""")
           Boolean anyStatusIsNormal,
       @Field(
               label = "Result path",
@@ -182,13 +225,14 @@ public class HttpRequestNode
               kind = FieldKind.BOOLEAN,
               defaultValue = "false",
               help =
-                  "Off (the default): an https server's certificate must come from an authority"
-                      + " this server trusts (Java's own, or one in"
-                      + " modcron.tls.extra-certificates) and name the host. On: it is not checked"
-                      + " at all (any issuer, self-signed, expired, any name), for a device whose"
-                      + " certificate cannot be put there. Anyone on the network path could then"
-                      + " read or change the call and its answer, the token included. The draft"
-                      + " check and the node log say so.")
+                  """
+                  Off (the default): an https server's certificate must come from an authority \
+                  this server trusts (Java's own, or one in modcron.tls.extra-certificates) and \
+                  name the host. On: it is not checked at all (any issuer, self-signed, expired, \
+                  any name), for a device whose certificate cannot be put there.
+
+                  Anyone on the network path could then read or change the call and its answer, \
+                  the token included. The draft check and the node log say so.""")
           Boolean skipTlsChecks,
       @Field(
               label = "Answer as",
@@ -196,13 +240,15 @@ public class HttpRequestNode
               options = {"message", "stream"},
               defaultValue = "\"message\"",
               help =
-                  "message: the whole answer in the message (at most 10 MB), by 'out'. stream:"
-                      + " the body as it arrives, any size, on the stream output 'stream'; the"
-                      + " time limit is then for the answer to start (its status and headers), and"
-                      + " a body that stops moving is ended by the stream's idle time. When the"
-                      + " body breaks off, the error output gets the message that asked, unchanged"
-                      + " (so a flow can reconnect from there), with the answer's status and"
-                      + " headers, the bytes and the seconds in its error's details.")
+                  """
+                  - message: the whole answer in the message (at most 10 MB), by 'out'.
+                  - stream: the body as it arrives, any size, on the stream output 'stream'; the \
+                  time limit is then for the answer to start (its status and headers), and a body \
+                  that stops moving is ended by the stream's idle time.
+
+                  When the body breaks off, the error output gets the message that asked, \
+                  unchanged (so a flow can reconnect from there), with the answer's status and \
+                  headers, the bytes and the seconds in its error's details.""")
           String answerAs,
       @Field(
               label = "Method path",
@@ -219,13 +265,15 @@ public class HttpRequestNode
               kind = FieldKind.PATH,
               defaultValue = "\"\"",
               help =
-                  "Empty: none. For a proxy, payload.pathRest, which HTTP In and HTTP Stream In fill when"
-                      + " their path ends in /*: an URL path that is already encoded, as"
-                      + " sent (like /a%20b/c, with its leading slash), added to the end of the URL's"
-                      + " path. What is encoded stays as it is (%20 is never made %2520); only what a"
-                      + " path may not hold (a space, say) is encoded. A part that is . or .. (also as"
-                      + " %2e) is refused, and so is %2F or %5C inside a part, so a request cannot climb"
-                      + " out of the URL's path.")
+                  """
+                  Empty: none. For a proxy, payload.pathRest, which HTTP In and HTTP Stream In \
+                  fill when their path ends in /*: an URL path that is already encoded, as sent \
+                  (like /a%20b/c, with its leading slash), added to the end of the URL's path.
+
+                  What is encoded stays as it is (%20 is never made %2520); only what a path may \
+                  not hold (a space, say) is encoded. A part that is . or .. (also as %2e) is \
+                  refused, and so is %2F or %5C inside a part, so a request cannot climb out of \
+                  the URL's path.""")
           String pathFrom,
       @Field(
               label = "Query from the message",
@@ -240,13 +288,15 @@ public class HttpRequestNode
               kind = FieldKind.PATH,
               defaultValue = "\"\"",
               help =
-                  "Empty: none (it is not on by itself: after another HTTP Request, payload.headers"
-                      + " holds the answer's headers). A path such as payload.headers: an object of"
-                      + " names and values, sent as request headers, as HTTP In gives them. Left"
-                      + " out: Connection, Keep-Alive, Transfer-Encoding, TE, Trailer, Upgrade,"
-                      + " Proxy-*, Host, Content-Length, Expect and Accept-Encoding (this node"
-                      + " reads the answer as it is, not compressed). A header set in Headers"
-                      + " above, or the bearer token, replaces the one from the message.")
+                  """
+                  Empty: none (it is not on by itself: after another HTTP Request, payload.headers\
+                   holds the answer's headers). A path such as payload.headers: an object of names\
+                   and values, sent as request headers, as HTTP In gives them.
+
+                  Left out: Connection, Keep-Alive, Transfer-Encoding, TE, Trailer, Upgrade, \
+                  Proxy-*, Host, Content-Length, Expect and Accept-Encoding (this node reads the \
+                  answer as it is, not compressed). A header set in Headers above, or the bearer \
+                  token, replaces the one from the message.""")
           String headersFrom,
       @Field(
               label = "While a stream is open, a new message",
@@ -255,17 +305,21 @@ public class HttpRequestNode
               showWhen = "answerAs=stream",
               defaultValue = "\"opens another\"",
               help =
-                  "What a message does while an answer this node streams is still open. opens"
-                      + " another: it calls again, and both streams run. waits: it waits in the"
-                      + " inbox until the open stream has ended (looked at every second), then"
-                      + " calls; with 'waits', Workers must be 1 (the engine hands messages back"
-                      + " on one worker only). is ignored: it is dropped and counted in the node's log, not an"
-                      + " error, also with several workers; a message that holds a waiting caller"
-                      + " (from HTTP In) answers it at once with 503, \"<this node's name> already has"
-                      + " a stream open and ignores new messages until it ends\", and a Retry-After of"
-                      + " 5 seconds, so the caller does not wait out its time limit. For a far end that allows one"
-                      + " connection per key, or to keep a reconnect loop from opening a second"
-                      + " stream.")
+                  """
+                  What a message does while an answer this node streams is still open.
+
+                  - opens another: it calls again, and both streams run.
+                  - waits: it waits in the inbox until the open stream has ended (looked at every \
+                  second), then calls; with 'waits', Workers must be 1 (the engine hands messages \
+                  back on one worker only).
+                  - is ignored: it is dropped and counted in the node's log, not an error, also \
+                  with several workers; a message that holds a waiting caller (from HTTP In) \
+                  answers it at once with 503, "<this node's name> already has a stream open and \
+                  ignores new messages until it ends", and a Retry-After of 5 seconds, so the \
+                  caller does not wait out its time limit.
+
+                  For a far end that allows one HTTP connection per key, or to keep a reconnect loop \
+                  from opening a second stream.""")
           String whileOpen,
       @Field(
               label = "Read a JSON answer into a value",
@@ -273,16 +327,18 @@ public class HttpRequestNode
               showWhen = "answerAs=message",
               defaultValue = "true",
               help =
-                  "On: an answer whose content type is JSON is put at body as a value. Off: body is"
-                      + " always the answer's text. A value takes several times the answer in"
-                      + " working memory; when the server has no room for it, the answer goes to"
-                      + " the error output as text at body, as does one nested too deeply to read,"
-                      + " so nothing is lost once the request has gone. One exception: on a small"
-                      + " server under the G1 collector, a JSON answer near the limit may be read"
-                      + " as a value and then refused by the next node's inbox. It then reaches the"
-                      + " error output without its body, in the server's words ('refused: the"
-                      + " server is low on memory …; not carried: no room'), which do not say that"
-                      + " the request was carried out: it was, once.")
+                  """
+                  On: an answer whose content type is JSON is put at body as a value. Off: body is\
+                   always the answer's text. A value takes several times the answer in working \
+                  memory; when the server has no room for it, the answer goes to the error output \
+                  as text at body, as does one nested too deeply to read, so nothing is lost once \
+                  the request has gone.
+
+                  One exception: on a small server under the G1 collector, a JSON answer near the \
+                  limit may be read as a value and then refused by the next node's inbox. It then \
+                  reaches the error output without its body, in the server's words ('refused: the \
+                  server is low on memory …; not carried: no room'), which do not say that the \
+                  request was carried out: it was, once.""")
           Boolean jsonAsValue,
       @Field(
               label = "Largest JSON answer (MB)",
@@ -290,14 +346,18 @@ public class HttpRequestNode
               showWhen = "jsonAsValue=true",
               defaultValue = DEFAULT_LARGEST_JSON_TEXT,
               help =
-                  "The largest JSON answer read into a value, 0.1 to 10. At 10, the default, it is"
-                      + " the limit on any answer: every JSON answer the server has room for is a"
-                      + " value, as before the setting came. A JSON answer over a lower setting"
-                      + " goes to the error output with the answer as text at body: the request"
-                      + " was carried out and nothing is lost. Whatever the setting, the server's"
-                      + " room decides below it, the same way. A value takes "
+                  """
+                  The largest JSON answer read into a value, 0.1 to 10. At 10, the default, it is \
+                  the limit on any answer: every JSON answer the server has room for is a value, \
+                  as before the setting came. A JSON answer over a lower setting goes to the error\
+                   output with the answer as text at body: the request was carried out and nothing\
+                   is lost.
+
+                  Whatever the setting, the server's room decides below it, the same way. A value \
+                  takes\040"""
                       + LARGEST_JSON_COST_TEXT
-                      + " of small records, up to three times that for lists of lists.")
+                      + """
+                  \040of small records (JSON text), up to three times that for lists of lists.""")
           Double largestJsonMb) {
 
     /** The settings of before the JSON answer's size could be set. */
@@ -414,7 +474,7 @@ public class HttpRequestNode
    * What the help says a MB of small records takes as a value: {@link Json#typical} of 10^6
    * characters, in MiB (a test checks it against the figure).
    */
-  static final String LARGEST_JSON_COST_TEXT = "about 37 MiB for each MB";
+  static final String LARGEST_JSON_COST_TEXT = "about 37 MB of memory for each 1,000,000 bytes";
 
   /** Whether a JSON answer is read into a value (the tickbox, on when not set). */
   static boolean jsonAsValue(Config c) {
