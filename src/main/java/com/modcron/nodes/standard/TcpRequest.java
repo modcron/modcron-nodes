@@ -26,22 +26,43 @@ import tools.jackson.databind.node.ObjectNode;
     icon = "plug-connected-x",
     simulateSafe = true,
     description =
-        "Asks a device a question over TCP and puts its answer in the message, which goes on by"
-            + " 'out'. It writes one frame (the value at Send, text in Encoding or raw bytes, with"
-            + " the framing's own end), then reads one frame within the read time limit. The answer"
-            + " is text in Encoding written to Result path, or, if Answer as is Bytes, an"
-            + " attachment of raw bytes. One connection per node is kept open between messages and"
-            + " made again on the next message after it is lost (or after each message, if so set)."
-            + " These go to the error output with the message unchanged: a refused connection, a"
-            + " name that does not resolve, a time limit passed, a connection lost or closed by the"
-            + " device before the whole answer came, an answer larger than the largest frame,"
-            + " TLS that does not trust the device's certificate (in words naming both ways out),"
-            + " data not fitting the framing, a missing value"
-            + " or attachment, and a connection the server has no room for. A request is never"
-            + " tried again after the connection is lost, because the device may have acted on it."
-            + " When simulated it connects to nothing and sends nothing: Result path gets {simulated, the"
-            + " device, TLS, the framing and the first 200 bytes it would send}, so this node is"
-            + " safe to simulate.")
+        """
+        Asks a device a question over TCP and puts its answer in the message, which goes on by \
+        'out'. It writes one frame (the value at Send, text in Encoding or raw bytes, with the \
+        framing's own end), then reads one frame within the read time limit.
+
+        ## Output
+
+        The answer is text in Encoding written to Result path, or, if Answer as is Bytes, an \
+        attachment of raw bytes.
+
+        ## What it does
+
+        One connection per node is kept open between messages and made again on the next \
+        message after it is lost (or after each message, if so set).
+
+        A request is never tried again after the connection is lost, because the device may \
+        have acted on it.
+
+        ## Errors
+
+        These go to the error output with the message unchanged:
+
+        - a refused connection;
+        - a name that does not resolve;
+        - a time limit passed;
+        - a connection lost or closed by the device before the whole answer came;
+        - an answer larger than the largest frame;
+        - TLS that does not trust the device's certificate (in words naming both ways out);
+        - data not fitting the framing;
+        - a missing value or attachment;
+        - a connection the server has no room for.
+
+        ## Good to know
+
+        When simulated it connects to nothing and sends nothing: Result path gets `{simulated, \
+        the device, TLS, the framing and the first 200 bytes it would send}`, so this node is \
+        safe to simulate.""")
 public class TcpRequest implements ProcessNode<TcpRequest.Config> {
 
   public record Config(
