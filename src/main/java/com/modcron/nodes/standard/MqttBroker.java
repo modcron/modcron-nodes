@@ -19,36 +19,46 @@ import java.util.List;
     name = "MQTT broker",
     icon = "router",
     description =
-        "An MQTT broker and how to sign in to it. MQTT In and MQTT Out nodes that use services with"
-            + " the same settings share one connection to the broker. MQTT In acknowledges a QoS 1"
-            + " or 2 message to the broker only once the flow has taken it, so the nodes on one"
-            + " connection get its QoS 1 and 2 messages in one line: a node whose flow is busy holds"
-            + " back the others (their alarm says so). Give a node that must not wait for another its own"
-            + " service with its own client id. With 'Keep messages while away' on, the broker"
-            + " also keeps QoS 1 and 2 messages while the nodes are disabled, redeploying,"
-            + " reconnecting or the server is down, and sends them afterwards.")
+        """
+        An MQTT broker and how to sign in to it. MQTT In and MQTT Out nodes that use services \
+        with the same settings share one connection to the broker.
+
+        ## What it does
+
+        MQTT In acknowledges a QoS 1 or 2 message to the broker only once the flow has taken \
+        it, so the nodes on one connection get its QoS 1 and 2 messages in one line: a node \
+        whose flow is busy holds back the others (their alarm says so). Give a node that must \
+        not wait for another its own service with its own client id.
+
+        With 'Keep messages while away' on, the broker also keeps QoS 1 and 2 messages while \
+        the nodes are disabled, redeploying, reconnecting or the server is down, and sends \
+        them afterwards.""")
 public record MqttBroker(
     @Field(
             label = "Broker address",
             kind = FieldKind.TEXT,
             required = true,
             help =
-                "The address of the MQTT broker, for example broker.example.com:1883 or"
-                    + " ssl://broker.example.com:8883. Schemes: tcp (also written mqtt), ssl"
-                    + " (mqtts), ws, wss. Without a scheme it is tcp. Do not put a user name or"
-                    + " password in it: use the User name and Password fields.")
+                "The address of the MQTT broker, for example "
+                + "broker.example.com:1883 or ssl://broker.example.com:8883. "
+                + "Schemes: tcp (also written mqtt), ssl (mqtts), ws, wss. Without a "
+                + "scheme it is tcp.\n\n"
+                + "Do not put a user name or password in it: use the User name and "
+                + "Password fields.")
         String url,
     @Field(
             label = "Client id",
             kind = FieldKind.TEXT,
             notCopiedOnDuplicate = true,
             help =
-                "The client id the broker sees. Leave empty to get a generated one. Two connections"
-                    + " to one broker must not use the same client id: the broker closes the older"
-                    + " one. Nodes that share this service share one connection, so they can use"
-                    + " the same id. A duplicate of this service leaves it empty, so give the copy"
-                    + " its own id or leave it empty. Required with 'Keep messages while away':"
-                    + " the broker keeps the messages for this id.")
+                "The client id the broker sees. Leave empty to get a generated one.\n\n"
+                + "Two connections to one broker must not use the same client id: "
+                + "the broker closes the older one. Nodes that share this service "
+                + "share one connection, so they can use the same id. A duplicate of "
+                + "this service leaves it empty, so give the copy its own id or "
+                + "leave it empty.\n\n"
+                + "Required with 'Keep messages while away': the broker keeps the "
+                + "messages for this id.")
         String clientId,
     @Field(
             label = "User name",
@@ -76,31 +86,35 @@ public record MqttBroker(
             kind = FieldKind.BOOLEAN,
             defaultValue = "false",
             help =
-                "Off (the default): with TLS, the broker's certificate must come from an authority"
-                    + " this server trusts (Java's own, or one in modcron.tls.extra-certificates)"
-                    + " and name the broker's host. On: it is not checked at all (any issuer,"
-                    + " self-signed, expired, any name), for a broker whose certificate cannot be"
-                    + " put there. Anyone on the network path could then read or change the"
-                    + " traffic, the password included. Has an effect only with TLS. The draft"
-                    + " check and the log of each MQTT node using this service say so. A change"
-                    + " here takes effect at each node's next start.")
+                "Off (the default): with TLS, the broker's certificate must come "
+                + "from an authority this server trusts (Java's own, or one in "
+                + "modcron.tls.extra-certificates) and name the broker's host.\n\n"
+                + "On: it is not checked at all (any issuer, self-signed, expired, "
+                + "any name), for a broker whose certificate cannot be put there. "
+                + "Anyone on the network path could then read or change the traffic, "
+                + "the password included. Has an effect only with TLS. The draft "
+                + "check and the log of each MQTT node using this service say so. A "
+                + "change here takes effect at each node's next start.")
         Boolean skipTlsChecks,
     @Field(
             label = "Keep messages while away",
             kind = FieldKind.BOOLEAN,
             defaultValue = "false",
             help =
-                "On: the connection keeps its session at the broker (clean session off). The"
-                    + " broker keeps the subscriptions of MQTT In and queues their QoS 1 and 2"
-                    + " messages while the nodes are disabled, redeploying, reconnecting or the"
-                    + " server is down, and sends them when they are back. The broker decides how"
-                    + " long and how many (its session expiry and queue limits). Needs a fixed"
-                    + " Client id. A message may arrive twice (at least once): use its message id"
-                    + " to drop a repeat if that matters. A message for a topic no MQTT In on"
-                    + " this connection uses any more is acknowledged, dropped and its topic"
-                    + " unsubscribed (one info line): so a node disabled while others on the same"
-                    + " connection run does not get its messages kept. Off (the default): a clean"
-                    + " session; messages published while away are not kept.")
+                "On: the connection keeps its session at the broker (clean session "
+                + "off). The broker keeps the subscriptions of MQTT In and queues "
+                + "their QoS 1 and 2 messages while the nodes are disabled, "
+                + "redeploying, reconnecting or the server is down, and sends them "
+                + "when they are back. Off (the default): a clean session; messages "
+                + "published while away are not kept.\n\n"
+                + "The broker decides how long and how many (its session expiry and "
+                + "queue limits). Needs a fixed Client id.\n\n"
+                + "A message may arrive twice (at least once): use its message id to "
+                + "drop a repeat if that matters.\n\n"
+                + "A message for a topic no MQTT In on this connection uses any more "
+                + "is acknowledged, dropped and its topic unsubscribed (one info "
+                + "line): so a node disabled while others on the same connection run "
+                + "does not get its messages kept.")
         Boolean keepWhileAway) {
 
   static final String KEEP_NEEDS_CLIENT_ID =
