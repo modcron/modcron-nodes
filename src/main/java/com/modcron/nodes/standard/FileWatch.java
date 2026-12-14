@@ -29,38 +29,63 @@ import tools.jackson.databind.node.ObjectNode;
     category = "triggers",
     icon = "folder-open",
     description =
-        "Sends a message for each new, changed or deleted file in a folder named by an area and a"
-            + " path, such as files:in, or by a whole path from the root, such as /mnt/x/in, where"
-            + " the server allows any path. Each change is one message, in the order"
-            + " the changes were seen, never merged: payload {area, path, file, kind, size,"
-            + " modified, at}, where file is the reference to read it by (area:path, or the whole"
-            + " path, which has no area: then the payload has no area and path is the whole path), kind is new, changed or deleted (also the"
-            + " message's tag), size and modified are the file's when the change was seen (empty"
-            + " for a deleted file) and at is when the change was seen. To read the file, wire this"
-            + " node to File Read: its File defaults to {{payload.file}}, so with no settings it"
-            + " reads the file of each change. A deleted file has nothing to read, so a flow that"
-            + " reports deleted files tells them apart by the tag (Router)."
-            + " A new or changed file is reported once it has"
-            + " stopped changing for the settle time, so a big copy or an upload is not reported"
-            + " half-written; a deleted file is reported at once. Name pattern (a glob such as"
-            + " *.csv, matched on the file name, upper and lower case being different) keeps only"
-            + " matching files; Include subfolders watches the whole tree. Only files are reported,"
-            + " not folders; symbolic links are not followed; a folder with more than 100,000 files"
-            + " is watched only as far as its first 100,000, and the node's log says so."
-            + " What is in the folder when the node starts is not reported. Changes made while the"
-            + " node is disabled or being deployed, or while the server is stopped, are not"
-            + " reported either: after an enable or a start, only what happens from then on is. The"
-            + " system tells the node of changes where it can; where it cannot (the system's limit"
-            + " of watches is reached, or a network drive such as NFS or SMB, where changes made on"
-            + " another machine are not told), the folder is looked at every Poll every seconds"
-            + " instead, which is slower, and the node's log says so once, naming the reason. A"
-            + " folder that does not exist or is not a folder is an error in the draft check where"
-            + " the area is wrong, and otherwise the node's alarm says so when it starts, and"
-            + " nothing is watched until it is deployed again. The watch ends when the trigger"
-            + " stops (disable, deploy, shutdown), which closes it; nothing is left running. A"
-            + " change that comes while the flow is backed up is dropped, not sent later: the"
-            + " node's log and alarm say so. If the folder itself is removed, nothing more is"
-            + " reported until it exists again and the node is restarted (disable and enable).")
+        
+        """
+        Sends a message for each new, changed or deleted file in a folder named by an area and a \
+        path, such as `files:in`, or by a whole path from the root, such as `/mnt/x/in`, where the\
+         server allows any path. Each change is one message, in the order the changes were seen, \
+        never merged. To read the file, wire this node to File Read: its File defaults to \
+        `{{payload.file}}`, so with no settings it reads the file of each change.
+
+        ## Output
+
+        Each change is one message with the payload `{area, path, file, kind, size, modified, at}`:
+
+        - `file` is the reference to read it by (`area:path`, or the whole path, which has no \
+        area: then the payload has no area and `path` is the whole path);
+        - `kind` is new, changed or deleted (also the message's tag);
+        - `size` and `modified` are the file's when the change was seen (empty for a deleted file);
+        - `at` is when the change was seen.
+
+        A deleted file has nothing to read, so a flow that reports deleted files tells them apart \
+        by the tag (Router).
+
+        A new or changed file is reported once it has stopped changing for the settle time, so a \
+        big copy or an upload is not reported half-written; a deleted file is reported at once.
+
+        ## Settings
+
+        Name pattern (a glob such as `*.csv`, matched on the file name, upper and lower case being\
+         different) keeps only matching files; Include subfolders watches the whole tree. Only \
+        files are reported, not folders; symbolic links are not followed.
+
+        ## Limits
+
+        - A folder with more than 100,000 files is watched only as far as its first 100,000, and \
+        the node's log says so.
+        - A change that comes while the flow is backed up is dropped, not sent later: the node's \
+        log and alarm say so.
+
+        ## Errors
+
+        A folder that does not exist or is not a folder is an error in the draft check where the \
+        area is wrong, and otherwise the node's alarm says so when it starts, and nothing is \
+        watched until it is deployed again.
+
+        If the folder itself is removed, nothing more is reported until it exists again and the \
+        node is restarted (disable and enable).
+
+        ## Good to know
+
+        - What is in the folder when the node starts is not reported. Changes made while the node \
+        is disabled or being deployed, or while the server is stopped, are not reported either: \
+        after an enable or a start, only what happens from then on is.
+        - The system tells the node of changes where it can; where it cannot (the system's limit \
+        of watches is reached, or a network drive such as NFS or SMB, where changes made on \
+        another machine are not told), the folder is looked at every Poll every seconds instead, \
+        which is slower, and the node's log says so once, naming the reason.
+        - The watch ends when the trigger stops (disable, deploy, shutdown), which closes it; \
+        nothing is left running.""")
 public class FileWatch implements TriggerNode<FileWatch.Config> {
 
   /** What the settle and poll settings mean, as the window shows it. */
@@ -81,12 +106,14 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
               kind = FieldKind.FILE,
               required = true,
               help =
-                  "The folder to watch: an area and a path, such as files:in; a whole path from the"
-                      + " root, such as /mnt/x/in, where the server allows any path. A folder, not"
-                      + " a file."
-                      + " It must exist when the node starts; if it does not, or is a file, the"
-                      + " node's alarm says so and nothing is watched. Only one folder; no"
-                      + " templates (a trigger has no message).")
+                  """
+                  The folder to watch: an area and a path, such as files:in; a whole path from the\
+                   root, such as /mnt/x/in, where the server allows any path.
+
+                  A folder, not a file. It must exist when the node starts; if it does not, or is \
+                  a file, the node's alarm says so and nothing is watched.
+
+                  Only one folder; no templates (a trigger has no message).""")
           String folder,
       @Field(
               label = "Report new files",
@@ -131,13 +158,25 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
               label = "Settle (s)",
               kind = FieldKind.NUMBER,
               defaultValue = "2",
-              help = SETTLE_HELP)
+              help =
+                  """
+                  How long a new or changed file must stay unchanged (size and time) before it is \
+                  reported, in seconds (at least 0.1, default 2).
+
+                  A file being written or copied is reported once, after it stops changing; raise \
+                  it for slow uploads.""")
           Double settleSeconds,
       @Field(
               label = "Poll every (s)",
               kind = FieldKind.NUMBER,
               defaultValue = "10",
-              help = POLL_HELP)
+              help =
+                  """
+                  Only where the system cannot tell of changes (its limit of watches reached, or a\
+                   network drive such as NFS or SMB): the folder is looked at this often, in \
+                  seconds (at least 1, default 10), so a change can take this long to be seen.
+
+                  The node's log says when that is so.""")
           Double pollSeconds) {}
 
   static final String NEW = "new";
