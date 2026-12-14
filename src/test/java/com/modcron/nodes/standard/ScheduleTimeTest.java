@@ -48,6 +48,17 @@ class ScheduleTimeTest {
     return h.received("out").stream().map(m -> m.payload().get("scheduledAt").asString()).toList();
   }
 
+  /**
+   * The scheduledAt of everything emitted so far, after one second: for a check that nothing (more)
+   * came. The clock is the harness's, moved by the test, so a run that is due fires as the clock
+   * passes it and reaches the output within a fraction of a second; waiting the full ten seconds of
+   * {@link #scheduled} for a run that is not due only made such a check take ten seconds.
+   */
+  static List<String> scheduledSoFar(NodeHarness h) {
+    sleep(1000);
+    return h.received("out").stream().map(m -> m.payload().get("scheduledAt").asString()).toList();
+  }
+
   static void sleep(long millis) {
     try {
       Thread.sleep(millis);

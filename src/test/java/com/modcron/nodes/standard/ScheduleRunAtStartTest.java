@@ -32,7 +32,7 @@ class ScheduleRunAtStartTest {
   void withoutTheBoxTheFirstRunIsOneIntervalAfterTheStartAsBefore() {
     try (NodeHarness h = start(Map.of("mode", "interval", "intervalSeconds", 600))) {
       h.advance(Duration.ofSeconds(599));
-      assertThat(ScheduleTimeTest.scheduled(h, 1)).isEmpty(); // waits, then none came
+      assertThat(ScheduleTimeTest.scheduledSoFar(h)).isEmpty(); // waits, then none came
       h.advance(Duration.ofSeconds(2));
       assertThat(ScheduleTimeTest.scheduled(h, 1)).containsExactly("2027-03-01T10:10:00Z");
     }
@@ -58,7 +58,7 @@ class ScheduleRunAtStartTest {
       h.advance(Duration.ofSeconds(300));
       h.restart();
       h.advance(Duration.ofSeconds(60));
-      assertThat(ScheduleTimeTest.scheduled(h, 1)).isEmpty(); // 10:06: not due before 10:10
+      assertThat(ScheduleTimeTest.scheduledSoFar(h)).isEmpty(); // 10:06: not due before 10:10
     }
   }
 
@@ -81,7 +81,7 @@ class ScheduleRunAtStartTest {
             .startingAt(T0)
             .start()) {
       h.advance(Duration.ofSeconds(5));
-      assertThat(ScheduleTimeTest.scheduled(h, 1)).isEmpty();
+      assertThat(ScheduleTimeTest.scheduledSoFar(h)).isEmpty();
     }
   }
 }
