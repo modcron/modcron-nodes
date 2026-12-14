@@ -23,17 +23,29 @@ import java.util.List;
     icon = "antenna-bars-5",
     takesOutsideInput = true,
     description =
-        "Receives UDP datagrams on a socket the server's operator has named, and sends each one"
-            + " into the flow by 'out' as one message. You pick the socket; the operator chose its"
-            + " port and which namespaces may listen on it. One node at a time listens on a socket."
-            + " The payload is {payload, peer: {address, port}, connection}: payload is the"
-            + " datagram as text in Encoding, or, if As bytes is on, an attachment named payload"
-            + " (and the payload has size instead of the text). connection names the sender. The"
-            + " message is tagged udp-in. UDP has no way to slow a sender: datagrams that arrive"
-            + " while the flow has no room are dropped and counted, and the node's alarm says so;"
-            + " it ends a minute after the last drop. The count is in the server's status. Bytes"
-            + " that do not fit Encoding are replaced by \uFFFD and logged. Test runs do not"
-            + " simulate a trigger: nothing is listened on.")
+        """
+        Receives UDP datagrams on a socket the server's operator has named, and sends each one \
+        into the flow by 'out' as one message. You pick the socket; the operator chose its \
+        port and which namespaces may listen on it. One node at a time listens on a socket.
+
+        ## Output
+
+        The payload is `{payload, peer: {address, port}, connection}`: payload is the datagram \
+        as text in Encoding, or, if As bytes is on, an attachment named payload (and the \
+        payload has size instead of the text). connection names the sender. The message is \
+        tagged `udp-in`.
+
+        Bytes that do not fit Encoding are replaced by � and logged.
+
+        ## Limits
+
+        UDP has no way to slow a sender, so datagrams that arrive while the flow has no room \
+        are dropped. They are counted, and the node's alarm says so; it ends a minute after \
+        the last drop. The count is in the server's status.
+
+        ## Good to know
+
+        A simulated run does not run a trigger: nothing is listened on.""")
 public class UdpIn implements TriggerNode<UdpIn.Config> {
 
   /** The tag on every message. */
