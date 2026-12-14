@@ -196,6 +196,22 @@ import tools.jackson.databind.node.ObjectNode;
         - In a simulated run, store writes go to a scratch copy that is thrown away.""")
 public class JsFunction implements ProcessNode<JsFunction.Config> {
 
+  /**
+   * What a new node's Code field starts with, as the JSON text the field takes: a few lines that
+   * work, showing where to change them. A saved node keeps its own code (and one saved without
+   * code runs {@code return message;}, as before).
+   */
+  static final String STARTING_SCRIPT_JSON =
+      "\"// Runs once for each message that arrives.\\n"
+          + "const payload = message.payload; // what arrived\\n"
+          + "\\n"
+          + "// Change the message here, for example:\\n"
+          + "// message.payload = { ...payload, checked: true };\\n"
+          + "// message.tags.push('js');\\n"
+          + "\\n"
+          + "// Return the message to send it on, or null to send nothing.\\n"
+          + "return message;\\n\"";
+
   public record Config(
       @Field(
               label = "Code",
@@ -203,6 +219,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               language = "javascript",
               required = true,
               defaultValue = "\"return message;\"",
+              newNodeValue = STARTING_SCRIPT_JSON,
               help =
                   """
                   The body of a function (`message`, `context`, `log`). Return the message, an \
