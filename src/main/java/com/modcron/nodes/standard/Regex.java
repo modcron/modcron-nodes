@@ -79,7 +79,7 @@ import tools.jackson.databind.node.ObjectNode;
         a long run of a's ending in !.
 
         - Text over Largest input (1,024 KB by default, at most 16,384) is refused.
-        - Each message is matched within Time limit (1,000 milliseconds by default, at most \
+        - Each message is matched within Match time limit (1,000 milliseconds by default, at most \
         60,000; the node's own limit, beside the engine's time limit per message: whichever \
         comes first ends the matching), after which the pattern is stopped and the node goes \
         on with the next message.
@@ -293,7 +293,7 @@ public class Regex implements ProcessNode<Regex.Config> {
                   + "proportion.")
           Integer maxKib,
       @Field(
-              label = "Time limit (milliseconds)",
+              label = "Match time limit (milliseconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "1000",
               help =

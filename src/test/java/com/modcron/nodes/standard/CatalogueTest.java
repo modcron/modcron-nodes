@@ -119,6 +119,40 @@ class CatalogueTest {
   }
 
   @Test
+  void aNodesTimeLimitLabelNamesWhatItBounds() {
+    Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
+    engine.start();
+    List<NodeTypeInfo> types;
+    try {
+      types = engine.monitor().nodeTypes();
+    } finally {
+      engine.shutdown(java.time.Duration.ZERO);
+    }
+    // node id, field key, the label (the unit stays in it)
+    String[][] expected = {
+      {"js-function", "timeoutMillis", "Script time limit (milliseconds)"},
+      {"execute-script", "timeLimit", "Script time limit (seconds)"},
+      {"regex", "timeLimitMillis", "Match time limit (milliseconds)"},
+      {"http-request", "timeoutSeconds", "Answer time limit (seconds)"},
+      {"dns", "timeoutSeconds", "Lookup time limit (seconds)"},
+      {"ping", "timeoutSeconds", "Ping time limit (seconds)"},
+      {"mqtt-out", "timeoutSeconds", "Publish time limit (seconds)"},
+      {"join", "timeoutSeconds", "Group wait time limit (seconds)"}
+    };
+    for (String[] e : expected) {
+      var node = types.stream().filter(t -> t.id().equals(e[0])).findFirst().orElseThrow();
+      var field = node.fields().stream().filter(f -> f.name().equals(e[1])).findFirst().orElseThrow();
+      assertThat(field.label()).as(e[0] + "." + e[1]).contains(e[2]);
+    }
+    // never a bare "Time limit": the engine's own time limit per message is another thing
+    for (NodeTypeInfo t : types) {
+      for (var f : t.fields()) {
+        assertThat(f.label()).as(t.id() + "." + f.name()).doesNotStartWith("Time limit");
+      }
+    }
+  }
+
+  @Test
   void templatesTextGetsThePathPickerOfOtherTemplateFields() {
     Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
     engine.start();

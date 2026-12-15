@@ -121,7 +121,7 @@ public class Dns implements ProcessNode<Dns.Config> {
               help = "The port of the name servers. Normally 53.")
           Integer port,
       @Field(
-              label = "Time limit (seconds)",
+              label = "Lookup time limit (seconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "5",
               help =

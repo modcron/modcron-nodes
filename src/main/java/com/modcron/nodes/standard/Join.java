@@ -62,7 +62,7 @@ import tools.jackson.databind.node.ObjectNode;
         A group that is not complete yet is left waiting in the inbox (it counts in the inbox \
         depth); other groups that are complete leave at once.
 
-        The time limit is counted from when the oldest message of a group arrived. When it is \
+        The group wait time limit is counted from when the oldest message of a group arrived. When it is \
         up, as 'When time runs out' says, the group is joined from the parts that came (tagged \
         `join-incomplete`; missing parts are left out), or its parts go to the error output \
         unchanged, and only that group's.
@@ -104,7 +104,7 @@ public class Join implements ProcessNode<Join.Config> {
               showWhen = "mode=count|key",
               help =
                   "How many messages make one joined message (count and key modes). In key mode 0"
-                      + " means the group is only closed by the time limit.")
+                      + " means the group is only closed by the group wait time limit.")
           Integer count,
       @Field(
               label = "Key path",
@@ -158,7 +158,7 @@ public class Join implements ProcessNode<Join.Config> {
                       + " payload. Must be under payload.")
           String resultPath,
       @Field(
-              label = "Time limit (seconds)",
+              label = "Group wait time limit (seconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "30",
               help =

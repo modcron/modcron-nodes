@@ -82,7 +82,7 @@ public class Ping implements ProcessNode<Ping.Config> {
               help = "How many echo requests to send, 1 to 100.")
           Integer count,
       @Field(
-              label = "Time limit (seconds)",
+              label = "Ping time limit (seconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "2",
               help =

@@ -345,7 +345,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               help = "The outputs of this node. The default is a single output named out.")
           List<String> outputNames,
       @Field(
-              label = "Time limit (milliseconds)",
+              label = "Script time limit (milliseconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "1000",
               help =

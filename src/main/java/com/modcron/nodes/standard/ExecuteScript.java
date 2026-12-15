@@ -68,7 +68,7 @@ import tools.jackson.databind.node.ObjectNode;
 
         ## Limits
 
-        The script and its children are stopped at the Time limit, and when the node stops.
+        The script and its children are stopped at the Script time limit, and when the node stops.
 
         Output limit is the most of stdout, and of stderr, kept: the rest is dropped and \
         'truncated' is true, and the script is not stopped for it.
@@ -210,7 +210,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
                       + " from a Script secret service.")
           List<Variable> environment,
       @Field(
-              label = "Time limit (seconds)",
+              label = "Script time limit (seconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "60",
               help =

@@ -113,7 +113,7 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
                   "Publish the bytes of this attachment instead of a value. Leave empty for none.")
           String attachmentName,
       @Field(
-              label = "Time limit (seconds)",
+              label = "Publish time limit (seconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "10",
               help = "How long to wait for the connection and for the broker's acknowledgement.")

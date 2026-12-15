@@ -198,7 +198,7 @@ public class HttpRequestNode
                       + " Leave empty for none.")
           String bearerSecret,
       @Field(
-              label = "Time limit (seconds)",
+              label = "Answer time limit (seconds)",
               kind = FieldKind.NUMBER,
               defaultValue = "30",
               help = "The whole call, including reading the answer.")
