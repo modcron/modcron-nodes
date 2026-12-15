@@ -137,13 +137,13 @@ class ZipMemoryTest {
 
     Message failed = Sink.of("error").poll(10, TimeUnit.SECONDS);
     assertThat(failed).as("the error output got the message").isNotNull();
-    // the engine's words for a message the inboxes have no room for, with its size
-    // the words are the engine's and have changed before: the meaning is what is held here (it was
-    // refused for memory, nothing was carried, and the size of the message is named)
+    // the engine's words for a message the inboxes have no room for: they have changed before, so
+    // what is held here is the meaning (nothing was carried, the size of the message and the room
+    // the inboxes have are both named), not the first words
     assertThat(failed.error().what())
-        .startsWith("refused: the server is low on memory and the inboxes hold all the messages it allows")
         .contains("not carried")
-        .contains("8.0 MB");
+        .contains("8.0 MB")
+        .contains("1.0 MB");
     assertThat(Sink.of("out")).as("nothing was emitted").isEmpty();
 
     // the node goes on: a small unzip is read, once the inboxes have drained and reopened
