@@ -215,6 +215,51 @@ final class RoomAllowsRun implements AutoCloseable {
         String s = part.payload().path("t").asString();
         return Integer.parseInt(s.substring(0, s.indexOf(':')));
       }
+    },
+    JS_FUNCTION(
+        JsFunction.class,
+        "js-function",
+        Map.of(
+            "code",
+            "var r = []; for (var i = 0; i < message.payload.n; i++) {"
+                + " r.push(['out', {payload: {i: i, pad: message.payload.pad}}]); } return r;",
+            "timeoutMillis",
+            120_000)) {
+      @Override
+      JsonNode input(int n, int pad) {
+        return JSON.createObjectNode().put("n", n).put("pad", "p".repeat(pad));
+      }
+
+      @Override
+      int index(Message part) {
+        return part.payload().path("i").asInt(-1);
+      }
+    },
+    DELAY(Delay.class, "delay", Map.of("mode", "path", "delayPath", "payload.wait", "maxSeconds", 60.0)) {
+      /** One message each, all waiting for the same two seconds: they fall due together. */
+      @Override
+      JsonNode input(int n, int pad) {
+        return message(0, pad);
+      }
+
+      JsonNode message(int i, int pad) {
+        return JSON.createObjectNode().put("i", i).put("wait", 2).put("pad", "p".repeat(pad));
+      }
+
+      @Override
+      int count(int n) {
+        return Math.min(n, 1_500);
+      }
+
+      @Override
+      void feed(RoomAllowsRun run, int n, int pad) {
+        for (int i = 0; i < n; i++) run.send(message(i, pad));
+      }
+
+      @Override
+      int index(Message part) {
+        return part.payload().path("i").asInt(-1);
+      }
     };
 
     final Class<?> nodeClass;
@@ -229,6 +274,16 @@ final class RoomAllowsRun implements AutoCloseable {
 
     /** The message payload that gives {@code n} parts, each about {@code pad} characters. */
     abstract JsonNode input(int n, int pad);
+
+    /** How many parts to ask for: Delay's result is bounded by what its inbox holds. */
+    int count(int n) {
+      return n;
+    }
+
+    /** Sends what gives {@code n} parts (by default one input; Delay is fed {@code n} messages). */
+    void feed(RoomAllowsRun run, int n, int pad) {
+      run.send(input(n, pad));
+    }
 
     /** Which part (from 0) a message is, from what it holds. */
     abstract int index(Message part);
@@ -245,13 +300,19 @@ final class RoomAllowsRun implements AutoCloseable {
 
   /** {@code <split|html> <n> <pad>}: prints {@code arrived <n> in-order <true|false> errors <n>}. */
   public static void main(String[] args) throws Exception {
-    Case c = args[0].equals("html") ? Case.HTML_EXTRACT : Case.SPLIT;
-    int n = Integer.parseInt(args[1]);
+    Case c =
+        switch (args[0]) {
+          case "html" -> Case.HTML_EXTRACT;
+          case "js" -> Case.JS_FUNCTION;
+          case "delay" -> Case.DELAY;
+          default -> Case.SPLIT;
+        };
+    int n = c.count(Integer.parseInt(args[1]));
     int pad = Integer.parseInt(args[2]);
     try (RoomAllowsRun run =
         new RoomAllowsRun(
             c.nodeClass, c.type, c.config, "room-test-slow", 4L << 20, Duration.ofSeconds(60))) {
-      run.send(c.input(n, pad));
+      c.feed(run, n, pad);
       await(() -> got("out").size() >= n || !got("error").isEmpty(), "all parts", Duration.ofMinutes(4));
       List<Integer> seen = indexes(c, "out");
       boolean inOrder = seen.size() == n;

@@ -19,7 +19,7 @@ class RoomAllowsSmallHeapTest {
   static final long HEAP = 128L << 20;
 
   @ParameterizedTest
-  @ValueSource(strings = {"split", "html"})
+  @ValueSource(strings = {"split", "html", "js", "delay"})
   void tenThousandPartsArriveOnceAndInOrderAtTheSmallestServer(String kind) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + (HEAP >> 20) + "m"));
@@ -37,7 +37,7 @@ class RoomAllowsSmallHeapTest {
     String out = Fork.output(p);
     String what = kind + ", exit " + p.exitValue() + ": " + out;
     assertThat(p.exitValue()).as(what).isZero();
-    assertThat(out).as(what).contains("arrived 10000 in-order true errors 0");
+    assertThat(out).as(what).contains((kind.equals("delay") ? "arrived 1500" : "arrived 10000") + " in-order true errors 0");
     System.out.println("SMALLHEAP room-allows " + kind + ": " + out.lines().filter(l -> l.startsWith("arrived")).toList());
   }
 }

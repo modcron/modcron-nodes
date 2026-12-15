@@ -23,27 +23,28 @@ class RoomAllowsFlowTest {
   @ParameterizedTest
   @EnumSource(Case.class)
   void tenThousandPartsBehindASlowNodeArriveOnceAndInOrder(Case c) throws Exception {
+    int n = c.count(10_000);
     try (var run =
         new RoomAllowsRun(c.nodeClass, c.type, c.config, "room-test-slow", 4L << 20, Duration.ofSeconds(30))) {
-      run.send(c.input(10_000, 100));
+      c.feed(run, n, 100);
       RoomAllowsRun.await(
-          () -> RoomAllowsRun.got("out").size() >= 10_000 || !RoomAllowsRun.got("error").isEmpty(),
+          () -> RoomAllowsRun.got("out").size() >= n || !RoomAllowsRun.got("error").isEmpty(),
           "every part at the sink",
           LONG);
       assertThat(RoomAllowsRun.got("error")).isEmpty();
       List<Integer> seen = RoomAllowsRun.indexes(c, "out");
-      assertThat(seen).hasSize(10_000);
+      assertThat(seen).hasSize(n);
       for (int i = 0; i < seen.size(); i++) assertThat(seen.get(i)).as("part " + i).isEqualTo(i);
     }
   }
 
   @ParameterizedTest
-  @EnumSource(Case.class)
+  @EnumSource(value = Case.class, mode = EnumSource.Mode.EXCLUDE, names = "DELAY")
   void aShareWithNoRoomInTimeEndsItSayingHowManyWereSentAndNoneIsSentTwice(Case c)
       throws Exception {
     try (var run =
         new RoomAllowsRun(c.nodeClass, c.type, c.config, "room-test-gate", 4L << 20, Duration.ofSeconds(1))) {
-      run.send(c.input(5_000, 100));
+      c.feed(run, 5_000, 100);
       RoomAllowsRun.await(() -> !RoomAllowsRun.got("error").isEmpty(), "refused in words", LONG);
       String words = RoomAllowsRun.got("error").getFirst().error().what();
       int sent = Integer.parseInt(words.substring(0, words.indexOf(' ')).replace(",", ""));
@@ -62,11 +63,11 @@ class RoomAllowsFlowTest {
   }
 
   @ParameterizedTest
-  @EnumSource(Case.class)
+  @EnumSource(value = Case.class, mode = EnumSource.Mode.EXCLUDE, names = "DELAY")
   void aResetPartWayEndsItSayingHowManyWentAndNoneIsSentTwice(Case c) throws Exception {
     try (var run =
         new RoomAllowsRun(c.nodeClass, c.type, c.config, "room-test-gate", 4L << 20, Duration.ofSeconds(60))) {
-      run.send(c.input(5_000, 100));
+      c.feed(run, 5_000, 100);
       RoomAllowsRun.await(
           () -> String.valueOf(report(run).statusText()).contains("room"),
           "a later share waiting for room",
