@@ -2773,7 +2773,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
     }
     if (config.timeoutMillis() != null && config.timeoutMillis() < 1) {
-      problems.add(Problem.error("timeoutMillis", "The time limit is at least 1 millisecond."));
+      problems.add(Problem.error("timeoutMillis", "The script time limit is at least 1 millisecond."));
     }
     if (config.outputNames() != null) {
       for (String n : config.outputNames()) {

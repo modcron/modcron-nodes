@@ -448,7 +448,7 @@ public class Regex implements ProcessNode<Regex.Config> {
               + " characters, and was stopped: nothing was changed. A pattern that repeats a repeat,"
               + " such as ((a+)+)+$ or (a+)+\\1$, can backtrack for an astronomical time on text that nearly matches."
               + " Make it more exact, use a possessive repeat (a++) or an atomic group (?>...), or raise"
-              + " Time limit.");
+              + " Match time limit.");
     } catch (StackOverflowError e) {
       throw new NodeError(
           "The pattern needs more nesting than Java allows for this text of "
@@ -472,7 +472,7 @@ public class Regex implements ProcessNode<Regex.Config> {
     int ms = c.timeLimitMillis() == null ? DEFAULT_TIME_MILLIS : c.timeLimitMillis();
     if (ms < 1 || ms > HARD_MAX_TIME_MILLIS)
       throw new NodeError(
-          "Time limit (milliseconds) is " + ms + ": use 1 to " + Sizes.count(HARD_MAX_TIME_MILLIS) + ".");
+          "Match time limit (milliseconds) is " + ms + ": use 1 to " + Sizes.count(HARD_MAX_TIME_MILLIS) + ".");
     return ms;
   }
 

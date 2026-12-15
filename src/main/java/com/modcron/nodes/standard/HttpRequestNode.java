@@ -1492,7 +1492,7 @@ public class HttpRequestNode
       problems.add(Problem.error("largestJsonMb", "Largest JSON answer is 0.1 to 10 MB."));
     }
     if (config.timeoutSeconds() != null && config.timeoutSeconds() < 1) {
-      problems.add(Problem.error("timeoutSeconds", "The time limit is at least 1 second."));
+      problems.add(Problem.error("timeoutSeconds", "The answer time limit is at least 1 second."));
     }
     if (config.bearerSecret() != null
         && !config.bearerSecret().isBlank()

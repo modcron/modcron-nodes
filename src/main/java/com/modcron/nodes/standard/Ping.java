@@ -396,7 +396,7 @@ public class Ping implements ProcessNode<Ping.Config> {
       problems.add(Problem.error("count", "The count is 1 to " + MAX_COUNT + "."));
     }
     if (c.timeoutSeconds() != null && c.timeoutSeconds() < 1) {
-      problems.add(Problem.error("timeoutSeconds", "The time limit is at least 1 second."));
+      problems.add(Problem.error("timeoutSeconds", "The ping time limit is at least 1 second."));
     }
     if (c.intervalSeconds() != null && (c.intervalSeconds().isNaN() || c.intervalSeconds() < 0)) {
       problems.add(Problem.error("intervalSeconds", "The interval is 0 or more seconds."));

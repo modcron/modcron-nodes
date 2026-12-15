@@ -414,7 +414,7 @@ public class Dns implements ProcessNode<Dns.Config> {
       problems.add(Problem.error("port", "The port is 1 to 65535."));
     }
     if (c.timeoutSeconds() != null && c.timeoutSeconds() < 1) {
-      problems.add(Problem.error("timeoutSeconds", "The time limit is at least 1 second."));
+      problems.add(Problem.error("timeoutSeconds", "The lookup time limit is at least 1 second."));
     }
     if (c.protocol() != null && !List.of("udp", "tcp").contains(c.protocol().toLowerCase())) {
       problems.add(Problem.error("protocol", "Choose udp or tcp."));

@@ -445,7 +445,7 @@ public class Join implements ProcessNode<Join.Config> {
     }
     int timeout = c.timeoutSeconds() == null ? 30 : c.timeoutSeconds();
     if (timeout < 0) {
-      problems.add(Problem.error("timeoutSeconds", "The time limit is 0 or more seconds."));
+      problems.add(Problem.error("timeoutSeconds", "The group wait time limit is 0 or more seconds."));
     }
     if (!mode.equals("split") && c.count() != null && c.count() < (mode.equals("key") ? 0 : 1)) {
       problems.add(Problem.error("count", "The count is at least 1."));

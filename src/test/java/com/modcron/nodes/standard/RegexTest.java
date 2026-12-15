@@ -437,7 +437,8 @@ class RegexTest {
       var err = h.nextError();
       long took = Duration.ofNanos(System.nanoTime() - began).toMillis();
       assertThat(err.error().what())
-          .startsWith("The pattern ran longer than the time limit of 300 ms on this text of 61 characters, and was stopped: nothing was changed.");
+          .startsWith("The pattern ran longer than the time limit of 300 ms on this text of 61 characters, and was stopped: nothing was changed.")
+          .contains("raise Match time limit.");
       assertThat(took).isLessThan(5_000);
       assertThat(err.payload().asString()).isEqualTo(almost(60)); // the message is unchanged
       // the worker is free: the next message is matched at once

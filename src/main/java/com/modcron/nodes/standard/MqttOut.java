@@ -306,7 +306,7 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
       Paths.checkPath("payloadPath", c.payloadPath(), problems);
     }
     if (c.timeoutSeconds() != null && c.timeoutSeconds() < 1) {
-      problems.add(Problem.error("timeoutSeconds", "The time limit is at least 1 second."));
+      problems.add(Problem.error("timeoutSeconds", "The publish time limit is at least 1 second."));
     }
     return problems;
   }

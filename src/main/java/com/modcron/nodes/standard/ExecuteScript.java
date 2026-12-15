@@ -317,7 +317,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
 
     double seconds = c.timeLimit() == null ? DEFAULT_TIME_LIMIT_SECONDS : c.timeLimit();
     if (!(seconds > 0) || seconds > MAX_TIME_LIMIT_SECONDS)
-      throw new NodeError("Time limit must be more than 0 and at most " + (long) MAX_TIME_LIMIT_SECONDS + " seconds.");
+      throw new NodeError("Script time limit must be more than 0 and at most " + (long) MAX_TIME_LIMIT_SECONDS + " seconds.");
     long kib = c.outputLimit() == null ? DEFAULT_OUTPUT_KIB : c.outputLimit();
     if (kib < 1) throw new NodeError("Output limit must be at least 1 KB.");
     byte[] stdin = stdin(in, c);
@@ -531,7 +531,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     if (c.outputAs() != null && !OUTPUT_AS.contains(c.outputAs()))
       problems.add(Problem.error("outputAs", "Choose text or attachments."));
     if (c.timeLimit() != null && (!(c.timeLimit() > 0) || c.timeLimit() > MAX_TIME_LIMIT_SECONDS))
-      problems.add(Problem.error("timeLimit", "Time limit must be more than 0 and at most " + (long) MAX_TIME_LIMIT_SECONDS + " seconds."));
+      problems.add(Problem.error("timeLimit", "Script time limit must be more than 0 and at most " + (long) MAX_TIME_LIMIT_SECONDS + " seconds."));
     if (c.outputLimit() != null && c.outputLimit() < 1)
       problems.add(Problem.error("outputLimit", "Output limit must be at least 1 KB."));
     if (!blank(c.resultPath())) Paths.checkPath("resultPath", c.resultPath(), problems);

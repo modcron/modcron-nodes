@@ -59,6 +59,7 @@ class ExecuteScriptLimitTest {
   @Test
   void limitsThatMakeNoSenseAreRefusedByTheDraftCheck() {
     assertThat(ExecuteScriptTest.validate(ExecuteScriptTest.cfg("a.sh", "timeLimit", 0), List.of())).extracting(p -> p.field()).contains("timeLimit");
+    assertThat(ExecuteScriptTest.validate(ExecuteScriptTest.cfg("a.sh", "timeLimit", 0), List.of())).extracting(p -> p.message()).anySatisfy(m -> assertThat(m).contains("Script time limit must be"));
     assertThat(ExecuteScriptTest.validate(ExecuteScriptTest.cfg("a.sh", "outputLimit", 0), List.of())).extracting(p -> p.field()).contains("outputLimit");
   }
 }
