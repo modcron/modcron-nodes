@@ -9,6 +9,7 @@ import com.modcron.node.ErrorRecord;
 import com.modcron.node.Hop;
 import com.modcron.node.Snippet;
 import com.modcron.node.NodeError;
+import com.modcron.testing.CodeHelp;
 import com.modcron.testing.NodeHarness;
 import java.time.Duration;
 import java.time.Instant;
@@ -113,6 +114,11 @@ class JsFunctionSnippetsTest {
     assertThat(JsFunctionStartingScriptTest.codeField().reference())
         .isEqualTo(JsFunctionReference.TEXT)
         .isNotBlank();
+  }
+
+  @Test
+  void theCodeHelpOfJsFunctionPassesTheSharedChecks() {
+    CodeHelp.check(JsFunction.class);
   }
 
   /** Each label is read by a test below; this names them, so a new snippet cannot go unrun. */
