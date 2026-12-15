@@ -232,9 +232,13 @@ class HttpRequestStreamTest {
   @Test
   void aFarEndThatDropsTheConnectionMidAnswerIsSaidToHaveClosedItInWords() throws Exception {
     // a far end on a plain socket: an endless answer of lines with no length (chunked), dropped
-    // after three lines without the last chunk, as a far end or a proxy before it may
+    // after three lines without the last chunk, as a far end or a proxy before it may. It drops
+    // the connection only once the node has read the three lines: bytes still on their way when
+    // a connection ends are lost to the reader (the HTTP client throws them away), so what the
+    // node counts is only fixed once it has read them
     java.net.ServerSocket ss =
         new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+    CountDownLatch linesRead = new CountDownLatch(1);
     Thread far =
         Thread.ofVirtual()
             .start(
@@ -254,14 +258,34 @@ class HttpRequestStreamTest {
                       o.write("\r\n".getBytes());
                       o.flush();
                     }
+                    linesRead.await(30, TimeUnit.SECONDS);
                   } catch (java.io.IOException e) {
                     // the test sees what the node says
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                   }
                 });
     base = "http://127.0.0.1:" + ss.getLocalPort();
-    f = toFile("/stream");
+    f =
+        new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
+            .node("get", "http-request", Map.of("url", base + "/stream", "answerAs", "stream"))
+            // each line leaves at once (not when the next one shows it was not the last)
+            .node("buffer", "stream-buffer", Map.of("markEnd", "empty-message"))
+            .sink("out")
+            .sink("ended")
+            .sink("error")
+            .wire("start", "out", "get")
+            .pipe("get", "stream", "buffer", "in")
+            .wire("buffer", "out", "out")
+            .wire("get", "ended", "ended")
+            .wire("buffer", "ended", "ended")
+            .wire("get", "error", "error")
+            .wire("buffer", "error", "error");
     f.deploy();
     f.fire(Map.of("ask", "again"));
+    // the three lines are through the node before the far end drops the connection
+    StreamFlows.awaitCount("out", 3, Duration.ofSeconds(30));
+    linesRead.countDown();
     Message err = StreamFlows.await("error", Duration.ofSeconds(30));
     assertThat(err.error().what())
         .startsWith("The answer broke off after ")
