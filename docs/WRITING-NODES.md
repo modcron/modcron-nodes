@@ -250,7 +250,7 @@ Never `Thread.sleep`, `Object.wait`, `TimeUnit.sleep` or a `CountDownLatch.await
 
 A handler can see what is waiting (`host.inbox()`: id, arrival time, priority, tags, payload; read-only), **take** particular messages by id (`host.take(ids)`), and hand back the message it was offered with `Outputs.notYet(message, recallAfter)`. A handed-back message returns to its place as it arrived and is offered again **only** when `recallAfter` has passed, when a handler takes it with `take`, or when the node starts afresh (reset, deploy). **An arrival does not re-offer handed-back messages**: the handler is called for the new message only, so it must do everything that arrival makes possible by looking at `host.inbox()` and taking what it needs. `recallAfter` `null` means "until a handler takes it": use it only when a later arrival's handler will find it through `inbox()` (Join with no time limit does). Nothing stays processing between calls, so everything waiting stays in the inbox: counted in its depth, saved at a soft shutdown, safe from a crash.
 
-Join, in outline (`Join.java`): the offered part looks for the rest of its group in the inbox; if the group is complete it takes the others and sends the joined message; otherwise it hands itself back until the group's time limit, then joins what is there or fails the group with `andError`:
+Join, in outline (`Join.java`): the offered part looks for the rest of its group in the inbox; if the group is complete it takes the others and sends the joined message; otherwise it hands itself back until the group's wait time limit, then joins what is there or fails the group with `andError`:
 
 ```java
 List<String> ids = mates.stream().map(WaitingMessage::id).toList();
