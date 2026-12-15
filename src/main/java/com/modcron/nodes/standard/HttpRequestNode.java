@@ -985,6 +985,13 @@ public class HttpRequestNode
         throw new NodeError("The URL must start with http:// or https://: " + uri);
       }
       builder = HttpRequest.newBuilder(uri);
+      if (uri.getScheme().equalsIgnoreCase("http")) {
+        // Plain http:// speaks HTTP/1.1: the client's HTTP/2 would offer an upgrade (h2c) with the
+        // first request, and servers that close the connection on an upgrade nobody takes (Node.js
+        // ones listening for WebSockets, such as Node-RED) would answer nothing. Set per request,
+        // whatever client the server gives; https:// agrees on its version in the TLS handshake.
+        builder.version(HttpClient.Version.HTTP_1_1);
+      }
       body = streamed || config.body() == null ? "" : Path.render(config.body(), in);
       // by lower-case name, so what is set here replaces what the message brought
       Map<String, List<String>> sent = FromMessage.headers(in, config.headersFrom());
