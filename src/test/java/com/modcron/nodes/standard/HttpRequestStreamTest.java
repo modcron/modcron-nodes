@@ -35,6 +35,7 @@ class HttpRequestStreamTest {
   static final long BIG = 24L << 20;
   final CountDownLatch firstLineSeen = new CountDownLatch(1);
   final CountDownLatch brokenRead = new CountDownLatch(1);
+  final CountDownLatch threeLinesRead = new CountDownLatch(1);
 
   /** Calls of /hold, and the gate that ends their answers. */
   final java.util.concurrent.atomic.AtomicInteger holdCalls =
@@ -132,9 +133,10 @@ class HttpRequestStreamTest {
           OutputStream out = ex.getResponseBody();
           out.write("one\ntwo\nthree\n".getBytes(StandardCharsets.UTF_8));
           out.flush();
-          // a moment later, as on a slow stream: the lines have been read before it breaks
+          // it breaks only once the node has read the lines (what is still on its way when a
+          // connection ends is lost to the reader)
           try {
-            Thread.sleep(500);
+            threeLinesRead.await(30, TimeUnit.SECONDS);
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
           }
@@ -584,6 +586,10 @@ class HttpRequestStreamTest {
             .wire("buffer", "error", "error");
     f.deploy();
     f.fire(Map.of());
+    // the buffer holds each line until the next one shows it was not the last: two lines out
+    // means the node has read all three, and the far end may break
+    StreamFlows.awaitCount("out", 2, Duration.ofSeconds(30));
+    threeLinesRead.countDown();
     assertThat(StreamFlows.await("ended", Duration.ofSeconds(30)).payload().get("status").asString())
         .isEqualTo("failed");
     StreamFlows.awaitCount("out", 3, Duration.ofSeconds(10));
