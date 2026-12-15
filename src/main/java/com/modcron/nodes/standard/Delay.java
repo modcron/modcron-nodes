@@ -56,6 +56,11 @@ import tools.jackson.databind.JsonNode;
 
         ## Good to know
 
+        When many messages fall due together, they are sent on a few at a time, as the flow behind has room. If the flow behind \
+        has no room for the rest within the wait (the setting `modcron.inboxes.result-wait`, 30 seconds \
+        by default), the rest is not sent and the message leaves by the error output, saying how many of how \
+        many were sent.
+
         When simulated nothing waits. It is safe to simulate.
 
         Runs one worker only.""")

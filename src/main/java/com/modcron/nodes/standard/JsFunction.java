@@ -169,6 +169,11 @@ import tools.jackson.databind.node.ObjectNode;
 
         ## Good to know
 
+        A large result (many messages returned at once) is sent on a few messages at a time, as the flow behind has room. If the flow behind \
+        has no room for the rest within the wait (the setting `modcron.inboxes.result-wait`, 30 seconds \
+        by default), the rest is not sent and the message leaves by the error output, saying how many of how \
+        many were sent.
+
         Globals don't carry from one message to the next; keep state in context.
 
         Each worker keeps its JavaScript globals and built-ins from message to message, and \
