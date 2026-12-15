@@ -86,7 +86,7 @@ final class HttpRequestStreamBody {
     boolean handedOver = false;
     try {
       CompletableFuture<HttpResponse<InputStream>> call =
-          pool.client.sendAsync(p.builder().build(), HttpResponse.BodyHandlers.ofInputStream());
+          pool.client.sendAsync(p.builder().build(), AnswerBody.HANDLER);
       HttpResponse<InputStream> response = await(call, bodyEnded, seconds, sent, p);
       boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
       boolean normal = ok || Boolean.TRUE.equals(config.anyStatusIsNormal());

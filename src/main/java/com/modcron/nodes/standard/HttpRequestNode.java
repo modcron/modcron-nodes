@@ -93,7 +93,10 @@ import tools.jackson.databind.node.ObjectNode;
         it, and nothing on `out`: the stream starts from the message with status and headers at \
         the result path, once they have come within the time limit. A status outside 200 to 299 \
         goes to the error output as below, with no stream; an answer that breaks off fails the \
-        stream in words, so nothing after it treats it as whole (File Write leaves no file).
+        stream in words, so nothing after it treats it as whole (File Write leaves no file). \
+        When the far end ends the connection early, everything that had arrived is passed on \
+        first; a reset can lose what was still on its way. The error's byte count is always what \
+        was passed on.
 
         ## Limits
 
@@ -248,7 +251,9 @@ public class HttpRequestNode
 
                   When the body breaks off, the error output gets the message that asked, \
                   unchanged (so a flow can reconnect from there), with the answer's status and \
-                  headers, the bytes and the seconds in its error's details.""")
+                  headers, the bytes and the seconds in its error's details. Everything that \
+                  had arrived is passed on first; a reset can lose what was still on its way. \
+                  The bytes are always what was passed on.""")
           String answerAs,
       @Field(
               label = "Method path",
@@ -1168,10 +1173,12 @@ public class HttpRequestNode
   /**
    * Sends a request whose answer is streamed: the time limit covers its start (status and
    * headers), not the body, which flows as long as bytes come (the stream's idle time ends a stall).
+   * The body is read as an {@link AnswerBody}: should the connection end part-way, what had arrived
+   * is passed on before the failure.
    */
   static HttpResponse<java.io.InputStream> start(Pool pool, HttpRequest request, int seconds)
       throws IOException, InterruptedException {
-    var call = pool.client.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
+    var call = pool.client.sendAsync(request, AnswerBody.HANDLER);
     try {
       return call.get(seconds, java.util.concurrent.TimeUnit.SECONDS);
     } catch (java.util.concurrent.TimeoutException e) {
