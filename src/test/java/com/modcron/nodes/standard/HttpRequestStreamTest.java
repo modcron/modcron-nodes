@@ -34,6 +34,7 @@ class HttpRequestStreamTest {
   StreamFlows f;
   static final long BIG = 24L << 20;
   final CountDownLatch firstLineSeen = new CountDownLatch(1);
+  final CountDownLatch brokenRead = new CountDownLatch(1);
 
   /** Calls of /hold, and the gate that ends their answers. */
   final java.util.concurrent.atomic.AtomicInteger holdCalls =
@@ -110,8 +111,18 @@ class HttpRequestStreamTest {
         ex -> {
           ex.sendResponseHeaders(200, 4L << 20); // says 4 MiB, sends 1, then hangs up
           OutputStream out = ex.getResponseBody();
-          out.write(new byte[1 << 20]);
+          // 1 MiB in lines of 1 KiB; it hangs up only once the node has read them all (what is
+          // still on its way when a connection ends is lost to the reader)
+          byte[] line = new byte[1024];
+          java.util.Arrays.fill(line, (byte) 'x');
+          line[line.length - 1] = '\n';
+          for (int i = 0; i < 1024; i++) out.write(line);
           out.flush();
+          try {
+            brokenRead.await(30, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
           ex.close();
         });
     server.createContext(
@@ -311,9 +322,19 @@ class HttpRequestStreamTest {
 
   @Test
   void anAnswerThatBreaksOffFailsTheStreamInWordsAndLeavesNoFile() throws Exception {
-    f = toFile("/broken");
+    // the answer goes to File Write, and, to know the node has read all of it before the far end
+    // hangs up, to Stream Buffer too (one output may feed two inputs)
+    f =
+        toFile("/broken")
+            .node("buffer", "stream-buffer", Map.of("markEnd", "empty-message"))
+            .sink("lines")
+            .pipe("get", "stream", "buffer", "in")
+            .wire("buffer", "out", "lines")
+            .wire("buffer", "error", "error");
     f.deploy();
     f.fire(Map.of());
+    StreamFlows.awaitCount("lines", 1024, Duration.ofSeconds(30));
+    brokenRead.countDown();
     Message err = StreamFlows.await("error", Duration.ofSeconds(30));
     assertThat(err.error().what()).satisfiesAnyOf(
         w -> assertThat(w).startsWith("The answer broke off after"),
