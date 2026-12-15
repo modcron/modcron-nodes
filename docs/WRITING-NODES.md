@@ -38,7 +38,7 @@ Rules that bite:
 - **Handle nulls yourself.** `defaultValue` fills the form and the engine's binder, but a config can arrive with a field missing, and your unit tests build the record by hand. Every node here starts with `x == null ? default : x`.
 - **The description is documentation and a contract.** The UI's Help tab is generated from it. In this repo every description says exactly what goes to the error output, and says "safe to simulate" or "not safe to simulate". A catalogue test (`CatalogueTest`) checks that every node type has a description, an icon and help on every field.
 - **Icons are Tabler outline names** (`mail`, `world-upload`, `clock-pause`).
-- **`category`** is the palette section: `triggers`, `logic`, `flow-control`, `output`, or your plugin's own (`microsoft-365`).
+- **`category`** is the palette category: `triggers`, `logic`, `code`, `flow-control`, `output`, or your plugin's own (`microsoft-365`).
 - **Label your own category once per plugin** with `@NodeCategory(id = "microsoft-365", label = "Microsoft 365")`, in the plugin's `package-info.java` (the annotation processor indexes it; `<proc>full</proc>` needed). Without it the label is made from the id (`whatsapp` → "Whatsapp"). Built-in categories cannot be relabelled. Rules: `docs/spec/node-api.md`, "Palette categories".
 - **`shortName`** (optional) is a shorter name for tight places such as the canvas.
 

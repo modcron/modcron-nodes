@@ -179,6 +179,26 @@ class CatalogueTest {
   }
 
   @Test
+  void jsFunctionIsTheOnlyNodeInTheCodeSectionAndTheOthersKeepTheirs() {
+    Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
+    engine.start();
+    List<NodeTypeInfo> types;
+    try {
+      types = engine.monitor().nodeTypes();
+    } finally {
+      engine.shutdown(java.time.Duration.ZERO);
+    }
+    var js = types.stream().filter(t -> t.id().equals("js-function")).findFirst().orElseThrow();
+    assertThat(js.category()).isEqualTo("code");
+    assertThat(types.stream().filter(t -> "code".equals(t.category())).map(t -> t.id()).toList())
+        .containsExactly("js-function");
+    for (String id : List.of("template", "change", "router", "transform", "filter", "regex", "hash")) {
+      var node = types.stream().filter(t -> t.id().equals(id)).findFirst().orElseThrow();
+      assertThat(node.category()).as(id).isEqualTo("logic");
+    }
+  }
+
+  @Test
   void theStreamConnectorsAreThoseOfFileReadFileWriteStreamBufferStreamAndHttpRequest() {
     Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
     engine.start();
