@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.Context;
+import com.modcron.node.ContextFull;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
@@ -8,6 +10,7 @@ import com.modcron.node.FileChange;
 import com.modcron.node.FileRef;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
+import com.modcron.node.Overloaded;
 import com.modcron.node.Problem;
 import com.modcron.node.Registration;
 import com.modcron.node.TriggerDisabled;
@@ -17,10 +20,15 @@ import com.modcron.node.WatchOptions;
 import java.nio.file.FileSystems;
 import java.nio.file.PathMatcher;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.PatternSyntaxException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 @NodeType(
@@ -63,8 +71,13 @@ import tools.jackson.databind.node.ObjectNode;
 
         - A folder with more than 100,000 files is watched only as far as its first 100,000, and \
         the node's log says so.
-        - A change that comes while the flow is backed up is dropped, not sent later: the node's \
-        log and alarm say so.
+        - A change the flow cannot take now (it is backed up) waits and is sent once it takes \
+        messages again, in order and once; the node's alarm says how many wait. At most 10,000 \
+        changes wait: past that a change is dropped, and the node's log and alarm say so. Changes still \
+        waiting when the node stops (a deploy, disabling it, a restart of the server) are kept in the \
+        node's context, at most 1,000 changes or 256 KB, and sent first when it starts again; the \
+        node's log says how many were not kept. A server that stops uncleanly (it crashes \
+        or is killed) keeps none.
 
         ## Errors
 
@@ -79,7 +92,8 @@ import tools.jackson.databind.node.ObjectNode;
 
         - What is in the folder when the node starts is not reported. Changes made while the node \
         is disabled or being deployed, or while the server is stopped, are not reported either: \
-        after an enable or a start, only what happens from then on is.
+        after an enable or a start, only what happens from then on is, after the changes that \
+        were still waiting for the flow (see Limits).
         - The system tells the node of changes where it can; where it cannot (the system's limit \
         of watches is reached, or a network drive such as NFS or SMB, where changes made on \
         another machine are not told), the folder is looked at every Poll every seconds instead, \
@@ -202,6 +216,8 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
             Boolean.TRUE.equals(c.recursive()),
             seconds(c.settleSeconds(), 2),
             seconds(c.pollSeconds(), 10));
+    restore(host, kinds, glob);
+    tryAgain = host.schedule().every(TRY_AGAIN, run -> tryAgain(host));
     registration = host.fileWatch().watch(folder, options, change -> on(host, change, kinds, glob));
   }
 
@@ -210,6 +226,194 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     Registration r = registration;
     registration = null;
     if (r != null) r.close();
+    Registration t = tryAgain;
+    tryAgain = null;
+    if (t != null) t.close();
+    synchronized (lock) {
+      if (!waiting.isEmpty()) save(host);
+      waiting.clear();
+      dropped = 0;
+      busyUp = false;
+      busySince = null;
+    }
+  }
+
+  /** The node context key that keeps the changes still waiting when the node stops. */
+  static final String WAITING_KEY = "waiting";
+
+  /**
+   * At most this many waiting changes are kept at a stop, and at most {@link #MOST_KEPT_BYTES} of
+   * them, whichever comes first: context is one share for the whole server (4 MB on the smallest).
+   */
+  static final int MOST_KEPT = 1_000;
+
+  /** At most 256 KB of kept changes as context counts them, a little left for the rest of it. */
+  static final long MOST_KEPT_BYTES = 256 * 1024 - 1024;
+
+  /**
+   * Under the lock, at a stop: keeps the waiting changes in the node's context, so the next start
+   * offers them again (the folder's new baseline counts their files as seen, so nothing else would
+   * tell them). If the context cannot hold them all, as many of the oldest as it can, and the
+   * node's log says how many were not kept.
+   */
+  private void save(TriggerHost<Config> host) {
+    List<Unsent> all = new ArrayList<>(waiting);
+    // context is one share for the whole server: what one stopped node keeps stays small
+    int keep = Math.min(all.size(), MOST_KEPT);
+    boolean full = false;
+    while (keep > 0) {
+      String rows = rows(all.subList(0, keep));
+      if (cost(rows) > MOST_KEPT_BYTES) {
+        // past the size bound: the oldest that fit, by the length of each row
+        keep = fitting(all, keep, latin1(rows) ? 1 : 2);
+        rows = rows(all.subList(0, keep));
+      }
+      ObjectNode v = host.json().objectNode();
+      v.put("folder", host.config().folder());
+      v.put("count", keep);
+      v.put("changes", rows); // one text value (counted at about its length), not a tree
+      try {
+        host.context(Context.Level.NODE).set(WAITING_KEY, v);
+        break;
+      } catch (ContextFull refused) {
+        full = true;
+        keep /= 2;
+      } catch (RuntimeException e) {
+        keep = 0; // a stale host refuses: the node was replaced
+      }
+    }
+    int lost = all.size() - keep;
+    try {
+      if (keep > 0)
+        host.log()
+            .info(
+                count(keep)
+                    + (keep == 1
+                        ? " change waits for the flow: it is kept"
+                        : " changes wait for the flow: they are kept")
+                    + ", and offered again when the node starts.");
+      if (lost > 0)
+        host.log()
+            .warn(
+                count(lost)
+                    + (lost == 1 ? " waiting change was" : " waiting changes were")
+                    + " not kept over the stop, so "
+                    + (lost == 1 ? "it is" : "they are")
+                    + " not sent: "
+                    + (full
+                        ? "the node's context had no room."
+                        : "more than this node keeps over a stop (at most 1,000 changes or 256 KB)."));
+    } catch (RuntimeException stale) {
+      // a stale host refuses: the node was replaced
+    }
+  }
+
+  /** The changes as one JSON text: rows of [file, kind, size, modified, at]. */
+  private static String rows(List<Unsent> changes) {
+    var rows = Json.MAPPER.createArrayNode();
+    for (Unsent u : changes) {
+      var r = rows.addArray();
+      r.add(u.file().text());
+      r.add(u.kind());
+      if (u.size() >= 0) r.add(u.size());
+      else r.addNull();
+      r.add(u.modified());
+      r.add(u.at().toString());
+    }
+    return Json.MAPPER.writeValueAsString(rows);
+  }
+
+  /**
+   * What context counts a text at, as the server measures it: a byte a character (two for a text
+   * with a character past Latin-1), and a sixteenth over.
+   */
+  static long cost(String text) {
+    long chars = latin1(text) ? text.length() : 2L * text.length();
+    return chars + chars / 16;
+  }
+
+  private static boolean latin1(String s) {
+    for (int i = 0; i < s.length(); i++) if (s.charAt(i) > 0xFF) return false;
+    return true;
+  }
+
+  /** How many of the oldest changes, at most {@code most}, fit in {@link #MOST_KEPT_BYTES}. */
+  private static int fitting(List<Unsent> all, int most, int bytesPerChar) {
+    long chars = MOST_KEPT_BYTES * 16 / 17 / bytesPerChar;
+    long used = 2; // [ ]
+    int n = 0;
+    while (n < most) {
+      long row = rows(all.subList(n, n + 1)).length() - 2 + 1; // the row and its comma
+      if (used + row > chars) break;
+      used += row;
+      n++;
+    }
+    return n;
+  }
+
+  /**
+   * At a start: the changes kept by the last stop wait first, in their order, as they were seen.
+   * Only those of the same folder, and of the kinds and names reported now.
+   */
+  private void restore(TriggerHost<Config> host, Set<String> kinds, PathMatcher glob) {
+    Context ctx = host.context(Context.Level.NODE);
+    JsonNode v = ctx.get(WAITING_KEY);
+    if (v == null) return;
+    ctx.delete(WAITING_KEY);
+    if (!java.util.Objects.equals(v.path("folder").asString(null), host.config().folder())) {
+      int n = v.path("count").asInt();
+      host.log()
+          .warn(
+              count(n)
+                  + (n == 1 ? " change kept from before was" : " changes kept from before were")
+                  + " for another folder ("
+                  + v.path("folder").asString("")
+                  + ") and "
+                  + (n == 1 ? "was" : "were")
+                  + " not sent.");
+      return;
+    }
+    synchronized (lock) {
+      JsonNode rows;
+      try {
+        rows = Json.MAPPER.readTree(v.path("changes").asString("[]"));
+      } catch (RuntimeException e) {
+        host.log().warn("The changes kept from before could not be read, so they are not sent.");
+        return;
+      }
+      for (JsonNode r : rows) {
+        String kind = r.path(1).asString("");
+        if (!kinds.contains(kind)) continue;
+        FileRef f;
+        try {
+          f = host.files().file(r.path(0).asString(""));
+        } catch (NodeError e) {
+          host.log().warn("A change kept from before was not sent: " + e.getMessage());
+          continue;
+        }
+        if (glob != null && !glob.matches(java.nio.file.Path.of(FileNodes.name(f)))) continue;
+        Instant at;
+        try {
+          at = Instant.parse(r.path(4).asString(""));
+        } catch (RuntimeException e) {
+          at = host.now();
+        }
+        if (waiting.size() < MOST_WAITING)
+          waiting.add(
+              new Unsent(
+                  f,
+                  kind,
+                  r.path(2).isNumber() ? r.path(2).asLong() : -1,
+                  r.path(3).isString() ? r.path(3).asString() : null,
+                  at));
+      }
+      if (!waiting.isEmpty())
+        host.log()
+            .info(
+                count(waiting.size())
+                    + (waiting.size() == 1 ? " change" : " changes")
+                    + " kept from before the node stopped: offered to the flow first.");
+    }
   }
 
   /** Why the folder cannot be watched, in words; null if it can. */
@@ -223,37 +427,197 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     return null;
   }
 
+  /**
+   * A change the flow refused (the server holds as many message bytes as its memory allows), kept
+   * to be sent again: what it said when it was seen, so it is sent as it was, once.
+   */
+  private record Unsent(FileRef file, String kind, long size, String modified, Instant at) {}
+
+  /** At most this many changes wait for the flow; past that a change is dropped, and told. */
+  static final int MOST_WAITING = 10_000;
+
+  /** How often waiting changes are offered again while the flow refuses them. */
+  static final Duration TRY_AGAIN = Duration.ofSeconds(1);
+
+  /** The busy alarm's text is renewed at most this often (each raise writes an event). */
+  static final Duration BUSY_ALARM_EVERY = Duration.ofSeconds(10);
+
+  private static final DateTimeFormatter HH_MM =
+      DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneOffset.UTC);
+
+  private final FlowBusy busy = new FlowBusy();
+
+  // Changes the flow refused, oldest first, and the alarm that says so; under the lock.
+  private final Object lock = new Object();
+  private final ArrayDeque<Unsent> waiting = new ArrayDeque<>();
+  private int dropped;
+  private Instant busySince;
+  private Instant busyAlarmAt;
+  private boolean busyUp;
+  private Registration tryAgain;
+
   private void on(
       TriggerHost<Config> host, FileChange change, Set<String> kinds, PathMatcher glob) {
     String kind = kindOf(change.kind());
     if (!kinds.contains(kind)) return;
     if (glob != null && !glob.matches(java.nio.file.Path.of(FileNodes.name(change.file())))) return;
-    ObjectNode p = host.json().objectNode();
     FileRef f = change.file();
-    FileNodes.where(p, f);
-    p.put("file", f.text());
-    p.put("kind", kind);
-    if (change.kind() == FileChange.Kind.DELETED) {
-      p.putNull("size");
-      p.putNull("modified");
-    } else {
+    long size = -1;
+    String modified = null;
+    if (change.kind() != FileChange.Kind.DELETED) {
       try {
-        var modified = f.modified();
-        p.put("size", f.size());
-        if (modified == null) p.putNull("modified");
-        else p.put("modified", modified.toString());
+        var m = f.modified();
+        size = f.size();
+        modified = m == null ? null : m.toString();
       } catch (NodeError e) {
         // gone or unreadable by now: the change is still told; a deleted change follows if it
         // was deleted
-        p.putNull("size");
-        p.putNull("modified");
+        size = -1;
+        modified = null;
       }
     }
-    p.put("at", change.at().toString());
+    Unsent u = new Unsent(f, kind, size, modified, change.at());
+    synchronized (lock) {
+      if (waiting.isEmpty()) {
+        Sent sent = send(host, u);
+        if (sent != Sent.REFUSED) return; // taken, or the trigger is disabled: reports nothing
+        waiting.add(u);
+        refused(host);
+        return;
+      }
+      // changes wait already: this one goes behind them, so the order is kept
+      if (waiting.size() >= MOST_WAITING) {
+        // the first drop of a run is logged; the alarm counts them, the recovery line says all
+        if (dropped++ == 0)
+          host.log()
+              .warn(
+                  "A change to "
+                      + f.text()
+                      + " was dropped: "
+                      + count(MOST_WAITING)
+                      + " changes already wait for the flow, which is backed up. Further ones are"
+                      + " counted in the alarm.");
+        alarm(host, false);
+      } else {
+        waiting.add(u);
+      }
+      sendWaiting(host);
+    }
+  }
+
+  /** Offers the waiting changes again, oldest first, while the flow takes them. */
+  private void tryAgain(TriggerHost<Config> host) {
+    synchronized (lock) {
+      if (!waiting.isEmpty()) sendWaiting(host);
+    }
+  }
+
+  /** Under the lock: sends waiting changes until the flow refuses one or none is left. */
+  private void sendWaiting(TriggerHost<Config> host) {
+    while (!waiting.isEmpty()) {
+      Sent sent = send(host, waiting.peek());
+      if (sent == Sent.DISABLED) return; // kept: the stop saves them for the next start
+      if (sent == Sent.REFUSED) {
+        alarm(host, false);
+        return;
+      }
+      waiting.poll();
+    }
+    recovered(host);
+  }
+
+  /** What became of an emit. */
+  private enum Sent {
+    TAKEN,
+    /** The flow cannot take it now (Overloaded): offered again. */
+    REFUSED,
+    /** The trigger is disabled or stopping. */
+    DISABLED
+  }
+
+  /** Emits one change. */
+  private Sent send(TriggerHost<Config> host, Unsent u) {
+    ObjectNode p = host.json().objectNode();
+    FileNodes.where(p, u.file());
+    p.put("file", u.file().text());
+    p.put("kind", u.kind());
+    if (u.size() < 0) p.putNull("size");
+    else p.put("size", u.size());
+    if (u.modified() == null) p.putNull("modified");
+    else p.put("modified", u.modified());
+    p.put("at", u.at().toString());
     try {
-      host.emit("out", host.newMessage(p).withTags(Set.of(kind)));
+      host.emit("out", host.newMessage(p).withTags(Set.of(u.kind())));
+      return Sent.TAKEN;
+    } catch (Overloaded e) {
+      busy.note(host.log(), e);
+      return Sent.REFUSED;
     } catch (TriggerDisabled e) {
-      // a disabled trigger reports nothing
+      return Sent.DISABLED;
+    }
+  }
+
+  /** Under the lock: the first refusal of a run of them. */
+  private void refused(TriggerHost<Config> host) {
+    if (busySince == null) busySince = host.now();
+    alarm(host, true);
+  }
+
+  /**
+   * Under the lock: the alarm says how many changes wait (and how many were dropped); renewed at
+   * most every {@link #BUSY_ALARM_EVERY}, unless {@code now}.
+   */
+  private void alarm(TriggerHost<Config> host, boolean now) {
+    Instant t = host.now();
+    if (busySince == null) busySince = t;
+    if (busyUp
+        && !now
+        && Duration.between(busyAlarmAt, t).compareTo(BUSY_ALARM_EVERY) < 0) return;
+    if (busyUp && now) return; // already up: the next renewal says the new count
+    busyUp = true;
+    busyAlarmAt = t;
+    try {
+      host.alarm(busyAlarm(waiting.size(), dropped, busySince));
+    } catch (TriggerDisabled e) {
+      // a stale host refuses alarms: the node was replaced
+    }
+  }
+
+  /** What the alarm says while the flow refuses changes. */
+  static String busyAlarm(int waiting, int dropped, Instant since) {
+    return "the flow is backed up: "
+        + count(waiting)
+        + (waiting == 1 ? " change waits" : " changes wait")
+        + (dropped == 0 ? "" : ", " + count(dropped) + " dropped")
+        + " since "
+        + HH_MM.format(since)
+        + " UTC";
+  }
+
+  /** A count as the node's words write it: 10,000. */
+  static String count(long n) {
+    return String.format(java.util.Locale.ENGLISH, "%,d", n);
+  }
+
+  /** Under the lock: nothing waits any more; ends the busy alarm. */
+  private void recovered(TriggerHost<Config> host) {
+    boolean was = busyUp;
+    busyUp = false;
+    busySince = null;
+    busyAlarmAt = null;
+    if (dropped > 0)
+      host.log()
+          .info(
+              "The flow takes changes again; "
+                  + count(dropped)
+                  + (dropped == 1 ? " was" : " were")
+                  + " dropped meanwhile.");
+    dropped = 0;
+    if (!was) return;
+    try {
+      host.clearAlarm();
+    } catch (TriggerDisabled e) {
+      // a stale host refuses alarms: the node was replaced
     }
   }
 
