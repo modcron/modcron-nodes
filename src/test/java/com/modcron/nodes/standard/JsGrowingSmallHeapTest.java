@@ -54,8 +54,8 @@ class JsGrowingSmallHeapTest {
           .allSatisfy(
               l ->
                   assertThat(l)
-                      .startsWith("words: The script was stopped because the server's memory ran short")
-                      .contains(" MB were free for it). If the script builds a lot, build less at once"));
+                      .startsWith("words: The script was stopped because the server ran short of memory")
+                      .contains(" MB were free for it when it started). If the script builds a lot,"));
     }
     assertThat(out.lines().filter(l -> l.startsWith("next: ")).toList())
         .as(what)

@@ -546,25 +546,30 @@ class JsFunctionTest {
   }
 
   @Test
-  void theDescriptionAndTheCodeHelpSayAScriptIsNotLimitedInMemory() throws Exception {
-    String sentence =
-        "A script is limited in time but not in memory: a runaway script can stop the server.";
-    assertThat(JsFunction.class.getAnnotation(com.modcron.node.NodeType.class).description())
-        .contains("A script has no memory limit")
-        .contains("the server then exits, stopping every flow")
-        .contains("It starts again only if something restarts it (systemd, Docker)")
-        .contains("Messages waiting in inboxes are lost")
+  void theDescriptionAndTheCodeHelpSayWhatTheScriptMemoryCheckDoes() throws Exception {
+    String description = JsFunction.class.getAnnotation(com.modcron.node.NodeType.class).description();
+    assertThat(description)
+        .contains("- Memory: while a script runs, the server's memory is checked every few milliseconds.")
+        .contains("more than 90% still in use after the server has freed what it can; 85% on a server"
+            + " that uses G1")
+        .contains("the scripts running then are stopped, whatever their time limit")
+        .contains("A script that keeps growing therefore ends in words, not in a stopped server.")
+        .contains("One case is not caught yet: a script that keeps pushing plain numbers onto one array")
+        .contains("the array's growth asks for more than the server has free; the server then exits.")
+        .contains(
+            "A server that runs out of memory exits, stopping every flow, and starts again only if"
+                + " something restarts it (systemd, Docker)")
         .contains("Keep waiting messages on disk")
         .contains("previousByName(name)` (the most recent hop through a node with that name)")
         .contains(
-            "A script that builds very large values can run a small server out of memory; more"
-                + " workers make that easier.")
-        .contains(
             "a message too big for the server's working memory goes to the error output in"
                 + " words.")
-        .doesNotContain(sentence);
+        .doesNotContain("no memory limit")
+        .doesNotContain("not in memory");
     var code = JsFunction.Config.class.getRecordComponents()[0];
-    assertThat(code.getAnnotation(com.modcron.node.Field.class).help()).contains(sentence);
+    assertThat(code.getAnnotation(com.modcron.node.Field.class).help())
+        .contains("A script is stopped at its time limit, or when the server's memory runs short while it runs.")
+        .doesNotContain("not in memory");
   }
 
   @Test

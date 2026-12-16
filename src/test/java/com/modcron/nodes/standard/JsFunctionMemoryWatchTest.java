@@ -106,14 +106,14 @@ class JsFunctionMemoryWatchTest {
   void theWordsGiveTheRoomInMegabytes() {
     assertThat(JsFunction.memoryWords(94L << 20))
         .isEqualTo(
-            "The script was stopped because the server's memory ran short while it ran (about 94 MB"
-                + " were free for it). If the script builds a lot, build less at once (work through"
-                + " the list in parts); or give the server more memory.");
+            "The script was stopped because the server ran short of memory while it ran (about 94"
+                + " MB were free for it when it started). If the script builds a lot, build less at"
+                + " once (work through the list in parts); or give the server more memory.");
     // no room when it started
     assertThat(JsFunction.memoryWords(100L << 10))
         .isEqualTo(
-            "The script was stopped because the server's memory was already short when it started."
-                + " If the script builds a lot, build less at once (work through the list in parts);"
-                + " or give the server more memory.");
+            "The script was stopped because the server was already short of memory when it"
+                + " started. If the script builds a lot, build less at once (work through the list in"
+                + " parts); or give the server more memory.");
   }
 }

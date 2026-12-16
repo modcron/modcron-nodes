@@ -118,12 +118,15 @@ import tools.jackson.databind.node.ObjectNode;
 
         ## Limits
 
-        - Memory: while a script runs, the server's memory is checked every few milliseconds. \
-        When it runs short (the heap still 90% full after a garbage collection, 85% on a server \
-        using G1), the scripts running then are stopped, whatever their time limit, and their \
-        messages go to the error output in words; the node takes the next message as usual. A \
-        script that keeps growing therefore ends in words, not in a stopped server. A script that \
-        runs while something else fills the memory can be stopped the same way.
+        - Memory: while a script runs, the server's memory is checked every few \
+        milliseconds. When it runs short (more than 90% still in use after the server has freed \
+        what it can; 85% on a server that uses G1), the scripts running then are stopped, \
+        whatever their time limit, and their messages go to the error output in words; the node \
+        takes the next message as usual. A script that keeps growing therefore ends in words, \
+        not in a stopped server. A script that runs while something else fills the memory can \
+        be stopped the same way. One case is not caught yet: a script that keeps pushing plain \
+        numbers onto one array can still run a small server out of memory, because one step of \
+        the array's growth asks for more than the server has free; the server then exits.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \
@@ -136,11 +139,9 @@ import tools.jackson.databind.node.ObjectNode;
         - Store keys and values: a key may be at most 256 characters and a value at most 256 KB \
         of JSON.
 
-        One case is not caught yet: a script that keeps pushing plain numbers onto one array \
-        can still run a small server out of memory, because one step of the array's growth asks \
-        for more than the server has free. The server then exits, stopping every flow, and starts \
-        again only if something restarts it (systemd, Docker); messages waiting in inboxes are \
-        lost, except for nodes with Keep waiting messages on disk.
+        A server that runs out of memory exits, stopping every flow, and starts again only if \
+        something restarts it (systemd, Docker); messages waiting in inboxes are lost, except for \
+        nodes with Keep waiting messages on disk.
 
         The copies the node makes of the message are counted before the script runs (about 4 \
         bytes a character of its JSON, 8 when a text in it has a character outside Latin-1): a \
@@ -460,10 +461,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static String memoryWords(long room) {
     String what =
         room < Sizes.MIB
-            ? "The script was stopped because the server's memory was already short when it started."
-            : "The script was stopped because the server's memory ran short while it ran (about "
+            ? "The script was stopped because the server was already short of memory when it"
+                + " started."
+            : "The script was stopped because the server ran short of memory while it ran (about "
                 + Sizes.words(room)
-                + " were free for it).";
+                + " were free for it when it started).";
     return what
         + " If the script builds a lot, build less at once (work through the list in parts); or"
         + " give the server more memory.";
