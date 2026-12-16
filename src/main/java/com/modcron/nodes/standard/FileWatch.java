@@ -71,13 +71,17 @@ import tools.jackson.databind.node.ObjectNode;
 
         - A folder with more than 100,000 files is watched only as far as its first 100,000, and \
         the node's log says so.
-        - A change the flow cannot take now (it is backed up) waits and is sent once it takes \
-        messages again, in order and once; the node's alarm says how many wait. At most 10,000 \
-        changes wait: past that a change is dropped, and the node's log and alarm say so. Changes still \
-        waiting when the node stops (a deploy, disabling it, a restart of the server) are kept in the \
-        node's context, at most 1,000 changes or 256 KB, and sent first when it starts again; the \
-        node's log says how many were not kept. A server that stops uncleanly (it crashes \
-        or is killed) keeps none.
+        - When the flow is backed up, the server either makes File Watch wait for room (the \
+        node after it holds as many messages as its inbox limit allows) or refuses a change, \
+        which is then offered again every second; either way the changes wait and are sent \
+        once the flow takes messages again, in order and once, and the node's alarm says how \
+        many wait. At most 10,000 changes wait: past that a change is \
+        dropped, and the node's log and alarm say so. A stop does not wait for the flow: a change \
+        being handed to it at that moment may not arrive (the node's log says so), and the \
+        changes still waiting (a deploy, disabling the node, a restart of the server) are kept \
+        in the node's context, at most 1,000 changes or 256 KB, and sent first when it starts \
+        again; the node's log says how many were not kept. A server that stops uncleanly (it \
+        crashes or is killed) keeps none.
 
         ## Errors
 
@@ -216,8 +220,17 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
             Boolean.TRUE.equals(c.recursive()),
             seconds(c.settleSeconds(), 2),
             seconds(c.pollSeconds(), 10));
+    synchronized (lock) {
+      stopping = false;
+      paused = false;
+    }
     restore(host, kinds, glob);
     tryAgain = host.schedule().every(TRY_AGAIN, run -> tryAgain(host));
+    Thread t = Thread.ofVirtual().name("file-watch-sender").unstarted(() -> sendAll(host));
+    synchronized (lock) {
+      sender = t;
+    }
+    t.start();
     registration = host.fileWatch().watch(folder, options, change -> on(host, change, kinds, glob));
   }
 
@@ -229,14 +242,52 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     Registration t = tryAgain;
     tryAgain = null;
     if (t != null) t.close();
+    Thread s;
     synchronized (lock) {
-      if (!waiting.isEmpty()) save(host);
+      stopping = true;
+      s = sender;
+      lock.notifyAll();
+    }
+    // A sender inside an emit waits for room in the flow (an inbox at its limit) for as long as
+    // the flow is held: the interrupt ends that wait, and the engine then takes the message.
+    if (s != null && s != Thread.currentThread()) {
+      s.interrupt();
+      try {
+        s.join(STOP_WAIT.toMillis());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+    synchronized (lock) {
+      sender = null; // one still inside its emit leaves the rest alone when it returns
+      List<Unsent> keep = new ArrayList<>(waiting);
+      Unsent stuck = inFlight;
+      if (stuck != null && !keep.isEmpty() && keep.get(0) == stuck) {
+        // still inside its emit: the engine may yet take it, so it is not kept twice
+        keep.remove(0);
+        try {
+          host.log()
+              .warn(
+                  "A change to "
+                      + stuck.file().text()
+                      + " was still being handed to the flow when the node stopped: it is not"
+                      + " kept, and may not arrive.");
+        } catch (RuntimeException stale) {
+          // a stale host refuses: the node was replaced
+        }
+      }
+      if (!keep.isEmpty()) save(host, keep);
       waiting.clear();
+      inFlight = null;
+      emitSince = null;
       dropped = 0;
       busyUp = false;
       busySince = null;
     }
   }
+
+  /** How long a stop waits for a change being handed to the flow. */
+  static final Duration STOP_WAIT = Duration.ofSeconds(2);
 
   /** The node context key that keeps the changes still waiting when the node stops. */
   static final String WAITING_KEY = "waiting";
@@ -251,13 +302,12 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
   static final long MOST_KEPT_BYTES = 256 * 1024 - 1024;
 
   /**
-   * Under the lock, at a stop: keeps the waiting changes in the node's context, so the next start
+   * Under the lock, at a stop: keeps these waiting changes in the node's context, so the next start
    * offers them again (the folder's new baseline counts their files as seen, so nothing else would
    * tell them). If the context cannot hold them all, as many of the oldest as it can, and the
    * node's log says how many were not kept.
    */
-  private void save(TriggerHost<Config> host) {
-    List<Unsent> all = new ArrayList<>(waiting);
+  private void save(TriggerHost<Config> host, List<Unsent> all) {
     // context is one share for the whole server: what one stopped node keeps stays small
     int keep = Math.min(all.size(), MOST_KEPT);
     boolean full = false;
@@ -447,7 +497,9 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
 
   private final FlowBusy busy = new FlowBusy();
 
-  // Changes the flow refused, oldest first, and the alarm that says so; under the lock.
+  // Changes not yet taken by the flow, oldest first, and the alarm that says so; under the lock.
+  // The watch only adds to them; one sender thread hands them to the flow, outside the lock, so a
+  // wait inside an emit never holds up the watch or a stop.
   private final Object lock = new Object();
   private final ArrayDeque<Unsent> waiting = new ArrayDeque<>();
   private int dropped;
@@ -455,6 +507,17 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
   private Instant busyAlarmAt;
   private boolean busyUp;
   private Registration tryAgain;
+  private Thread sender;
+  private boolean stopping;
+  /** The flow refused the first change, or the trigger is disabled: wait for the next look. */
+  private boolean paused;
+  /** The change inside an emit now (the first waiting), and since when; null: none. */
+  private Unsent inFlight;
+  private Instant emitSince;
+  private long emitNanos;
+
+  /** An emit that has not returned after this long waits for room: the alarm counts what waits. */
+  static final Duration ALARM_AFTER = Duration.ofSeconds(2);
 
   private void on(
       TriggerHost<Config> host, FileChange change, Set<String> kinds, PathMatcher glob) {
@@ -478,14 +541,19 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     }
     Unsent u = new Unsent(f, kind, size, modified, change.at());
     synchronized (lock) {
-      if (waiting.isEmpty()) {
-        Sent sent = send(host, u);
-        if (sent != Sent.REFUSED) return; // taken, or the trigger is disabled: reports nothing
-        waiting.add(u);
-        refused(host);
-        return;
+      // A flow that takes changes is never a reason to drop one: while the sender is handing them
+      // on, a burst (an unzip, a big copy) waits here for the queue to make room, as the watch
+      // waited for each emit before. Only a flow that refuses, or keeps an emit waiting for room,
+      // drops changes past the bound.
+      while (!stopping && waiting.size() >= MOST_WAITING && !backedUp()) {
+        try {
+          lock.wait(100);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          break;
+        }
       }
-      // changes wait already: this one goes behind them, so the order is kept
+      if (stopping) return;
       if (waiting.size() >= MOST_WAITING) {
         // the first drop of a run is logged; the alarm counts them, the recovery line says all
         if (dropped++ == 0)
@@ -498,32 +566,112 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
                       + " changes already wait for the flow, which is backed up. Further ones are"
                       + " counted in the alarm.");
         alarm(host, false);
-      } else {
-        waiting.add(u);
-      }
-      sendWaiting(host);
-    }
-  }
-
-  /** Offers the waiting changes again, oldest first, while the flow takes them. */
-  private void tryAgain(TriggerHost<Config> host) {
-    synchronized (lock) {
-      if (!waiting.isEmpty()) sendWaiting(host);
-    }
-  }
-
-  /** Under the lock: sends waiting changes until the flow refuses one or none is left. */
-  private void sendWaiting(TriggerHost<Config> host) {
-    while (!waiting.isEmpty()) {
-      Sent sent = send(host, waiting.peek());
-      if (sent == Sent.DISABLED) return; // kept: the stop saves them for the next start
-      if (sent == Sent.REFUSED) {
-        alarm(host, false);
         return;
       }
-      waiting.poll();
+      // behind those that wait already, so the order is kept; the sender hands it on
+      waiting.add(u);
+      lock.notifyAll();
     }
-    recovered(host);
+  }
+
+  /**
+   * Every second: lets the sender offer the waiting changes again after a refusal; and while an
+   * emit has waited for room for a while (an inbox after this node at its limit), the alarm counts
+   * the changes that wait, as after a refusal. The wait itself is the engine's to tell.
+   */
+  private void tryAgain(TriggerHost<Config> host) {
+    synchronized (lock) {
+      if (paused) {
+        paused = false;
+        lock.notifyAll();
+      }
+      if (emitSince != null
+          && Duration.between(emitSince, host.now()).compareTo(ALARM_AFTER) >= 0) {
+        if (busySince == null) busySince = emitSince;
+        alarm(host, false);
+      }
+    }
+  }
+
+  /**
+   * The sender: hands the waiting changes to the flow, oldest first, one at a time, outside the
+   * lock; a change leaves the queue only once the flow has taken it, so each is sent once.
+   */
+  private void sendAll(TriggerHost<Config> host) {
+    Thread me = Thread.currentThread();
+    try {
+      while (true) {
+        Unsent u;
+        synchronized (lock) {
+          while (!stopping && sender == me && (paused || waiting.isEmpty())) lock.wait();
+          if (stopping || sender != me) return;
+          u = waiting.peek();
+          inFlight = u;
+          emitSince = host.now();
+          emitNanos = System.nanoTime();
+        }
+        Sent sent;
+        try {
+          sent = send(host, u);
+        } catch (RuntimeException e) {
+          synchronized (lock) {
+            if (sender != me) return; // a later start has its own sender
+            inFlight = null;
+            emitSince = null;
+            if (stopping) return;
+          }
+          host.fail(e); // as a failing watch callback is: the trigger is reported as failed
+          return;
+        }
+        synchronized (lock) {
+          // a stop that gave up waiting for this emit has kept the rest without it, or a later
+          // start has its own sender: nothing here is this one's any more
+          if (sender != me) return;
+          inFlight = null;
+          emitSince = null;
+          if (waiting.peek() != u) return;
+          switch (sent) {
+            case TAKEN -> {
+              waiting.poll();
+              if (waiting.size() == MOST_WAITING - 1) lock.notifyAll(); // room for a waiting watch
+              if (waiting.isEmpty()) recovered(host);
+            }
+            case REFUSED -> {
+              if (busySince == null) refused(host); // the first refusal of a run
+              else alarm(host, false); // renewed with the new count, at most every ten seconds
+              paused = true;
+            }
+            case DISABLED -> {
+              if (busySince == null) {
+                waiting.poll(); // seen while the trigger is disabled: not reported, as ever
+                if (waiting.isEmpty()) recovered(host);
+              } else {
+                paused = true; // waiting for a backed-up flow: kept, the stop saves them
+              }
+            }
+          }
+        }
+      }
+    } catch (InterruptedException e) {
+      // stopping
+    }
+  }
+
+  /**
+   * Under the lock: the flow does not take changes now: it refused the last one, or an emit has
+   * waited for room for {@link #ALARM_AFTER} (measured on this machine's clock, which runs while
+   * the engine's waits).
+   */
+  private boolean backedUp() {
+    return paused
+        || inFlight != null && System.nanoTime() - emitNanos >= ALARM_AFTER.toNanos();
+  }
+
+  /** For tests: the sender has nothing it could hand on now (none waits, or it waits for a look). */
+  boolean idle() {
+    synchronized (lock) {
+      return inFlight == null && (waiting.isEmpty() || paused || stopping);
+    }
   }
 
   /** What became of an emit. */
