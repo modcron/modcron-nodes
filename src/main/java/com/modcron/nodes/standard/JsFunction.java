@@ -124,9 +124,9 @@ import tools.jackson.databind.node.ObjectNode;
         whatever their time limit, and their messages go to the error output in words; the node \
         takes the next message as usual. A script that keeps growing therefore ends in words, \
         not in a stopped server. A script that runs while something else fills the memory can \
-        be stopped the same way; on a server started with -XX:+DisableExplicitGC (the image does \
-        not set it) that happens now and then beside work that fills much of the memory. One \
-        case is not caught yet: a script that keeps pushing plain \
+        be stopped the same way. This happens now and then, beside work that fills much of the \
+        memory, on a server started with -XX:+DisableExplicitGC (the official image does not set \
+        it). One case is not caught yet: a script that keeps pushing plain \
         numbers onto one array can still run a small server out of memory, because one step of \
         the array's growth asks for more than the server has free; the server then exits.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
