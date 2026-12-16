@@ -1907,8 +1907,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     private final java.util.concurrent.atomic.AtomicInteger closing =
         new java.util.concurrent.atomic.AtomicInteger();
 
-    /** Set once the server ignored an ask for a collection: it is not asked again. */
+    /** Set once the server ignored an ask for a collection: young figures count as they are. */
     private volatile boolean askIgnored;
+
+    /** Whether a collection of the whole heap has come since then (the watchdog's thread). */
+    private volatile boolean wholeSinceEnded = true;
 
     /** The collections there had been when the last scripts it ended were let go of. */
     private volatile long endedAt = -1;
@@ -2031,22 +2034,29 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           || HeapAfterCollection.used() <= memoryBound * max) {
         return;
       }
-      if (!HeapAfterCollection.whole()) {
-        // After a young collection the figure counts what the old generation no longer uses too
-        // (ordinary work, such as a large Split, takes it past the bound): only a collection of
-        // the whole heap says what it holds. It is asked for at most once per memoryCheckNanos;
-        // a server that ignores the ask (-XX:+DisableExplicitGC) makes one itself before it runs
-        // out, and the watch hears of it.
-        if (!mayCollect || askIgnored) {
+      if (!HeapAfterCollection.whole() && askIgnored && endedAt >= 0 && !wholeSinceEnded) {
+        // what the last ended scripts held still counts in a young figure until the old
+        // generation is collected, which a server that ignores the ask does only when it must
+        return;
+      }
+      if (HeapAfterCollection.whole()) {
+        wholeSinceEnded = true;
+      }
+      if (!HeapAfterCollection.whole() && !askIgnored) {
+        if (!mayCollect) {
           return;
         }
+        // After a young collection the figure counts what the old generation no longer uses too
+        // (ordinary work, such as a large Split, takes it past the bound): one collection of the
+        // whole heap says what it holds, at most once per memoryCheckNanos.
         long now = System.nanoTime();
         if (now - checked < memoryCheckNanos) {
           return;
         }
         checked = now;
         collect();
-        if (!HeapAfterCollection.whole() || HeapAfterCollection.used() <= memoryBound * max) {
+        if (!askIgnored
+            && (!HeapAfterCollection.whole() || HeapAfterCollection.used() <= memoryBound * max)) {
           return;
         }
       }
@@ -2099,6 +2109,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       synchronized (closing) {
         if (closing.get() == 1) {
           endedAt = HeapAfterCollection.count();
+          wholeSinceEnded = false;
           try {
             // on the watchdog's thread, once the node's handler has returned
             watchdog.schedule(this::collect, RELEASE_COLLECT_MILLIS, TimeUnit.MILLISECONDS);
@@ -2112,7 +2123,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
     /**
      * One collection of the whole heap. A server that ignores the ask (-XX:+DisableExplicitGC)
-     * makes no collection: from then on the watch waits for the server's own.
+     * makes no collection: from then on the watch takes the figure of any collection as it is.
      */
     private void collect() {
       long before = HeapAfterCollection.count();
