@@ -83,8 +83,46 @@ class FileWatchWaitingTest {
       };
     }
 
+    FileWatch node;
+
+    /** Starts the node on this host; its sender then runs. */
+    void start(FileWatch n) throws Exception {
+      node = n;
+      n.start(this);
+      settle();
+    }
+
     void change(String path) {
       on.accept(new FileChange(file(path), FileChange.Kind.CREATED, now()));
+      settle();
+    }
+
+    /** The node's every-second look, then until its sender has handed on what it can. */
+    void look() {
+      tick.accept(null);
+      settle();
+    }
+
+    /** Waits until the node's sender has nothing it could hand on now. */
+    void settle() {
+      long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      while (node != null && !node.idle()) {
+        if (System.nanoTime() > end) throw new AssertionError("the sender did not settle");
+        Thread.onSpinWait();
+      }
+    }
+
+    /**
+     * When set, an emit runs it first, on the sender's thread, as the engine's wait for room would
+     * hold it; the message is taken when it returns.
+     */
+    volatile Runnable beforeEmit;
+
+    @Override
+    public void emit(String output, Message message) {
+      Runnable b = beforeEmit;
+      if (b != null) b.run();
+      super.emit(output, message);
     }
 
     String pathOf(int i) {
@@ -96,31 +134,51 @@ class FileWatchWaitingTest {
   void refusedChangesWaitAndGoOutInOrderOnceThereIsRoom() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     h.change("in/a.txt");
     h.change("in/b.txt");
     assertThat(h.emitted).isEmpty();
     assertThat(h.alarm).isEqualTo("the flow is backed up: 1 change waits since 08:30 UTC");
-    h.tick.accept(null); // still refused: nothing out, nothing lost
+    h.look(); // still refused: nothing out, nothing lost
     assertThat(h.emitted).isEmpty();
     h.emitRefusal = null;
-    h.tick.accept(null);
+    h.look();
     assertThat(h.emitted).hasSize(2);
     assertThat(h.pathOf(0)).isEqualTo("in/a.txt");
     assertThat(h.pathOf(1)).isEqualTo("in/b.txt");
     assertThat(h.alarm).isNull();
-    h.tick.accept(null);
+    h.look();
     assertThat(h.emitted).as("never twice").hasSize(2);
     h.change("in/c.txt");
     assertThat(h.emitted).hasSize(3);
+  }
+
+  /**
+   * A burst far past the bound while the flow takes every change (an unzip, a big copy): the watch
+   * waits for the queue to make room, so nothing is dropped and all go out once, in order.
+   */
+  @Test
+  void aBurstPastTheBoundIsNotDroppedWhileTheFlowTakesChanges() throws Exception {
+    Host h = new Host();
+    var node = new FileWatch();
+    h.start(node);
+    int n = 4 * FileWatch.MOST_WAITING;
+    for (int i = 0; i < n; i++)
+      h.on.accept(new FileChange(file("in/b-" + i + ".txt"), FileChange.Kind.CREATED, h.now()));
+    h.settle();
+    assertThat(h.emitted).hasSize(n);
+    assertThat(h.pathOf(0)).isEqualTo("in/b-0.txt");
+    assertThat(h.pathOf(n - 1)).isEqualTo("in/b-" + (n - 1) + ".txt");
+    assertThat(h.logLines).noneMatch(l -> l.contains("was dropped"));
+    assertThat(h.alarms).isEmpty();
   }
 
   @Test
   void pastTheBoundAChangeIsDroppedAndToldInWords() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     for (int i = 0; i < FileWatch.MOST_WAITING + 5; i++) h.change("in/f-" + i + ".txt");
     assertThat(h.logLines.stream().filter(l -> l.contains("was dropped")))
@@ -130,11 +188,11 @@ class FileWatchWaitingTest {
         .contains("in/f-" + FileWatch.MOST_WAITING + ".txt")
         .contains("10,000 changes already wait");
     h.advance(Duration.ofSeconds(11));
-    h.tick.accept(null);
+    h.look();
     assertThat(h.alarm)
         .isEqualTo("the flow is backed up: 10,000 changes wait, 5 dropped since 08:30 UTC");
     h.emitRefusal = null;
-    h.tick.accept(null);
+    h.look();
     assertThat(h.emitted).hasSize(FileWatch.MOST_WAITING);
     assertThat(h.alarm).isNull();
     assertThat(h.logLines).anyMatch(l -> l.contains("5 were dropped meanwhile"));
@@ -144,7 +202,7 @@ class FileWatchWaitingTest {
   void oneIsSaidInTheSingular() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     h.change("in/a.txt");
     node.stop(h);
@@ -157,7 +215,7 @@ class FileWatchWaitingTest {
   void changesStillWaitingWhenTheNodeStopsAreKeptAndSentOnceAfterTheNextStart() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     h.change("in/a.txt");
     h.change("in/b.txt");
@@ -171,14 +229,14 @@ class FileWatchWaitingTest {
     // a new node (a deploy, a restart of the server) on the same context, with room now
     h.emitRefusal = null;
     var again = new FileWatch();
-    again.start(h);
+    h.start(again);
     assertThat(h.context(Context.Level.NODE).get(FileWatch.WAITING_KEY)).isNull();
     h.change("in/c.txt"); // seen after the start: behind the kept ones
     assertThat(h.emitted).hasSize(3);
     assertThat(h.pathOf(0)).isEqualTo("in/a.txt");
     assertThat(h.pathOf(1)).isEqualTo("in/b.txt");
     assertThat(h.pathOf(2)).isEqualTo("in/c.txt");
-    h.tick.accept(null);
+    h.look();
     assertThat(h.emitted).as("never twice").hasSize(3);
     again.stop(h);
     assertThat(h.context(Context.Level.NODE).get(FileWatch.WAITING_KEY)).isNull();
@@ -188,16 +246,16 @@ class FileWatchWaitingTest {
   void aDisableWhileChangesWaitKeepsThemForTheEnable() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     h.change("in/a.txt");
     h.emitRefusal = new TriggerDisabled("disabled"); // being disabled: the next try is refused so
-    h.tick.accept(null);
+    h.look();
     node.stop(h);
     h.emitRefusal = null;
     var again = new FileWatch();
-    again.start(h);
-    h.tick.accept(null);
+    h.start(again);
+    h.look();
     assertThat(h.emitted).hasSize(1);
     assertThat(h.pathOf(0)).isEqualTo("in/a.txt");
   }
@@ -236,7 +294,7 @@ class FileWatchWaitingTest {
           }
         };
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     for (int i = 0; i < 10; i++) h.change("in/f-" + i + ".txt");
     node.stop(h);
@@ -261,7 +319,7 @@ class FileWatchWaitingTest {
   void atMostAThousandAreKeptAndTheLogSaysHowManyWereNot() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     for (int i = 0; i < FileWatch.MOST_KEPT + 1; i++) h.change("in/f-" + i + ".txt");
     node.stop(h);
@@ -281,7 +339,7 @@ class FileWatchWaitingTest {
   void atMost256KbAreKeptWhicheverComesFirst() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     String longName = "n".repeat(400);
     for (int i = 0; i < FileWatch.MOST_KEPT; i++) h.change("in/" + longName + "-" + i + ".txt");
@@ -300,7 +358,7 @@ class FileWatchWaitingTest {
   void namesPastLatin1CountTwiceAndStillFit() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     String name = "\u65e5".repeat(200); // past Latin-1: two bytes a character
     for (int i = 0; i < FileWatch.MOST_KEPT; i++) h.change("in/" + name + "-" + i + ".txt");
@@ -314,7 +372,7 @@ class FileWatchWaitingTest {
   void changesKeptForAnotherFolderAreNotSent() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new Overloaded(REASON);
     h.change("in/a.txt");
     node.stop(h);
@@ -341,12 +399,144 @@ class FileWatchWaitingTest {
   void aDisabledTriggerReportsNothingAndSaysNothing() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
-    node.start(h);
+    h.start(node);
     h.emitRefusal = new TriggerDisabled("disabled");
     h.change("in/a.txt");
     h.emitRefusal = null;
-    h.tick.accept(null);
+    h.look();
     assertThat(h.emitted).isEmpty();
     assertThat(h.alarms).isEmpty();
+  }
+
+  /** Sleeps for the time, going on through interrupts (an emit that does not end at a stop). */
+  static void sleepThrough(Duration d) {
+    long end = System.nanoTime() + d.toNanos();
+    boolean interrupted = false;
+    while (System.nanoTime() < end) {
+      try {
+        Thread.sleep(Math.max(1, (end - System.nanoTime()) / 1_000_000));
+      } catch (InterruptedException e) {
+        interrupted = true;
+      }
+    }
+    if (interrupted) Thread.currentThread().interrupt();
+  }
+
+  /**
+   * A stop whose emit does not end within its wait: the stop returns after that wait, the change
+   * inside the emit is not kept (the flow may yet take it, and must not get it twice), the log
+   * says so, and the sender, when its emit returns, hands on nothing more: what waits behind is
+   * kept and sent by the next start, once.
+   */
+  @Test
+  void aStopWhoseEmitDoesNotEndKeepsTheRestButNotTheChangeInside() throws Exception {
+    Host h = new Host();
+    var node = new FileWatch();
+    h.start(node);
+    var inside = new java.util.concurrent.CountDownLatch(1);
+    h.beforeEmit =
+        () -> {
+          inside.countDown();
+          sleepThrough(FileWatch.STOP_WAIT.multipliedBy(2));
+        };
+    h.on.accept(new FileChange(file("in/a.txt"), FileChange.Kind.CREATED, h.now()));
+    h.on.accept(new FileChange(file("in/b.txt"), FileChange.Kind.CREATED, h.now()));
+    assertThat(inside.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    long t0 = System.nanoTime();
+    node.stop(h);
+    long ms = (System.nanoTime() - t0) / 1_000_000;
+    assertThat(ms).as("the stop waits STOP_WAIT, no more").isBetween(1_900L, 3_000L);
+    assertThat(h.logLines)
+        .anyMatch(
+            l ->
+                l.equals(
+                    "warn: A change to files:in/a.txt was still being handed to the flow when the"
+                        + " node stopped: it is not kept, and may not arrive."));
+    var kept = kept(h);
+    assertThat(kept).hasSize(1);
+    assertThat(kept.get(0).path(0).asString()).isEqualTo("files:in/b.txt");
+    h.beforeEmit = null;
+    Thread.sleep(FileWatch.STOP_WAIT.toMillis() + 500); // the old emit returns: taken
+    assertThat(h.emitted).as("the old sender hands on nothing after its emit").hasSize(1);
+    assertThat(h.pathOf(0)).isEqualTo("in/a.txt");
+    var again = new FileWatch();
+    h.start(again);
+    h.look();
+    assertThat(h.emitted).hasSize(2);
+    assertThat(h.pathOf(1)).isEqualTo("in/b.txt");
+    again.stop(h);
+  }
+
+  /**
+   * A stop ends the watch's wait for room in the queue (the queue at its bound, the flow slow but
+   * taking changes) at once: the watch's call returns while the stop still waits for the emit,
+   * and nothing is left waiting.
+   */
+  @Test
+  void aStopEndsTheWatchsWaitForRoomInTheQueue() throws Exception {
+    Host h = new Host();
+    var node = new FileWatch();
+    h.start(node);
+    // slow (under ALARM_AFTER, so never backed up), and going on through the stop's interrupt
+    h.beforeEmit = () -> sleepThrough(Duration.ofMillis(1_500));
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    Thread watch =
+        Thread.ofPlatform()
+            .daemon()
+            .start(
+                () -> {
+                  for (int i = 0; i < FileWatch.MOST_WAITING + 5; i++) {
+                    var on = h.on;
+                    if (on == null) return;
+                    on.accept(new FileChange(file("in/s-" + i + ".txt"), FileChange.Kind.CREATED, h.now()));
+                    calls.incrementAndGet();
+                  }
+                });
+    long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+    while (calls.get() < FileWatch.MOST_WAITING && System.nanoTime() < end) Thread.sleep(10);
+    Thread.sleep(300);
+    assertThat(watch.isAlive()).as("the watch waits for room").isTrue();
+    Thread stop = Thread.ofPlatform().daemon().start(() -> node.stop(h));
+    watch.join(Duration.ofMillis(500));
+    assertThat(watch.isAlive())
+        .as("the stop ended the watch's wait at once, not after its own wait for the emit")
+        .isFalse();
+    stop.join(Duration.ofSeconds(5));
+    assertThat(stop.isAlive()).isFalse();
+  }
+
+  /**
+   * A flow that keeps an emit waiting for room (a held node at its inbox limit) is backed up: a
+   * change past the bound is dropped and told, and the watch's call returns; it does not wait.
+   */
+  @Test
+  void pastTheBoundBehindAHeldEmitAChangeIsDroppedNotWaitedFor() throws Exception {
+    Host h = new Host();
+    var node = new FileWatch();
+    h.start(node);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    h.beforeEmit =
+        () -> {
+          try {
+            release.await();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    for (int i = 0; i < FileWatch.MOST_WAITING; i++)
+      h.on.accept(new FileChange(file("in/h-" + i + ".txt"), FileChange.Kind.CREATED, h.now()));
+    Thread.sleep(FileWatch.ALARM_AFTER.toMillis() + 300); // the emit held past ALARM_AFTER
+    Thread past =
+        Thread.ofPlatform()
+            .daemon()
+            .start(() -> h.on.accept(new FileChange(file("in/past.txt"), FileChange.Kind.CREATED, h.now())));
+    past.join(Duration.ofSeconds(2));
+    assertThat(past.isAlive()).as("the watch's call returned").isFalse();
+    assertThat(h.logLines)
+        .anyMatch(
+            l ->
+                l.startsWith("warn: A change to files:in/past.txt was dropped: 10,000 changes already wait"));
+    release.countDown();
+    node.stop(h);
   }
 }
