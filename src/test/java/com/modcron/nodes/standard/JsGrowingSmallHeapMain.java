@@ -24,6 +24,11 @@ import java.util.Map;
  * each given one message at the same moment; with {@code workers}, one node with that many workers
  * is given that many messages at once instead.
  *
+ * <p>{@code again <script> <n>}: one JS Function, in one JVM and one engine, given {@code n}
+ * times a message whose script grows without bound, each followed by a fair script of about a
+ * second on a second node: it prints {@code round <i>: <words or result>; fair: <result or
+ * words>} for each.
+ *
  * <p>{@code beside <n>}: no script grows; a Split sends on a list of 40,000 parts (taken as they
  * come) while a JS Function beside it runs a fair script for about a second, {@code n} times one
  * after another, each building and dropping lists of 50,000 small objects. It prints {@code fair:
@@ -59,6 +64,40 @@ public final class JsGrowingSmallHeapMain {
           + " const a = Array.from({length: 50000}, (_, i) => ({i: i, v: 'x'.repeat(60)}));"
           + " made += a.filter(x => x.i % 2).length; }"
           + " message.payload.made = made; return message;";
+
+  static void again(String script, int n) throws Exception {
+    try (NodeHarness grow =
+            NodeHarness.of(JsFunction.class)
+                .config(Map.of("code", SMALL + SCRIPTS.get(script), "timeoutMillis", LIMIT_MILLIS))
+                .smallestServer()
+                .start();
+        NodeHarness fair =
+            NodeHarness.of(JsFunction.class)
+                .config(Map.of("code", FAIR, "timeoutMillis", LIMIT_MILLIS))
+                .smallestServer()
+                .start()) {
+      for (int i = 1; i <= n; i++) {
+        String g = answer(grow, Json.MAPPER.createObjectNode().put("grow", true));
+        String f = answer(fair, Json.MAPPER.createObjectNode());
+        System.out.println("round " + i + ": " + g + "; fair: " + f);
+      }
+      System.out.println("ended by the memory watch: " + JsFunction.memoryEnded());
+    } catch (OutOfMemoryError e) {
+      System.out.println("out of memory");
+    }
+  }
+
+  /** Sends one message and says what came of it, within 90 seconds. */
+  static String answer(NodeHarness h, tools.jackson.databind.node.ObjectNode payload) {
+    h.send(h.message("{}").withPayload(payload));
+    for (long end = System.nanoTime() + Duration.ofSeconds(90).toNanos(); System.nanoTime() < end; ) {
+      Message m = h.poll("out", Duration.ofMillis(20));
+      if (m != null) return "result";
+      Message err = h.poll("error", Duration.ofMillis(20));
+      if (err != null) return "words " + err.error().what();
+    }
+    return "nothing within 90 s";
+  }
 
   static void beside(int n) throws Exception {
     try (NodeHarness split = NodeHarness.of(Split.class).smallestServer().start();
@@ -110,6 +149,10 @@ public final class JsGrowingSmallHeapMain {
     System.out.println("collector: " + String.join(", ", gcs));
     if (args[0].equals("beside")) {
       beside(Integer.parseInt(args[1]));
+      return;
+    }
+    if (args[0].equals("again")) {
+      again(args[1], Integer.parseInt(args[2]));
       return;
     }
     String code = SCRIPTS.get(args[0]);

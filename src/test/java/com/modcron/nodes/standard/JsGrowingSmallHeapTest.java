@@ -159,6 +159,52 @@ class JsGrowingSmallHeapTest {
     }
   }
 
+  /**
+   * One server, one engine: a script growing without bound ends in words three times in a row, and
+   * a fair script between them is never stopped. (A check that stopped one script and then never
+   * looked again would end the server at the second.)
+   */
+  @Test
+  void theCheckStopsTheSecondAndThirdToo() throws Exception {
+    for (String[] on : new String[][] {{"128", null}, {"256", "g1"}}) {
+      for (String script : List.of("array", "graph")) {
+        long heapMb = Long.parseLong(on[0]);
+        String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + heapMb + "m"));
+        if (on[1] == null) {
+          cmd.addAll(ServerJvm.collectorFor(heapMb << 20));
+        } else {
+          cmd.addAll(ServerJvm.collectorFor(heapMb << 20, on[1]));
+          cmd.add("-Djs.small-heap.gc=" + on[1]);
+        }
+        cmd.addAll(
+            List.of(
+                "--enable-native-access=ALL-UNNAMED",
+                "-cp",
+                System.getProperty("java.class.path"),
+                JsGrowingSmallHeapMain.class.getName(),
+                "again",
+                script,
+                "3"));
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        String out = Fork.output(p);
+        String what = heapMb + " MB " + script + ", exit " + p.exitValue() + ":\n" + out;
+        assertThat(p.exitValue()).as(what).isZero();
+        List<String> rounds = out.lines().filter(l -> l.startsWith("round ")).toList();
+        assertThat(rounds)
+            .as(what)
+            .hasSize(3)
+            .allSatisfy(
+                l ->
+                    assertThat(l)
+                        .contains(": words The script was stopped because the server ran short of memory")
+                        .endsWith("; fair: result"));
+        assertThat(out).as(what).contains("ended by the memory watch: 3");
+        System.out.println("SMALLHEAP js again " + heapMb + " " + script + ": " + rounds.size() + " rounds in words");
+      }
+    }
+  }
+
   @Test
   void eachEndsInWordsAt256MbOnG1() throws Exception {
     for (String script : List.of("array", "graph", "string")) rounds(256, "g1", script, 1, 1);
