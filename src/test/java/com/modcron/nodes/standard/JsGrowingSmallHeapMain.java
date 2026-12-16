@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.node.Message;
+import com.modcron.testing.NodeHarness;
+import com.modcron.testing.ServerJvm;
+import java.lang.management.GarbageCollectorMXBean;
+import java.lang.management.ManagementFactory;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Run in a JVM of its own by {@link JsGrowingSmallHeapTest}: JS Functions on the smallest server's
+ * shares, each given a script that grows without bound inside one message, with the time limit
+ * raised to 60 seconds. It prints the collector ({@code collector: <names>}), then for each message
+ * {@code words: <what>} or {@code result: <what>} with the seconds it took, then for each node
+ * {@code next: <n> of 5 results} for small messages sent afterwards, one at a time.
+ *
+ * <p>{@code <script> <nodes> [workers]}: {@code script} is {@code array} (objects pushed onto an
+ * array in a loop), {@code numbers} (numbers pushed onto an array), {@code graph} (objects holding
+ * objects and arrays) or {@code string} (a text doubled in a loop); {@code nodes} JS Functions are
+ * each given one message at the same moment; with {@code workers}, one node with that many workers
+ * is given that many messages at once instead.
+ *
+ * <p>{@code beside <n>}: no script grows; a Split sends on a list of 40,000 parts (taken as they
+ * come) while a JS Function beside it runs a fair script for about a second, {@code n} times one
+ * after another, each building and dropping lists of 50,000 small objects. It prints {@code fair:
+ * <result or words>} for each, and {@code split: <parts> parts} once the Split is done.
+ */
+public final class JsGrowingSmallHeapMain {
+  private JsGrowingSmallHeapMain() {}
+
+  static final int LIMIT_MILLIS = 60_000;
+
+  /** How many small messages each node is sent afterwards. */
+  static final int NEXT = 5;
+
+  static final Map<String, String> SCRIPTS =
+      Map.of(
+          "array",
+          "const a = []; for (let i = 0; ; i++) a.push({i: i, v: 'item ' + i}); return message;",
+          "numbers",
+          "const a = []; for (let i = 0; ; i++) a.push(i * 0.5); return message;",
+          "graph",
+          "const root = {kids: []}; let at = root;"
+              + " for (let i = 0; ; i++) { const n = {i: i, kids: [], pair: [i, {v: i}]};"
+              + " at.kids.push(n); if (i % 8 === 0) at = n; } return message;",
+          "string",
+          "let s = 'x'; for (;;) s = s + s; return message;");
+
+  /** A message without {@code payload.grow} is answered at once, with {@code payload.ok}. */
+  static final String SMALL = "if (!message.payload.grow) { message.payload.ok = true; return message; } ";
+
+  /** About a second of building and dropping lists of 50,000 small objects (about 4 MB each). */
+  static final String FAIR =
+      "let made = 0; const end = Date.now() + 1000; while (Date.now() < end) {"
+          + " const a = Array.from({length: 50000}, (_, i) => ({i: i, v: 'x'.repeat(60)}));"
+          + " made += a.filter(x => x.i % 2).length; }"
+          + " message.payload.made = made; return message;";
+
+  static void beside(int n) throws Exception {
+    try (NodeHarness split = NodeHarness.of(Split.class).smallestServer().start();
+        NodeHarness fair =
+            NodeHarness.of(JsFunction.class)
+                .config(Map.of("code", FAIR, "timeoutMillis", LIMIT_MILLIS))
+                .smallestServer()
+                .start()) {
+      var list = Json.MAPPER.createArrayNode();
+      for (int i = 0; i < 40_000; i++) list.addObject().put("n", i).put("name", "part " + i);
+      split.send(split.message("{}").withPayload(list));
+      java.util.concurrent.atomic.AtomicInteger parts = new java.util.concurrent.atomic.AtomicInteger();
+      Thread take =
+          Thread.ofPlatform()
+              .start(
+                  () -> {
+                    for (long end = System.nanoTime() + Duration.ofSeconds(120).toNanos();
+                        parts.get() < 40_000 && System.nanoTime() < end; ) {
+                      if (split.poll("out", Duration.ofMillis(20)) != null) parts.incrementAndGet();
+                    }
+                  });
+      for (int i = 0; i < n; i++) {
+        fair.send(fair.message("{}").withPayload(Json.MAPPER.createObjectNode()));
+        Message m = null;
+        Message err = null;
+        for (long end = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+            m == null && err == null && System.nanoTime() < end; ) {
+          m = fair.poll("out", Duration.ofMillis(20));
+          if (m == null) err = fair.poll("error", Duration.ofMillis(20));
+        }
+        System.out.println(
+            "fair: "
+                + (m != null
+                    ? "result " + m.payload().path("made").asInt()
+                    : err != null ? "words " + err.error().what() : "nothing"));
+      }
+      take.join();
+      System.out.println("split: " + parts.get() + " parts");
+      System.out.println("ended by the memory watch: " + JsFunction.memoryEnded());
+      System.out.println("whole-heap checks: " + JsFunction.memoryChecks());
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    ForkedWait.shorten();
+    if (System.getProperty("js.small-heap.gc") == null) ServerJvm.requireImageCollector();
+    List<String> gcs = new ArrayList<>();
+    for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) gcs.add(b.getName());
+    System.out.println("collector: " + String.join(", ", gcs));
+    if (args[0].equals("beside")) {
+      beside(Integer.parseInt(args[1]));
+      return;
+    }
+    String code = SCRIPTS.get(args[0]);
+    if (code == null) throw new IllegalArgumentException(args[0]);
+    int nodes = Integer.parseInt(args[1]);
+    int workers = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    Map<String, Object> config = Map.of("code", SMALL + code, "timeoutMillis", LIMIT_MILLIS);
+    List<NodeHarness> hs = new ArrayList<>();
+    try {
+      for (int i = 0; i < nodes; i++) {
+        hs.add(NodeHarness.of(JsFunction.class).config(config).workers(workers).smallestServer().start());
+      }
+      long t0 = System.nanoTime();
+      for (NodeHarness h : hs) {
+        for (int i = 0; i < workers; i++) {
+          h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode().put("grow", true)));
+        }
+      }
+      int want = nodes * workers;
+      List<String> said = new ArrayList<>();
+      for (long end = System.nanoTime() + Duration.ofSeconds(150).toNanos();
+          said.size() < want && System.nanoTime() < end; ) {
+        for (NodeHarness h : hs) {
+          Message m = h.poll("out", Duration.ofMillis(20));
+          double s = (System.nanoTime() - t0) / 1e9;
+          if (m != null) said.add(String.format("result: %s after %.1f s", TransformSmallHeapMain.what(m), s));
+          Message err = h.poll("error", Duration.ofMillis(20));
+          s = (System.nanoTime() - t0) / 1e9;
+          if (err != null) said.add(String.format("words: %s after %.1f s", err.error().what(), s));
+        }
+      }
+      while (said.size() < want) said.add("nothing came out within 150 s");
+      said.forEach(System.out::println);
+      // the server goes on: each node takes small messages after that, by the same script
+      for (NodeHarness h : hs) {
+        int ok = 0;
+        List<String> other = new ArrayList<>();
+        for (int i = 0; i < NEXT; i++) {
+          h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
+          Message m = null;
+          Message err = null;
+          for (long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+              m == null && err == null && System.nanoTime() < end; ) {
+            m = h.poll("out", Duration.ofMillis(20));
+            if (m == null) err = h.poll("error", Duration.ofMillis(20));
+          }
+          if (m != null && m.payload().path("ok").asBoolean()) ok++;
+          else other.add(err != null ? err.error().what() : "nothing");
+        }
+        System.out.println("next: " + ok + " of " + NEXT + " results" + (other.isEmpty() ? "" : " " + other));
+      }
+      System.out.println("ended by the memory watch: " + JsFunction.memoryEnded());
+    } catch (OutOfMemoryError e) {
+      System.out.println("out of memory");
+    } finally {
+      for (NodeHarness h : hs) h.close();
+    }
+  }
+}

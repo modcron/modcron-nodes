@@ -118,8 +118,12 @@ import tools.jackson.databind.node.ObjectNode;
 
         ## Limits
 
-        A script has no memory limit: one that keeps growing can stop the whole server.
-
+        - Memory: while a script runs, the server's memory is checked every few milliseconds. \
+        When it runs short (the heap still 90% full after a garbage collection, 85% on a server \
+        using G1), the scripts running then are stopped, whatever their time limit, and their \
+        messages go to the error output in words; the node takes the next message as usual. A \
+        script that keeps growing therefore ends in words, not in a stopped server. A script that \
+        runs while something else fills the memory can be stopped the same way.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \
@@ -132,11 +136,11 @@ import tools.jackson.databind.node.ObjectNode;
         - Store keys and values: a key may be at most 256 characters and a value at most 256 KB \
         of JSON.
 
-        A script has no memory limit: one that keeps growing can use all the server's memory, \
-        and the server then exits, stopping every flow. It starts again only if something \
-        restarts it (systemd, Docker). Messages waiting in inboxes are lost, except for nodes with Keep waiting messages on disk. A script that \
-        builds very large values can run a small server out of memory; more workers make that \
-        easier.
+        One case is not caught yet: a script that keeps pushing plain numbers onto one array \
+        can still run a small server out of memory, because one step of the array's growth asks \
+        for more than the server has free. The server then exits, stopping every flow, and starts \
+        again only if something restarts it (systemd, Docker); messages waiting in inboxes are \
+        lost, except for nodes with Keep waiting messages on disk.
 
         The copies the node makes of the message are counted before the script runs (about 4 \
         bytes a character of its JSON, 8 when a text in it has a character outside Latin-1): a \
@@ -332,8 +336,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                   array of [output, message] pairs, or null.
 
                   Globals and built-ins cannot be changed: keep state in context.flow or \
-                  context.node. A script is limited in time but not in memory: a runaway script \
-                  can stop the server.""")
+                  context.node. A script is stopped at its time limit, or when the server's \
+                  memory runs short while it runs.""")
           String code,
       @Field(
               label = "Stores",
@@ -366,7 +370,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * The script engine and its watchdog. Shared by the running nodes and gone when the last one
    * stops, so a replaced plugin's class loader is not kept alive.
    */
-  private record Scripting(Engine engine, ScheduledThreadPoolExecutor watchdog) {
+  private record Scripting(
+      Engine engine, ScheduledThreadPoolExecutor watchdog, MemoryWatch memory) {
     static Scripting create() {
       // Cancelled tasks leave the queue at once (setRemoveOnCancelPolicy), so none piles up.
       ScheduledThreadPoolExecutor watchdog =
@@ -390,7 +395,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               .err(OutputStream.nullOutputStream())
               .logHandler(OutputStream.nullOutputStream())
               .build();
-      return new Scripting(engine, watchdog);
+      return new Scripting(engine, watchdog, new MemoryWatch(watchdog));
     }
 
     /**
@@ -446,6 +451,23 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * small records ({@code {"i":1,"v":"ab"}}, 0.25 and 0.5 MiB): 275 and 370 bytes a value.
    */
   static final int VALUE_BYTES = 384;
+
+  /**
+   * The words for a script the memory watch ended, given the room the heap had for it when it
+   * started. The watch cannot tell which script filled the memory, so they are true for one that
+   * grew and for one that ran beside it.
+   */
+  static String memoryWords(long room) {
+    String what =
+        room < Sizes.MIB
+            ? "The script was stopped because the server's memory was already short when it started."
+            : "The script was stopped because the server's memory ran short while it ran (about "
+                + Sizes.words(room)
+                + " were free for it).";
+    return what
+        + " If the script builds a lot, build less at once (work through the list in parts); or"
+        + " give the server more memory.";
+  }
 
   /** What the person can do when there is no room. */
   static final String MEMORY_HINT = "A smaller message asks for less.";
@@ -1068,18 +1090,41 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   private volatile boolean stopped;
 
   /**
-   * How many watchdog tasks for a time limit or a check are queued now (an idle release is not
-   * counted), 0 when no node is running (for tests).
+   * How many watchdog tasks for a time limit or a check are queued now (an idle release and the
+   * memory watch's look are not counted), 0 when no node is running (for tests).
    */
   static int watchdogQueued() {
     Scripting rt = SCRIPTING.current();
     return rt == null
         ? 0
-        : (int) rt.watchdog().getQueue().stream().filter(t -> !IDLE_LOOKS.contains(t)).count();
+        : (int)
+            rt.watchdog().getQueue().stream()
+                .filter(t -> !IDLE_LOOKS.contains(t) && !MEMORY_LOOKS.contains(t))
+                .count();
+  }
+
+  /** How many whole-heap collections the memory watch asked for, 0 when no engine is (for tests). */
+  static long memoryChecks() {
+    Scripting rt = SCRIPTING.current();
+    return rt == null ? 0 : rt.memory().checks.get();
+  }
+
+  /** How many scripts the memory watch ended on the engine in use, 0 when none is (for tests). */
+  static long memoryEnded() {
+    Scripting rt = SCRIPTING.current();
+    return rt == null ? 0 : rt.memory().ended.get();
   }
 
   /** The idle releases scheduled and not yet run or cancelled, to tell them apart (for tests). */
   private static final Set<Object> IDLE_LOOKS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** The memory watch's looks, scheduled while a script runs (for tests, as above). */
+  private static final Set<Object> MEMORY_LOOKS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /** How many memory watch looks are scheduled now: none while no script runs (for tests). */
+  static int memoryLooks() {
+    return MEMORY_LOOKS.size();
+  }
 
   @Override
   public void start(NodeHost<Config> host) {
@@ -1557,6 +1602,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     /** Marks a call that the watchdog ended. */
     private static final Object ENDED = new Object();
 
+    /** Marks a call that the memory watch ended. */
+    private static final Object OUT_OF_ROOM = new Object();
+
     final Scripting scripting;
     final java.time.ZoneId zone;
     final org.graalvm.polyglot.Context js;
@@ -1679,6 +1727,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       return false;
     }
 
+    /** Whether the memory watch ended the call. */
+    boolean outOfRoom() {
+      return call.get() == OUT_OF_ROOM;
+    }
+
     void close() {
       closed = true;
       ScheduledFuture<?> look = idle;
@@ -1737,6 +1790,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     private static final long MAX = Runtime.getRuntime().maxMemory();
     private static volatile long collections = -1;
     private static volatile long used;
+    private static volatile boolean whole;
 
     /** Whether the heap after the latest collection is above the part of the largest heap. */
     static boolean above(double part) {
@@ -1751,6 +1805,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       if (count != collections) {
         long latest = -1;
         long total = 0;
+        boolean all = false;
         for (var c : COLLECTORS) {
           if (c instanceof com.sun.management.GarbageCollectorMXBean g) {
             var info = g.getLastGcInfo();
@@ -1763,13 +1818,225 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               }
               latest = info.getEndTime();
               total = sum;
+              all = wholeHeap(c.getName());
             }
           }
         }
         used = total;
+        whole = all;
         collections = count;
       }
       return used;
+    }
+
+    /**
+     * Whether the latest collection was of the whole heap: only then is {@link #used} what the heap
+     * holds. After a collection of the young generation alone it also counts what the old
+     * generation holds that is no longer used, until the old generation is collected.
+     */
+    static boolean whole() {
+      used();
+      return whole;
+    }
+
+    /** Whether the server runs on G1. */
+    static boolean g1() {
+      return COLLECTORS.stream().anyMatch(c -> c.getName().startsWith("G1 "));
+    }
+
+    /** The collectors of the whole heap (Serial, Parallel, G1 and ZGC name theirs so). */
+    static boolean wholeHeap(String collector) {
+      return collector.contains("MarkSweep") || collector.contains("Old") || collector.contains("Major");
+    }
+  }
+
+  /**
+   * The part of the largest heap that, held after a collection of the whole heap while a script
+   * runs, ends the scripts running ({@link MemoryWatch}). Measured: on the smallest server (128 MB,
+   * Serial) a Split of 40,000 parts holds up to 85% beside a fair script, and a script that grows
+   * without bound leaves its last tenth to repeated full collections the watch acts during, so 90%;
+   * G1 gives a growing array its space in whole regions at once and needs more room left, so 85%.
+   */
+  static volatile double memoryBound = HeapAfterCollection.g1() ? 0.85 : 0.9;
+
+  /**
+   * When the heap is past {@link #memoryBound}, every script that has run this long is ended (only
+   * the longest-running one when none has): filling the heap takes longer than this.
+   */
+  static volatile long memoryLongRunNanos = 200_000_000L;
+
+  /**
+   * The memory watch asks for a collection of the whole heap at most this often, when a collection
+   * of the young generation alone leaves the heap past {@link #memoryBound}.
+   */
+  static volatile long memoryCheckNanos = 1_000_000_000L;
+
+  /** How many looks in a row that find no script running end the memory watch's looks. */
+  static final int MEMORY_IDLE_LOOKS = 20;
+
+  /** How often the memory watch looks while a script runs. */
+  static volatile long memoryLookMicros = 5_000;
+
+  /**
+   * The memory watch: while a script runs, it looks every few milliseconds at the heap the server
+   * held after its latest garbage collection. Past {@link #memoryBound} of the largest heap, the
+   * scripts running are ended as the time limit ends one, before the heap runs out, whatever their
+   * time limit. What a script allocates cannot be told apart per script (scripts run on virtual
+   * threads, which do not count it), and would not tell either: an interpreter allocates much and
+   * keeps little. One per server, on the watchdog's thread; it looks only while a script runs.
+   */
+  static final class MemoryWatch {
+    /** One running script: its realm and call, and when it began (System.nanoTime). */
+    private record Running(Realm realm, Object token, long since) {}
+
+    private final ScheduledThreadPoolExecutor watchdog;
+    private final Set<Running> running = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private ScheduledFuture<?> look; // guarded by this
+    private int idleLooks; // the watchdog's thread only
+    private final java.util.concurrent.atomic.AtomicInteger closing =
+        new java.util.concurrent.atomic.AtomicInteger();
+
+    /** How many scripts it ended (for tests). */
+    final java.util.concurrent.atomic.AtomicLong ended = new java.util.concurrent.atomic.AtomicLong();
+
+    /** How many collections of the whole heap it asked for (for tests). */
+    final java.util.concurrent.atomic.AtomicLong checks = new java.util.concurrent.atomic.AtomicLong();
+
+    /** When it last asked for one (System.nanoTime); only its own thread uses it. */
+    private long checked = System.nanoTime() - Long.MAX_VALUE / 2;
+
+    MemoryWatch(ScheduledThreadPoolExecutor watchdog) {
+      this.watchdog = watchdog;
+    }
+
+    /**
+     * What the heap can give a script that starts now: from what the heap held after the latest
+     * collection up to {@link #memoryBound} of the largest heap.
+     */
+    static long room() {
+      long max = Runtime.getRuntime().maxMemory();
+      if (max <= 0 || max == Long.MAX_VALUE) {
+        return 0;
+      }
+      return Math.max(0, (long) (memoryBound * max) - HeapAfterCollection.used());
+    }
+
+    /** Watches the call's script from now until the returned task is run. */
+    Runnable watch(Realm realm, Object token) {
+      Running r = new Running(realm, token, System.nanoTime());
+      running.add(r);
+      synchronized (this) {
+        if (look == null) {
+          try {
+            look =
+                watchdog.scheduleWithFixedDelay(
+                    this::look, memoryLookMicros, memoryLookMicros, TimeUnit.MICROSECONDS);
+            MEMORY_LOOKS.add(look);
+          } catch (RuntimeException e) {
+            // the engine is being closed: nothing left to watch
+          }
+        }
+      }
+      return () -> running.remove(r);
+    }
+
+    /**
+     * The looks stop after {@link #MEMORY_IDLE_LOOKS} in a row find no script running: a node
+     * handling one message after another keeps one look going rather than one per message.
+     */
+    private void idle() {
+      if (++idleLooks < MEMORY_IDLE_LOOKS) {
+        return;
+      }
+      synchronized (this) {
+        if (running.isEmpty() && look != null) {
+          look.cancel(false);
+          MEMORY_LOOKS.remove(look);
+          look = null;
+        }
+      }
+    }
+
+    /** One look: ends the scripts running when the heap is too full. */
+    private void look() {
+      if (running.isEmpty()) {
+        idle();
+        return;
+      }
+      idleLooks = 0;
+      long max = Runtime.getRuntime().maxMemory();
+      if (max <= 0
+          || max == Long.MAX_VALUE
+          || closing.get() > 0 // the figure is from before the last ones ended
+          || HeapAfterCollection.used() <= memoryBound * max) {
+        return;
+      }
+      if (!HeapAfterCollection.whole()) {
+        // After a young collection the figure counts what the old generation no longer uses too
+        // (ordinary work, such as a large Split, takes it past the bound): one collection of the
+        // whole heap says what it holds, at most once per memoryCheckNanos.
+        long now = System.nanoTime();
+        if (now - checked < memoryCheckNanos) {
+          return;
+        }
+        checked = now;
+        System.gc();
+        checks.incrementAndGet();
+        if (!HeapAfterCollection.whole() || HeapAfterCollection.used() <= memoryBound * max) {
+          return;
+        }
+      }
+      // All at once: ended one at a time, the others go on filling the heap while the first
+      // unwinds.
+      long now = System.nanoTime();
+      List<Running> end = new ArrayList<>();
+      Running longest = null;
+      for (Running r : running) {
+        if (now - r.since() >= memoryLongRunNanos) {
+          end.add(r);
+        } else if (longest == null || r.since() < longest.since()) {
+          longest = r;
+        }
+      }
+      if (end.isEmpty() && longest != null) {
+        end.add(longest);
+      }
+      for (Running r : end) {
+        end(r);
+      }
+    }
+
+    /**
+     * Ends the script without waiting for it: closing a realm waits until its thread has left the
+     * script, which takes a while on a full heap, and the others must be ended meanwhile. Once the
+     * last is closed, one full collection gives back what they held, so the next look (and the
+     * next message) sees the heap as it is, not as it was.
+     */
+    private void end(Running r) {
+      if (!r.realm().call.compareAndSet(r.token(), Realm.OUT_OF_ROOM)) {
+        return; // it ended meanwhile
+      }
+      running.remove(r);
+      ended.incrementAndGet();
+      closing.incrementAndGet();
+      Runnable close =
+          () -> {
+            try {
+              r.realm().close();
+            } finally {
+              synchronized (closing) {
+                if (closing.get() == 1) {
+                  System.gc(); // the last one closed: before any look trusts the figure again
+                }
+                closing.decrementAndGet();
+              }
+            }
+          };
+      try {
+        Thread.ofVirtual().name("modcron-js-memory-end").start(close);
+      } catch (RuntimeException | OutOfMemoryError e) {
+        close.run();
+      }
     }
   }
 
@@ -2018,6 +2285,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                 TimeUnit.MILLISECONDS);
     boolean started = false;
     boolean keep = false;
+    Runnable unwatch = () -> {};
+    long room = MemoryWatch.room();
     try {
       r.out.to(output.stream("info"));
       r.err.to(output.stream("warn"));
@@ -2032,6 +2301,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
       // The time limit: the script's own run, from here.
       cut = scripting.watchdog().schedule(() -> r.end(token), limit, TimeUnit.MILLISECONDS);
+      unwatch = scripting.memory().watch(r, token);
       started = true;
       back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
       keep = true;
@@ -2039,6 +2309,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       keep = FREEZE; // refused in words: nothing ran, or the script has returned
       throw new NodeError(e.getMessage(), e);
     } catch (PolyglotException e) {
+      if (r.outOfRoom()) {
+        throw new NodeError(memoryWords(room), e);
+      }
       if (r.call.get() == Realm.ENDED) {
         if (!started) {
           throw new NodeError(startWords(startBound), e);
@@ -2067,6 +2340,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     } catch (IllegalStateException e) {
       // The realm was closed while the script was between steps: by the watchdog (the time
       // limit), or by something else, which must not be called the time limit.
+      if (r.outOfRoom()) {
+        throw new NodeError(memoryWords(room), e);
+      }
       if (r.call.get() == Realm.ENDED) {
         if (!started) {
           throw new NodeError(startWords(startBound), e);
@@ -2076,6 +2352,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       throw new NodeError(closedWords(), e);
     } finally {
       cut.cancel(false);
+      unwatch.run();
       // Ended by the watchdog unless this call is still the realm's own.
       r.used = System.nanoTime();
       boolean ended = !r.call.compareAndSet(token, null);

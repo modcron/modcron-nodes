@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.testing.ServerJvm;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A script that grows without bound inside one message, with its time limit raised to 60 seconds,
+ * on a server of 128 MB (the image's collector) and of 256 MB (G1), exiting on running out of
+ * memory: it ends in words about memory, five times out of five (a full run; a quick run does a
+ * quarter of the rounds), never an exit, and the node then
+ * handles the next messages. One node, two at once, and one node with four workers. Inputs: {@link
+ * JsGrowingSmallHeapMain}.
+ */
+class JsGrowingSmallHeapTest {
+  static final int ROUNDS = 5;
+
+  /** What the forked JVM printed; fails unless it ended well, in words, and took the next messages. */
+  static String run(long heapMb, String gc, String script, int nodes, int workers) throws Exception {
+    long heap = heapMb << 20;
+    String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+    List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + heapMb + "m"));
+    if (gc == null) {
+      cmd.addAll(ServerJvm.collectorFor(heap));
+    } else {
+      cmd.addAll(ServerJvm.collectorFor(heap, gc));
+      cmd.add("-Djs.small-heap.gc=" + gc);
+    }
+    cmd.addAll(
+        List.of(
+            "--enable-native-access=ALL-UNNAMED",
+            "-cp",
+            System.getProperty("java.class.path"),
+            JsGrowingSmallHeapMain.class.getName(),
+            script,
+            String.valueOf(nodes),
+            String.valueOf(workers)));
+    Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+    String out = Fork.output(p);
+    String what = heapMb + " MB " + (gc == null ? "image collector" : gc) + ", " + script + " × " + nodes
+        + " nodes × " + workers + " workers, exit " + p.exitValue() + ":\n" + out;
+    assertThat(p.exitValue()).as(what).isZero();
+    assertThat(out).as(what).doesNotContain("out of memory").doesNotContain("nothing came out");
+    List<String> said = out.lines().filter(l -> l.startsWith("words: ") || l.startsWith("result: ")).toList();
+    assertThat(said).as(what).hasSize(nodes * workers).allSatisfy(l -> assertThat(l).startsWith("words: "));
+    if (!script.equals("string")) {
+      assertThat(said)
+          .as(what)
+          .allSatisfy(
+              l ->
+                  assertThat(l)
+                      .startsWith("words: The script was stopped because the server's memory ran short")
+                      .contains(" MB were free for it). If the script builds a lot, build less at once"));
+    }
+    assertThat(out.lines().filter(l -> l.startsWith("next: ")).toList())
+        .as(what)
+        .hasSize(nodes)
+        .allSatisfy(l -> assertThat(l).isEqualTo("next: 5 of 5 results"));
+    System.out.println("SMALLHEAP js growing " + heapMb + " " + script + " " + nodes + "x" + workers + ": " + said);
+    return out;
+  }
+
+  static void rounds(long heapMb, String gc, String script, int nodes, int workers) throws Exception {
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) run(heapMb, gc, script, nodes, workers);
+  }
+
+  @Test
+  void anArrayGrowingWithoutBoundEndsInWordsAt128Mb() throws Exception {
+    rounds(128, null, "array", 1, 1);
+  }
+
+  @Test
+  void anObjectGraphGrowingWithoutBoundEndsInWordsAt128Mb() throws Exception {
+    rounds(128, null, "graph", 1, 1);
+  }
+
+  @Test
+  void aStringDoubledWithoutBoundEndsInWordsAt128Mb() throws Exception {
+    rounds(128, null, "string", 1, 1);
+  }
+
+  @Test
+  void twoAtOnceEndInWordsAt128Mb() throws Exception {
+    rounds(128, null, "array", 2, 1);
+    rounds(128, null, "graph", 2, 1);
+  }
+
+  @Test
+  void oneNodeWithFourWorkersEndsInWordsAt128Mb() throws Exception {
+    rounds(128, null, "array", 1, 4);
+    rounds(128, null, "graph", 1, 4);
+  }
+
+  @Test
+  void oneNodeWithSixWorkersAndTwoWithFourEachEndInWordsAt128Mb() throws Exception {
+    rounds(128, null, "graph", 1, 6);
+    rounds(128, null, "array", 1, 6);
+    rounds(128, null, "array", 2, 4);
+    rounds(128, null, "graph", 2, 4);
+  }
+
+  /**
+   * No script grows: a fair script of about a second beside a Split of 40,000 parts, which holds the
+   * heap up to about 85% after full collections at 128 MB, is never stopped.
+   */
+  @Test
+  void aFairScriptBesideALargeSplitIsNeverStoppedAt128Mb() throws Exception {
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+      List<String> cmd = new ArrayList<>(List.of(java, "-Xmx128m"));
+      cmd.addAll(ServerJvm.collectorFor(128L << 20));
+      cmd.addAll(
+          List.of(
+              "--enable-native-access=ALL-UNNAMED",
+              "-cp",
+              System.getProperty("java.class.path"),
+              JsGrowingSmallHeapMain.class.getName(),
+              "beside",
+              "5"));
+      Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+      String out = Fork.output(p);
+      assertThat(p.exitValue()).as(out).isZero();
+      assertThat(out.lines().filter(l -> l.startsWith("fair: ")).toList())
+          .as(out)
+          .hasSize(5)
+          .allSatisfy(l -> assertThat(l).startsWith("fair: result "));
+      assertThat(out).as(out).contains("ended by the memory watch: 0");
+      System.out.println(
+          "SMALLHEAP js beside a Split: "
+              + out.lines().filter(l -> l.startsWith("split") || l.startsWith("whole-heap")).toList());
+    }
+  }
+
+  @Test
+  void eachEndsInWordsAt256MbOnG1() throws Exception {
+    for (String script : List.of("array", "graph", "string")) rounds(256, "g1", script, 1, 1);
+    rounds(256, "g1", "graph", 2, 1);
+    rounds(256, "g1", "array", 1, 4);
+  }
+}

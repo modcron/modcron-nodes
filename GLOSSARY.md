@@ -19,6 +19,9 @@ _Avoid_: items, Item Lists
 
 **markdown-to-html** (Transform) — Turns Markdown into HTML: CommonMark with GitHub's tables and strikethrough. HTML written in the Markdown is shown as text unless *Allow raw HTML* is on.
 
+**Memory watch** (JS Function) — While a script runs, a check every few milliseconds of the heap the server holds after a garbage collection; when it is past its bound (90% of the largest heap, 85% on G1), the scripts running then are stopped, whatever their time limit, and their messages go to the error output in words. One for the whole server, and it looks only while a script runs. It cannot tell which script filled the memory, so its words are true for any script it stops.
+_Avoid_: memory limit, heap limit (no script has a fixed amount)
+
 **Stores** (JS Function) — The list of stores a script may use with `store('name')`: `orders` for a store of the flow's namespace, `server/orders` (`Server › orders` in the field) for one of the server. A store (Modcron's term: a named set of records, each a text key and a JSON value) not in the list throws `StoreUnavailable`. Never filled from the code; the draft check warns about a `store('x')` it does not list.
 _Avoid_: database, table, bucket, collection, key-value store
 
