@@ -550,7 +550,7 @@ class JsFunctionTest {
     String description = JsFunction.class.getAnnotation(com.modcron.node.NodeType.class).description();
     assertThat(description)
         .contains("- Memory: while a script runs, the server's memory is checked every few milliseconds.")
-        .contains("more than 90% still in use after the server has freed what it can; 85% on a server"
+        .contains("more than 87% still in use after the server has freed what it can; 85% on a server"
             + " that uses G1")
         .contains("the scripts running then are stopped, whatever their time limit")
         .contains("A script that keeps growing therefore ends in words, not in a stopped server.")

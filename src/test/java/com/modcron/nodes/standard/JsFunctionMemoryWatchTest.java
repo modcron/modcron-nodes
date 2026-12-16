@@ -96,8 +96,8 @@ class JsFunctionMemoryWatchTest {
       // the looks go on for a moment after the last script, so a node busy with message after
       // message keeps one going, then stop
       long end = System.nanoTime() + Duration.ofSeconds(5).toNanos();
-      while (JsFunction.memoryLooks() > 0 && System.nanoTime() < end) Thread.onSpinWait();
-      assertThat(JsFunction.memoryLooks()).isZero();
+      while (JsFunction.memoryLooking() && System.nanoTime() < end) Thread.onSpinWait();
+      assertThat(JsFunction.memoryLooking()).isFalse();
       assertThat(JsFunction.watchdogQueued()).isZero();
     }
   }

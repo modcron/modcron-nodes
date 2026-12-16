@@ -22,6 +22,12 @@ class JsGrowingSmallHeapTest {
 
   /** What the forked JVM printed; fails unless it ended well, in words, and took the next messages. */
   static String run(long heapMb, String gc, String script, int nodes, int workers) throws Exception {
+    return run(heapMb, gc, script, nodes, workers, List.of());
+  }
+
+  /** As above, with more options for the forked JVM. */
+  static String run(long heapMb, String gc, String script, int nodes, int workers, List<String> jvm)
+      throws Exception {
     long heap = heapMb << 20;
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + heapMb + "m"));
@@ -31,6 +37,7 @@ class JsGrowingSmallHeapTest {
       cmd.addAll(ServerJvm.collectorFor(heap, gc));
       cmd.add("-Djs.small-heap.gc=" + gc);
     }
+    cmd.addAll(jvm);
     cmd.addAll(
         List.of(
             "--enable-native-access=ALL-UNNAMED",
@@ -133,6 +140,22 @@ class JsGrowingSmallHeapTest {
       System.out.println(
           "SMALLHEAP js beside a Split: "
               + out.lines().filter(l -> l.startsWith("split") || l.startsWith("whole-heap")).toList());
+    }
+  }
+
+  /**
+   * On a server that ignores an ask for a collection (-XX:+DisableExplicitGC; the image does not set
+   * it), the watch takes the collections the server makes: still words, and the next messages.
+   */
+  @Test
+  void aServerThatIgnoresAnAskForACollectionStillEndsThemInWords() throws Exception {
+    List<String> ignore = List.of("-XX:+DisableExplicitGC");
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      run(128, null, "array", 1, 1, ignore);
+      run(128, null, "graph", 1, 6, ignore);
+      run(128, null, "array", 2, 4, ignore);
+      run(256, "g1", "array", 1, 1, ignore);
+      run(256, "g1", "graph", 1, 4, ignore);
     }
   }
 
