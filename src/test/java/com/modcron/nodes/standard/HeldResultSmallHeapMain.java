@@ -184,7 +184,7 @@ public final class HeldResultSmallHeapMain {
       throw new IllegalStateException(
           "the first result never reached the inboxes: they hold " + used + " bytes, expected at least " + needed);
     }
-    System.out.println("first delivered; the inboxes hold " + (used >> 20) + " MiB");
+    System.out.println("first delivered; the inboxes hold " + (used >> 20) + " MB");
     // 3. the second does the same work
     send("go-b", mode.startsWith("zip") ? "{}" : "{\"file\":\"files:b.bin\"}", archive, "application/zip");
     String said = "second refused: nothing came out within 90 s";
