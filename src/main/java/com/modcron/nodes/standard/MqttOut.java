@@ -10,6 +10,7 @@ import com.modcron.node.NodeError;
 import com.modcron.node.NodeHost;
 import com.modcron.node.NodeType;
 import com.modcron.node.Outputs;
+import com.modcron.node.PalettePart;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
@@ -23,6 +24,7 @@ import tools.jackson.databind.JsonNode;
     id = "mqtt-out",
     name = "MQTT Out",
     category = "network",
+    palettePart = PalettePart.OUTPUT,
     icon = "antenna-bars-5",
     description =
         """

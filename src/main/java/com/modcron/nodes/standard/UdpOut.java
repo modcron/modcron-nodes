@@ -11,6 +11,7 @@ import com.modcron.node.NodeHost;
 import com.modcron.node.NodeType;
 import com.modcron.node.NotWhenSimulating;
 import com.modcron.node.Outputs;
+import com.modcron.node.PalettePart;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
 import java.util.ArrayList;
@@ -20,6 +21,7 @@ import java.util.List;
     id = "udp-out",
     name = "UDP Out",
     category = "network",
+    palettePart = PalettePart.OUTPUT,
     icon = "send",
     simulateSafe = true,
     description =

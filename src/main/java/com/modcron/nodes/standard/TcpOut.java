@@ -11,6 +11,7 @@ import com.modcron.node.NodeHost;
 import com.modcron.node.NodeType;
 import com.modcron.node.NotWhenSimulating;
 import com.modcron.node.Outputs;
+import com.modcron.node.PalettePart;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
 import com.modcron.node.ServiceView;
@@ -21,6 +22,7 @@ import java.util.List;
     id = "tcp-out",
     name = "TCP Out",
     category = "network",
+    palettePart = PalettePart.OUTPUT,
     icon = "plug-connected",
     simulateSafe = true,
     description =

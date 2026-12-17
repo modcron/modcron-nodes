@@ -12,6 +12,7 @@ import com.modcron.node.NodeHost;
 import com.modcron.node.NodeType;
 import com.modcron.node.NotWhenSimulating;
 import com.modcron.node.Outputs;
+import com.modcron.node.PalettePart;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
@@ -37,6 +38,7 @@ import tools.jackson.databind.node.ObjectNode;
     id = "file-write",
     name = "File Write",
     category = "files",
+    palettePart = PalettePart.OUTPUT,
     icon = "file-export",
     streamInputs = {"stream"},
     simulateSafe = true,
