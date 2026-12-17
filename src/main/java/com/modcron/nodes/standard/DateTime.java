@@ -38,7 +38,7 @@ import tools.jackson.databind.JsonNode;
 @NodeType(
     id = "date-time",
     name = "Date/Time",
-    category = "general",
+    category = "data",
     icon = "calendar-time",
     simulateSafe = true,
     description =

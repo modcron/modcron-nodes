@@ -31,7 +31,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "sign",
     name = "Sign",
-    category = "general",
+    category = "security",
     icon = "signature",
     simulateSafe = true,
     description =

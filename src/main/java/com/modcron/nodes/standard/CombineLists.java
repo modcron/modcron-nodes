@@ -27,7 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "combine-lists",
     name = "Combine Lists",
-    category = "logic",
+    category = "data",
     icon = "arrows-join",
     simulateSafe = true,
     description =

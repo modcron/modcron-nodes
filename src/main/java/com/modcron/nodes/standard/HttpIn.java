@@ -36,7 +36,7 @@ import tools.jackson.databind.node.ObjectNode;
     takesOutsideInput = true,
     replyConnector = true,
     name = "HTTP In",
-    category = "triggers",
+    category = "web",
     icon = "world-download",
     description =
         

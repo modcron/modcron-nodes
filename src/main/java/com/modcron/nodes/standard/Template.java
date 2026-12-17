@@ -27,7 +27,7 @@ import tools.jackson.databind.ObjectReader;
 @NodeType(
     id = "template",
     name = "Template",
-    category = "logic",
+    category = "basics",
     icon = "template",
     description =
         """

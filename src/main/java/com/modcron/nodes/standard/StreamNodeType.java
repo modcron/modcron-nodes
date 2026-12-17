@@ -23,7 +23,7 @@ import java.util.List;
 @NodeType(
     id = "stream",
     name = "Stream",
-    category = "general",
+    category = "files",
     icon = "arrow-bar-right",
     outputs = {},
     streamOutputs = {"stream"},

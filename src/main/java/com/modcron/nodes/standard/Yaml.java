@@ -26,7 +26,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "yaml",
     name = "YAML",
-    category = "general",
+    category = "data",
     icon = "file-code",
     simulateSafe = true,
     description =

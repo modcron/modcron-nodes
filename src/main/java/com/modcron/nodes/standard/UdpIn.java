@@ -19,7 +19,7 @@ import java.util.List;
 @NodeType(
     id = "udp-in",
     name = "UDP In",
-    category = "triggers",
+    category = "network",
     icon = "antenna-bars-5",
     takesOutsideInput = true,
     description =

@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 @NodeType(
     id = "change",
     name = "Change",
-    category = "logic",
+    category = "basics",
     icon = "adjustments-horizontal",
     description =
         """

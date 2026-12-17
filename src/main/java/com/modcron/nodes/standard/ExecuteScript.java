@@ -34,7 +34,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "execute-script",
     name = "Execute Script",
-    category = "general",
+    category = "code",
     icon = "terminal-2",
     simulateSafe = true,
     description =

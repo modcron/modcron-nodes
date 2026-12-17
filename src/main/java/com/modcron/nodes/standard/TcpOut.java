@@ -20,7 +20,7 @@ import java.util.List;
 @NodeType(
     id = "tcp-out",
     name = "TCP Out",
-    category = "output",
+    category = "network",
     icon = "plug-connected",
     simulateSafe = true,
     description =

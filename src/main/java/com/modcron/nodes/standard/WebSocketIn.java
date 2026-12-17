@@ -34,7 +34,7 @@ import tools.jackson.databind.node.ObjectNode;
         "'out' for each message received, plus 'connected' when Connect events is on and"
             + " 'disconnected' when Disconnect events is on.",
     name = "WebSocket In",
-    category = "triggers",
+    category = "web",
     icon = "plug-connected",
     description =
         """

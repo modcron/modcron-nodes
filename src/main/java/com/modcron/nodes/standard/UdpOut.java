@@ -19,7 +19,7 @@ import java.util.List;
 @NodeType(
     id = "udp-out",
     name = "UDP Out",
-    category = "output",
+    category = "network",
     icon = "send",
     simulateSafe = true,
     description =

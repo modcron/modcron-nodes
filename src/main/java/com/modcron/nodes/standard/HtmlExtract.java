@@ -40,7 +40,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "html-extract",
     name = "HTML Extract",
-    category = "general",
+    category = "data",
     icon = "code",
     simulateSafe = true,
     description =

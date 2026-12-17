@@ -43,7 +43,7 @@ import tools.jackson.databind.JsonNode;
 @NodeType(
     id = "encrypt",
     name = "Encrypt",
-    category = "general",
+    category = "security",
     icon = "lock",
     simulateSafe = true,
     streamInputs = {"in"},

@@ -33,7 +33,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "stream-buffer",
     name = "Stream Buffer",
-    category = "general",
+    category = "files",
     icon = "arrows-split",
     outputs = {"out"},
     streamInputs = {"in"},

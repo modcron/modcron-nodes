@@ -28,7 +28,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "compare-lists",
     name = "Compare Lists",
-    category = "logic",
+    category = "data",
     icon = "git-compare",
     simulateSafe = true,
     outputs = {

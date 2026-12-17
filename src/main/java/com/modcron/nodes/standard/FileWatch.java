@@ -34,7 +34,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "file-watch",
     name = "File Watch",
-    category = "triggers",
+    category = "files",
     icon = "folder-open",
     description =
         

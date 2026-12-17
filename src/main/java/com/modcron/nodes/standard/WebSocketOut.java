@@ -21,7 +21,7 @@ import tools.jackson.databind.JsonNode;
 @NodeType(
     id = "websocket-out",
     name = "WebSocket Out",
-    category = "output",
+    category = "web",
     icon = "plug-connected",
     simulateSafe = false,
     description =

@@ -39,7 +39,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "csv",
     name = "CSV",
-    category = "general",
+    category = "data",
     icon = "table",
     outputs = {"out", "done"},
     oneWorker = true,

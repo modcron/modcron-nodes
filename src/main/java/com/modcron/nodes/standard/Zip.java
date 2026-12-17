@@ -35,7 +35,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "zip",
     name = "Zip",
-    category = "general",
+    category = "files",
     icon = "file-zip",
     simulateSafe = true,
     description =

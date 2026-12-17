@@ -38,7 +38,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "schedule",
     name = "Schedule",
-    category = "triggers",
+    category = "basics",
     icon = "clock",
     description =
         """

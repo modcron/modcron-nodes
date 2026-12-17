@@ -22,7 +22,7 @@ import tools.jackson.databind.JsonNode;
 @NodeType(
     id = "mqtt-out",
     name = "MQTT Out",
-    category = "output",
+    category = "network",
     icon = "antenna-bars-5",
     description =
         """
