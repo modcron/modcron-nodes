@@ -35,7 +35,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "list",
     name = "List",
-    category = "logic",
+    category = "data",
     icon = "list-details",
     simulateSafe = true,
     description =

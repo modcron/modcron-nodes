@@ -46,7 +46,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "dns",
     name = "DNS",
-    category = "output",
+    category = "network",
     icon = "dns",
     simulateSafe = false,
     description =

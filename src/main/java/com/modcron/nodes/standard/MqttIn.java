@@ -25,7 +25,7 @@ import tools.jackson.databind.node.ObjectNode;
     id = "mqtt-in",
     takesOutsideInput = true,
     name = "MQTT In",
-    category = "triggers",
+    category = "network",
     icon = "antenna-bars-5",
     description =
         """

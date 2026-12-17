@@ -36,7 +36,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "file-write",
     name = "File Write",
-    category = "output",
+    category = "files",
     icon = "file-export",
     streamInputs = {"stream"},
     simulateSafe = true,

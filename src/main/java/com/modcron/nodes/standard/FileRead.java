@@ -28,7 +28,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "file-read",
     name = "File Read",
-    category = "general",
+    category = "files",
     icon = "file-import",
     outputs = {"out", "done"},
     streamOutputs = {"stream"},

@@ -30,7 +30,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "regex",
     name = "Regex",
-    category = "logic",
+    category = "data",
     icon = "regex",
     simulateSafe = true,
     outputsNote =

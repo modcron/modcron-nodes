@@ -43,7 +43,7 @@ import tools.jackson.databind.JsonNode;
 @NodeType(
     id = "compress",
     name = "Compress",
-    category = "general",
+    category = "files",
     icon = "file-zip",
     simulateSafe = true,
     streamInputs = {"in"},

@@ -24,7 +24,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "file",
     name = "File",
-    category = "general",
+    category = "files",
     icon = "file",
     simulateSafe = true,
     description =

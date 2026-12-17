@@ -30,7 +30,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "ping",
     name = "Ping",
-    category = "output",
+    category = "network",
     icon = "radar",
     simulateSafe = false,
     description =

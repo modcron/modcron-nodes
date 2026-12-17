@@ -20,7 +20,7 @@ import java.util.List;
 @NodeType(
     id = "tcp-response",
     name = "TCP Response",
-    category = "output",
+    category = "network",
     icon = "corner-up-left",
     simulateSafe = true,
     description =

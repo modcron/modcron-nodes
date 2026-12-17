@@ -32,7 +32,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "hash",
     name = "Hash",
-    category = "logic",
+    category = "data",
     icon = "hash",
     simulateSafe = true,
     description =

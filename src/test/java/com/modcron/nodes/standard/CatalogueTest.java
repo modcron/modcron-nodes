@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.modcron.engine.Engine;
 import com.modcron.engine.NodeTypeInfo;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /** What the configuration window and bots see of every node type of this plugin. */
@@ -174,13 +175,66 @@ class CatalogueTest {
     var result = template.fields().stream().filter(f -> f.name().equals("result")).findFirst().orElseThrow();
     assertThat(result.options()).containsExactly("Text", "JSON");
     assertThat(result.defaultValue().asString()).isEqualTo("Text");
-    assertThat(template.category()).isEqualTo("logic");
+    assertThat(template.category()).isEqualTo("basics");
     assertThat(template.simulateSafe()).isTrue();
   }
 
+  /** The group (category) of every standard type: the one place to change when a type moves. */
+  private static final Map<String, String> GROUPS =
+      Map.ofEntries(
+      Map.entry("schedule", "basics"),
+      Map.entry("change", "basics"),
+      Map.entry("filter", "basics"),
+      Map.entry("router", "basics"),
+      Map.entry("template", "basics"),
+      Map.entry("transform", "basics"),
+      Map.entry("batch", "flow-control"),
+      Map.entry("delay", "flow-control"),
+      Map.entry("join", "flow-control"),
+      Map.entry("split", "flow-control"),
+      Map.entry("watchdog", "flow-control"),
+      Map.entry("execute-script", "code"),
+      Map.entry("js-function", "code"),
+      Map.entry("combine-lists", "data"),
+      Map.entry("compare-lists", "data"),
+      Map.entry("csv", "data"),
+      Map.entry("date-time", "data"),
+      Map.entry("hash", "data"),
+      Map.entry("html-extract", "data"),
+      Map.entry("list", "data"),
+      Map.entry("regex", "data"),
+      Map.entry("xml", "data"),
+      Map.entry("yaml", "data"),
+      Map.entry("file-watch", "files"),
+      Map.entry("compress", "files"),
+      Map.entry("file", "files"),
+      Map.entry("file-read", "files"),
+      Map.entry("stream", "files"),
+      Map.entry("stream-buffer", "files"),
+      Map.entry("zip", "files"),
+      Map.entry("file-write", "files"),
+      Map.entry("http-in", "web"),
+      Map.entry("http-stream-in", "web"),
+      Map.entry("websocket-in", "web"),
+      Map.entry("http-request", "web"),
+      Map.entry("websocket-out", "web"),
+      Map.entry("mqtt-in", "network"),
+      Map.entry("tcp-in", "network"),
+      Map.entry("udp-in", "network"),
+      Map.entry("dns", "network"),
+      Map.entry("ping", "network"),
+      Map.entry("tcp-request", "network"),
+      Map.entry("mqtt-out", "network"),
+      Map.entry("tcp-out", "network"),
+      Map.entry("tcp-response", "network"),
+      Map.entry("udp-out", "network"),
+      Map.entry("encrypt", "security"),
+      Map.entry("sign", "security"));
+
   @Test
-  void jsFunctionIsTheOnlyNodeInTheCodeSectionAndTheOthersKeepTheirs() {
-    Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
+  void everyStandardTypeSitsInItsGroupBySubject() throws Exception {
+    Engine engine =
+        Engine.builder().classPathNodeTypes(false).nodeTypes(FactsTest.nodeTypes().toArray(new Class<?>[0])).build();
     engine.start();
     List<NodeTypeInfo> types;
     try {
@@ -188,14 +242,10 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    var js = types.stream().filter(t -> t.id().equals("js-function")).findFirst().orElseThrow();
-    assertThat(js.category()).isEqualTo("code");
-    assertThat(types.stream().filter(t -> "code".equals(t.category())).map(t -> t.id()).toList())
-        .containsExactly("js-function");
-    for (String id : List.of("template", "change", "router", "transform", "filter", "regex", "hash")) {
-      var node = types.stream().filter(t -> t.id().equals(id)).findFirst().orElseThrow();
-      assertThat(node.category()).as(id).isEqualTo("logic");
-    }
+    Map<String, String> actual = new java.util.TreeMap<>();
+    types.forEach(t -> actual.put(t.id(), t.category()));
+    assertThat(actual).isEqualTo(new java.util.TreeMap<>(GROUPS));
+    assertThat(actual.values()).doesNotContain("triggers", "output", "logic", "general");
   }
 
   @Test

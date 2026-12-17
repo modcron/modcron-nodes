@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
     outputsNote =
         "One output per rule's Output name (rules sharing a name share the output), plus 'otherwise' unless Otherwise output is switched off; with no named rules there is only 'otherwise'.",
     name = "Router",
-    category = "logic",
+    category = "basics",
     icon = "arrows-split-2",
     description =
         """

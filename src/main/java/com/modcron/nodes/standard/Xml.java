@@ -30,7 +30,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "xml",
     name = "XML",
-    category = "general",
+    category = "data",
     icon = "code",
     simulateSafe = true,
     description =

@@ -28,7 +28,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "tcp-in",
     name = "TCP In",
-    category = "triggers",
+    category = "network",
     icon = "plug-connected",
     takesOutsideInput = true,
     outputsNote =

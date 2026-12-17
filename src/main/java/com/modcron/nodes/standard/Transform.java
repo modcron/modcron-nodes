@@ -41,7 +41,7 @@ import tools.jackson.databind.node.JsonNodeFactory;
 @NodeType(
     id = "transform",
     name = "Transform",
-    category = "logic",
+    category = "basics",
     icon = "transform",
     simulateSafe = true,
     description =

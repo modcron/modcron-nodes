@@ -37,7 +37,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "http-request",
     name = "HTTP Request",
-    category = "output",
+    category = "web",
     icon = "world-upload",
     streamInputs = {"body"},
     streamOutputs = {"stream"},

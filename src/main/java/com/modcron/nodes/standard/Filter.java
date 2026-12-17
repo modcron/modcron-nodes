@@ -24,7 +24,7 @@ import tools.jackson.databind.JsonNode;
 @NodeType(
     id = "filter",
     name = "Filter",
-    category = "logic",
+    category = "basics",
     icon = "filter",
     oneWorker = true,
     simulateSafe = false,

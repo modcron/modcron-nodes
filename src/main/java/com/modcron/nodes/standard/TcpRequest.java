@@ -22,7 +22,7 @@ import tools.jackson.databind.node.ObjectNode;
 @NodeType(
     id = "tcp-request",
     name = "TCP Request",
-    category = "output",
+    category = "network",
     icon = "plug-connected-x",
     simulateSafe = true,
     description =

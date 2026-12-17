@@ -38,7 +38,7 @@ import java.util.List;
     streamReply = true,
     streamOutputs = {"body"},
     name = "HTTP Stream In",
-    category = "triggers",
+    category = "web",
     icon = "world-download",
     description =
         
