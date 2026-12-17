@@ -104,6 +104,77 @@ class JsFunctionMemoryWatchTest {
     }
   }
 
+  /**
+   * While the node has not yet let go of a script the watch stopped (its thread waits for a carrier
+   * thread that scripts in a loop hold), a script that began after the stop is still stopped. (Had
+   * the watch waited for the first to be let go of, the second would have filled the heap.)
+   */
+  @Test
+  void aScriptBegunAfterAStopIsStoppedWhileTheStoppedOneIsNotYetLetGoOf() throws Exception {
+    var hold = new java.util.concurrent.CountDownLatch(1);
+    var holding = new java.util.concurrent.CountDownLatch(1);
+    try (NodeHarness h =
+        NodeHarness.of(JsFunction.class)
+            .config(Map.of("code", SMALL + "for (;;) {} return message;", "timeoutMillis", 60_000))
+            .workers(2)
+            .start()) {
+      for (int i = 0; i < 2; i++) {
+        h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
+      }
+      for (int i = 0; i < 2; i++) {
+        assertThat(h.next("out", SOON).payload().path("ok").asBoolean()).isTrue(); // realms, warm
+      }
+      long ended = JsFunction.memoryEnded();
+      var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+      JsFunction.memoryReleasing =
+          () -> {
+            if (!first.getAndSet(false)) {
+              return; // only the first one is held back
+            }
+            holding.countDown();
+            try {
+              hold.await(60, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          };
+      Runnable restore = heapPastTheBound();
+      long t0 = System.nanoTime();
+      Message second;
+      try {
+        h.send(grow(h));
+        assertThat(holding.await(30, java.util.concurrent.TimeUnit.SECONDS)).as("the first stopped").isTrue();
+        h.send(grow(h));
+        second = h.next("error", SOON);
+      } finally {
+        restore.run();
+        JsFunction.memoryReleasing = null;
+        hold.countDown();
+      }
+      long millis = (System.nanoTime() - t0) / 1_000_000;
+      assertThat(second.error().what()).startsWith("The script was stopped because the server");
+      assertThat(millis).as("stopped by the watch, not the time limit of 60 s").isLessThan(30_000);
+      // the first one's words come once it is let go of
+      assertThat(h.next("error", SOON).error().what()).startsWith("The script was stopped because the server");
+      assertThat(JsFunction.memoryEnded()).isEqualTo(ended + 2);
+    }
+  }
+
+  /**
+   * The ask for a collection of the whole heap: once per second, and sooner once the young figure
+   * has grown by 5% of the largest heap since the last ask.
+   */
+  @Test
+  void theWholeHeapIsAskedForSoonerWhenTheHeapFillsFast() {
+    long max = 128L << 20;
+    long second = JsFunction.memoryCheckNanos;
+    long part = (long) Math.ceil(JsFunction.memoryCheckGrowth * max);
+    assertThat(JsFunction.MemoryWatch.askNow(second, 0, max)).isTrue();
+    assertThat(JsFunction.MemoryWatch.askNow(second / 10, 0, max)).isFalse();
+    assertThat(JsFunction.MemoryWatch.askNow(second / 10, part - 1, max)).isFalse();
+    assertThat(JsFunction.MemoryWatch.askNow(second / 10, part, max)).isTrue();
+  }
+
   @Test
   void aScriptThatAllocatesMuchAndKeepsLittleIsNotEnded() {
     // about 100 MB allocated, a few hundred KB held at any time: a filter and a map over lists

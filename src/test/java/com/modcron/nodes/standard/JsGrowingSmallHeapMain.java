@@ -142,11 +142,26 @@ public final class JsGrowingSmallHeapMain {
       System.out.println("split: " + parts.get() + " parts");
       System.out.println("ended by the memory watch: " + JsFunction.memoryEnded());
       System.out.println("whole-heap checks: " + JsFunction.memoryChecks());
+      System.out.println("figures: " + JsFunction.memoryFigures());
     }
   }
 
+  /** What {@code held <percent>} keeps alive for the whole run: other work holding the heap. */
+  static final List<byte[]> HELD = new ArrayList<>();
+
   public static void main(String[] args) throws Exception {
     ForkedWait.shorten();
+    if (args[0].equals("held")) {
+      // the heap held after a collection, the server's own share included, up to that part
+      long want = (long) (Runtime.getRuntime().maxMemory() * Integer.parseInt(args[1]) / 100.0);
+      var heap = ManagementFactory.getMemoryMXBean();
+      System.gc();
+      // in parts of 256 KB: on G1 a part of half a region or more takes whole regions
+      for (long have = heap.getHeapMemoryUsage().getUsed(); have < want; have += 1 << 18) HELD.add(new byte[1 << 18]);
+      System.gc();
+      System.out.println("held: " + (HELD.size() >> 2) + " MB, heap " + (heap.getHeapMemoryUsage().getUsed() >> 20) + " MB of " + (Runtime.getRuntime().maxMemory() >> 20) + " MB");
+      args = java.util.Arrays.copyOfRange(args, 2, args.length);
+    }
     if (System.getProperty("js.small-heap.gc") == null) ServerJvm.requireImageCollector();
     List<String> gcs = new ArrayList<>();
     for (GarbageCollectorMXBean b : ManagementFactory.getGarbageCollectorMXBeans()) gcs.add(b.getName());
@@ -217,6 +232,7 @@ public final class JsGrowingSmallHeapMain {
         System.out.println("next: " + ok + " of " + NEXT + " results" + (other.isEmpty() ? "" : " " + other));
       }
       System.out.println("ended by the memory watch: " + JsFunction.memoryEnded());
+      System.out.println("figures: " + JsFunction.memoryFigures());
     } catch (OutOfMemoryError e) {
       System.out.println("out of memory");
     } finally {

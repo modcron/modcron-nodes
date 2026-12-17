@@ -1124,6 +1124,16 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     return rt == null ? 0 : rt.memory().checks.get();
   }
 
+  /** The memory watch's {@code peak} and {@code keptGrowth} in MB, "" when no engine is (for tests). */
+  static String memoryFigures() {
+    Scripting rt = SCRIPTING.current();
+    return rt == null
+        ? ""
+        : "highest whole-heap figure while scripts ran: " + (rt.memory().peak.get() >> 20)
+            + " MB; most growth of a script not stopped: " + (rt.memory().keptGrowth.get() >> 20)
+            + " MB";
+  }
+
   /** How many scripts the memory watch ended on the engine in use, 0 when none is (for tests). */
   static long memoryEnded() {
     Scripting rt = SCRIPTING.current();
@@ -1605,6 +1615,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /** Run when the node's code has been compiled, before the time limit starts: a test makes it slow. */
   static volatile Runnable codeCompiled;
 
+  /**
+   * Run before the node lets the memory watch know it has let go of a realm the watch ended: a test
+   * holds it back, as a node that waits for a carrier thread does.
+   */
+  static volatile Runnable memoryReleasing;
+
   /** How many realm builds or compiles the bound cut off (for tests). */
   static final java.util.concurrent.atomic.AtomicLong startsCut =
       new java.util.concurrent.atomic.AtomicLong();
@@ -2016,6 +2032,15 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     /** How many scripts it ended (for tests). */
     final java.util.concurrent.atomic.AtomicLong ended = new java.util.concurrent.atomic.AtomicLong();
 
+    /** The most the heap held after a collection of the whole heap while scripts ran (for tests). */
+    final java.util.concurrent.atomic.AtomicLong peak = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * The most a script had grown the heap when the heap was past the bound, of the scripts not
+     * ended (for tests).
+     */
+    final java.util.concurrent.atomic.AtomicLong keptGrowth = new java.util.concurrent.atomic.AtomicLong();
+
     /** How many collections of the whole heap it asked for (for tests). */
     final java.util.concurrent.atomic.AtomicLong checks = new java.util.concurrent.atomic.AtomicLong();
 
@@ -2127,7 +2152,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      */
     private synchronized void look(boolean mayCollect) {
       long max = Runtime.getRuntime().maxMemory();
-      lows();
+      long seen = lows();
+      if (HeapAfterCollection.whole() && !running.isEmpty()) {
+        peak.accumulateAndGet(seen, Math::max);
+      }
       if (max <= 0
           || max == Long.MAX_VALUE
           || (closing.get() > 0 && !begunSinceLastEnd()) // the figure is from before they ended
@@ -2152,7 +2180,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         // whole heap says what it holds, at most once per memoryCheckNanos.
         long now = System.nanoTime();
         long young = HeapAfterCollection.used();
-        if (now - checked < memoryCheckNanos && young - checkedUsed < memoryCheckGrowth * max) {
+        if (!askNow(now - checked, young - checkedUsed, max)) {
           return;
         }
         checked = now;
@@ -2175,11 +2203,23 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         }
         if (used - r.low >= grown) {
           end.add(r);
+        } else {
+          keptGrowth.accumulateAndGet(used - r.low, Math::max);
         }
       }
       for (Running r : end) {
         end(r);
       }
+    }
+
+    /**
+     * Whether to ask for a collection of the whole heap, given the time since the last ask and how
+     * much the young figure has grown since the figure that made it ask: once per {@link
+     * #memoryCheckNanos}, or sooner once it has grown by {@link #memoryCheckGrowth} of the largest
+     * heap (a heap filling fast would run out between two asks a second apart).
+     */
+    static boolean askNow(long sinceNanos, long grownBytes, long max) {
+      return sinceNanos >= memoryCheckNanos || grownBytes >= memoryCheckGrowth * max;
     }
 
     /** Lowers each running script's {@link Running#low} to the latest figure; returns that figure. */
@@ -2600,6 +2640,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         r.close();
       }
       if (r.outOfRoom()) {
+        Runnable releasing = memoryReleasing;
+        if (releasing != null) {
+          releasing.run();
+        }
         scripting.memory().released(); // let go of: what it held can be collected now
       }
     }
