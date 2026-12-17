@@ -128,14 +128,17 @@ import tools.jackson.databind.node.ObjectNode;
         - Memory: while a script runs, the server's memory is checked every few \
         milliseconds. When it runs short (more than 87% still in use after the server has freed \
         what it can; 85% on a server that uses G1), the scripts running then that took a fifth \
-        of the memory or more since they started are stopped, whatever their time limit, and \
-        their messages go to the error output in words; the node takes the next message as \
-        usual. A script that keeps growing therefore ends in words, not in a stopped server. A \
-        script that runs while something else fills the memory is not stopped. One that runs \
-        beside a script that keeps growing can be stopped with it. One case is not caught \
-        yet: a script that keeps pushing plain \
-        numbers onto one array can still run a small server out of memory, because one step of \
-        the array's growth asks for more than the server has free; the server then exits.
+        of the server's memory or more since they started are stopped, whatever their time \
+        limit, and their messages go to the error output in words; the node takes the next \
+        message as usual. A script that keeps growing ends in words, not in a stopped server, \
+        except in the two cases below. A script that runs while something else fills the \
+        memory is not stopped. One that runs beside a script that keeps growing can be stopped \
+        with it. Two cases are not caught yet. One is a script that keeps pushing plain \
+        numbers onto one array: it can still run a small server out of memory, because one step \
+        of the array's growth asks for more than the server has free; the server then exits. \
+        The other is a script that keeps growing while other work already holds 60% or more of \
+        the memory: the server can run out of memory before the script has taken a fifth of \
+        it, and then exits.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \
