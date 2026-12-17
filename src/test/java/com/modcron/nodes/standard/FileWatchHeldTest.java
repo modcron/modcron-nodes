@@ -12,7 +12,10 @@ import org.junit.jupiter.api.Test;
  * the real engine in a JVM of its own:
  * while an emit waits for room the alarm counts the changes that wait, a stop ends at once, and after the
  * start nothing is lost beyond what the help says (the 100 in the held inbox, the one inside its
- * emit, then at most 1,000 kept, and the log says how many were not).
+ * emit, then at most 1,000 kept, and the log says how many were not). How many were not kept is
+ * told where it outlasts the stop: the server log at the stop, and the node's log and alarm at the
+ * start (which writes an event); the alarm stays while what was kept is sent, and ends once a change
+ * seen since the start is.
  */
 class FileWatchHeldTest {
   @Test
@@ -34,7 +37,7 @@ class FileWatchHeldTest {
     String out = Fork.output(p);
     assertThat(p.exitValue()).as("ended without exiting; output: " + out).isZero();
     return out.lines()
-        .filter(l -> l.matches("^(clock|alarm|stop|log|arrived|close)\\b.*"))
+        .filter(l -> l.matches("^(clock|alarm|stop|log|arrived|close|server|event)\\b.*"))
         .toList();
   }
 
@@ -56,6 +59,22 @@ class FileWatchHeldTest {
             "log: 899 waiting changes were not kept over the stop, so they are not sent: more than"
                 + " this node keeps over a stop (at most 1,000 changes or 256 KB).");
     assertThat(all).contains("log: 1,000 changes kept from before the node stopped");
+    assertThat(all)
+        .contains(
+            "server: File Watch 'File Watch' (flow 'harness' in namespace 'default'): 899 waiting changes"
+                + " were not kept over the stop, so they are not sent: more than the node keeps over"
+                + " a stop (at most 1,000 changes or 256 KB). The node says so when it starts.");
+    assertThat(all).contains("log: 899 changes from before the stop were not kept.");
+    assertThat(out).contains("alarm after start: 899 changes from before the stop were not kept");
+    assertThat(out).contains("alarm after kept: 899 changes from before the stop were not kept");
+    assertThat(out).contains("alarm after new: none");
+    // the alarm is written to the event log at the start, and its end once a new change is sent
+    assertThat(out).contains("event: node-alarm 899 changes from before the stop were not kept");
+    assertThat(out)
+        .anyMatch(
+            l ->
+                l.startsWith("event: node-alarm-ended ")
+                    && l.endsWith("(the node cleared it): 899 changes from before the stop were not kept"));
     // the 100 in the held inbox, the 101st handed over by the stop, the 1,000 kept: once each
     assertThat(all).contains("arrived: 1101 distinct, 0 twice");
     long closeMs = Long.parseLong(value(out, "close ms: "));

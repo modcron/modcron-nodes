@@ -85,6 +85,9 @@ class FileWatchWaitingTest {
 
     FileWatch node;
 
+    /** When 0 or more: the flow takes that many more changes, then refuses the rest. */
+    volatile int takesOnly = -1;
+
     /** Starts the node on this host; its sender then runs. */
     void start(FileWatch n) throws Exception {
       node = n;
@@ -122,7 +125,9 @@ class FileWatchWaitingTest {
     public void emit(String output, Message message) {
       Runnable b = beforeEmit;
       if (b != null) b.run();
+      if (takesOnly == 0) throw new Overloaded(REASON);
       super.emit(output, message);
+      if (takesOnly > 0) takesOnly--;
     }
 
     String pathOf(int i) {
@@ -395,16 +400,33 @@ class FileWatchWaitingTest {
     assertThat(moved.logLines).anyMatch(l -> l.contains("1 change kept from before was for another folder (files:in) and was not sent."));
   }
 
+  /**
+   * An emit refused because the trigger is disabled or stopping drops nothing: the change stays
+   * waiting, the stop keeps it, and the next start sends it, once. No alarm: nothing is wrong.
+   */
   @Test
-  void aDisabledTriggerReportsNothingAndSaysNothing() throws Exception {
+  void aChangeWhoseEmitIsRefusedAsDisabledIsKeptForTheNextStart() throws Exception {
     Host h = new Host();
     var node = new FileWatch();
     h.start(node);
     h.emitRefusal = new TriggerDisabled("disabled");
     h.change("in/a.txt");
-    h.emitRefusal = null;
-    h.look();
     assertThat(h.emitted).isEmpty();
+    node.stop(h);
+    assertThat(h.context(Context.Level.NODE).get(FileWatch.WAITING_KEY))
+        .as("the change is kept for the next start, not dropped")
+        .isNotNull();
+    assertThat(kept(h)).hasSize(1);
+    assertThat(kept(h).get(0).path(0).asString()).isEqualTo("files:in/a.txt");
+    assertThat(h.alarms).isEmpty();
+    h.emitRefusal = null;
+    var again = new FileWatch();
+    h.start(again);
+    h.look();
+    assertThat(h.emitted).hasSize(1);
+    assertThat(h.pathOf(0)).isEqualTo("in/a.txt");
+    h.look();
+    assertThat(h.emitted).as("never twice").hasSize(1);
     assertThat(h.alarms).isEmpty();
   }
 

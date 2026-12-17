@@ -26,6 +26,11 @@ import java.util.Map;
  *   <li>{@code alarm: <text>}: the node's alarm while the changes wait ({@code none}: none);
  *   <li>{@code stop ms: N} or {@code stop: hung}: how long the trigger's restart took;
  *   <li>{@code log: <line>}: what the stop and the start wrote of kept changes;
+ *   <li>{@code server: <line>}: what File Watch wrote to the server log (warnings);
+ *   <li>{@code alarm after start: <text>}, {@code alarm after kept: <text>}, {@code alarm after
+ *       new: <text>}: the node's alarm after the start, once what was kept has arrived, and once a
+ *       change seen since the start has arrived ({@code none}: none);
+ *   <li>{@code event: <kind> <text>}: the node's alarm events from the restart on;
  *   <li>{@code arrived: N distinct, M twice}: the files' messages that came once there was room;
  *   <li>{@code close ms: N} or {@code close: hung}: how long the engine's stop took.
  * </ul>
@@ -39,6 +44,24 @@ final class FileWatchHeld {
 
   static List<String> run(Path area, boolean smallestServer) throws Exception {
     List<String> out = new ArrayList<>();
+    // the server log, as the server takes it: System.Logger, through java.util.logging here
+    var serverLog = java.util.logging.Logger.getLogger(FileWatch.class.getName());
+    serverLog.addHandler(
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord r) {
+            if (r.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue())
+              synchronized (out) {
+                out.add("server: " + r.getMessage());
+              }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        });
     Files.createDirectories(area.resolve("in"));
     NodeHarness.Builder b =
         NodeHarness.of(FileWatch.class).fileArea("files", area).config(FileWatchTest.config());
@@ -72,6 +95,8 @@ final class FileWatchHeld {
     var alarm = h.alarm();
     out.add("alarm: " + (alarm == null ? "none" : alarm.text()));
     int before = h.log().size();
+    long eventsFrom =
+        h.alarmHistory().stream().mapToLong(com.modcron.engine.EngineEvent::seq).max().orElse(0);
     Thread restart = Thread.ofPlatform().daemon().start(h::restart);
     long t0 = System.nanoTime();
     restart.join(Duration.ofSeconds(30));
@@ -80,6 +105,7 @@ final class FileWatchHeld {
       return out; // the engine cannot be stopped either: the caller ends the JVM or fails
     }
     out.add("stop ms: " + (System.nanoTime() - t0) / 1_000_000);
+    out.add("alarm after start: " + alarmText(h));
     List<String> log = h.log();
     for (String l : log.subList(before, log.size()))
       if (l.contains("kept") || l.contains("handed to the flow")) out.add("log: " + l);
@@ -97,11 +123,30 @@ final class FileWatchHeld {
     }
     long twice = seen.values().stream().filter(n -> n > 1).count();
     out.add("arrived: " + seen.size() + " distinct, " + twice + " twice");
+    out.add("alarm after kept: " + alarmText(h));
+    // a change seen since the start: once the flow has it, the alarm for those not kept ends
+    String after = null;
+    for (int i = 0; after == null && i < 100; i++) {
+      Files.writeString(area.resolve("in/after-" + i + ".txt"), "a");
+      for (int j = 0; j < 10 && after == null; j++) {
+        h.advance(Duration.ofMillis(500));
+        Message m = h.poll("out", Duration.ofMillis(100));
+        if (m != null && m.payload().path("path").asString("").startsWith("in/after-")) after = "x";
+      }
+    }
+    out.add("alarm after new: " + (after == null ? "no new change arrived" : alarmText(h)));
+    for (var e : h.alarmHistory())
+      if (e.seq() > eventsFrom) out.add("event: " + e.kind() + " " + e.text());
     Thread close = Thread.ofPlatform().daemon().start(h::close);
     t0 = System.nanoTime();
     close.join(Duration.ofSeconds(60));
     out.add(close.isAlive() ? "close: hung" : "close ms: " + (System.nanoTime() - t0) / 1_000_000);
     return out;
+  }
+
+  private static String alarmText(NodeHarness h) {
+    var a = h.alarm();
+    return a == null ? "none" : a.text();
   }
 
   /** Gives the node after File Watch an inbox limit of its own and pauses it. */

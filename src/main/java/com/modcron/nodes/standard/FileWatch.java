@@ -9,6 +9,7 @@ import com.modcron.node.FieldKind;
 import com.modcron.node.FileChange;
 import com.modcron.node.FileRef;
 import com.modcron.node.NodeError;
+import com.modcron.node.NodeInfo;
 import com.modcron.node.NodeType;
 import com.modcron.node.Overloaded;
 import com.modcron.node.Problem;
@@ -80,8 +81,9 @@ import tools.jackson.databind.node.ObjectNode;
         being handed to it at that moment may not arrive (the node's log says so), and the \
         changes still waiting (a deploy, disabling the node, a restart of the server) are kept \
         in the node's context, at most 1,000 changes or 256 KB, and sent first when it starts \
-        again; the node's log says how many were not kept. A server that stops uncleanly (it \
-        crashes or is killed) keeps none.
+        again. Changes that are not kept are counted in the server log at the stop, and, when \
+        the node's context has room for that count, the node's log and alarm say how many at the \
+        next start; that alarm ends once a change seen since then is sent. A server that stops uncleanly (it crashes or is killed) keeps none.
 
         ## Errors
 
@@ -223,6 +225,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     synchronized (lock) {
       stopping = false;
       paused = false;
+      notKeptAlarm = null;
     }
     restore(host, kinds, glob);
     tryAgain = host.schedule().every(TRY_AGAIN, run -> tryAgain(host));
@@ -283,6 +286,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
       dropped = 0;
       busyUp = false;
       busySince = null;
+      notKeptAlarm = null; // the engine ends the alarm at a stop
     }
   }
 
@@ -311,6 +315,8 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     // context is one share for the whole server: what one stopped node keeps stays small
     int keep = Math.min(all.size(), MOST_KEPT);
     boolean full = false;
+    boolean saved = false;
+    boolean replaced = false;
     while (keep > 0) {
       String rows = rows(all.subList(0, keep));
       if (cost(rows) > MOST_KEPT_BYTES) {
@@ -322,17 +328,35 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
       v.put("folder", host.config().folder());
       v.put("count", keep);
       v.put("changes", rows); // one text value (counted at about its length), not a tree
+      v.put(NOT_KEPT, all.size() - keep);
       try {
         host.context(Context.Level.NODE).set(WAITING_KEY, v);
+        saved = true;
         break;
       } catch (ContextFull refused) {
         full = true;
         keep /= 2;
       } catch (RuntimeException e) {
         keep = 0; // a stale host refuses: the node was replaced
+        replaced = true;
       }
     }
     int lost = all.size() - keep;
+    if (lost > 0 && !saved && !replaced) {
+      // none kept: the count alone, so the next start still says how many were lost
+      ObjectNode v = host.json().objectNode();
+      v.put("folder", host.config().folder());
+      v.put("count", 0);
+      v.put("changes", "[]");
+      v.put(NOT_KEPT, lost);
+      try {
+        host.context(Context.Level.NODE).set(WAITING_KEY, v);
+        saved = true;
+      } catch (RuntimeException e) {
+        // the context has no room even for the count (or the node was replaced)
+      }
+    }
+    if (lost > 0 && !replaced) serverLog(host, lost, full, saved);
     try {
       if (keep > 0)
         host.log()
@@ -355,6 +379,67 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
                         : "more than this node keeps over a stop (at most 1,000 changes or 256 KB)."));
     } catch (RuntimeException stale) {
       // a stale host refuses: the node was replaced
+    }
+  }
+
+  /** The key in the kept value that counts the waiting changes the stop did not keep. */
+  static final String NOT_KEPT = "notKept";
+
+  /** The server log: a stop's lost changes are told where they survive a restart. */
+  private static final System.Logger SERVER_LOG = System.getLogger(FileWatch.class.getName());
+
+  /** At a stop: the server log says how many waiting changes were not kept, and of which node. */
+  private static void serverLog(TriggerHost<Config> host, int lost, boolean full, boolean saved) {
+    String who;
+    try {
+      NodeInfo n = host.node();
+      who =
+          "File Watch '"
+              + n.name()
+              + "' (flow '"
+              + n.flowName()
+              + "' in namespace '"
+              + n.namespaceName()
+              + "')";
+    } catch (RuntimeException e) {
+      who = "File Watch";
+    }
+    SERVER_LOG.log(System.Logger.Level.WARNING, serverLine(who, lost, full, saved));
+  }
+
+  /** What the server log says at a stop about the waiting changes it did not keep. */
+  static String serverLine(String who, int lost, boolean full, boolean saved) {
+    return who
+        + ": "
+        + count(lost)
+        + (lost == 1 ? " waiting change was" : " waiting changes were")
+        + " not kept over the stop, so "
+        + (lost == 1 ? "it is" : "they are")
+        + " not sent: "
+        + (full
+            ? "the node's context had no room."
+            : "more than the node keeps over a stop (at most 1,000 changes or 256 KB).")
+        + (saved
+            ? " The node says so when it starts."
+            : " The node's context had no room for this count either, so only this line tells it.");
+  }
+
+  /** What the node's log and alarm say at the start about the changes the last stop did not keep. */
+  static String notKeptWords(int n) {
+    return count(n)
+        + (n == 1 ? " change from before the stop was" : " changes from before the stop were")
+        + " not kept";
+  }
+
+  /** Under the lock: a change seen since the start was sent; ends the alarm for those not kept. */
+  private void notKeptSent(TriggerHost<Config> host) {
+    if (notKeptAlarm == null) return;
+    notKeptAlarm = null;
+    if (busyUp) return; // the busy alarm stands in its place; it ends with it
+    try {
+      host.clearAlarm();
+    } catch (TriggerDisabled e) {
+      // a stale host refuses alarms: the node was replaced
     }
   }
 
@@ -410,6 +495,15 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     JsonNode v = ctx.get(WAITING_KEY);
     if (v == null) return;
     ctx.delete(WAITING_KEY);
+    int notKept = v.path(NOT_KEPT).asInt(0);
+    if (notKept > 0) {
+      String words = notKeptWords(notKept);
+      host.log().warn(words + ".");
+      synchronized (lock) {
+        notKeptAlarm = words;
+      }
+      host.alarm(words);
+    }
     if (!java.util.Objects.equals(v.path("folder").asString(null), host.config().folder())) {
       int n = v.path("count").asInt();
       host.log()
@@ -455,7 +549,8 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
                   kind,
                   r.path(2).isNumber() ? r.path(2).asLong() : -1,
                   r.path(3).isString() ? r.path(3).asString() : null,
-                  at));
+                  at,
+                  true));
       }
       if (!waiting.isEmpty())
         host.log()
@@ -481,7 +576,8 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
    * A change the flow refused (the server holds as many message bytes as its memory allows), kept
    * to be sent again: what it said when it was seen, so it is sent as it was, once.
    */
-  private record Unsent(FileRef file, String kind, long size, String modified, Instant at) {}
+  private record Unsent(
+      FileRef file, String kind, long size, String modified, Instant at, boolean kept) {}
 
   /** At most this many changes wait for the flow; past that a change is dropped, and told. */
   static final int MOST_WAITING = 10_000;
@@ -515,6 +611,11 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
   private Unsent inFlight;
   private Instant emitSince;
   private long emitNanos;
+  /**
+   * The alarm raised at the start for changes the last stop did not keep; null: none. It ends once a
+   * change seen since the start is sent.
+   */
+  private String notKeptAlarm;
 
   /** An emit that has not returned after this long waits for room: the alarm counts what waits. */
   static final Duration ALARM_AFTER = Duration.ofSeconds(2);
@@ -539,7 +640,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
         modified = null;
       }
     }
-    Unsent u = new Unsent(f, kind, size, modified, change.at());
+    Unsent u = new Unsent(f, kind, size, modified, change.at(), false);
     synchronized (lock) {
       // A flow that takes changes is never a reason to drop one: while the sender is handing them
       // on, a burst (an unzip, a big copy) waits here for the queue to make room, as the watch
@@ -633,6 +734,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
           switch (sent) {
             case TAKEN -> {
               waiting.poll();
+              if (!u.kept()) notKeptSent(host);
               if (waiting.size() == MOST_WAITING - 1) lock.notifyAll(); // room for a waiting watch
               if (waiting.isEmpty()) recovered(host);
             }
@@ -641,14 +743,10 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
               else alarm(host, false); // renewed with the new count, at most every ten seconds
               paused = true;
             }
-            case DISABLED -> {
-              if (busySince == null) {
-                waiting.poll(); // seen while the trigger is disabled: not reported, as ever
-                if (waiting.isEmpty()) recovered(host);
-              } else {
-                paused = true; // waiting for a backed-up flow: kept, the stop saves them
-              }
-            }
+            case DISABLED ->
+                // the trigger is being disabled or stopped: the change stays waiting, and the stop
+                // keeps it with the rest for the next start; nothing is dropped
+                paused = true;
           }
         }
       }
@@ -763,7 +861,9 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
     dropped = 0;
     if (!was) return;
     try {
-      host.clearAlarm();
+      // the busy alarm had replaced the one for changes the last stop did not keep: that one again
+      if (notKeptAlarm != null) host.alarm(notKeptAlarm);
+      else host.clearAlarm();
     } catch (TriggerDisabled e) {
       // a stale host refuses alarms: the node was replaced
     }
