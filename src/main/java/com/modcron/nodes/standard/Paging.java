@@ -47,7 +47,7 @@ final class Paging {
           + " the page's size as the inboxes count it) is refused, in words, with nothing sent, never"
           + " cut short; set From to read a page from a given start, and the 'done' message then"
           + " says where the next page starts (its payload.next). The page is sent all or nothing:"
-          + " when the flow behind cannot take all of it, one error leaves by the error output"
+          + " when the nodes after it cannot take all of it, one error leaves by the error output"
           + " instead."
           + " A file of any size is read with File Read's Read as: stream, into Stream Buffer.";
 

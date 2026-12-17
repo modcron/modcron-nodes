@@ -56,7 +56,7 @@ import tools.jackson.databind.JsonNode;
 
         ## Good to know
 
-        When many messages fall due together, they are sent on a few at a time, as the flow behind has room. The rest waits for as long as the nodes behind keep handling messages. If they handle none for the \
+        When many messages fall due together, they are sent on a few at a time, as the nodes after it have room. The rest waits for as long as the nodes after it keep handling messages. If they handle none for the \
         result wait (the setting `modcron.inboxes.result-wait`, 30 seconds by default), the rest is not sent \
         and the message leaves by the error output, saying how many of how many were sent. If this node is \
         stopped or reset, or a deploy changes it, the wait ends at once and the rest is not sent in the \

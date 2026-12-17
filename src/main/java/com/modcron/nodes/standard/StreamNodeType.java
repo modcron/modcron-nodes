@@ -33,7 +33,7 @@ import java.util.List;
         """
         Sends a message's content as a stream on its stream output 'stream', for a node that \
         takes a stream, such as File Write's stream input. The stream starts from the message, \
-        so a File Write behind it fills its File from this message. When the stream has ended, \
+        so a File Write after it fills its File from this message. When the stream has ended, \
         'ended' says how, with the bytes.
 
         ## What it does
@@ -121,7 +121,7 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
               kind = FieldKind.TEXT,
               templates = true,
               help =
-                  "Optional: the name the stream carries, such as report.csv (a node behind may"
+                  "Optional: the name the stream carries, such as report.csv (a node after it may"
                       + " use it, such as Stream Buffer for an attachment's name). Empty: the"
                       + " attachment's name, or none for text. May contain {{path}} templates.")
           String streamName,

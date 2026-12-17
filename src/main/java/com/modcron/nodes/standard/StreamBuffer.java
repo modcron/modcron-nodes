@@ -48,7 +48,7 @@ import tools.jackson.databind.node.ObjectNode;
 
         - 'split' (the default) sends one message per piece of the stream, cut on a delimiter \
         (a line end by default): payload `{text, index}`, or `{index, size}` with the piece as \
-        an attachment. It sends each piece only when the flow behind has room, and reads no \
+        an attachment. It sends each piece only when the nodes after it have room, and reads no \
         further while it waits, so the source waits too: nothing is refused or lost, and a \
         file of any size goes through the smallest server.
         - 'whole' sends one message when the stream has ended, with all of it as text (`{text, \
