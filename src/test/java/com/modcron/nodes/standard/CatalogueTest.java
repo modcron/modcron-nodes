@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.engine.Engine;
 import com.modcron.engine.NodeTypeInfo;
+import com.modcron.node.NodeType;
+import com.modcron.node.PalettePart;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -246,6 +248,14 @@ class CatalogueTest {
     types.forEach(t -> actual.put(t.id(), t.category()));
     assertThat(actual).isEqualTo(new java.util.TreeMap<>(GROUPS));
     assertThat(actual.values()).doesNotContain("triggers", "output", "logic", "general");
+    var ends =
+        FactsTest.nodeTypes().stream()
+            .filter(c -> c.getAnnotation(NodeType.class).palettePart() == PalettePart.OUTPUT)
+            .map(c -> c.getAnnotation(NodeType.class).id())
+            .sorted()
+            .toList();
+    assertThat(ends)
+        .containsExactly("file-write", "mqtt-out", "tcp-out", "tcp-response", "udp-out", "websocket-out");
   }
 
   @Test
