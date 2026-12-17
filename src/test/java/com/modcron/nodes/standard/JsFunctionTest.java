@@ -552,7 +552,9 @@ class JsFunctionTest {
         .contains("- Memory: while a script runs, the server's memory is checked every few milliseconds.")
         .contains("more than 87% still in use after the server has freed what it can; 85% on a server"
             + " that uses G1")
-        .contains("the scripts running then are stopped, whatever their time limit")
+        .contains("the scripts running then that took a fifth of the memory or more since they started"
+            + " are stopped, whatever their time limit")
+        .contains("A script that runs while something else fills the memory is not stopped.")
         .contains("A script that keeps growing therefore ends in words, not in a stopped server.")
         .contains("One case is not caught yet: a script that keeps pushing plain numbers onto one array")
         .contains("the array's growth asks for more than the server has free; the server then exits.")

@@ -127,13 +127,13 @@ import tools.jackson.databind.node.ObjectNode;
 
         - Memory: while a script runs, the server's memory is checked every few \
         milliseconds. When it runs short (more than 87% still in use after the server has freed \
-        what it can; 85% on a server that uses G1), the scripts running then are stopped, \
-        whatever their time limit, and their messages go to the error output in words; the node \
-        takes the next message as usual. A script that keeps growing therefore ends in words, \
-        not in a stopped server. A script that runs while something else fills the memory can \
-        be stopped the same way. This happens now and then, beside work that fills much of the \
-        memory, on a server started with -XX:+DisableExplicitGC (the official image does not set \
-        it). One case is not caught yet: a script that keeps pushing plain \
+        what it can; 85% on a server that uses G1), the scripts running then that took a fifth \
+        of the memory or more since they started are stopped, whatever their time limit, and \
+        their messages go to the error output in words; the node takes the next message as \
+        usual. A script that keeps growing therefore ends in words, not in a stopped server. A \
+        script that runs while something else fills the memory is not stopped. One that runs \
+        beside a script that keeps growing can be stopped with it. One case is not caught \
+        yet: a script that keeps pushing plain \
         numbers onto one array can still run a small server out of memory, because one step of \
         the array's growth asks for more than the server has free; the server then exits.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \

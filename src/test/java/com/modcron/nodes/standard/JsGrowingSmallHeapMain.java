@@ -100,10 +100,14 @@ public final class JsGrowingSmallHeapMain {
   }
 
   static void beside(int n) throws Exception {
+    beside(n, FAIR);
+  }
+
+  static void beside(int n, String code) throws Exception {
     try (NodeHarness split = NodeHarness.of(Split.class).smallestServer().start();
         NodeHarness fair =
             NodeHarness.of(JsFunction.class)
-                .config(Map.of("code", FAIR, "timeoutMillis", LIMIT_MILLIS))
+                .config(Map.of("code", code, "timeoutMillis", LIMIT_MILLIS))
                 .smallestServer()
                 .start()) {
       var list = Json.MAPPER.createArrayNode();
@@ -149,6 +153,14 @@ public final class JsGrowingSmallHeapMain {
     System.out.println("collector: " + String.join(", ", gcs));
     if (args[0].equals("beside")) {
       beside(Integer.parseInt(args[1]));
+      return;
+    }
+    if (args[0].equals("growing-beside")) {
+      try {
+        beside(Integer.parseInt(args[2]), SCRIPTS.get(args[1]));
+      } catch (OutOfMemoryError e) {
+        System.out.println("out of memory");
+      }
       return;
     }
     if (args[0].equals("again")) {
