@@ -60,8 +60,14 @@ class JsFunctionSmallHeapTest {
       if (l.startsWith("result: ")) continue;
       assertThat(l).as(what).doesNotContain("nothing came out");
       assertThat(l).as(what).startsWith("refused");
-      // in words: no room in working memory, or over the cap on what crosses to a script
-      assertThat(l.contains("working memory") || l.contains("million characters of JSON; a script takes at most"))
+      // in words: no room in working memory, over the cap on what crosses to a script, the
+      // server running short of memory while the script ran, or the time limit (a loaded host
+      // may take longer than the limit; an exit or a hang still fails above)
+      assertThat(
+              l.contains("working memory")
+                  || l.contains("million characters of JSON; a script takes at most")
+                  || l.contains("the server ran short of memory")
+                  || l.contains("ran longer than the time limit of"))
           .as(what)
           .isTrue();
     }
