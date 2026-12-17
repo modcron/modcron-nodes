@@ -392,7 +392,7 @@ A plugin jar may carry other jars under `lib/`. Use it for a library that must s
 
 ### The plugin descriptor
 
-The **plugin descriptor** says what the jar is: its id, display name, plugin version, the Node API version it was built for, and the GitHub repository it is released from. It is five entries in the jar's manifest (`META-INF/MANIFEST.MF`), which the server reads without loading any class. Write them from the pom, so the plugin version is typed once (in `<version>`), and they are rewritten at every build:
+The **plugin descriptor** says what the jar is: its id, display name, plugin version, the Node API version it was built for, and the GitHub repository it is released from. It is four entries in the jar's manifest (`META-INF/MANIFEST.MF`): the id, the name, the plugin version and the repository. The Node API version is not one of them: the annotation processor writes it into the jar as a file of its own (see below). The server reads all of it without loading any class. Write the four entries from the pom, so the plugin version is typed once (in `<version>`), and they are rewritten at every build:
 
 ```xml
 <plugin>
