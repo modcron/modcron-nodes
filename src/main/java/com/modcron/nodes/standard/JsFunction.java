@@ -1913,7 +1913,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   /**
    * The part of the largest heap that, held after a collection of the whole heap while a script
-   * runs, ends the scripts running ({@link MemoryWatch}). Measured on the smallest server (128 MB,
+   * runs, ends the scripts that grew it ({@link MemoryWatch}). Measured on the smallest server (128 MB,
    * Serial): a Split of 40,000 parts holds up to 85% beside a fair script (stopped at 85%, never at
    * 87%), and eight scripts growing at once go from about 87% to running out within one full
    * collection (missed at 90%, caught at 87%), so 87%. G1 gives a growing array its space in whole
@@ -1922,16 +1922,27 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static volatile double memoryBound = HeapAfterCollection.g1() ? 0.85 : 0.87;
 
   /**
-   * When the heap is past {@link #memoryBound}, every script that has run this long is ended (only
-   * the longest-running one when none has): filling the heap takes longer than this.
+   * When the heap is past {@link #memoryBound}, a script is ended only if the heap has grown by
+   * this part of the largest heap since it began: from the least the heap held after a collection
+   * while it ran. A script that did not grow the heap is never ended, however full the heap is.
+   * Measured at 128 MB on 2 cores, quiet and loaded: a fair script beside a Split of 40,000 parts
+   * had grown it by 11 to 16 MB when the heap passed the bound; scripts growing without bound by 34
+   * MB or more (one that began while the ones ended before it were still being let go of) and
+   * mostly by 90 MB or more. So a fifth: 25 MB at 128 MB, 51 MB at 256 MB.
    */
-  static volatile long memoryLongRunNanos = 200_000_000L;
+  static volatile double memoryGrowth = 0.2;
 
   /**
    * The memory watch asks for a collection of the whole heap at most this often, when a collection
    * of the young generation alone leaves the heap past {@link #memoryBound}.
    */
   static volatile long memoryCheckNanos = 1_000_000_000L;
+
+  /**
+   * Sooner than {@link #memoryCheckNanos} when a young figure has grown by this part of the largest
+   * heap since the figure that made it ask the last time.
+   */
+  static volatile double memoryCheckGrowth = 0.05;
 
   /** How long after the last ended script is let go of the memory watch asks for a collection. */
   static final long RELEASE_COLLECT_MILLIS = 20;
@@ -1945,14 +1956,46 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /**
    * The memory watch: while a script runs, it looks every few milliseconds at the heap the server
    * held after its latest garbage collection. Past {@link #memoryBound} of the largest heap, the
-   * scripts running are ended as the time limit ends one, before the heap runs out, whatever their
-   * time limit. What a script allocates cannot be told apart per script (scripts run on virtual
-   * threads, which do not count it), and would not tell either: an interpreter allocates much and
-   * keeps little. One per server, on the watchdog's thread; it looks only while a script runs.
+   * scripts running that grew the heap by {@link #memoryGrowth} since they began are ended as the
+   * time limit ends one, before the heap runs out, whatever their time limit. What a script
+   * allocates cannot be told apart per script (scripts run on virtual threads, which do not count
+   * it), and would not tell either: an interpreter allocates much and keeps little; the growth of
+   * the heap while it ran can, and it is what a script that grows without bound shows and a fair
+   * one beside other work that fills the heap does not. One per server, on the watchdog's thread;
+   * it looks only while a script runs.
    */
   static final class MemoryWatch {
     /** One running script: its realm and call, and when it began (System.nanoTime). */
-    private record Running(Realm realm, Object token, long since) {}
+    private static final class Running {
+      private final Realm realm;
+      private final Object token;
+      private final long since;
+
+      /** The least the heap held after a collection since it began. */
+      private volatile long low;
+
+      Running(Realm realm, Object token, long since, long low) {
+        this.realm = realm;
+        this.token = token;
+        this.since = since;
+        this.low = low;
+      }
+
+      Realm realm() {
+        return realm;
+      }
+
+      Object token() {
+        return token;
+      }
+
+      long since() {
+        return since;
+      }
+    }
+
+    /** When it last ended a script (System.nanoTime). */
+    private volatile long lastEnd = System.nanoTime() - Long.MAX_VALUE / 2;
 
     private final ScheduledThreadPoolExecutor watchdog;
     private final Set<Running> running = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -1978,6 +2021,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
     /** When it last asked for one (System.nanoTime); only its own thread uses it. */
     private long checked = System.nanoTime() - Long.MAX_VALUE / 2;
+
+    /** The figure that made it ask the last time; only its own thread uses it. */
+    private long checkedUsed;
 
     /** Told of every collection, on the JVM's own thread, so a full heap is seen at once. */
     private final javax.management.NotificationListener collected =
@@ -2033,7 +2079,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
     /** Watches the call's script from now until the returned task is run. */
     Runnable watch(Realm realm, Object token) {
-      Running r = new Running(realm, token, System.nanoTime());
+      Running r = new Running(realm, token, System.nanoTime(), HeapAfterCollection.used());
       running.add(r);
       synchronized (this) {
         if (look == null) {
@@ -2081,9 +2127,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      */
     private synchronized void look(boolean mayCollect) {
       long max = Runtime.getRuntime().maxMemory();
+      lows();
       if (max <= 0
           || max == Long.MAX_VALUE
-          || closing.get() > 0 // the figure is from before the last ones ended
+          || (closing.get() > 0 && !begunSinceLastEnd()) // the figure is from before they ended
           || HeapAfterCollection.count() <= endedAt // nor is it newer than they are
           || HeapAfterCollection.used() <= memoryBound * max) {
         return;
@@ -2104,10 +2151,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         // (ordinary work, such as a large Split, takes it past the bound): one collection of the
         // whole heap says what it holds, at most once per memoryCheckNanos.
         long now = System.nanoTime();
-        if (now - checked < memoryCheckNanos) {
+        long young = HeapAfterCollection.used();
+        if (now - checked < memoryCheckNanos && young - checkedUsed < memoryCheckGrowth * max) {
           return;
         }
         checked = now;
+        checkedUsed = young;
         collect();
         if (!askIgnored
             && (!HeapAfterCollection.whole() || HeapAfterCollection.used() <= memoryBound * max)) {
@@ -2116,39 +2165,64 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
       // All at once: ended one at a time, the others go on filling the heap while the first
       // unwinds.
-      long now = System.nanoTime();
+      long used = lows();
+      long grown = (long) (memoryGrowth * max);
+      boolean pending = closing.get() > 0;
       List<Running> end = new ArrayList<>();
-      Running longest = null;
       for (Running r : running) {
-        if (now - r.since() >= memoryLongRunNanos) {
-          end.add(r);
-        } else if (longest == null || r.since() < longest.since()) {
-          longest = r;
+        if (pending && r.since() - lastEnd <= 0) {
+          continue; // what the ones it ended hold may still count in its growth
         }
-      }
-      if (end.isEmpty() && longest != null) {
-        end.add(longest);
+        if (used - r.low >= grown) {
+          end.add(r);
+        }
       }
       for (Running r : end) {
         end(r);
       }
     }
 
+    /** Lowers each running script's {@link Running#low} to the latest figure; returns that figure. */
+    private long lows() {
+      long used = HeapAfterCollection.used();
+      for (Running r : running) {
+        if (used < r.low) {
+          r.low = used;
+        }
+      }
+      return used;
+    }
+
+    /** Whether a script running now began after the last one it ended. */
+    private boolean begunSinceLastEnd() {
+      for (Running r : running) {
+        if (r.since() - lastEnd > 0) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     /**
      * Ends the script without waiting for it: closing a realm waits until its thread has left the
      * script, which takes a while on a full heap, and the others must be ended meanwhile. Until the
-     * node has let go of each ({@link #released}), the watch ends nothing more.
+     * node has let go of each ({@link #released}), the watch ends only scripts that began after it
+     * (what the ended ones hold may count in the growth of the others). The close runs on a
+     * platform thread of its own: scripts run on virtual threads, and a script in a loop never
+     * gives its carrier back, so on a server with few cores a close on a virtual thread would wait
+     * behind the very scripts it is to end while they fill the heap.
      */
     private void end(Running r) {
       if (!r.realm().call.compareAndSet(r.token(), Realm.OUT_OF_ROOM)) {
         return; // it ended meanwhile
       }
       running.remove(r);
+      lastEnd = System.nanoTime();
       ended.incrementAndGet();
       closing.incrementAndGet();
       Runnable close = r.realm()::close;
       try {
-        Thread.ofVirtual().name("modcron-js-memory-end").start(close);
+        Thread.ofPlatform().daemon().name("modcron-js-memory-end").start(close);
       } catch (RuntimeException | OutOfMemoryError e) {
         close.run();
       }

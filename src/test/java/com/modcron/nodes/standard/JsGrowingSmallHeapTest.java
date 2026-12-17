@@ -56,13 +56,22 @@ class JsGrowingSmallHeapTest {
     List<String> said = out.lines().filter(l -> l.startsWith("words: ") || l.startsWith("result: ")).toList();
     assertThat(said).as(what).hasSize(nodes * workers).allSatisfy(l -> assertThat(l).startsWith("words: "));
     if (!script.equals("string")) {
+      // a worker that only got going once others were stopped may find the memory short already
       assertThat(said)
           .as(what)
           .allSatisfy(
               l ->
                   assertThat(l)
-                      .startsWith("words: The script was stopped because the server ran short of memory")
-                      .contains(" MB were free for it when it started). If the script builds a lot,"));
+                      .satisfiesAnyOf(
+                          w ->
+                              assertThat(w)
+                                  .startsWith("words: The script was stopped because the server ran short of memory")
+                                  .contains(" MB were free for it when it started). If the script builds a lot,"),
+                          w ->
+                              assertThat(w)
+                                  .startsWith(
+                                      "words: The script was stopped because the server was already short of memory"
+                                          + " when it started. If the script builds a lot,")));
     }
     assertThat(out.lines().filter(l -> l.startsWith("next: ")).toList())
         .as(what)
@@ -112,15 +121,42 @@ class JsGrowingSmallHeapTest {
   }
 
   /**
+   * On a server with two cores, where scripts on virtual threads that never wait hold every carrier
+   * thread: still words, never an exit, and the next messages. (A stop that waited for a carrier
+   * thread never came, and the server ran out.)
+   */
+  @Test
+  void onTwoCoresTheyStillEndInWords() throws Exception {
+    List<String> two = List.of("-XX:ActiveProcessorCount=2");
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      run(128, null, "array", 2, 1, two);
+      run(128, null, "array", 1, 4, two);
+      run(128, null, "graph", 1, 6, two);
+      run(256, "g1", "graph", 1, 4, two);
+    }
+  }
+
+  /**
    * No script grows: a fair script of about a second beside a Split of 40,000 parts, which holds the
    * heap up to about 85% after full collections at 128 MB, is never stopped.
    */
   @Test
   void aFairScriptBesideALargeSplitIsNeverStoppedAt128Mb() throws Exception {
+    beside(List.of());
+  }
+
+  /** The same on a server with two cores, where the Split and the script take turns. */
+  @Test
+  void aFairScriptBesideALargeSplitIsNeverStoppedOnTwoCores() throws Exception {
+    beside(List.of("-XX:ActiveProcessorCount=2"));
+  }
+
+  static void beside(List<String> jvm) throws Exception {
     for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
       String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
       List<String> cmd = new ArrayList<>(List.of(java, "-Xmx128m"));
       cmd.addAll(ServerJvm.collectorFor(128L << 20));
+      cmd.addAll(jvm);
       cmd.addAll(
           List.of(
               "--enable-native-access=ALL-UNNAMED",

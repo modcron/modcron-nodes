@@ -32,12 +32,20 @@ class JsFunctionMemoryWatchTest {
     return h.message("{}").withPayload(Json.MAPPER.createObjectNode().put("grow", true));
   }
 
-  /** The heap after a collection counts as past the bound from now until the task is run. */
+  /**
+   * The heap after a collection counts as past the bound, and as grown by the script, from now
+   * until the task is run.
+   */
   static Runnable heapPastTheBound() {
     double before = JsFunction.memoryBound;
+    double growth = JsFunction.memoryGrowth;
     System.gc(); // a figure after a collection to compare
     JsFunction.memoryBound = 0;
-    return () -> JsFunction.memoryBound = before;
+    JsFunction.memoryGrowth = 0;
+    return () -> {
+      JsFunction.memoryBound = before;
+      JsFunction.memoryGrowth = growth;
+    };
   }
 
   @Test
@@ -65,6 +73,34 @@ class JsFunctionMemoryWatchTest {
         h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
         assertThat(h.next("out", SOON).payload().path("ok").asBoolean()).isTrue();
       }
+    }
+  }
+
+  /**
+   * The heap past the bound, but the script has not grown it (work beside it fills it): the script
+   * is not stopped for memory, and ends at its own time limit.
+   */
+  @Test
+  void aScriptThatDidNotGrowTheHeapIsNotEndedHoweverFullItIs() {
+    try (NodeHarness h =
+        NodeHarness.of(JsFunction.class)
+            .config(Map.of("code", SMALL + "for (;;) {} return message;", "timeoutMillis", 2_000))
+            .start()) {
+      h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
+      assertThat(h.next("out", SOON).payload().path("ok").asBoolean()).isTrue(); // a realm, warm
+      long ended = JsFunction.memoryEnded();
+      double before = JsFunction.memoryBound;
+      System.gc(); // a figure after a collection to compare
+      JsFunction.memoryBound = 0;
+      Message err;
+      try {
+        h.send(grow(h));
+        err = h.next("error", SOON);
+      } finally {
+        JsFunction.memoryBound = before;
+      }
+      assertThat(err.error().what()).isEqualTo("The script ran longer than the time limit of 2000 ms");
+      assertThat(JsFunction.memoryEnded()).isEqualTo(ended);
     }
   }
 
