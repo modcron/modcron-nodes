@@ -197,7 +197,9 @@ public class HttpRequestNode
               templates = true,
               help =
                   "Request headers. Values may use {{path}}, and {{secrets.name}} for a secret"
-                      + " (Bearer {{secrets.github}}): it is sent, never shown.")
+                      + " (Bearer {{secrets.github}}): it is sent, never shown. A value with a"
+                      + " character a header cannot carry (outside printable ASCII, or a line break)"
+                      + " is refused for that message, and nothing is sent.")
           Map<String, String> headers,
       @Field(
               label = "Body",
@@ -1031,18 +1033,26 @@ public class HttpRequestNode
    */
   private static void refuseUnsendable(String name, String template, String value, Message in)
       throws NodeError {
+    if (!sendable(value)) throw new NodeError(unsendable(name, Path.renderShown(template, in).strip()));
+  }
+
+  /** Whether a header can carry the value as it is: printable ASCII and tabs, no line breaks. */
+  static boolean sendable(String value) {
     for (int i = 0; i < value.length(); i++) {
       char c = value.charAt(i);
-      if ((c < 0x20 && c != '\t') || c > 0x7E) {
-        throw new NodeError(
-            "Invalid request: the header "
-                + name
-                + " cannot be sent: as filled in ("
-                + Path.renderShown(template, in).strip()
-                + ") it holds a character a header cannot carry (only printable ASCII, no line"
-                + " breaks). Nothing was sent.");
-      }
+      if ((c < 0x20 && c != '\t') || c > 0x7E) return false;
     }
+    return true;
+  }
+
+  /** The words for a header that cannot be sent; {@code shown}, if given, is its value as shown. */
+  static String unsendable(String name, String shown) {
+    return "Invalid request: the header "
+        + name
+        + " cannot be sent: "
+        + (shown == null ? "it holds" : "as filled in (" + shown + ") it holds")
+        + " a character a header cannot carry (only printable ASCII, no line breaks). Nothing was"
+        + " sent.";
   }
 
   private static boolean isSecretPath(String path) {
@@ -1135,8 +1145,11 @@ public class HttpRequestNode
         names.put("authorization", "Authorization");
       }
       for (Map.Entry<String, List<String>> h : sent.entrySet()) {
+        String name = names.getOrDefault(h.getKey(), h.getKey());
         for (String v : h.getValue()) {
-          builder.header(names.getOrDefault(h.getKey(), h.getKey()), v);
+          // whatever filled it: the client would send it changed ('?') or refuse it quoting it
+          if (!sendable(v)) throw new NodeError(unsendable(name, null));
+          builder.header(name, v);
         }
       }
     } catch (IllegalArgumentException e) {
