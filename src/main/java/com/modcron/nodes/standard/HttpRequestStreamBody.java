@@ -12,7 +12,6 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.concurrent.CompletableFuture;
@@ -54,7 +53,7 @@ final class HttpRequestStreamBody {
               "Simulated: would send "
                   + p.method()
                   + " "
-                  + p.url()
+                  + p.shownUrl()
                   + " with the stream as its body"
                   + (info.length() >= 0 ? " (" + Sizes.words(info.length()) + ")" : "")
                   + "; nothing was sent.");
@@ -92,7 +91,7 @@ final class HttpRequestStreamBody {
       boolean normal = ok || Boolean.TRUE.equals(config.anyStatusIsNormal());
       if ("stream".equals(config.answerAs()) && normal) {
         handedOver = true;
-        answerAsStream(origin, response, outs, pool, config, p.url());
+        answerAsStream(origin, response, outs, pool, config, p);
         return;
       }
       String text;
@@ -195,7 +194,7 @@ final class HttpRequestStreamBody {
                 + Sizes.words(sent.get())
                 + " sent; it may have answered early, e.g. 413 too large); its answer could not"
                 + " be read: "
-                + (cause == null ? e.getMessage() : cause.getMessage())
+                + p.shown().words(cause == null ? e.getMessage() : cause.getMessage())
                 + "."
                 + mayHaveHappened(p.method()),
             cause);
@@ -204,7 +203,7 @@ final class HttpRequestStreamBody {
           "The call failed after "
               + Sizes.words(sent.get())
               + " of the body: "
-              + (cause == null ? e.getMessage() : cause.getMessage())
+              + p.shown().words(cause == null ? e.getMessage() : cause.getMessage())
               + "."
               + (notArrived ? "" : mayHaveHappened(p.method())),
           cause);
@@ -224,16 +223,12 @@ final class HttpRequestStreamBody {
       StreamOuts outs,
       HttpRequestNode.Pool pool,
       HttpRequestNode.Config config,
-      String url)
+      HttpRequestNode.Prepared p)
       throws Exception {
     try (InputStream body = response.body()) {
       long length = response.headers().firstValueAsLong("content-length").orElse(-1);
       String type = response.headers().firstValue("content-type").orElse(null);
-      String path = URI.create(url).getPath();
-      String name =
-          path == null || path.isEmpty() || path.endsWith("/")
-              ? null
-              : path.substring(path.lastIndexOf('/') + 1);
+      String name = p.streamName();
       Message withHead = HttpRequestNode.withHead(origin, response, config);
       OutputStream out =
           outs.open("stream", withHead, new StreamInfo(name, type, length < -1 ? -1 : length));

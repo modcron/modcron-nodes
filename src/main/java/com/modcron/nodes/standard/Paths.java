@@ -34,6 +34,29 @@ final class Paths {
     }
   }
 
+  /** Whether the template names a secret ({{secrets.name}}). */
+  static boolean namesSecret(String template) {
+    if (template == null || template.indexOf('{') < 0) return false;
+    for (String p : Path.templatePaths(template)) {
+      try {
+        if (Path.parse(p).isSecret()) return true;
+      } catch (IllegalArgumentException e) {
+        // not a path: said where it is read
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The rendered text as a node's words show it: {@code rendered} itself, or, where the template
+   * names a secret, the same rendering with {@code ‹secret name›} in place of each value.
+   */
+  static String shown(String template, com.modcron.node.Message message, String rendered) {
+    if (!namesSecret(template)) return rendered;
+    String s = Path.renderShown(template, message);
+    return rendered != null && rendered.equals(rendered.strip()) ? s.strip() : s;
+  }
+
   /** Renders {{path}} templates inside the strings of a JSON value (deeply). */
   static JsonNode renderStrings(JsonNode value, com.modcron.node.Message message) {
     if (value == null) {

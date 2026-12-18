@@ -61,7 +61,16 @@ import tools.jackson.databind.node.ObjectNode;
         - a URL that is only `{{path}}` is inserted as it is;
         - `{{path}}` in the host or port is an error (use `{{{path}}}`), except a \
         variable: `{{vars.baseUrl}}/orders/{{payload.id}}` inserts the base address as it is, \
-        the namespace's own setting, changed in one place (Settings › Variables).
+        the namespace's own setting, changed in one place (Settings › Variables);
+        - `{{secrets.name}}` inserts a secret (Settings › Secrets), encoded as one piece wherever \
+        it stands, before the path too: `https://me:{{secrets.password}}@host/…`; a URL that is \
+        only `{{secrets.name}}` (a webhook address kept as a secret) is inserted as it is, and \
+        `{{{secrets.name}}}` inserts it as it is, anywhere. The node's own words, output and log show `‹secret name›`, \
+        never the value.
+
+        A secret for the other server goes in a header as `{{secrets.name}}`, for example Authorization \
+        `Bearer {{secrets.github}}`: the value is sent, and the node shows `‹secret github›`. A \
+        secret that is not there is an error of that message, and nothing is sent.
 
         A method that is not GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS is refused in words on\
          the error output. GET and HEAD have no body.
@@ -176,13 +185,19 @@ public class HttpRequestNode
 
                   {{{path}}} inserts the value raw, for a host, a base URL or a piece that is \
                   already encoded. {{path}} in the host or port is refused: use {{{path}}}; a \
-                  variable there goes in as it is: {{vars.baseUrl}}/orders/{{payload.id}}.""")
+                  variable there goes in as it is: {{vars.baseUrl}}/orders/{{payload.id}}.
+
+                  {{secrets.name}} inserts a secret, encoded like any value, before the path too \
+                  (https://me:{{secrets.password}}@host); the node shows ‹secret name› in place \
+                  of it.""")
           String url,
       @Field(
               label = "Headers",
               kind = FieldKind.KEY_VALUE,
               templates = true,
-              help = "Request headers. Values may use {{path}}.")
+              help =
+                  "Request headers. Values may use {{path}}, and {{secrets.name}} for a secret"
+                      + " (Bearer {{secrets.github}}): it is sent, never shown.")
           Map<String, String> headers,
       @Field(
               label = "Body",
@@ -848,7 +863,8 @@ public class HttpRequestNode
     String method = prepared.method();
     HttpRequest.Builder builder = prepared.builder();
     String body = prepared.body();
-    String renderedUrl = prepared.url();
+    String shownUrl = prepared.shownUrl();
+    ShownSecrets shown = prepared.shown();
     int seconds = config.timeoutSeconds() == null ? 30 : Math.max(1, config.timeoutSeconds());
     boolean streaming = "stream".equals(config.answerAs());
     if (!streaming) {
@@ -874,7 +890,7 @@ public class HttpRequestNode
       boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
       if (streaming && (ok || Boolean.TRUE.equals(config.anyStatusIsNormal()))) {
         Outputs o =
-            stream(in, config, renderedUrl, response, pool, seconds, host, claimed, handed);
+            stream(in, config, prepared, response, pool, seconds, host, claimed, handed);
         handedOver = true;
         return o;
       }
@@ -901,9 +917,9 @@ public class HttpRequestNode
       boolean notArrived = e instanceof java.net.ConnectException || handshakeFailed(e);
       throw new NodeError(
           "The call failed: "
-              + Why.of(e)
+              + shown.words(Why.of(e))
               + (safeToRepeat(method) || notArrived ? "" : MAY_HAVE_HAPPENED),
-          e);
+          shown.cause(e));
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new NodeError("The call was interrupted", e);
@@ -933,7 +949,41 @@ public class HttpRequestNode
    * token; the Body setting's text unless the body comes from a stream.
    */
   record Prepared(
-      String method, String url, HttpRequest.Builder builder, String body, boolean hasType) {}
+      String method,
+      String url,
+      String shownUrl,
+      ShownSecrets shown,
+      HttpRequest.Builder builder,
+      String body,
+      boolean hasType) {
+
+    /**
+     * The name of the answer's stream: the last part of the URL's path, as the node shows it
+     * ({@code ‹secret name›} where a secret stands), or null.
+     */
+    String streamName() {
+      if (shownUrl.equals(url)) {
+        String path = URI.create(url).getPath();
+        return path == null || path.isEmpty() || path.endsWith("/")
+            ? null
+            : path.substring(path.lastIndexOf('/') + 1);
+      }
+      String u = shownUrl;
+      int cut = u.indexOf('#');
+      if (cut >= 0) u = u.substring(0, cut);
+      cut = u.indexOf('?');
+      if (cut >= 0) u = u.substring(0, cut);
+      int scheme = u.indexOf("://");
+      int start = scheme < 0 ? 0 : u.indexOf('/', scheme + 3);
+      if (start < 0 || u.endsWith("/")) return null;
+      String last = u.substring(u.lastIndexOf('/') + 1);
+      try {
+        return java.net.URLDecoder.decode(last.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8);
+      } catch (IllegalArgumentException e) {
+        return last;
+      }
+    }
+  }
 
   /**
    * The method: the setting, or with 'From the message' the text at the method path (payload.method
@@ -965,13 +1015,42 @@ public class HttpRequestNode
       throw new NodeError(
           "The method at "
               + path
-              + " is '"
-              + FromMessage.clip(value.asString())
-              + "', which this node does not send. It sends "
+              + " is "
+              + (isSecretPath(path) ? Path.shownSecret(Path.parse(path).secretName()) : "'" + FromMessage.clip(value.asString()) + "'")
+              + ", which this node does not send. It sends "
               + String.join(", ", METHODS)
               + ".");
     }
     return m;
+  }
+
+  /**
+   * A header whose value a secret filled in, refused in words when it holds a character a header
+   * cannot carry (outside printable ASCII, or a line break): the HTTP client would send it changed
+   * or refuse it in words that quote it. Names the secrets, never the value; nothing is sent.
+   */
+  private static void refuseUnsendable(String name, String template, String value, Message in)
+      throws NodeError {
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if ((c < 0x20 && c != '\t') || c > 0x7E) {
+        throw new NodeError(
+            "Invalid request: the header "
+                + name
+                + " cannot be sent: as filled in ("
+                + Path.renderShown(template, in).strip()
+                + ") it holds a character a header cannot carry (only printable ASCII, no line"
+                + " breaks). Nothing was sent.");
+      }
+    }
+  }
+
+  private static boolean isSecretPath(String path) {
+    try {
+      return Path.parse(path).isSecret();
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
   }
 
   static Prepared prepare(Message in, Config config, NodeHost<Config> host, boolean streamed)
@@ -980,17 +1059,43 @@ public class HttpRequestNode
     HttpRequest.Builder builder;
     String body;
     String renderedUrl;
+    String shownUrl;
     boolean hasType;
+    String urlTemplate = config.url() == null ? "" : config.url();
+    List<String> templates = new ArrayList<>(List.of(urlTemplate));
+    if (!streamed && config.body() != null) templates.add(config.body());
+    if (config.headers() != null) templates.addAll(config.headers().values());
+    ShownSecrets shown =
+        ShownSecrets.of(
+            in,
+            templates,
+            java.util.Arrays.asList(config.pathFrom(), config.queryFrom(), config.headersFrom()));
     try {
-      renderedUrl = Path.renderUrl(config.url() == null ? "" : config.url(), in).strip();
+      renderedUrl = Path.renderUrl(urlTemplate, in).strip();
+      shownUrl = shown.any() ? Path.renderUrlShown(urlTemplate, in).strip() : renderedUrl;
     } catch (IllegalArgumentException e) {
-      throw new NodeError("Bad URL: " + e.getMessage(), e);
+      throw new NodeError("Bad URL: " + shown.words(e.getMessage()), e);
     }
-    renderedUrl = FromMessage.url(renderedUrl, in, config.pathFrom(), config.queryFrom());
     try {
-      URI uri = URI.create(renderedUrl);
+      renderedUrl = FromMessage.url(renderedUrl, in, config.pathFrom(), config.queryFrom());
+      shownUrl =
+          shown.any()
+              ? shown.words(FromMessage.url(shownUrl, in, config.pathFrom(), config.queryFrom()))
+              : renderedUrl;
+    } catch (NodeError e) {
+      throw new NodeError(shown.words(e.getMessage()), shown.cause(e));
+    }
+    try {
+      URI uri;
+      try {
+        uri = URI.create(renderedUrl);
+      } catch (IllegalArgumentException e) {
+        // the library's words quote the address: said again with the address as shown
+        throw new IllegalArgumentException(
+            shown.words(Why.of(e).replace(renderedUrl, shownUrl)), shown.cause(e));
+      }
       if (uri.getScheme() == null || !uri.getScheme().matches("(?i)https?")) {
-        throw new NodeError("The URL must start with http:// or https://: " + uri);
+        throw new NodeError("The URL must start with http:// or https://: " + shownUrl);
       }
       builder = HttpRequest.newBuilder(uri);
       if (uri.getScheme().equalsIgnoreCase("http")) {
@@ -1008,7 +1113,9 @@ public class HttpRequestNode
         for (Map.Entry<String, String> h : config.headers().entrySet()) {
           String lower = h.getKey().toLowerCase(java.util.Locale.ROOT);
           names.put(lower, h.getKey());
-          sent.put(lower, new ArrayList<>(List.of(Path.render(h.getValue(), in))));
+          String value = Path.render(h.getValue(), in);
+          if (Paths.namesSecret(h.getValue())) refuseUnsendable(h.getKey(), h.getValue(), value, in);
+          sent.put(lower, new ArrayList<>(List.of(value)));
         }
       }
       hasType = sent.containsKey("content-type");
@@ -1033,9 +1140,12 @@ public class HttpRequestNode
         }
       }
     } catch (IllegalArgumentException e) {
-      throw new NodeError("Invalid request: " + e.getMessage(), e);
+      throw new NodeError(
+          "Invalid request: "
+              + shown.words(String.valueOf(e.getMessage()).replace(renderedUrl, shownUrl)),
+          shown.cause(e));
     }
-    return new Prepared(method, renderedUrl, builder, body, hasType);
+    return new Prepared(method, renderedUrl, shownUrl, shown, builder, body, hasType);
   }
 
   /**
@@ -1234,7 +1344,7 @@ public class HttpRequestNode
   private static Outputs stream(
       Message in,
       Config config,
-      String url,
+      Prepared prepared,
       HttpResponse<java.io.InputStream> response,
       Pool pool,
       int seconds,
@@ -1254,8 +1364,8 @@ public class HttpRequestNode
     }
     long length = response.headers().firstValueAsLong("content-length").orElse(-1);
     String type = response.headers().firstValue("content-type").orElse(null);
-    String path = URI.create(url).getPath();
-    String name = path == null || path.isEmpty() || path.endsWith("/") ? null : path.substring(path.lastIndexOf('/') + 1);
+    String url = prepared.shownUrl(); // for words: secrets as ‹secret name›
+    String name = prepared.streamName();
     if (host.simulating()) {
       // simulating opens no stream: the start of the body is shown, and the rest is not read
       byte[] head;
