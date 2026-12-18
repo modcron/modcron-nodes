@@ -5,7 +5,7 @@ The words of the standard nodes, as their help, settings and errors use them. Mo
 **Aggregate** (List) — Turns a list of records into one list per field (`{"total": [3, 4]}`). Making one list out of several messages is Batch or Join.
 _Avoid_: merge
 
-**Caller key** (HTTP In, HTTP Stream In) — The text a caller sends to be let in by HTTP In or HTTP Stream In when *Callers need a key* is on: the key of a record in the store of caller keys, kept as it is; the record's value is the message's `payload.caller`. Not an access key, which opens Modcron's own API.
+**Caller key** (HTTP In, HTTP Stream In) — The text a caller sends to be let in, when *Callers need a key* is on. It is looked up as the key of a record in the store of caller keys; if there is a record, the caller is let in, and the record's value is the message's `payload.caller`. Not an access key, which opens Modcron's own API.
 _Avoid_: access key, API key (except as an example in help), token
 
 **Combine Lists** — A processing node that makes one list of two lists of one message: append, by-position (the shorter list decides) or by-key (Keep: only-matches, all-of-a, everything). When both elements have a field, B's value wins.

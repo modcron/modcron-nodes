@@ -60,7 +60,7 @@ Each node type describes itself (description, and help on every field) through t
 ## HTTP In and HTTP Stream In: callers need a key
 
 Turn on **Callers need a key** to let in only callers that send a caller key the **Store of caller keys** holds: the
-key is the key of a record there, kept as it is. Anyone else is answered 401 by the node and nothing goes into the flow.
+key is the key of a record there, stored as sent (not scrambled). Anyone else is answered 401 by the node and nothing goes into the flow.
 The record's value (any JSON: a name, a plan, limits) is on the message as `payload.caller`, and the header that
 carried the key is left out of the message, so callers' keys are not in the message log.
 
