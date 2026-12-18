@@ -82,16 +82,37 @@ class CallerKeysGuardsTest {
     }
   }
 
-  @Test
-  void aKeyTheStoreRefusesAsAValueIsUnknown401AndNoAlarm() throws Exception {
-    for (CallerKeysTest.Kind kind : CallerKeysTest.Kind.values()) {
-      try (NodeHarness h = CallerKeysTest.start(kind, null)) {
-        h.refuseStore("callers", Reason.VALUE_REFUSED);
-        HttpReply r = CallerKeysTest.refused(h, Map.of("x-api-key", "k-shop-1"));
-        assertThat(r.status()).as(kind.name()).isEqualTo(401);
-        assertThat(CallerKeysTest.text(r)).isEqualTo("The caller key sent in the x-api-key header is not known here.");
-        assertThat(h.alarm()).isNull();
-      }
+  /** A host whose store refuses every lookup as a value it cannot keep (VALUE_REFUSED). */
+  static final class ValueRefusingStoreHost extends TestHost<HttpIn.Config> {
+    ValueRefusingStoreHost(HttpIn.Config c) {
+      super(c);
     }
+
+    @Override
+    public Store store(String name) {
+      return (Store)
+          java.lang.reflect.Proxy.newProxyInstance(
+              Store.class.getClassLoader(),
+              new Class<?>[] {Store.class},
+              (proxy, m, args) -> {
+                if (m.getName().equals("name")) return name;
+                if (m.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, m, args);
+                throw new com.modcron.node.store.StoreRefused(
+                    Reason.VALUE_REFUSED, "a key this store cannot keep");
+              });
+    }
+  }
+
+  @Test
+  void aKeyTheStoreRefusesAsAValueIsUnknown401AndNoAlarm() {
+    var host = new ValueRefusingStoreHost(keysOn("callers"));
+    new HttpIn().start(host);
+    var reply = new TestHost.Reply();
+    host.httpHandler.handle(post("k-shop-1"), reply);
+    assertThat(reply.answer.status()).isEqualTo(401);
+    assertThat(new String(reply.answer.body(), StandardCharsets.UTF_8))
+        .isEqualTo("The caller key sent in the x-api-key header is not known here.");
+    assertThat(host.alarms).as("no alarm: the store is fine").isEmpty();
+    assertThat(host.emitted).as("nothing goes into the flow").isEmpty();
   }
 }
