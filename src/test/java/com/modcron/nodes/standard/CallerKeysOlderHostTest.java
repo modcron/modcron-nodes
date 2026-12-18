@@ -95,4 +95,89 @@ class CallerKeysOlderHostTest {
     assertThat(m.payload().get("caller").get("name").asString()).isEqualTo("Shop");
     assertThat(m.payload().get("headers").has("x-api-key")).isFalse();
   }
+
+  /**
+   * A host that asks nothing before the handler: it takes a path's check and ignores it, as one
+   * that does not know head checks. Every request then reaches the handler with nothing carried,
+   * and the node's own lookup decides: no key, an unknown key and a deleted key are refused.
+   */
+  static final class IgnoringHost extends TestHost<HttpIn.Config> {
+    final java.util.Set<String> keys = new java.util.concurrent.CopyOnWriteArraySet<>(java.util.Set.of("k-shop-1"));
+    com.modcron.node.HttpHandler handler;
+
+    IgnoringHost(HttpIn.Config c) {
+      super(c);
+    }
+
+    @Override
+    public com.modcron.node.HttpSource http() {
+      return new com.modcron.node.HttpSource() {
+        public com.modcron.node.Registration listen(
+            String method, String path, com.modcron.node.HttpHandler h) {
+          handler = h;
+          return () -> {};
+        }
+
+        public com.modcron.node.Registration listen(
+            String method, String path, com.modcron.node.HttpHandler h, com.modcron.node.BodyNeed need) {
+          handler = h;
+          return () -> {};
+        }
+
+        public com.modcron.node.Registration listen(
+            String method,
+            String path,
+            com.modcron.node.HttpHandler h,
+            com.modcron.node.BodyNeed need,
+            com.modcron.node.HeadCheck ignored) {
+          handler = h; // the check is never asked
+          return () -> {};
+        }
+      };
+    }
+
+    @Override
+    public Store store(String name) {
+      return (Store)
+          java.lang.reflect.Proxy.newProxyInstance(
+              Store.class.getClassLoader(),
+              new Class<?>[] {Store.class},
+              (proxy, m, args) -> {
+                if (m.getName().equals("name")) return name;
+                if (m.getName().equals("record"))
+                  return keys.contains((String) args[0])
+                      ? Optional.of(
+                          new StoreRecord(
+                              (String) args[0], JSON.readTree("{\"name\":\"Shop\"}"), Instant.now(), null, 1))
+                      : Optional.empty();
+                if (m.isDefault()) return java.lang.reflect.InvocationHandler.invokeDefault(proxy, m, args);
+                throw new UnsupportedOperationException(m.getName());
+              });
+    }
+  }
+
+  @Test
+  void aHostThatAsksNothingBeforeTheHandlerStillLetsInOnlyKnownKeys() {
+    var host =
+        new IgnoringHost(
+            new HttpIn.Config("/orders", "POST", "accepted", 30, null, null, null, null, true, null, "callers"));
+    new HttpIn().start(host);
+    assertThat(host.handler).isNotNull();
+
+    for (String key : java.util.Arrays.asList(null, "k-nobody")) {
+      var r = new TestHost.Reply();
+      host.handler.handle(post(key), r);
+      assertThat(r.answer.status()).as("key " + key).isEqualTo(401);
+    }
+    var good = new TestHost.Reply();
+    host.handler.handle(post("k-shop-1"), good);
+    assertThat(good.answer.status()).isEqualTo(202);
+    assertThat(host.emitted).hasSize(1);
+
+    host.keys.remove("k-shop-1"); // deleted: refused from the next request
+    var deleted = new TestHost.Reply();
+    host.handler.handle(post("k-shop-1"), deleted);
+    assertThat(deleted.answer.status()).isEqualTo(401);
+    assertThat(host.emitted).as("only the known caller went into the flow").hasSize(1);
+  }
 }
