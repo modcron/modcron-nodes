@@ -77,8 +77,8 @@ final class CallerKeys {
    */
   static Outcome check(NodeHost<?> host, Setting s, HttpRequest request, Alarm alarm) {
     String key = keyOf(s, request);
-    if (key == null) return new Outcome(null, refusal(s, false));
-    if (s.store() == null) return unreadable(host, alarm, "no store of caller keys is chosen");
+    if (key == null) return new Outcome(null, tooLong(s, request) ? refusalTooLong(s) : refusal(s, false));
+    if (s.store() == null) return noStore(host, alarm);
     Optional<JsonNode> found;
     try {
       Store store = host.store(s.store());
@@ -88,9 +88,9 @@ final class CallerKeys {
         alarm.fine(host);
         return new Outcome(null, refusal(s, true)); // a key no store keeps: not a caller's
       }
-      return unreadable(host, alarm, e.getMessage());
+      return unreadable(host, alarm, s, e.getMessage());
     } catch (RuntimeException e) {
-      return unreadable(host, alarm, e.getMessage() == null ? e.toString() : e.getMessage());
+      return unreadable(host, alarm, s, e.getMessage() == null ? e.toString() : e.getMessage());
     }
     alarm.fine(host);
     return found.isPresent()
@@ -140,6 +140,37 @@ final class CallerKeys {
     return value;
   }
 
+  /** Whether the request sends a key, but one longer than any store key can be. */
+  static boolean tooLong(Setting s, HttpRequest request) {
+    String value = request.header(s.header());
+    if (value == null) return false;
+    value = value.strip();
+    if (s.bearer()) {
+      if (value.length() < 7 || !value.regionMatches(true, 0, "Bearer ", 0, 7)) return false;
+      value = value.substring(7).strip();
+    }
+    return value.length() > Store.MAX_KEY_LENGTH;
+  }
+
+  /** The 401 for a key longer than any store key can be: said so, as no record can have it. */
+  static HttpReply refusalTooLong(Setting s) {
+    String text =
+        "The caller key sent "
+            + s.how()
+            + " is longer than "
+            + Store.MAX_KEY_LENGTH
+            + " characters, so it is not known here.";
+    if (!s.bearer()) return HttpReply.text(401, text);
+    return new HttpReply(
+        401,
+        Map.of(
+            "Content-Type",
+            "text/plain; charset=utf-8",
+            "WWW-Authenticate",
+            "Bearer error=\"invalid_token\""),
+        text.getBytes(StandardCharsets.UTF_8));
+  }
+
   /** The 401 a caller gets: in words, the same whether no key or an unknown one was sent. */
   static HttpReply refusal(Setting s, boolean sentOne) {
     String text =
@@ -160,8 +191,28 @@ final class CallerKeys {
   static final String UNREADABLE =
       "Callers cannot be checked now: their keys cannot be read. Try again shortly.";
 
-  private static Outcome unreadable(NodeHost<?> host, Alarm alarm, String why) {
-    alarm.raise(host, "Callers are being refused (503): the store of caller keys cannot be read (" + why + ").");
+  /**
+   * A store that cannot be read: the node's status says so in one sentence of ours, and the
+   * store's own words go to the node's log (once, when the alarm is raised), never to the status.
+   */
+  private static Outcome unreadable(NodeHost<?> host, Alarm alarm, Setting s, String why) {
+    alarm.raise(
+        host,
+        "The store of caller keys '"
+            + s.store()
+            + "' cannot be read; callers are refused (503) until it can.",
+        "The store of caller keys '" + s.store() + "' cannot be read: " + why);
+    return refused503();
+  }
+
+  /** No store chosen in a running configuration (the draft check refuses it): nobody is let in. */
+  private static Outcome noStore(NodeHost<?> host, Alarm alarm) {
+    alarm.raise(
+        host, "No store of caller keys is chosen; callers are refused (503) until one is.", null);
+    return refused503();
+  }
+
+  private static Outcome refused503() {
     return new Outcome(
         null,
         new HttpReply(
@@ -192,7 +243,8 @@ final class CallerKeys {
   static final class Alarm {
     private volatile boolean raised;
 
-    void raise(NodeHost<?> host, String text) {
+    void raise(NodeHost<?> host, String text, String logLine) {
+      if (!raised && logLine != null) host.log().warn(logLine);
       raised = true;
       host.alarm(text);
     }
