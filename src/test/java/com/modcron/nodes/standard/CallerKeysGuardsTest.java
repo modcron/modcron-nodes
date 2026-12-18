@@ -55,7 +55,12 @@ class CallerKeysGuardsTest {
     assertThat(reply.answer.status()).isEqualTo(503);
     assertThat(reply.answer.headers()).containsKey("Retry-After");
     assertThat(new String(reply.answer.body(), StandardCharsets.UTF_8)).isEqualTo(CallerKeys.UNREADABLE);
-    assertThat(host.alarms).singleElement().satisfies(a -> assertThat(a).contains("the disk went away"));
+    assertThat(host.alarms)
+        .singleElement()
+        .isEqualTo("The store of caller keys 'callers' cannot be read; callers are refused (503) until it can.");
+    assertThat(host.logLines)
+        .as("the store's own words go to the node log only")
+        .anySatisfy(l -> assertThat(l).startsWith("warn: ").contains("callers").contains("the disk went away"));
     assertThat(host.emitted).as("nothing goes into the flow").isEmpty();
   }
 
@@ -66,7 +71,9 @@ class CallerKeysGuardsTest {
     var reply = new TestHost.Reply();
     host.httpHandler.handle(post("k-shop-1"), reply);
     assertThat(reply.answer.status()).isEqualTo(503);
-    assertThat(host.alarms).singleElement().satisfies(a -> assertThat(a).contains("no store of caller keys is chosen"));
+    assertThat(host.alarms)
+        .singleElement()
+        .isEqualTo("No store of caller keys is chosen; callers are refused (503) until one is.");
     assertThat(host.emitted).isEmpty();
   }
 

@@ -100,8 +100,12 @@ class CallerKeysTest {
         assertThat(wrong.status()).isEqualTo(401);
         assertThat(text(wrong)).isEqualTo("The caller key sent in the x-api-key header is not known here.");
         assertThat(text(wrong)).doesNotContain("k-nobody");
-        HttpReply tooLong = refused(h, Map.of("x-api-key", "k".repeat(257)));
+        HttpReply tooLong = refused(h, Map.of("x-api-key", "k".repeat(300)));
         assertThat(tooLong.status()).isEqualTo(401);
+        assertThat(text(tooLong))
+            .as("a key too long for any store is said so, not as if none was sent")
+            .isEqualTo(
+                "The caller key sent in the x-api-key header is longer than 256 characters, so it is not known here.");
         assertThat(wrong.headers()).doesNotContainKey("WWW-Authenticate");
       }
     }
@@ -160,7 +164,9 @@ class CallerKeysTest {
         assertThat(r.status()).as(kind.name()).isEqualTo(503);
         assertThat(r.headers()).containsKey("Retry-After");
         assertThat(text(r)).isEqualTo(CallerKeys.UNREADABLE);
-        assertThat(h.awaitAlarm().text()).contains("Callers are being refused (503): the store of caller keys cannot be read");
+        assertThat(h.awaitAlarm().text())
+            .as("one sentence in our words, whatever the store said")
+            .isEqualTo("The store of caller keys 'callers' cannot be read; callers are refused (503) until it can.");
         h.stopRefusingStore("callers");
         post(h, Map.of("x-api-key", "k-shop-1"));
         assertThat(h.next("out", SOON)).isNotNull();
