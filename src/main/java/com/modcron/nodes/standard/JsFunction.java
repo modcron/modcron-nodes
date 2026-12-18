@@ -1121,6 +1121,21 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                 .count();
   }
 
+  /**
+   * How many scripts the memory watch is watching now, 0 when no engine is. A test seam: unused in
+   * production; it exists only so tests can wait for a script to be watched.
+   */
+  static int memoryRunning() {
+    Scripting rt = SCRIPTING.current();
+    return rt == null ? 0 : rt.memory().runningCount();
+  }
+
+  /**
+   * Run in place of an ask for a collection of the whole heap, when set. A test seam: always null
+   * in production; it exists only so tests can give the figure such an ask would bring.
+   */
+  static volatile Runnable memoryCollect;
+
   /** How many whole-heap collections the memory watch asked for, 0 when no engine is (for tests). */
   static long memoryChecks() {
     Scripting rt = SCRIPTING.current();
@@ -1871,7 +1886,21 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       return MAX > 0 && MAX != Long.MAX_VALUE && used() > part * MAX;
     }
 
+    /** A figure a test sets in place of the collectors' own ({@link #given}). */
+    record Figure(long used, boolean whole, long count) {}
+
+    /**
+     * The figures the memory watch sees, in place of the collectors', when set. A test seam: always
+     * null in production (one volatile read per figure); it exists only so tests can set the heap's
+     * figures and show each rule of the watch without depending on when the JVM collects.
+     */
+    static volatile Figure given;
+
     static long used() {
+      Figure f = given;
+      if (f != null) {
+        return f.used();
+      }
       long count = 0;
       for (var c : COLLECTORS) {
         count += Math.max(0, c.getCollectionCount());
@@ -1909,12 +1938,20 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      * generation holds that is no longer used, until the old generation is collected.
      */
     static boolean whole() {
+      Figure f = given;
+      if (f != null) {
+        return f.whole();
+      }
       used();
       return whole;
     }
 
     /** How many collections there have been, as of the latest figure. */
     static long count() {
+      Figure f = given;
+      if (f != null) {
+        return f.count();
+      }
       used();
       return collections;
     }
@@ -2081,6 +2118,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           }
         }
       }
+    }
+
+    /** How many scripts it watches now (for tests). */
+    int runningCount() {
+      return running.size();
     }
 
     /** Whether its looks are scheduled now (for tests). */
@@ -2298,7 +2340,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      */
     private void collect() {
       long before = HeapAfterCollection.count();
-      System.gc();
+      Runnable instead = memoryCollect;
+      if (instead != null) {
+        instead.run();
+      } else {
+        System.gc();
+      }
       checks.incrementAndGet();
       if (HeapAfterCollection.count() == before) {
         askIgnored = true;

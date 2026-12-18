@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.modcron.node.Message;
 import com.modcron.testing.NodeHarness;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -46,6 +47,51 @@ class JsFunctionMemoryWatchTest {
       JsFunction.memoryBound = before;
       JsFunction.memoryGrowth = growth;
     };
+  }
+
+  static final long MAX = Runtime.getRuntime().maxMemory();
+
+  /** The memory watch sees this figure after a collection from now on (until {@link #real}). */
+  static void figure(double partOfMax, boolean whole, long count) {
+    JsFunction.HeapAfterCollection.given =
+        new JsFunction.HeapAfterCollection.Figure((long) (partOfMax * MAX), whole, count);
+  }
+
+  /** The collectors' own figures again, and the watch's settings as they were. */
+  static Runnable keep() {
+    double bound = JsFunction.memoryBound;
+    double growth = JsFunction.memoryGrowth;
+    long check = JsFunction.memoryCheckNanos;
+    double checkGrowth = JsFunction.memoryCheckGrowth;
+    return () -> {
+      JsFunction.HeapAfterCollection.given = null;
+      JsFunction.memoryCollect = null;
+      JsFunction.memoryReleasing = null;
+      JsFunction.memoryBound = bound;
+      JsFunction.memoryGrowth = growth;
+      JsFunction.memoryCheckNanos = check;
+      JsFunction.memoryCheckGrowth = checkGrowth;
+    };
+  }
+
+  /** Waits until the watch watches {@code n} scripts. */
+  static void watching(int n) {
+    long end = System.nanoTime() + SOON.toNanos();
+    while (JsFunction.memoryRunning() != n && System.nanoTime() < end) Thread.onSpinWait();
+    assertThat(JsFunction.memoryRunning()).as("scripts watched").isEqualTo(n);
+  }
+
+  /** Waits until the watch has ended {@code n} scripts in all. */
+  static void endedInAll(long n) {
+    long end = System.nanoTime() + SOON.toNanos();
+    while (JsFunction.memoryEnded() < n && System.nanoTime() < end) Thread.onSpinWait();
+    assertThat(JsFunction.memoryEnded()).isEqualTo(n);
+  }
+
+  static final String LOOP = "if (!message.payload.loop) { message.payload.ok = true; return message; } for (;;) {} return message;";
+
+  static Message loop(NodeHarness h) {
+    return h.message("{}").withPayload(Json.MAPPER.createObjectNode().put("loop", true));
   }
 
   @Test
@@ -89,15 +135,17 @@ class JsFunctionMemoryWatchTest {
       h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
       assertThat(h.next("out", SOON).payload().path("ok").asBoolean()).isTrue(); // a realm, warm
       long ended = JsFunction.memoryEnded();
-      double before = JsFunction.memoryBound;
-      System.gc(); // a figure after a collection to compare
+      Runnable restore = keep();
+      // the heap held half its largest size when the script began, and still does: past the bound
+      // (nothing), and far more than a fifth, but none of it grown by the script
+      figure(0.5, true, 1);
       JsFunction.memoryBound = 0;
       Message err;
       try {
         h.send(grow(h));
         err = h.next("error", SOON);
       } finally {
-        JsFunction.memoryBound = before;
+        restore.run();
       }
       assertThat(err.error().what()).isEqualTo("The script ran longer than the time limit of 2000 ms");
       assertThat(JsFunction.memoryEnded()).isEqualTo(ended);
@@ -173,6 +221,111 @@ class JsFunctionMemoryWatchTest {
     assertThat(JsFunction.MemoryWatch.askNow(second / 10, 0, max)).isFalse();
     assertThat(JsFunction.MemoryWatch.askNow(second / 10, part - 1, max)).isFalse();
     assertThat(JsFunction.MemoryWatch.askNow(second / 10, part, max)).isTrue();
+  }
+
+  /**
+   * While a stopped script is not yet let go of, what it held still counts in the heap's figure, so
+   * a script that was running before that stop is not stopped on its growth; one begun after it is.
+   * (Figures given: A grows the heap by 12%, B begins at +5%; A is stopped and held back; C begins
+   * and grows it by 11% more: B, at +18% since it began, is still not stopped.)
+   */
+  @Test
+  void aScriptRunningBeforeAStopIsNotStoppedOnGrowthWhileTheStoppedOneIsNotYetLetGoOf() throws Exception {
+    var hold = new java.util.concurrent.CountDownLatch(1);
+    var holding = new java.util.concurrent.CountDownLatch(1);
+    Runnable restore = keep();
+    try (NodeHarness h =
+        NodeHarness.of(JsFunction.class)
+            .config(Map.of("code", LOOP, "timeoutMillis", 5_000))
+            .workers(3)
+            .start()) {
+      for (int i = 0; i < 3; i++) h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
+      for (int i = 0; i < 3; i++) assertThat(h.next("out", SOON).payload().path("ok").asBoolean()).isTrue();
+      long ended = JsFunction.memoryEnded();
+      var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+      JsFunction.memoryReleasing =
+          () -> {
+            if (!first.getAndSet(false)) return;
+            holding.countDown();
+            try {
+              hold.await(60, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          };
+      JsFunction.memoryBound = 0;
+      JsFunction.memoryGrowth = 0.10;
+      figure(0.30, true, 1);
+      h.send(loop(h)); // A
+      watching(1);
+      figure(0.35, true, 2);
+      h.send(loop(h)); // B, begun at +5%
+      watching(2);
+      figure(0.42, true, 3); // A +12%: stopped; B +7%: not
+      assertThat(holding.await(30, java.util.concurrent.TimeUnit.SECONDS)).as("A stopped").isTrue();
+      endedInAll(ended + 1);
+      h.send(loop(h)); // C, begun after the stop
+      watching(2);
+      figure(0.53, true, 4); // C +11%: stopped; B +18% since it began, but A is not let go of yet
+      Message c = h.next("error", SOON);
+      assertThat(c.error().what()).startsWith("The script was stopped because the server");
+      Thread.sleep(300); // looks every 5 ms
+      assertThat(JsFunction.memoryEnded()).as("A and C, not B").isEqualTo(ended + 2);
+      restore.run(); // the real figures again, before A is let go of
+      hold.countDown();
+      // A's words, and B ends at its own time limit
+      List<String> words = new java.util.ArrayList<>();
+      for (int i = 0; i < 2; i++) words.add(h.next("error", SOON).error().what());
+      assertThat(words)
+          .anySatisfy(w -> assertThat(w).startsWith("The script was stopped because the server"))
+          .contains("The script ran longer than the time limit of 5000 ms");
+    } finally {
+      restore.run();
+      hold.countDown();
+    }
+  }
+
+  /**
+   * After a collection of the young generation alone, the watch asks for one of the whole heap at
+   * most once a second; sooner when the young figure has grown by part of the heap since the last
+   * ask (figures given; a second made an hour here).
+   */
+  @Test
+  void aYoungFigureThatGrewFastMakesTheWatchAskForTheWholeHeapSooner() throws Exception {
+    Runnable restore = keep();
+    try (NodeHarness h =
+        NodeHarness.of(JsFunction.class)
+            .config(Map.of("code", LOOP, "timeoutMillis", 10_000))
+            .start()) {
+      h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
+      assertThat(h.next("out", SOON).payload().path("ok").asBoolean()).isTrue();
+      var count = new java.util.concurrent.atomic.AtomicLong(1);
+      var at = new java.util.concurrent.atomic.AtomicReference<Double>(0.30);
+      // an ask gives a whole-heap figure of the same size
+      JsFunction.memoryCollect = () -> figure(at.get(), true, count.incrementAndGet());
+      JsFunction.memoryBound = 0;
+      JsFunction.memoryGrowth = 1.0; // nothing is stopped
+      JsFunction.memoryCheckNanos = 3_600_000_000_000L;
+      JsFunction.memoryCheckGrowth = 0.05;
+      long asked = JsFunction.memoryChecks();
+      figure(0.30, false, count.incrementAndGet());
+      h.send(loop(h));
+      watching(1);
+      long end = System.nanoTime() + SOON.toNanos();
+      while (JsFunction.memoryChecks() < asked + 1 && System.nanoTime() < end) Thread.onSpinWait();
+      assertThat(JsFunction.memoryChecks()).as("the first ask").isEqualTo(asked + 1);
+      at.set(0.33);
+      figure(0.33, false, count.incrementAndGet()); // +3%: within the hour, no ask
+      Thread.sleep(300);
+      assertThat(JsFunction.memoryChecks()).as("grown 3%").isEqualTo(asked + 1);
+      at.set(0.36);
+      figure(0.36, false, count.incrementAndGet()); // +6% since the last ask: ask now
+      end = System.nanoTime() + SOON.toNanos();
+      while (JsFunction.memoryChecks() < asked + 2 && System.nanoTime() < end) Thread.onSpinWait();
+      assertThat(JsFunction.memoryChecks()).as("grown 6%").isEqualTo(asked + 2);
+    } finally {
+      restore.run();
+    }
   }
 
   @Test
