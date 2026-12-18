@@ -72,10 +72,12 @@ carried the key is left out of the message, so callers' keys are not in the mess
   it is forgotten. One store can guard many endpoints.
 - **When the store cannot be read**: callers get 503 with `Retry-After`, and the node raises its alarm until a read
   works again. Nobody is let in unchecked.
-- **What has been tried**: the key is checked once the request has arrived, so a caller's body is read (within HTTP
-  In's own size limit) before an unknown caller is refused; at a 128 MB heap, two 8 MB bodies at once from unknown
-  callers are refused and the server stays up. Not tried: a store holding more than a few keys, and a caller trying
-  many wrong keys in a row (nothing limits the tries: limit them before the request reaches the node, for example in a reverse proxy, if that matters).
+- **What has been tried**: on a server with Node API 0.19 the key is checked on the request's head, so an unknown
+  caller is refused before its body is read (on an older host, once the request has arrived, within HTTP In's own size
+  limit); at a 128 MB heap, two 8 MB bodies at once from unknown callers are refused and the server stays up. The draft
+  check warns when the store of caller keys is missing or empty. Not tried: a store holding more than a few keys, and a
+  caller trying many wrong keys in a row (nothing limits the tries: limit them before the request reaches the node, for
+  example in a reverse proxy, if that matters).
 
 Example: [docs/examples/callers-need-a-key.json](docs/examples/callers-need-a-key.json), a flow bundle (import it
 into a namespace). `GET /orders` lets in callers whose `x-api-key` is in the store `callers` and answers with their
