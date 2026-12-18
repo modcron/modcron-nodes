@@ -57,6 +57,28 @@ The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
 
 Each node type describes itself (description, and help on every field) through the Node API annotations; the UI's Form and Help tabs are generated from them, and the description says what goes to the error output.
 
+## HTTP In and HTTP Stream In: callers need a key
+
+Turn on **Callers need a key** to let in only callers that send a caller key the **Store of caller keys** holds: the
+key is the key of a record there, kept as it is. Anyone else is answered 401 by the node and nothing goes into the flow.
+The record's value (any JSON: a name, a plan, limits) is on the message as `payload.caller`, and the header that
+carried the key is left out of the message, so callers' keys are not in the message log.
+
+- **Key sent in**: `x-api-key` (the default), `Authorization: Bearer` (refusals carry `WWW-Authenticate: Bearer`), or
+  a header of your own. A key longer than 256 characters counts as unknown.
+- **Adding a caller**: put a record in the store, in Settings › Stores or from a flow (Store Put, or a JS Function's
+  `store('callers').put(key, value)`); Store Delete removes one. Every request is looked up in the store, nothing is
+  cached: a deleted key is refused from the next request, and a record with a forget after time stops working when
+  it is forgotten. One store can guard many endpoints.
+- **When the store cannot be read**: callers get 503 with `Retry-After`, and the node raises its alarm until a read
+  works again. Nobody is let in unchecked.
+
+Example: [docs/examples/callers-need-a-key.json](docs/examples/callers-need-a-key.json), a flow bundle (import it
+into a namespace). `GET /orders` lets in callers whose `x-api-key` is in the store `callers` and answers with their
+name and plan; `POST /callers` adds a caller (`{"key": "…", "name": "Shop", "plan": "gold"}`, a key of 24 to 256
+characters, such as one made with `openssl rand -hex 24`) for callers whose bearer key is in the store `admins`. Add
+the first admin by hand in Settings › Stores: a record in `admins` whose key is the admin's key.
+
 ## JS Function: stores
 
 A **store** is a named set of records, each a text key and a JSON value, kept on disk by the server and shared by every flow that uses it. One value or a little state per node or flow (a flag, a timestamp) belongs in context; a collection of records looked up by key belongs in a store.

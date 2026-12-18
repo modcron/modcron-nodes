@@ -1,0 +1,185 @@
+{
+  "modcron": "flow/1",
+  "from": "draft",
+  "version": null,
+  "namespace": {
+    "id": "shop-api",
+    "name": "shop-api"
+  },
+  "flow": {
+    "id": "callers-need-a-key",
+    "name": "Callers need a key",
+    "description": "GET /orders lets in only callers whose x-api-key is a record of the store 'callers'; the record's value is on payload.caller. POST /callers adds a caller, for callers with a key in the store 'admins' (sent as Authorization: Bearer). Add the first admin by hand in Settings › Stores.",
+    "nodes": [
+      {
+        "id": "ck-orders",
+        "inboxId": null,
+        "name": "GET /orders",
+        "type": "http-in",
+        "config": {
+          "path": "/orders",
+          "method": "GET",
+          "reply": "connector",
+          "callersNeedKey": true,
+          "keySentIn": "x-api-key",
+          "keyStore": "callers"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "ck-answer",
+        "inboxId": "ck-answer-in",
+        "name": "Answer the caller",
+        "type": "js-function",
+        "config": {
+          "code": "// The caller was let in by its key: payload.caller is the value of its record in the store 'callers'.\nconst caller = message.payload.caller;\nmessage.payload = { hello: caller.name, plan: caller.plan };\nreturn message;"
+        },
+        "position": {
+          "x": 300,
+          "y": 0
+        }
+      },
+      {
+        "id": "ck-callers",
+        "inboxId": null,
+        "name": "POST /callers",
+        "type": "http-in",
+        "config": {
+          "path": "/callers",
+          "method": "POST",
+          "reply": "connector",
+          "callersNeedKey": true,
+          "keySentIn": "Authorization: Bearer",
+          "keyStore": "admins",
+          "answerStatus": "{{payload.status}}"
+        },
+        "position": {
+          "x": 0,
+          "y": 200
+        }
+      },
+      {
+        "id": "ck-add",
+        "inboxId": "ck-add-in",
+        "name": "Add the caller",
+        "type": "js-function",
+        "config": {
+          "code": "// Adds a caller: the body is {\"key\": \"...\", \"name\": \"...\", \"plan\": \"...\"}.\n// The key is the caller's key as it is: make it long and random (for example: openssl rand -hex 24).\nconst body = message.payload.body || {};\nif (typeof body.key !== 'string' || body.key.length < 24 || body.key.length > 256) {\n  message.payload = { status: 400, error: 'Send a key of 24 to 256 characters.' };\n  return message;\n}\nstore('callers').put(body.key, { name: String(body.name || 'caller'), plan: String(body.plan || 'free') });\nmessage.payload = { status: 200, added: String(body.name || 'caller') };\nreturn message;",
+          "stores": [
+            "callers"
+          ]
+        },
+        "position": {
+          "x": 300,
+          "y": 200
+        }
+      }
+    ],
+    "connections": [
+      {
+        "id": "ck-c1",
+        "from": {
+          "nodeId": "ck-orders",
+          "output": "out"
+        },
+        "to": {
+          "nodeId": "ck-answer",
+          "inboxId": "ck-answer-in"
+        }
+      },
+      {
+        "id": "ck-c2",
+        "from": {
+          "nodeId": "ck-callers",
+          "output": "out"
+        },
+        "to": {
+          "nodeId": "ck-add",
+          "inboxId": "ck-add-in"
+        }
+      }
+    ],
+    "replyConnections": [
+      {
+        "id": "ck-r1",
+        "from": {
+          "nodeId": "ck-answer",
+          "output": "out"
+        },
+        "to": {
+          "nodeId": "ck-orders",
+          "input": "reply"
+        }
+      },
+      {
+        "id": "ck-r2",
+        "from": {
+          "nodeId": "ck-add",
+          "output": "out"
+        },
+        "to": {
+          "nodeId": "ck-callers",
+          "input": "reply"
+        }
+      }
+    ]
+  },
+  "needs": {
+    "nodeTypes": [
+      {
+        "type": "http-in",
+        "plugin": {
+          "file": "modcron-nodes-standard.jar",
+          "id": "modcron-nodes-standard",
+          "version": "0.15.0",
+          "repository": "modcron/modcron-nodes"
+        },
+        "installed": true
+      },
+      {
+        "type": "js-function",
+        "plugin": {
+          "file": "modcron-nodes-standard.jar",
+          "id": "modcron-nodes-standard",
+          "version": "0.15.0",
+          "repository": "modcron/modcron-nodes"
+        },
+        "installed": true
+      }
+    ],
+    "services": [],
+    "secrets": [],
+    "variables": [],
+    "outside": [],
+    "stores": [
+      {
+        "store": "admins",
+        "server": false,
+        "nodeIds": [
+          "ck-callers"
+        ]
+      },
+      {
+        "store": "callers",
+        "server": false,
+        "nodeIds": [
+          "ck-add",
+          "ck-orders"
+        ]
+      }
+    ]
+  },
+  "notIncluded": [
+    "secret values",
+    "services' secret fields",
+    "sign-ins (tokens)",
+    "secrets that nodes and services made themselves",
+    "context",
+    "messages",
+    "plugin jars",
+    "plugin data"
+  ]
+}
