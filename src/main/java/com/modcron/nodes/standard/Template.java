@@ -44,9 +44,17 @@ import tools.jackson.databind.ObjectReader;
         `{"a":1}`);
         - `\\{{` writes `{{` itself;
         - a path that is not in the message, or holds null, is inserted as nothing, without a \
-        warning: check the result with Simulate.
+        warning: check the result with Simulate;
+        - `{{vars.name}}` inserts a variable of the node's namespace (set in Settings › Variables): values a \
+        namespace keeps in one place, such as a base address or a room name, read-only, those \
+        of this node's namespace as deployed, never secret (an API key goes in a secret). One that is not set inserts nothing; the check \
+        warns before deploy and the node's log says so.
 
         Example: Text 'Hello {{payload.name}}, your order of {{payload.items}} is on its way.'
+
+        Example with a variable: Text 'Order {{payload.id}}: \
+        {{vars.shopUrl}}/orders/{{payload.id}}' gives a link that follows the namespace's \
+        `shopUrl`, changed in one place for every node that uses it.
 
         With Result JSON: Template (Result JSON, Text `{"order": {{payload.id}}, "items": \
         {{payload.items}}}`) then HTTP Request with Body `{{payload}}` sends that JSON.

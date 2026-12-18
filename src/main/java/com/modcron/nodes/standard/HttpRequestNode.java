@@ -59,7 +59,9 @@ import tools.jackson.databind.node.ObjectNode;
         `%20`, and `/ ? & = #` are encoded);
         - `{{{path}}}` inserts the value raw;
         - a URL that is only `{{path}}` is inserted as it is;
-        - `{{path}}` in the host or port is an error (use `{{{path}}}`).
+        - `{{path}}` in the host or port is an error (use `{{{path}}}`), except a \
+        variable: `{{vars.baseUrl}}/orders/{{payload.id}}` inserts the base address as it is, \
+        the namespace's own setting, changed in one place (Settings › Variables).
 
         A method that is not GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS is refused in words on\
          the error output. GET and HEAD have no body.
@@ -173,7 +175,8 @@ public class HttpRequestNode
                   inserted as it is.
 
                   {{{path}}} inserts the value raw, for a host, a base URL or a piece that is \
-                  already encoded. {{path}} in the host or port is refused: use {{{path}}}.""")
+                  already encoded. {{path}} in the host or port is refused: use {{{path}}}; a \
+                  variable there goes in as it is: {{vars.baseUrl}}/orders/{{payload.id}}.""")
           String url,
       @Field(
               label = "Headers",
