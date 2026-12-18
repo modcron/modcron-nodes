@@ -276,8 +276,8 @@ public final class TransformSmallHeapMain {
       if (err != null) return "refused: " + err.error().what();
     }
     List<String> log = h.log();
-    String refusal = log.stream().filter(l -> l.startsWith("Error: ")).findFirst().orElse(null);
-    if (refusal != null) return "refused (in the node log): " + refusal.substring("Error: ".length());
+    String refusal = RefusalInLog.of(log);
+    if (refusal != null) return "refused (in the node log): " + refusal;
     return "refused: nothing came out within 90 s; the node log: " + log;
   }
 

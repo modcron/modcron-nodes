@@ -123,10 +123,10 @@ public final class CompressSmallHeapMain {
     // its large attachment) to the error output either, so it said so in the node log only
     // ("Unhandled error: refused: ..."): the refusal is in words there.
     List<String> log = h.log();
-    String refusal = log.stream().filter(l -> l.startsWith("Error: ")).findFirst().orElse(null);
+    String refusal = RefusalInLog.of(log);
     if (refusal != null && log.stream().anyMatch(l -> l.startsWith("Unhandled error")))
       return "refused (said in the node log; the error output had no room for the message): "
-          + refusal.substring("Error: ".length());
+          + refusal;
     // what everything was waiting on, for the run that shows it
     StringBuilder why = new StringBuilder("refused: nothing came out within 90 s; the node log: ").append(h.log());
     Runtime rt = Runtime.getRuntime();
