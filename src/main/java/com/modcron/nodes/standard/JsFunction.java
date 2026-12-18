@@ -142,8 +142,8 @@ import tools.jackson.databind.node.ObjectNode;
         The second is a script that keeps growing while other work already holds 60% or more of \
         the memory: the server can run out of memory before the script has taken a fifth of \
         it, and then exits. The third is several scripts that keep growing at the same time on \
-        a small server: now and then the server runs out of memory before what they held has \
-        come free, and then exits.
+        a small server, at a raised time limit: now and then the server runs out of memory \
+        before they are stopped, and then exits.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \

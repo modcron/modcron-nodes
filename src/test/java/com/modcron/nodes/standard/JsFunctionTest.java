@@ -578,9 +578,9 @@ class JsFunctionTest {
         .contains("The second is a script that keeps growing while other work already holds 60% or more"
             + " of the memory: the server can run out of memory before the script has taken a fifth of"
             + " it, and then exits.")
-        .contains("The third is several scripts that keep growing at the same time on a small server:"
-            + " now and then the server runs out of memory before what they held has come free, and"
-            + " then exits.")
+        .contains("The third is several scripts that keep growing at the same time on a small server, at"
+            + " a raised time limit: now and then the server runs out of memory before they are stopped,"
+            + " and then exits.")
         .contains("the array's growth asks for more than the server has free; the server then exits.")
         .contains(
             "A server that runs out of memory exits, stopping every flow, and starts again only if"
