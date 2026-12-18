@@ -415,7 +415,7 @@ final class StreamInRig implements AutoCloseable {
           .pipe("send", "stream", "h", "reply");
     }
     return node("h", "http-stream-in", in)
-        .node("send", "http-request", Map.of("url", up + upPath, "method", "POST"))
+        .node("send", "http-request", with(request, "url", up + upPath, "method", "POST"))
         .node("say", "stream", Map.of("contentFrom", "payload-text", "textPath", "payload.body"))
         .sink("done")
         .sink("error")

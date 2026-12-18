@@ -13,11 +13,12 @@ import org.junit.jupiter.api.Test;
 /**
  * HTTP Request and DNS never wait on the JVM's common pool: on a server of two CPUs that pool has a
  * single worker, and anything else in the JVM (another plugin, a library) may keep it busy. With
- * that worker kept busy, a peer that starts no answer still ends in the same words at the limit, a
- * stop while a peer is slow to start its answer does not wait for it, a DNS lookup gets its answer,
- * a name server that never answers ends in words at the limit, and the resolver is given back when
- * the node stops. Each case runs in a JVM of its own ({@link ParkedPoolMain}) of 128 MB with the
- * image's collector.
+ * that worker kept busy, an answer as a stream, a body from the stream input and both together
+ * still arrive within the Time limit, a peer that starts no answer still ends in the same words at
+ * the limit, and a stop while a peer is slow to start its answer still ends at once; a DNS lookup
+ * gets its answer, a name server that never answers ends in words at the limit, and the resolver is
+ * given back when the node stops. Each case runs
+ * in a JVM of its own ({@link ParkedPoolMain}) of 128 MB with the image's collector.
  */
 class ParkedPoolTest {
   static String run(String mode) throws Exception {
@@ -55,6 +56,27 @@ class ParkedPoolTest {
     Matcher m = Pattern.compile(Pattern.quote(words) + " (\\d+) ms").matcher(line);
     assertThat(m.find()).as(line).isTrue();
     return Long.parseLong(m.group(1));
+  }
+
+  @Test
+  void anAnswerAsAStreamArrives() throws Exception {
+    String line = run("stream-answer");
+    assertThat(line).as(line).startsWith("answered 200 " + (1 << 20) + " in ").doesNotContain("error:");
+    assertThat(after(line, "in")).as(line).isLessThan(5_000); // the Time limit
+  }
+
+  @Test
+  void aBodyFromTheStreamInputArrivesAndItsAnswerComesBack() throws Exception {
+    String line = run("stream-body");
+    assertThat(line).as(line).startsWith("answered 200 whole in ").doesNotContain("error:");
+    assertThat(after(line, "in")).as(line).isLessThan(5_000);
+  }
+
+  @Test
+  void aBodyFromTheStreamInputWithTheAnswerAsAStreamArrives() throws Exception {
+    String line = run("stream-body-stream");
+    assertThat(line).as(line).startsWith("answered 200 whole in ").doesNotContain("error:");
+    assertThat(after(line, "in")).as(line).isLessThan(5_000);
   }
 
   @Test

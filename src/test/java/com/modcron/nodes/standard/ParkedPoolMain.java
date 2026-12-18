@@ -15,14 +15,16 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * HTTP Request and DNS on a real engine in a JVM of its own, run by {@link ParkedPoolTest}: started
- * with two CPUs, so the JVM's common pool has a single worker, and that worker is kept busy (as a
+ * HTTP Request and DNS on a real engine in a JVM of its own, run by {@link ParkedPoolTest}: started with
+ * two CPUs, so the JVM's common pool has a single worker, and that worker is kept busy (as a
  * library of another plugin may keep it) before the flow is deployed. Prints one line: {@code
- * error …}, {@code stopped …}, {@code answered …} or {@code failed …}. Modes: {@code no-start} (a
- * peer that starts no answer within the Time limit), {@code stop} (the node stopped while a peer
- * is slow to start its answer), {@code dns} (a lookup at a name server of this test, then the node
- * stopped: the resolver is given back) and {@code dns-silent} (a name server that never answers).
- * A second argument {@code free} leaves the common pool alone.
+ * answered …}, {@code error …}, {@code stopped …} or {@code failed …}. Modes: {@code
+ * stream-answer} (Answer as stream), {@code stream-body} (the body from the stream input, the
+ * answer as a message), {@code stream-body-stream} (both), {@code no-start} (a peer that starts
+ * no answer within the Time limit), {@code stop} (the node stopped while a peer is slow to start
+ * its answer), {@code dns} (a lookup at a name server of this test, then the node stopped: the
+ * resolver is given back) and {@code dns-silent} (a name server that never answers). A second
+ * argument {@code free} leaves the common pool alone.
  */
 public final class ParkedPoolMain {
   private ParkedPoolMain() {}
@@ -59,6 +61,9 @@ public final class ParkedPoolMain {
     try (StreamInRig rig = new StreamInRig(null, null)) {
       System.out.println(
           switch (mode) {
+            case "stream-answer" -> streamAnswer(rig);
+            case "stream-body" -> streamBody(rig, false);
+            case "stream-body-stream" -> streamBody(rig, true);
             case "no-start" -> noStart(rig);
             case "stop" -> stop(rig);
             default -> "failed: no mode " + mode;
@@ -84,6 +89,32 @@ public final class ParkedPoolMain {
               });
     }
     return parked.await(5, TimeUnit.SECONDS);
+  }
+
+  static String streamAnswer(StreamInRig rig) throws Exception {
+    rig.proxy(Map.of(), Map.of("timeoutSeconds", 5)).deploy();
+    long t0 = System.nanoTime();
+    HttpResponse<InputStream> r = get(rig, "/sized");
+    String[] got = StreamInRig.readAll(r.body());
+    return outcome("answered " + r.statusCode() + " " + got[0], t0);
+  }
+
+  static String streamBody(StreamInRig rig, boolean asStream) throws Exception {
+    rig.proxiedUpload("/sink", Map.of(), asStream, Map.of("timeoutSeconds", 5)).deploy();
+    long n = 1 << 20;
+    long t0 = System.nanoTime();
+    var r =
+        rig.client.send(
+            HttpRequest.newBuilder(URI.create(rig.listener.base() + "/up"))
+                .POST(
+                    HttpRequest.BodyPublishers.fromPublisher(
+                        HttpRequest.BodyPublishers.ofInputStream(() -> StreamInRig.randomBytes(n)), n))
+                .header("Content-Type", "application/octet-stream")
+                .timeout(CALLER_WAIT)
+                .build(),
+            HttpResponse.BodyHandlers.ofString());
+    boolean whole = r.body().equals("{\"bytes\":" + n + ",\"sha\":\"" + StreamInRig.randomSha(n) + "\"}");
+    return outcome("answered " + r.statusCode() + " " + (whole ? "whole" : r.body()), t0);
   }
 
   static String noStart(StreamInRig rig) throws Exception {
@@ -208,5 +239,12 @@ public final class ParkedPoolMain {
             .timeout(CALLER_WAIT)
             .build(),
         HttpResponse.BodyHandlers.ofInputStream());
+  }
+
+  /** The line, with the time taken; or what the error output said, if it said something. */
+  static String outcome(String line, long t0) {
+    long took = (System.nanoTime() - t0) / 1_000_000;
+    Message error = FilePagesFlowTest.Sink.of("error").poll();
+    return line + " in " + took + " ms" + (error == null ? "" : "; error: " + error.error().what());
   }
 }
