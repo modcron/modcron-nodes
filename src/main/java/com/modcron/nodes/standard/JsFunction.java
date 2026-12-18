@@ -2655,7 +2655,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         throw new NodeError("Syntax error in the script: " + e.getMessage(), e);
       }
       if (e.isGuestException()) {
-        throw new NodeError("The script failed: " + Why.of(e), e);
+        // the plain name "Error" says nothing: a throw new Error('x') reads "x"; any other name stays
+        String why = Why.of(e);
+        if (why.startsWith("Error: ")) why = why.substring("Error: ".length());
+        // an Error with no message is only its name: nothing follows the colon
+        throw new NodeError(why.equals("Error") ? "The script failed." : "The script failed: " + why, e);
       }
       throw new NodeError("The script could not run: " + Why.of(e), e);
     } catch (IllegalStateException e) {

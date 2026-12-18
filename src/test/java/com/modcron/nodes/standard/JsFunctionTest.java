@@ -195,6 +195,19 @@ class JsFunctionTest {
     assertThatThrownBy(() -> run("throw new Error('boom');", "{}"))
         .isInstanceOf(NodeError.class)
         .hasMessageContaining("boom");
+    // the plain name "Error" is left out; every other name stays
+    assertThatThrownBy(() -> run("throw new Error('Order 1042 has no customer');", "{}"))
+        .isInstanceOf(NodeError.class)
+        .hasMessage("The script failed: Order 1042 has no customer");
+    assertThatThrownBy(() -> run("throw new TypeError('Order 1042 has no customer');", "{}"))
+        .isInstanceOf(NodeError.class)
+        .hasMessage("The script failed: TypeError: Order 1042 has no customer");
+    assertThatThrownBy(() -> run("throw new Error();", "{}"))
+        .isInstanceOf(NodeError.class)
+        .hasMessage("The script failed.");
+    assertThatThrownBy(() -> run("throw new RangeError('too far');", "{}"))
+        .isInstanceOf(NodeError.class)
+        .hasMessage("The script failed: RangeError: too far");
     assertThatThrownBy(() -> run("return 5;", "{}")).isInstanceOf(NodeError.class);
     assertThatThrownBy(() -> run("return {foo: 1};", "{}")).isInstanceOf(NodeError.class);
     assertThatThrownBy(() -> run("return [[1]];", "{}")).isInstanceOf(NodeError.class);
