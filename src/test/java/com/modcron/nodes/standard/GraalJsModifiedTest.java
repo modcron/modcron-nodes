@@ -162,4 +162,19 @@ class GraalJsModifiedTest {
     assertThat(out.emissions().getFirst().message().payload().path("n").asInt()).isEqualTo(2000000);
     assertThat(refusals[0]).as("refused once, then given after the collection").isEqualTo(1);
   }
+
+  /**
+   * Not asked for: transfer of an ArrayBuffer to a larger length makes its new bytes in a GraalJS
+   * class the plugin does not modify (ArrayBufferPrototypeBuiltins), so on a tiny working memory it
+   * is made, not refused. The help names it among the cases not caught; if it is ever asked for,
+   * this test fails and the help must change with it.
+   */
+  @Test
+  void aTransferToALargerLengthIsNotAskedFor() {
+    var m =
+        result(
+            "const b = new ArrayBuffer(1000).transfer(16 << 20);"
+                + " message.payload = {n: b.byteLength}; return message;");
+    assertThat(m.path("n").asInt()).isEqualTo(16 << 20);
+  }
 }

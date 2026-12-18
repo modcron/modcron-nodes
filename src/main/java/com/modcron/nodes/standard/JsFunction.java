@@ -140,8 +140,9 @@ import tools.jackson.databind.node.ObjectNode;
         it has, the scripts that were already running are not stopped on its account; after 200 \
         milliseconds they are judged again. Four cases are not caught yet. One is a script that \
         keeps many typed arrays or ArrayBuffers of a few MB each: each is asked for alone (see \
-        Big arrays and buffers), so together they can still run a small server out of memory, and it then \
-        exits. The second is one very large text made in one step (`'x'.repeat(n)`, `join` of a \
+        Big arrays and buffers), so together they can still run a small server out of memory, and \
+        it then exits; so can `transfer` of an ArrayBuffer to a larger length, which is not asked \
+        for. The second is one very large text made in one step (`'x'.repeat(n)`, `join` of a \
         long list, a long text doubled): the server can run out of memory and exit. The third \
         is a script that keeps growing while other work already holds 60% or more of the \
         memory: the server can run out of memory before the script has taken a fifth of it, and \
@@ -153,8 +154,8 @@ import tools.jackson.databind.node.ObjectNode;
         array or ArrayBuffer of 1 MB or more, the node's working memory is asked first. When the \
         server cannot give that now, even after freeing what it can, the script ends with a \
         RangeError, its message goes to the error output in words, and the node takes the next \
-        message as usual. On the smallest server (128 MB) a node is given about 45 MB alone, so \
-        there a Float64Array of 120 MB, or more than about 5 million numbers pushed onto one \
+        message as usual. On the smallest server (128 MB) a node is given about 45 MB when its \
+        script runs alone, less while other scripts run at the same time, so there a Float64Array of 120 MB, or more than about 5 million numbers pushed onto one \
         array, are refused in words; a server with more memory makes them.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \

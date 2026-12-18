@@ -586,6 +586,8 @@ class JsFunctionTest {
         .contains("or a script makes a typed array or ArrayBuffer of 1 MB or more, the node's working"
             + " memory is asked first.")
         .contains("(see Big arrays and buffers)")
+        .contains("so can `transfer` of an ArrayBuffer to a larger length, which is not asked for.")
+        .contains("less while other scripts run at the same time")
         .doesNotContain("keeps pushing plain numbers onto one array")
         .contains(
             "A server that runs out of memory exits, stopping every flow, and starts again only if"
