@@ -200,7 +200,7 @@ final class CallerKeys {
         host,
         "The store of caller keys '"
             + s.store()
-            + "' cannot be read; callers are refused (503) until it can.",
+            + "' cannot be read; callers are refused (503) until it can be read.",
         "The store of caller keys '" + s.store() + "' cannot be read: " + why);
     return refused503();
   }
@@ -208,7 +208,7 @@ final class CallerKeys {
   /** No store chosen in a running configuration (the draft check refuses it): nobody is let in. */
   private static Outcome noStore(NodeHost<?> host, Alarm alarm) {
     alarm.raise(
-        host, "No store of caller keys is chosen; callers are refused (503) until one is.", null);
+        host, "No store of caller keys is chosen; callers are refused (503) until one is chosen.", null);
     return refused503();
   }
 

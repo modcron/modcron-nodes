@@ -166,7 +166,7 @@ class CallerKeysTest {
         assertThat(text(r)).isEqualTo(CallerKeys.UNREADABLE);
         assertThat(h.awaitAlarm().text())
             .as("one sentence in our words, whatever the store said")
-            .isEqualTo("The store of caller keys 'callers' cannot be read; callers are refused (503) until it can.");
+            .isEqualTo("The store of caller keys 'callers' cannot be read; callers are refused (503) until it can be read.");
         h.stopRefusingStore("callers");
         post(h, Map.of("x-api-key", "k-shop-1"));
         assertThat(h.next("out", SOON)).isNotNull();

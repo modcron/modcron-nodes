@@ -57,7 +57,7 @@ class CallerKeysGuardsTest {
     assertThat(new String(reply.answer.body(), StandardCharsets.UTF_8)).isEqualTo(CallerKeys.UNREADABLE);
     assertThat(host.alarms)
         .singleElement()
-        .isEqualTo("The store of caller keys 'callers' cannot be read; callers are refused (503) until it can.");
+        .isEqualTo("The store of caller keys 'callers' cannot be read; callers are refused (503) until it can be read.");
     assertThat(host.logLines)
         .as("the store's own words go to the node log only")
         .anySatisfy(l -> assertThat(l).startsWith("warn: ").contains("callers").contains("the disk went away"));
@@ -73,7 +73,7 @@ class CallerKeysGuardsTest {
     assertThat(reply.answer.status()).isEqualTo(503);
     assertThat(host.alarms)
         .singleElement()
-        .isEqualTo("No store of caller keys is chosen; callers are refused (503) until one is.");
+        .isEqualTo("No store of caller keys is chosen; callers are refused (503) until one is chosen.");
     assertThat(host.emitted).isEmpty();
   }
 
