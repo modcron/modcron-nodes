@@ -263,7 +263,8 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
       var preview =
           NetworkNodes.preview(
               Arrays.copyOf(bytes, Math.min(bytes.length, NetworkNodes.PREVIEW_BYTES)),
-              text ? TextDecoding.charset(c.encoding()) : java.nio.charset.StandardCharsets.UTF_8);
+              text ? TextDecoding.charset(c.encoding()) : java.nio.charset.StandardCharsets.UTF_8,
+              text ? NetworkNodes.secretAt(c.textPath()) : null);
       host.log()
           .info(
               "Stream"

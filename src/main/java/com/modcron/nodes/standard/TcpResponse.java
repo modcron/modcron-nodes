@@ -183,7 +183,9 @@ public class TcpResponse implements ProcessNode<TcpResponse.Config> {
     try {
       peer = host.network().peer(id);
     } catch (NotWhenSimulating e) {
-      var p = NetworkNodes.preview(data.bytes(), NetworkNodes.charset(c.encoding()));
+      var p =
+          NetworkNodes.preview(
+              data.bytes(), NetworkNodes.charset(c.encoding()), NetworkNodes.secretAt(c.send()));
       host.log()
           .info(
               NetworkNodes.wouldSend(

@@ -347,6 +347,12 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     long kib = c.outputLimit() == null ? DEFAULT_OUTPUT_KIB : c.outputLimit();
     if (kib < 1) throw new NodeError("Output limit must be at least 1 KB.");
     byte[] stdin = stdin(in, c);
+    String stdinSecret =
+        "payload-text".equals(c.stdinFrom()) ? NetworkNodes.secretAt(c.textPath()) : null;
+    if (stdinSecret != null) {
+      String v = in.secretValue(stdinSecret);
+      if (v != null && !v.isEmpty()) secrets.add(v); // blanked in the output quoted, as the others
+    }
 
     // The name is looked for in the folder first: a name that is not there is said so in words,
     // with the choices, and nothing is started.

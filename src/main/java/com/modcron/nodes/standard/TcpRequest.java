@@ -313,7 +313,7 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
       byte[] frame,
       String resultPath)
       throws NodeError {
-    var p = NetworkNodes.preview(frame, NetworkNodes.charset(c.encoding()));
+    var p = NetworkNodes.preview(frame, NetworkNodes.charset(c.encoding()), NetworkNodes.secretAt(c.send()));
     ObjectNode r = host.json().objectNode();
     r.put("simulated", true);
     r.put("target", NetworkNodes.target(c.host(), c.port()));

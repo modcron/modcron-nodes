@@ -621,6 +621,26 @@ final class NetworkNodes {
   /** What a simulated run says it would have sent: first {@link #PREVIEW_BYTES} bytes as text or hex. */
   record Preview(String as, String start, int bytes, boolean cut) {}
 
+  /**
+   * The secret a send or text path reads ({@code secrets.name}), or null. Its value is sent as it is,
+   * but never previewed: a preview cut short, escaped or in hex is not the value the engine blanks.
+   */
+  static String secretAt(String path) {
+    if (path == null || path.isBlank()) return null;
+    try {
+      com.modcron.node.Path p = com.modcron.node.Path.parse(path.strip());
+      return p.isSecret() ? p.secretName() : null;
+    } catch (IllegalArgumentException e) {
+      return null;
+    }
+  }
+
+  /** As {@link #preview(byte[], Charset)}, showing {@code ‹secret name›} when the bytes are a secret's. */
+  static Preview preview(byte[] sent, Charset cs, String secret) {
+    if (secret == null) return preview(sent, cs);
+    return new Preview("text", com.modcron.node.Path.shownSecret(secret), sent.length, false);
+  }
+
   static Preview preview(byte[] sent, Charset cs) {
     int n = Math.min(sent.length, PREVIEW_BYTES);
     boolean cut = n < sent.length;

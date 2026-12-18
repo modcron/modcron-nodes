@@ -223,7 +223,10 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
       result.put("mode", mode);
       result.put("size", content.length());
       result.put("written", 0);
-      result.put("contentStart", contentStart(content));
+      String secret =
+          "attachment".equals(c.contentFrom()) ? null : NetworkNodes.secretAt(c.textPath());
+      // a secret's value is never shown in part (a cut start is not the value the engine blanks)
+      result.put("contentStart", secret != null ? com.modcron.node.Path.shownSecret(secret) : contentStart(content));
       host.log()
           .info(
               "Simulated: would "

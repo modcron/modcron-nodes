@@ -232,7 +232,7 @@ public class TcpOut implements ProcessNode<TcpOut.Config> {
       try {
         link.get(true).write(frame); // looks for a close by the device first: nothing reads this connection
       } catch (NotWhenSimulating e) {
-        var p = NetworkNodes.preview(frame, NetworkNodes.charset(c.encoding()));
+        var p = NetworkNodes.preview(frame, NetworkNodes.charset(c.encoding()), NetworkNodes.secretAt(c.send()));
         host.log()
             .info(
                 NetworkNodes.wouldSend(

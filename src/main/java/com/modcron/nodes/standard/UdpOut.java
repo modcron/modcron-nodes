@@ -93,7 +93,7 @@ public class UdpOut implements ProcessNode<UdpOut.Config> {
     try {
       host.network().sendUdp(NetworkNodes.hostOf(c.host()), c.port(), bytes);
     } catch (NotWhenSimulating e) {
-      var p = NetworkNodes.preview(bytes, NetworkNodes.charset(c.encoding()));
+      var p = NetworkNodes.preview(bytes, NetworkNodes.charset(c.encoding()), NetworkNodes.secretAt(c.send()));
       host.log()
           .info(
               NetworkNodes.wouldSend(
