@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.DraftView;
+import com.modcron.node.HeadCheck;
+import com.modcron.node.HeadVerdict;
 import com.modcron.node.HttpReply;
 import com.modcron.node.HttpRequest;
 import com.modcron.node.NodeHost;
@@ -13,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.NullNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
@@ -92,6 +96,31 @@ final class CallerKeys {
     return found.isPresent()
         ? new Outcome(found.get(), null)
         : new Outcome(null, refusal(s, true));
+  }
+
+  /**
+   * The check of a request's head (Node API 0.19): the same check, asked by the server before the
+   * body is read, so a caller without a key never has its body taken in. A caller let in carries
+   * its record's value to the handler ({@link HttpRequest#carried}): one lookup per request.
+   */
+  static HeadCheck headCheck(NodeHost<?> host, Setting s, Alarm alarm) {
+    return head -> {
+      Outcome o = check(host, s, head, alarm);
+      if (!o.lets()) return HeadVerdict.refuse(o.refusal());
+      return HeadVerdict.letIn(o.caller() == null ? NullNode.getInstance() : o.caller());
+    };
+  }
+
+  /**
+   * Whether a request that reached the handler is let in: as its head check found ({@link
+   * HttpRequest#carried}), or checked here when the server did not ask (a server before Node API
+   * 0.19).
+   */
+  static Outcome admitted(NodeHost<?> host, Setting s, HttpRequest request, Alarm alarm) {
+    if (!s.on()) return new Outcome(null, null);
+    JsonNode found = request.carried();
+    if (found != null) return new Outcome(found.isNull() ? null : found, null);
+    return check(host, s, request, alarm);
   }
 
   /**
@@ -189,6 +218,34 @@ final class CallerKeys {
               "Key sent in is a header name (letters, digits and - only, such as x-api-key) or "
                   + BEARER
                   + "."));
+  }
+
+  /**
+   * The draft check's warning on the store itself: one that is missing or empty lets no caller in.
+   * Nothing is said when the server cannot tell (before Node API 0.19, or a store it cannot read now).
+   */
+  static void warnOnStore(Setting s, DraftView draft, List<Problem> problems) {
+    if (!s.on() || s.store() == null) return;
+    DraftView.StoreHolds holds;
+    try {
+      holds = draft.storeHolds(s.store());
+    } catch (RuntimeException | LinkageError e) {
+      return; // a server before Node API 0.19
+    }
+    if (holds == DraftView.StoreHolds.MISSING)
+      problems.add(
+          Problem.warning(
+              "keyStore",
+              "The store of caller keys "
+                  + s.store()
+                  + " is missing: every caller is refused until it holds their keys."));
+    else if (holds == DraftView.StoreHolds.EMPTY)
+      problems.add(
+          Problem.warning(
+              "keyStore",
+              "The store of caller keys "
+                  + s.store()
+                  + " is empty: every caller is refused until it holds their keys."));
   }
 
   private static boolean isHeaderName(String name) {

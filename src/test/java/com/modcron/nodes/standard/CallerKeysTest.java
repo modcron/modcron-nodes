@@ -192,4 +192,82 @@ class CallerKeysTest {
         problems);
     assertThat(problems).isEmpty();
   }
+
+  /** A draft view whose stores hold {@code holds}; everything else as {@link TestHost#draft}. */
+  static com.modcron.node.DraftView holding(com.modcron.node.DraftView.StoreHolds holds) {
+    var base = TestHost.draft(true, true, java.util.Set.of());
+    return new com.modcron.node.DraftView() {
+      public boolean replyConnected() {
+        return base.replyConnected();
+      }
+
+      public List<JsonNode> otherConfigs(String t) {
+        return base.otherConfigs(t);
+      }
+
+      public boolean reachableDownstream(String t) {
+        return true;
+      }
+
+      public boolean reachableUpstream(String t) {
+        return true;
+      }
+
+      public boolean secretExists(String n) {
+        return false;
+      }
+
+      public boolean variableExists(String n) {
+        return false;
+      }
+
+      public boolean outputWired(String o) {
+        return true;
+      }
+
+      public StoreHolds storeHolds(String name) {
+        return "callers".equals(name) ? holds : StoreHolds.RECORDS;
+      }
+    };
+  }
+
+  @Test
+  void theDraftCheckWarnsWhenTheStoreOfCallerKeysIsMissingOrEmpty() {
+    var on = new HttpIn.Config("/o", "POST", "accepted", 30, null, null, null, null, true, null, "callers");
+    for (var holds : com.modcron.node.DraftView.StoreHolds.values()) {
+      List<Problem> problems = new java.util.ArrayList<>();
+      CallerKeys.warnOnStore(on.keys(), holding(holds), problems);
+      switch (holds) {
+        case MISSING ->
+            assertThat(problems)
+                .singleElement()
+                .satisfies(
+                    p -> {
+                      assertThat(p.field()).isEqualTo("keyStore");
+                      assertThat(p.message())
+                          .isEqualTo(
+                              "The store of caller keys callers is missing: every caller is refused until it holds their keys.");
+                    });
+        case EMPTY ->
+            assertThat(problems)
+                .singleElement()
+                .satisfies(p -> assertThat(p.message()).contains("callers is empty"));
+        default -> assertThat(problems).as(holds.name()).isEmpty();
+      }
+    }
+    // off, or no store chosen (that is an error of its own): nothing more said
+    List<Problem> problems = new java.util.ArrayList<>();
+    CallerKeys.warnOnStore(
+        new HttpIn.Config("/o", "POST", "accepted", 30, null, null, null, null, false, null, "callers").keys(),
+        holding(com.modcron.node.DraftView.StoreHolds.MISSING),
+        problems);
+    assertThat(problems).isEmpty();
+  }
+
+  @Test
+  void httpInsDraftCheckGivesTheWarning() {
+    var draft = holding(com.modcron.node.DraftView.StoreHolds.EMPTY);
+    var in = new HttpIn.Config("/o", "POST", "accepted", 30, null, null, null, null, true, null, "callers");
+    assertThat(new HttpIn().validate(in, draft)).extracting(Problem::field).contains("keyStore");
+  }
 }

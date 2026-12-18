@@ -285,7 +285,8 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
                 method.equals("ANY") ? "*" : method,
                 normalise(config.path()),
                 (request, reply) -> handle(host, request, reply),
-                HttpIn::bodyNeed);
+                HttpIn::bodyNeed,
+                config.keys().on() ? CallerKeys.headCheck(host, config.keys(), keysAlarm) : null);
   }
 
   @Override
@@ -301,7 +302,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     CallerKeys.Setting keys = config.keys();
     JsonNode caller = null;
     if (keys.on()) {
-      CallerKeys.Outcome checked = CallerKeys.check(host, keys, request, keysAlarm);
+      CallerKeys.Outcome checked = CallerKeys.admitted(host, keys, request, keysAlarm);
       if (!checked.lets()) {
         reply.send(checked.refusal());
         return;
@@ -600,6 +601,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
           .forEach(v -> Paths.checkTemplate("answerHeaders", v, problems));
     }
     CallerKeys.validate(config.keys(), problems);
+    CallerKeys.warnOnStore(config.keys(), draft, problems);
     if (!isHeld(config.reply()) && draft.replyConnected()) {
       problems.add(
           Problem.warning(

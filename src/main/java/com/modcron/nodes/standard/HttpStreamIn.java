@@ -312,8 +312,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
   private CallerKeys.Outcome admit(
       TriggerHost<Config> host, HttpRequest request, PendingReply reply) {
     CallerKeys.Setting keys = host.config().keys();
-    if (!keys.on()) return new CallerKeys.Outcome(null, null);
-    CallerKeys.Outcome checked = CallerKeys.check(host, keys, request, keysAlarm);
+    CallerKeys.Outcome checked = CallerKeys.admitted(host, keys, request, keysAlarm);
     if (!checked.lets()) reply.send(checked.refusal());
     return checked;
   }
@@ -325,11 +324,16 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     var http = host.http(HttpIn.listenerOf(config.listener()));
     String m = method.equals("ANY") ? "*" : method;
     String path = HttpIn.normalise(config.path());
+    com.modcron.node.HeadCheck check =
+        config.keys().on() ? CallerKeys.headCheck(host, config.keys(), keysAlarm) : null;
     registration =
         config.streamsBody()
             ? http.listenStreamingBody(
-                m, path, (request, body, reply) -> handleStreaming(host, request, body, reply))
-            : http.listen(m, path, (request, reply) -> handle(host, request, reply));
+                m,
+                path,
+                (request, body, reply) -> handleStreaming(host, request, body, reply),
+                check)
+            : http.listen(m, path, (request, reply) -> handle(host, request, reply), null, check);
   }
 
   @Override
@@ -653,6 +657,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       problems.add(Problem.error("maxBodyMib", "The largest body is at least 1 MB, or empty."));
     }
     CallerKeys.validate(config.keys(), problems);
+    CallerKeys.warnOnStore(config.keys(), draft, problems);
     return problems;
   }
 
