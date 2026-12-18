@@ -131,17 +131,19 @@ import tools.jackson.databind.node.ObjectNode;
         of the server's memory or more since they started are stopped, whatever their time \
         limit, and their messages go to the error output in words; the node takes the next \
         message as usual. A script that keeps growing ends in words, not in a stopped server, \
-        except in the two cases below. A script that runs while something else fills the \
+        except in the three cases below. A script that runs while something else fills the \
         memory is not stopped. One that runs beside a script that keeps growing can be stopped \
         with it. A stopped script normally lets go of its memory within a few milliseconds. Until \
         it has, the scripts that were already running are not stopped on its account; after 200 \
-        milliseconds they are judged again. Two cases are not caught yet. One is a script that \
+        milliseconds they are judged again. Three cases are not caught yet. One is a script that \
         keeps pushing plain \
         numbers onto one array: it can still run a small server out of memory, because one step \
         of the array's growth asks for more than the server has free; the server then exits. \
-        The other is a script that keeps growing while other work already holds 60% or more of \
+        The second is a script that keeps growing while other work already holds 60% or more of \
         the memory: the server can run out of memory before the script has taken a fifth of \
-        it, and then exits.
+        it, and then exits. The third is several scripts that keep growing at the same time on \
+        a small server: now and then the server runs out of memory before what they held has \
+        come free, and then exits.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \
