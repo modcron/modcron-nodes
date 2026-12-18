@@ -20,7 +20,11 @@ import java.util.Map;
  *
  * <p>{@code <script> <nodes> [workers]}: {@code script} is {@code array} (objects pushed onto an
  * array in a loop), {@code numbers} (numbers pushed onto an array), {@code graph} (objects holding
- * objects and arrays) or {@code string} (a text doubled in a loop); {@code nodes} JS Functions are
+ * objects and arrays), {@code string} (a text doubled in a loop), {@code typed} (one Float64Array
+ * of 120 MB), {@code buffer} (one ArrayBuffer of 100 MB), {@code typed-doubling} (a Float64Array
+ * doubled in a loop), or the fair {@code fair-numbers} (2 million numbers pushed onto an array),
+ * {@code fair-typed} (a Float64Array of 20 MB) and {@code fair-buffer} (40 ArrayBuffers of 8 MB,
+ * each dropped); {@code nodes} JS Functions are
  * each given one message at the same moment; with {@code workers}, one node with that many workers
  * is given that many messages at once instead.
  *
@@ -53,7 +57,23 @@ public final class JsGrowingSmallHeapMain {
               + " for (let i = 0; ; i++) { const n = {i: i, kids: [], pair: [i, {v: i}]};"
               + " at.kids.push(n); if (i % 8 === 0) at = n; } return message;",
           "string",
-          "let s = 'x'; for (;;) s = s + s; return message;");
+          "let s = 'x'; for (;;) s = s + s; return message;",
+          "typed",
+          "const a = new Float64Array(15000000); a[0] = 1; return message;",
+          "buffer",
+          "const b = new ArrayBuffer(100000000); return message;",
+          "typed-doubling",
+          "let a = new Float64Array(1 << 16); for (;;) { const b = new Float64Array(a.length * 2); b.set(a); a = b; }"
+              + " return message;",
+          "fair-buffer",
+          "let s = 0; for (let i = 0; i < 40; i++) { const b = new Uint8Array(new ArrayBuffer(8 << 20)); b[i] = i;"
+              + " s += b[i]; } message.payload = {n: s}; return message;",
+          "fair-numbers",
+          "const a = []; for (let i = 0; i < 2000000; i++) a.push(i * 0.5);"
+              + " message.payload = {n: a.length}; return message;",
+          "fair-typed",
+          "const a = new Float64Array(2500000); for (let i = 0; i < a.length; i++) a[i] = i;"
+              + " message.payload = {n: a.length}; return message;");
 
   /** A message without {@code payload.grow} is answered at once, with {@code payload.ok}. */
   static final String SMALL = "if (!message.payload.grow) { message.payload.ok = true; return message; } ";
