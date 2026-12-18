@@ -167,6 +167,16 @@ public class Dns implements ProcessNode<Dns.Config> {
    */
   static final java.time.Duration RECHECK = java.time.Duration.ofSeconds(3);
 
+  /**
+   * Where dnsjava reads an answer once its selector has the bytes: a virtual thread of its own for
+   * each. dnsjava's default is the JVM's common pool, which on a server of two CPUs has a single
+   * worker; when anything else in the JVM keeps that worker busy, a lookup whose answer had
+   * arrived waited for it and failed as "no answer in time". A finished virtual thread keeps
+   * nothing, so there is nothing to close at stop.
+   */
+  static final java.util.concurrent.Executor ANSWERS =
+      task -> Thread.ofVirtual().name("modcron-dns-answer").start(task);
+
   private static void closeSelector() {
     org.xbill.DNS.NioClient.close();
     Thread.ofVirtual()
@@ -280,7 +290,7 @@ public class Dns implements ProcessNode<Dns.Config> {
         RESOLVER.acquire();
         java.util.concurrent.CompletableFuture<org.xbill.DNS.Message> sent;
         try {
-          sent = resolver.sendAsync(query).toCompletableFuture();
+          sent = resolver.sendAsync(query, ANSWERS).toCompletableFuture();
         } catch (RuntimeException e) {
           RESOLVER.release(false);
           throw e;
