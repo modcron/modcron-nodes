@@ -134,19 +134,29 @@ import tools.jackson.databind.node.ObjectNode;
         of the server's memory or more since they started are stopped, whatever their time \
         limit, and their messages go to the error output in words; the node takes the next \
         message as usual. A script that keeps growing ends in words, not in a stopped server, \
-        except in the three cases below. A script that runs while something else fills the \
+        except in the four cases below. A script that runs while something else fills the \
         memory is not stopped. One that runs beside a script that keeps growing can be stopped \
         with it. A stopped script normally lets go of its memory within a few milliseconds. Until \
         it has, the scripts that were already running are not stopped on its account; after 200 \
-        milliseconds they are judged again. Three cases are not caught yet. One is a script that \
-        keeps pushing plain \
-        numbers onto one array: it can still run a small server out of memory, because one step \
-        of the array's growth asks for more than the server has free; the server then exits. \
-        The second is a script that keeps growing while other work already holds 60% or more of \
-        the memory: the server can run out of memory before the script has taken a fifth of \
-        it, and then exits. The third is several scripts that keep growing at the same time on \
-        a small server, at a raised time limit: now and then the server runs out of memory \
-        before they are stopped, and then exits.
+        milliseconds they are judged again. Four cases are not caught yet. One is a script that \
+        keeps many typed arrays or ArrayBuffers of a few MB each: each is asked for alone (see \
+        Large blocks), so together they can still run a small server out of memory, and it then \
+        exits. The second is one very large text made in one step (`'x'.repeat(n)`, `join` of a \
+        long list, a long text doubled): the server can run out of memory and exit. The third \
+        is a script that keeps growing while other work already holds 60% or more of the \
+        memory: the server can run out of memory before the script has taken a fifth of it, and \
+        then exits. The fourth is several scripts that keep growing at the same time on a small \
+        server, at a raised time limit: now and then the server runs out of memory before they \
+        are stopped, and then exits.
+        - Large blocks: one step of an array's growth of 1 MB or more (the new block and the old \
+        one, held at once while the array is copied), and a typed array or ArrayBuffer of 1 MB or \
+        more, are first asked of the node's working memory. When the server cannot give that \
+        now, even after freeing what it can, the script ends with a RangeError, its message goes \
+        to the error output in words ("The array cannot grow to … items: that step needs … of \
+        working memory at once" or "The script cannot make an ArrayBuffer of … at once"), and the \
+        node takes the next message as usual. On the smallest server (128 MB) a node is given \
+        about 45 MB alone, so there a Float64Array of 120 MB, or numbers pushed onto one array \
+        past about 5 million, are refused in words; a server with more memory makes them.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \
@@ -2661,7 +2671,13 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       cut = scripting.watchdog().schedule(() -> r.end(token), limit, TimeUnit.MILLISECONDS);
       unwatch = scripting.memory().watch(r, token);
       started = true;
-      back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
+      // a large block the script makes is asked of the node's working memory first (LargeBlocks)
+      LargeBlocks.MEMORY.set(host.memory());
+      try {
+        back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
+      } finally {
+        LargeBlocks.MEMORY.remove();
+      }
       keep = true;
     } catch (TooLarge e) {
       keep = FREEZE; // refused in words: nothing ran, or the script has returned

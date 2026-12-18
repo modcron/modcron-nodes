@@ -60,6 +60,18 @@
       <version>${graalvm.version}</version>
       <type>pom</type>
     </dependency>
+    <!-- At compile time too, for the two GraalJS classes carried modified (third-party/graaljs-patched);
+         js-community brings the same artifacts at run time. -->
+    <dependency>
+      <groupId>org.graalvm.js</groupId>
+      <artifactId>js-language</artifactId>
+      <version>${graalvm.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>org.graalvm.truffle</groupId>
+      <artifactId>truffle-api</artifactId>
+      <version>${graalvm.version}</version>
+    </dependency>
     <dependency>
       <groupId>dnsjava</groupId>
       <artifactId>dnsjava</artifactId>
@@ -146,6 +158,19 @@
           <!-- Java 23+ needs this for the Node API's annotation processor, which writes META-INF/modcron/node-types. -->
           <proc>full</proc>
         </configuration>
+        <executions>
+          <execution>
+            <id>default-compile</id>
+            <configuration>
+              <!-- Two GraalJS classes carried modified, compiled with the plugin so that they replace
+                   the originals in the jar (third-party/graaljs-patched/README.md). -->
+              <compileSourceRoots>
+                <compileSourceRoot>${project.basedir}/src/main/java</compileSourceRoot>
+                <compileSourceRoot>${project.basedir}/third-party/graaljs-patched/src</compileSourceRoot>
+              </compileSourceRoots>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
@@ -155,6 +180,10 @@
           <!-- tunnelling.disabledSchemes: Basic sign-in to a proxy for https (the CONNECT), as the
                server's main sets it; the JDK reads it once, at its first HTTP client -->
           <argLine>--enable-native-access=ALL-UNNAMED -XX:SoftRefLRUPolicyMSPerMB=0 --add-opens java.base/java.lang=ALL-UNNAMED -Djdk.http.auth.tunneling.disabledSchemes=none</argLine>
+          <systemPropertyVariables>
+            <!-- GraalJsModifiedTest: the modified classes must be made for the GraalJS in use -->
+            <graalvm.version>${graalvm.version}</graalvm.version>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
       <plugin>

@@ -568,20 +568,24 @@ class JsFunctionTest {
         .contains("the scripts running then that took a fifth of the server's memory or more since they"
             + " started are stopped, whatever their time limit")
         .contains("A script that runs while something else fills the memory is not stopped.")
-        .contains("A script that keeps growing ends in words, not in a stopped server, except in the three"
+        .contains("A script that keeps growing ends in words, not in a stopped server, except in the four"
             + " cases below.")
         .contains("A stopped script normally lets go of its memory within a few milliseconds. Until it"
             + " has, the scripts that were already running are not stopped on its account; after 200"
             + " milliseconds they are judged again.")
-        .contains("Three cases are not caught yet. One is a script that keeps pushing plain numbers onto"
-            + " one array")
-        .contains("The second is a script that keeps growing while other work already holds 60% or more"
+        .contains("Four cases are not caught yet. One is a script that keeps many typed arrays or"
+            + " ArrayBuffers of a few MB each")
+        .contains("The second is one very large text made in one step")
+        .contains("The third is a script that keeps growing while other work already holds 60% or more"
             + " of the memory: the server can run out of memory before the script has taken a fifth of"
             + " it, and then exits.")
-        .contains("The third is several scripts that keep growing at the same time on a small server, at"
+        .contains("The fourth is several scripts that keep growing at the same time on a small server, at"
             + " a raised time limit: now and then the server runs out of memory before they are stopped,"
             + " and then exits.")
-        .contains("the array's growth asks for more than the server has free; the server then exits.")
+        .contains("- Large blocks: one step of an array's growth of 1 MB or more")
+        .contains("a typed array or ArrayBuffer of 1 MB or more, are first asked of the node's working"
+            + " memory.")
+        .doesNotContain("keeps pushing plain numbers onto one array")
         .contains(
             "A server that runs out of memory exits, stopping every flow, and starts again only if"
                 + " something restarts it (systemd, Docker)")

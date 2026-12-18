@@ -1,0 +1,109 @@
+--- a/graal-js/src/com.oracle.truffle.js/src/com/oracle/truffle/js/runtime/array/dyn/AbstractWritableArray.java
++++ b/graal-js/src/com.oracle.truffle.js/src/com/oracle/truffle/js/runtime/array/dyn/AbstractWritableArray.java
+@@ -38,6 +38,12 @@
+  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  * SOFTWARE.
+  */
++/*
++ * Modified by Luumo Factory Limited: before an array's backing block grows by a step of 1 MB or
++ * more, the step (the new block and the old one, both held while the copy runs) is asked of the
++ * working memory of the script that runs, so that a step the server cannot give ends the script
++ * with a RangeError in words instead of ending the server with an OutOfMemoryError.
++ */
+ package com.oracle.truffle.js.runtime.array.dyn;
+ 
+ import static com.oracle.truffle.js.runtime.builtins.JSAbstractArray.arrayGetHoleCount;
+@@ -84,6 +90,24 @@
+  *
+  */
+ public abstract class AbstractWritableArray extends DynamicArray {
++    /** Modcron: present only in the modified copy; a test reads it to tell that the copy is in use. */
++    public static final String MODCRON_PATCH = "growth step asked first, graaljs 25.0.1";
++
++    /** Modcron: a growth step of 1 MB or more is asked of the running script's working memory. */
++    @TruffleBoundary
++    private static Object modcronAsk(int itemBytes, int capacity, long newCapacity) {
++        Object asked = com.modcron.nodes.standard.LargeBlocks.askGrowth(itemBytes, capacity, newCapacity);
++        if (asked instanceof String refusal) {
++            throw Errors.createRangeError(refusal);
++        }
++        return asked;
++    }
++
++    @TruffleBoundary
++    private static void modcronDone(Object asked) {
++        com.modcron.nodes.standard.LargeBlocks.done(asked);
++    }
++
+ 
+     protected static final void setArrayProperties(JSDynamicObject object, Object array, long length, int usedLength, long indexOffset, int arrayOffset) {
+         arraySetArray(object, array);
+@@ -264,7 +288,12 @@
+             if (internalIndex < 0) {
+                 offset = (int) newCapacity - capacity;
+             }
+-            resizeArray(object, (int) newCapacity, capacity, offset);
++            Object asked = modcronAsk(this instanceof AbstractDoubleArray ? Double.BYTES : Integer.BYTES, capacity, newCapacity); // Modcron
++            try {
++                resizeArray(object, (int) newCapacity, capacity, offset);
++            } finally {
++                modcronDone(asked); // Modcron
++            }
+             return offset;
+         }
+     }
+--- a/graal-js/src/com.oracle.truffle.js/src/com/oracle/truffle/js/runtime/builtins/JSArrayBuffer.java
++++ b/graal-js/src/com.oracle.truffle.js/src/com/oracle/truffle/js/runtime/builtins/JSArrayBuffer.java
+@@ -38,6 +38,12 @@
+  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  * SOFTWARE.
+  */
++/*
++ * Modified by Luumo Factory Limited: an ArrayBuffer (and so a typed array) of 1 MB or more is
++ * asked of the working memory of the script that runs before its bytes are made, so that a buffer
++ * the server cannot give ends the script with a RangeError in words instead of ending the server
++ * with an OutOfMemoryError.
++ */
+ package com.oracle.truffle.js.runtime.builtins;
+ 
+ import java.nio.ByteBuffer;
+@@ -70,8 +76,29 @@
+     private JSArrayBuffer() {
+     }
+ 
++    /** Modcron: present only in the modified copy; a test reads it to tell that the copy is in use. */
++    public static final String MODCRON_PATCH = "buffer asked first, graaljs 25.0.1";
++
++    /** Modcron: a buffer of 1 MB or more is asked of the running script's working memory first. */
++    private static byte[] modcronBytes(int length) {
++        return length < com.modcron.nodes.standard.LargeBlocks.ASKED_FROM ? new byte[length] : modcronBytesAsked(length);
++    }
++
++    @TruffleBoundary
++    private static byte[] modcronBytesAsked(int length) {
++        Object asked = com.modcron.nodes.standard.LargeBlocks.askBuffer(length);
++        if (asked instanceof String refusal) {
++            throw com.oracle.truffle.js.runtime.Errors.createRangeError(refusal);
++        }
++        try {
++            return new byte[length];
++        } finally {
++            com.modcron.nodes.standard.LargeBlocks.done(asked);
++        }
++    }
++
+     public static JSArrayBufferObject createArrayBuffer(JSContext context, JSRealm realm, int length) {
+-        return createArrayBuffer(context, realm, new byte[length]);
++        return createArrayBuffer(context, realm, modcronBytes(length)); // Modcron
+     }
+ 
+     public static JSArrayBufferObject createArrayBuffer(JSContext context, JSRealm realm, byte[] byteArray) {
+@@ -85,7 +112,7 @@
+ 
+     public static JSArrayBufferObject createArrayBuffer(JSContext context, JSRealm realm, JSDynamicObject proto, int byteLength, int maxByteLength) {
+         JSObjectFactory factory = context.getArrayBufferFactory();
+-        return createHeapArrayBuffer(factory, realm, proto, new byte[Math.max(byteLength, maxByteLength)], byteLength, maxByteLength);
++        return createHeapArrayBuffer(factory, realm, proto, modcronBytes(Math.max(byteLength, maxByteLength)), byteLength, maxByteLength); // Modcron
+     }
+ 
+     private static JSArrayBufferObject createHeapArrayBuffer(JSObjectFactory factory, JSRealm realm, JSDynamicObject proto, byte[] byteArray, int byteLength, int maxByteLength) {
