@@ -121,6 +121,14 @@ class CallerKeysTest {
         assertThat(text(none)).isEqualTo("A caller key is needed: send it as Authorization: Bearer <key>.");
         HttpReply wrong = refused(h, Map.of("Authorization", "Bearer k-nobody"));
         assertThat(wrong.headers().get("WWW-Authenticate")).isEqualTo("Bearer error=\"invalid_token\"");
+        HttpReply tooLong = refused(h, Map.of("Authorization", "Bearer " + "k".repeat(300)));
+        assertThat(tooLong.status()).isEqualTo(401);
+        assertThat(tooLong.headers().get("WWW-Authenticate"))
+            .as("a key too long for any store is an invalid token")
+            .isEqualTo("Bearer error=\"invalid_token\"");
+        assertThat(text(tooLong))
+            .isEqualTo(
+                "The caller key sent as Authorization: Bearer <key> is longer than 256 characters, so it is not known here.");
         HttpReply basic = refused(h, Map.of("Authorization", "Basic k-shop-1"));
         assertThat(basic.status()).isEqualTo(401);
         post(h, Map.of("Authorization", "bearer  k-shop-1"));
