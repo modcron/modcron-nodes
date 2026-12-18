@@ -197,7 +197,46 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
 
                   If left out, the whole payload is sent. A Content-Type header is added if you do\
                    not set one: JSON when the body looks like JSON, otherwise plain text.""")
-          String answerBody) {
+          String answerBody,
+      @Field(
+              label = "Callers need a key",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              help = CallerKeys.HELP_ON)
+          Boolean callersNeedKey,
+      @Field(
+              label = "Key sent in",
+              kind = FieldKind.TEXT,
+              options = {CallerKeys.DEFAULT_HEADER, CallerKeys.BEARER},
+              defaultValue = "\"" + CallerKeys.DEFAULT_HEADER + "\"",
+              showWhen = "callersNeedKey=true",
+              help = CallerKeys.HELP_SENT_IN)
+          String keySentIn,
+      @Field(
+              label = "Store of caller keys",
+              kind = FieldKind.STORE,
+              showWhen = "callersNeedKey=true",
+              help = CallerKeys.HELP_STORE)
+          String keyStore) {
+
+    /** Without "Callers need a key" (as before it). */
+    Config(
+        String path,
+        String method,
+        String reply,
+        Integer waitSeconds,
+        String listener,
+        String answerStatus,
+        Map<String, String> answerHeaders,
+        String answerBody) {
+      this(
+          path, method, reply, waitSeconds, listener, answerStatus, answerHeaders, answerBody, null,
+          null, null);
+    }
+
+    CallerKeys.Setting keys() {
+      return CallerKeys.Setting.of(callersNeedKey, keySentIn, keyStore);
+    }
 
     /** On the standard listener, the answer as the payload with status 200. */
     Config(String path, String method, String reply, Integer waitSeconds) {
@@ -214,6 +253,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   private Registration registration;
   private final FlowBusy busy = new FlowBusy();
+  private final CallerKeys.Alarm keysAlarm = new CallerKeys.Alarm();
 
   @Override
   public void start(TriggerHost<Config> host) {
@@ -238,6 +278,16 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   private void handle(TriggerHost<Config> host, HttpRequest request, PendingReply reply) {
     Config config = host.config();
+    CallerKeys.Setting keys = config.keys();
+    JsonNode caller = null;
+    if (keys.on()) {
+      CallerKeys.Outcome checked = CallerKeys.check(host, keys, request, keysAlarm);
+      if (!checked.lets()) {
+        reply.send(checked.refusal());
+        return;
+      }
+      caller = checked.caller();
+    }
     // a saved flow that waits ("wait") is held for the reply connector, as a new node is
     boolean connector = isHeld(config.reply());
     Message message;
@@ -260,7 +310,9 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
             : request.header("Content-Length") == null
                 ? WorkWait.now(host.memory(), parsed, CHUNKED_HINT)
                 : WorkWait.reserve(host.memory(), parsed, PARSE_HINT)) {
-      message = host.newMessage(describe(request, text));
+      JsonNode payload = describe(request, text);
+      CallerKeys.onMessage((ObjectNode) payload, keys, caller);
+      message = host.newMessage(payload);
     } catch (Json.TooDeepException e) {
       reply.send(HttpReply.text(400, "The body is " + Json.TOO_DEEP_TEXT + "."));
       return;
@@ -527,6 +579,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
           .values()
           .forEach(v -> Paths.checkTemplate("answerHeaders", v, problems));
     }
+    CallerKeys.validate(config.keys(), problems);
     if (!isHeld(config.reply()) && draft.replyConnected()) {
       problems.add(
           Problem.warning(

@@ -233,10 +233,49 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
                   A body declared larger is answered 413 at once and nothing goes into the flow; a\
                    body that runs past it fails its stream, and the sender gets 413 unless it was \
                   answered already.""")
-          Integer maxBodyMib) {
+          Integer maxBodyMib,
+      @Field(
+              label = "Callers need a key",
+              kind = FieldKind.BOOLEAN,
+              defaultValue = "false",
+              help = CallerKeys.HELP_ON)
+          Boolean callersNeedKey,
+      @Field(
+              label = "Key sent in",
+              kind = FieldKind.TEXT,
+              options = {CallerKeys.DEFAULT_HEADER, CallerKeys.BEARER},
+              defaultValue = "\"" + CallerKeys.DEFAULT_HEADER + "\"",
+              showWhen = "callersNeedKey=true",
+              help = CallerKeys.HELP_SENT_IN)
+          String keySentIn,
+      @Field(
+              label = "Store of caller keys",
+              kind = FieldKind.STORE,
+              showWhen = "callersNeedKey=true",
+              help = CallerKeys.HELP_STORE)
+          String keyStore) {
 
     Config(String path, String method, Integer waitSeconds) {
       this(path, method, null, waitSeconds, null, null, null, null);
+    }
+
+    /** Without "Callers need a key" (as before it). */
+    Config(
+        String path,
+        String method,
+        String listener,
+        Integer waitSeconds,
+        String status,
+        String headers,
+        String bodyAs,
+        Integer maxBodyMib) {
+      this(
+          path, method, listener, waitSeconds, status, headers, bodyAs, maxBodyMib, null, null,
+          null);
+    }
+
+    CallerKeys.Setting keys() {
+      return CallerKeys.Setting.of(callersNeedKey, keySentIn, keyStore);
     }
 
     Config(
@@ -261,6 +300,20 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
 
   private Registration registration;
   private final FlowBusy busy = new FlowBusy();
+  private final CallerKeys.Alarm keysAlarm = new CallerKeys.Alarm();
+
+  /**
+   * Whether a caller is let in, by "Callers need a key": the record's value of its key (null when
+   * the setting is off, or a record of null), or a refusal already sent; see {@link CallerKeys}.
+   */
+  private CallerKeys.Outcome admit(
+      TriggerHost<Config> host, HttpRequest request, PendingReply reply) {
+    CallerKeys.Setting keys = host.config().keys();
+    if (!keys.on()) return new CallerKeys.Outcome(null, null);
+    CallerKeys.Outcome checked = CallerKeys.check(host, keys, request, keysAlarm);
+    if (!checked.lets()) reply.send(checked.refusal());
+    return checked;
+  }
 
   @Override
   public void start(TriggerHost<Config> host) {
@@ -286,9 +339,13 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
 
   private void handle(TriggerHost<Config> host, HttpRequest request, PendingReply reply) {
     Config config = host.config();
+    CallerKeys.Outcome in = admit(host, request, reply);
+    if (!in.lets()) return;
     Message message;
     try {
-      message = host.newMessage(HttpIn.describe(request));
+      var payload = (tools.jackson.databind.node.ObjectNode) HttpIn.describe(request);
+      CallerKeys.onMessage(payload, config.keys(), in.caller());
+      message = host.newMessage(payload);
     } catch (Json.TooDeepException e) {
       reply.send(HttpReply.text(400, "The body is " + Json.TOO_DEEP_TEXT + "."));
       return;
@@ -308,6 +365,8 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
   private void handleStreaming(
       TriggerHost<Config> host, HttpRequest request, InputStream body, PendingReply reply) {
     Config config = host.config();
+    CallerKeys.Outcome in = admit(host, request, reply);
+    if (!in.lets()) return; // before a byte of the body is read
     long limit =
         config.maxBodyMib() == null || config.maxBodyMib() <= 0
             ? -1
@@ -319,6 +378,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     }
     var payload = (tools.jackson.databind.node.ObjectNode) HttpIn.describe(request);
     payload.remove("body"); // the body goes on 'body'
+    CallerKeys.onMessage(payload, config.keys(), in.caller());
     Message message = host.newMessage(payload);
     Caller caller = new Caller(reply, host.log(), config);
     String type = request.contentType();
@@ -589,6 +649,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     if (config.maxBodyMib() != null && config.maxBodyMib() < 1) {
       problems.add(Problem.error("maxBodyMib", "The largest body is at least 1 MB, or empty."));
     }
+    CallerKeys.validate(config.keys(), problems);
     return problems;
   }
 
