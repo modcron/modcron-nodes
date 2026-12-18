@@ -116,6 +116,17 @@ class JsFunctionSmallHeapTest {
     run("workers-json", "2", "4");
   }
 
+  /**
+   * Four (and six) workers, every message reading all of {@code vars} in a namespace at its bound (1
+   * MB of variables), on the smallest server: each a result or words, never an exit
+   * (the variables are reserved with the message).
+   */
+  @Test
+  void workersReadingVarsAtTheNamespaceBoundAreAResultOrWords() throws Exception {
+    run("workers-vars", "1", "4");
+    run("workers-vars", "1", "6");
+  }
+
   @Test
   void aScriptBuildingALargeTextFromASmallMessageGivesAResult() throws Exception {
     // a result before the working memory was counted: it must stay one

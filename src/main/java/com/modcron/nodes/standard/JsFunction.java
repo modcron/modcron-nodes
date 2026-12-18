@@ -66,6 +66,13 @@ import tools.jackson.databind.node.ObjectNode;
         update.
         - `log`: debug, info, warn, error.
         - `store(name)`: a store the Stores field lists (see Stores).
+        - `vars`: the variables of this node's namespace (Settings › Variables), as \
+        deployed: `vars.threshold`, `vars.room`: always text; for a number write `Number(vars.limit)`, for JSON \
+        `JSON.parse(vars.cfg)`; never secret (an API key goes in a secret). Read-only: \
+        a change, `vars = …` included, throws a TypeError ("A variable \
+        cannot be changed by a flow: change it in Settings › Variables."). One that is not set is \
+        `undefined`, and the node's log says so once. Example: \
+        `if (message.payload.temp > Number(vars.threshold)) { return [['alarm', message]]; } return message;`
 
         With the server setting `modcron.message.history-payload-bytes` an older hop may have \
         lost its payload: `previous(n)`, `previousByType` and `previousByName` still give its \
@@ -478,6 +485,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static final String MEMORY_HINT = "A smaller message asks for less.";
 
   /** The working memory a script's handling of a message of this size takes, by the figures above. */
+  /** A script that may read the namespace variables: it names {@code vars} somewhere. */
+  static final java.util.regex.Pattern READS_VARS = java.util.regex.Pattern.compile("\\bvars\\b");
+
   static long workingMemory(JsonSize size) {
     return TEXT_COPIES * size.bytesPerChar() * size.chars() + VALUE_BYTES * size.values();
   }
@@ -1283,12 +1293,52 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           });
         };
 
+        // vars: the namespace variables (Node API 0.18, path root vars), read-only. Fetched from the
+        // message being handled at its first use in that message only, so a script that does not
+        // use them pays nothing. Frozen and wrapped in a proxy that refuses a
+        // write in words, in sloppy code too (where a frozen object alone ignores it).
+        var __has = Reflect.has;
+        var READ_ONLY = 'A variable cannot be changed by a flow: change it in Settings › Variables.';
+        var __hopNow = null, __varsNow;
+        var __refuse = function(){ throw new __TypeError(READ_ONLY); };
+        var __varsAt = function(path){
+          var r = __hopNow('valueAt', path);
+          if (typeof r === 'string' && __mark !== null && r.indexOf(__mark) === 0) {
+            var rest = r.substring(__mark.length), i = rest.indexOf(':');
+            throw __fail(rest.substring(0, i), rest.substring(i + 1));
+          }
+          return r;
+        };
+        var __top = { set: __refuse, deleteProperty: __refuse, defineProperty: __refuse,
+          setPrototypeOf: __refuse, preventExtensions: __refuse,
+          get: function(t, k, receiver){
+            if (typeof k === 'string' && !__has(t, k) && k !== 'toJSON' && k !== 'then'
+                && __hopNow !== null) {
+              __varsAt('vars[' + __stringify(k) + ']'); // said in the node's log, once
+              return undefined;
+            }
+            return t[k];
+          } };
+        // values are text only: one flat object, frozen, wrapped in the proxy
+        var __sealed = function(o){ __frozen(o); return new __Proxy(o, __top); };
+        __define(globalThis, 'vars', { enumerable: false, configurable: false,
+          get: function(){
+            if (__varsNow === undefined) {
+              var all = __hopNow === null ? null : parse(__varsAt('vars'));
+              __varsNow = __sealed(all === null || typeof all !== 'object' ? {} : all);
+            }
+            return __varsNow;
+          },
+          set: __refuse });
+
         var BIG = 65536; // JsFunction.APART_FROM
         var MAX = 16000000; // JsFunction.MAX_JSON_CHARS
         var run = function(__fn, __msg, __hop, __ctx, __log, __refusal, __names, __store){
           __sink = __log;
           __st = __store === undefined ? null : __store;
           __mark = __refusal;
+          __hopNow = __hop;
+          __varsNow = undefined;
           counts = {};
           timers = {};
           // The engine keeps every property name it has met for as long as the server runs, as
@@ -1378,6 +1428,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             // ran on, which may be the message's whole payload: a match on '' lets it go.
             __forget.exec('');
             __st = null;
+            __hopNow = null;
+            __varsNow = undefined;
           }
         };
         var compile = function(code){
@@ -2293,6 +2345,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       throw new NodeError(tooLarge("The message", size.chars()));
     }
     long need = workingMemory(size);
+    // the namespace variables, if the script names them: read whole as JSON text and parsed in the
+    // realm on first use, so reserved with the message
+    JsonNode namespaceVars = READS_VARS.matcher(code).find() ? in.namespaceVariables() : null;
+    if (namespaceVars != null) {
+      need += workingMemory(JsonSize.of(namespaceVars));
+    }
     MemoryLease lease;
     try {
       // holding nothing yet, so it may wait for room
@@ -3123,7 +3181,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           for (long i = 0; i < names.getArraySize(); i++) {
             globals.add(names.getArrayElement(i).asString());
           }
-          globals.addAll(Set.of("console", "print", "printErr", "store"));
+          globals.addAll(Set.of("console", "print", "printErr", "store", "vars"));
           problems.addAll(
               undeclared(
                   UndeclaredAssignments.in(config.code(), globals),

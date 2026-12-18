@@ -31,6 +31,10 @@ import tools.jackson.databind.node.ObjectNode;
  * messages at once; each script builds a tree of records about that size as JSON (4 MiB: about
  * 50,000 objects) and returns it.
  *
+ * <p>{@code workers-vars <MB> <n>}: one JS Function with {@code n} workers, in a namespace whose
+ * variables take that size (8 texts; 1 MB is a namespace at its bound), given {@code n} small
+ * messages at once; every script reads all of {@code vars} and returns their length.
+ *
  * <p>{@code built <MiB>}: a small message, and a script that builds a text of that size with a
  * character outside Latin-1 in it and returns it in the message. {@code built-json <MiB>}: the
  * same, but the script builds a list of small records ({@code {"i":1,"v":"ab"}}) about that size as
@@ -79,6 +83,11 @@ public final class JsFunctionSmallHeapMain {
       "const c = message.payload.big.split('').reverse().join('');"
           + " message.payload.text = c; delete message.payload.big; return message;";
 
+  /** Reads every namespace variable and counts their characters. */
+  static final String READ_VARS =
+      "var n = 0; var v = vars; for (var k in v) n += v[k].length;"
+          + " message.payload.n = n; return message;";
+
   public static void main(String[] args) throws Exception {
     ForkedWait.shorten();
     // the image's collector at this heap, or the one a server is given with MODCRON_GC (G1 at 128 MB
@@ -97,7 +106,8 @@ public final class JsFunctionSmallHeapMain {
             "built-json",
             "objects",
             "reverse",
-            "workers-json")
+            "workers-json",
+            "workers-vars")
         .contains(mode)) {
       throw new IllegalArgumentException(mode);
     }
@@ -110,6 +120,7 @@ public final class JsFunctionSmallHeapMain {
               case "built" -> BUILD;
               case "built-json" -> BUILD_JSON;
               case "workers-json" -> BUILD_TREE;
+              case "workers-vars" -> READ_VARS;
               case "objects" -> OBJECTS;
               case "reverse" -> REVERSE;
               default -> CODE;
@@ -134,6 +145,10 @@ public final class JsFunctionSmallHeapMain {
         workers(config, Json.MAPPER.createObjectNode().put("size", size), n);
         return;
       }
+      if (mode.equals("workers-vars")) {
+        workersReadingVars(config, size, n);
+        return;
+      }
       if (mode.equals("workers")) {
         var payload = Json.MAPPER.createObjectNode();
         payload.put("text", TransformSmallHeapMain.lines(size, false));
@@ -148,6 +163,42 @@ public final class JsFunctionSmallHeapMain {
     } catch (OutOfMemoryError e) {
       System.out.println("out of memory");
     }
+  }
+
+  /**
+   * One node with {@code n} workers in a namespace whose 8 variables take {@code size} characters,
+   * given {@code n} small messages at once; prints what came of each.
+   */
+  static void workersReadingVars(Map<String, Object> config, int size, int n) throws Exception {
+    NodeHarness.Builder b =
+        NodeHarness.of(JsFunction.class).config(config).workers(n).smallestServer();
+    // just under the namespace bound (1 MB counts names and quotes too)
+    for (int i = 0; i < 8; i++) b.variable("v" + i, "x".repeat(size / 8 - 64));
+    try (NodeHarness h = b.start()) {
+      collect(h, n, Json.MAPPER.createObjectNode().put("i", 1));
+    }
+  }
+
+  /** Sends {@code count} messages at once and prints what came of each, within 120 s. */
+  static void collect(NodeHarness h, int count, ObjectNode payload) throws Exception {
+    List<String> said = new ArrayList<>();
+    for (int i = 0; i < count; i++) {
+      try {
+        h.send(h.message("{}").withPayload(payload));
+      } catch (RuntimeException e) {
+        said.add("refused: " + e.getMessage());
+      }
+    }
+    for (long end = System.nanoTime() + Duration.ofSeconds(120).toNanos();
+        said.size() < count && System.nanoTime() < end; ) {
+      Message m = h.poll("out", Duration.ofMillis(50));
+      if (m != null) said.add("result: " + TransformSmallHeapMain.what(m));
+      Message err = h.poll("error", Duration.ofMillis(50));
+      if (err != null) said.add("refused: " + err.error().what());
+    }
+    while (said.size() < count)
+      said.add("refused: nothing came out within 120 s; the node log: " + h.log());
+    said.forEach(System.out::println);
   }
 
   /** One node with {@code n} workers, given {@code n} messages at once; prints what came of each. */
