@@ -63,6 +63,7 @@ class JsFunctionMemoryWatchTest {
     double growth = JsFunction.memoryGrowth;
     long check = JsFunction.memoryCheckNanos;
     double checkGrowth = JsFunction.memoryCheckGrowth;
+    long pending = JsFunction.memoryPendingNanos;
     return () -> {
       JsFunction.HeapAfterCollection.given = null;
       JsFunction.memoryCollect = null;
@@ -71,6 +72,7 @@ class JsFunctionMemoryWatchTest {
       JsFunction.memoryGrowth = growth;
       JsFunction.memoryCheckNanos = check;
       JsFunction.memoryCheckGrowth = checkGrowth;
+      JsFunction.memoryPendingNanos = pending;
     };
   }
 
@@ -255,6 +257,7 @@ class JsFunctionMemoryWatchTest {
           };
       JsFunction.memoryBound = 0;
       JsFunction.memoryGrowth = 0.10;
+      JsFunction.memoryPendingNanos = Long.MAX_VALUE / 4; // A stays not let go of for the whole test
       figure(0.30, true, 1);
       h.send(loop(h)); // A
       watching(1);
@@ -279,6 +282,62 @@ class JsFunctionMemoryWatchTest {
       assertThat(words)
           .anySatisfy(w -> assertThat(w).startsWith("The script was stopped because the server"))
           .contains("The script ran longer than the time limit of 5000 ms");
+    } finally {
+      restore.run();
+      hold.countDown();
+    }
+  }
+
+  /**
+   * A stopped script that is not let go of within {@code memoryPendingNanos} (its close stuck behind
+   * a full heap) no longer shields the scripts that were running before it: they are stopped on
+   * their growth again. (Figures given, as above: A grows the heap by 12%, B begins at +5%; A is
+   * stopped and held back; the heap grows by 8% more: B, at +15% since it began, is stopped.)
+   */
+  @Test
+  void aStoppedScriptNotLetGoOfInTimeNoLongerShieldsTheScriptsRunningBeforeIt() throws Exception {
+    var hold = new java.util.concurrent.CountDownLatch(1);
+    var holding = new java.util.concurrent.CountDownLatch(1);
+    Runnable restore = keep();
+    try (NodeHarness h =
+        NodeHarness.of(JsFunction.class)
+            .config(Map.of("code", LOOP, "timeoutMillis", 10_000))
+            .workers(2)
+            .start()) {
+      for (int i = 0; i < 2; i++) h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
+      for (int i = 0; i < 2; i++) assertThat(h.next("out", SOON).payload().path("ok").asBoolean()).isTrue();
+      long ended = JsFunction.memoryEnded();
+      var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+      JsFunction.memoryReleasing =
+          () -> {
+            if (!first.getAndSet(false)) return;
+            holding.countDown();
+            try {
+              hold.await(60, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          };
+      JsFunction.memoryBound = 0;
+      JsFunction.memoryGrowth = 0.10;
+      JsFunction.memoryPendingNanos = 0; // a stopped script shields the others no longer than this
+      figure(0.30, true, 1);
+      h.send(loop(h)); // A
+      watching(1);
+      figure(0.35, true, 2);
+      h.send(loop(h)); // B, begun at +5%
+      watching(2);
+      figure(0.42, true, 3); // A +12%: stopped; B +7%: not
+      assertThat(holding.await(30, java.util.concurrent.TimeUnit.SECONDS)).as("A stopped").isTrue();
+      endedInAll(ended + 1);
+      figure(0.50, true, 4); // B +15% since it began, A still not let go of
+      Message b = h.next("error", SOON);
+      assertThat(b.error().what()).startsWith("The script was stopped because the server");
+      assertThat(JsFunction.memoryEnded()).as("A and B").isEqualTo(ended + 2);
+      restore.run();
+      hold.countDown();
+      assertThat(h.next("error", SOON).error().what()).as("A's words")
+          .startsWith("The script was stopped because the server");
     } finally {
       restore.run();
       hold.countDown();

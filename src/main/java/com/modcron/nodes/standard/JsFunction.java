@@ -2002,6 +2002,15 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    */
   static volatile double memoryCheckGrowth = 0.05;
 
+  /**
+   * The longest a script the memory watch ended may go unreleased before the scripts that were
+   * running before it can be ended on their growth again. Until it is let go of, what it holds may
+   * still count in their growth; but a script ended on a heap in back-to-back full collections can
+   * take seconds to leave (seen: 2.7 s, while six others each grew the heap by 106 MB of 128 MB and
+   * ran it out). A let-go takes a few milliseconds on a quiet server.
+   */
+  static volatile long memoryPendingNanos = 200_000_000L;
+
   /** How long after the last ended script is let go of the memory watch asks for a collection. */
   static final long RELEASE_COLLECT_MILLIS = 20;
 
@@ -2054,6 +2063,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
     /** When it last ended a script (System.nanoTime). */
     private volatile long lastEnd = System.nanoTime() - Long.MAX_VALUE / 2;
+
+    /** When it ended a script while none it ended was waiting to be let go of (System.nanoTime). */
+    private volatile long pendingSince = lastEnd;
 
     private final ScheduledThreadPoolExecutor watchdog;
     private final Set<Running> running = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -2200,12 +2212,14 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     private synchronized void look(boolean mayCollect) {
       long max = Runtime.getRuntime().maxMemory();
       long seen = lows();
+      // an ended script not yet let go of, for no longer than memoryPendingNanos
+      boolean pending = closing.get() > 0 && System.nanoTime() - pendingSince < memoryPendingNanos;
       if (HeapAfterCollection.whole() && !running.isEmpty()) {
         peak.accumulateAndGet(seen, Math::max);
       }
       if (max <= 0
           || max == Long.MAX_VALUE
-          || (closing.get() > 0 && !begunSinceLastEnd()) // the figure is from before they ended
+          || (pending && !begunSinceLastEnd()) // the figure is from before they ended
           || HeapAfterCollection.count() <= endedAt // nor is it newer than they are
           || HeapAfterCollection.used() <= memoryBound * max) {
         return;
@@ -2242,7 +2256,6 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       // unwinds.
       long used = lows();
       long grown = (long) (memoryGrowth * max);
-      boolean pending = closing.get() > 0;
       List<Running> end = new ArrayList<>();
       for (Running r : running) {
         if (pending && r.since() - lastEnd <= 0) {
@@ -2294,7 +2307,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      * Ends the script without waiting for it: closing a realm waits until its thread has left the
      * script, which takes a while on a full heap, and the others must be ended meanwhile. Until the
      * node has let go of each ({@link #released}), the watch ends only scripts that began after it
-     * (what the ended ones hold may count in the growth of the others). The close runs on a
+     * (what the ended ones hold may count in the growth of the others), for at most {@link
+     * #memoryPendingNanos} from the first of them not yet let go of. The close runs on a
      * platform thread of its own: scripts run on virtual threads, and a script in a loop never
      * gives its carrier back, so on a server with few cores a close on a virtual thread would wait
      * behind the very scripts it is to end while they fill the heap.
@@ -2306,7 +2320,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       running.remove(r);
       lastEnd = System.nanoTime();
       ended.incrementAndGet();
-      closing.incrementAndGet();
+      if (closing.incrementAndGet() == 1) {
+        pendingSince = lastEnd;
+      }
       Runnable close = r.realm()::close;
       try {
         Thread.ofPlatform().daemon().name("modcron-js-memory-end").start(close);
