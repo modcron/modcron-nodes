@@ -24,8 +24,35 @@ record TestMessage(
     Map<String, Attachment> attachments,
     List<com.modcron.node.MessageRef> sources,
     String id,
-    ErrorRecord error)
+    ErrorRecord error,
+    Map<String, String> secrets)
     implements Message {
+
+  TestMessage(
+      JsonNode payload,
+      Set<String> tags,
+      int priority,
+      List<Hop> history,
+      PendingReply replyHandle,
+      Map<String, Attachment> attachments,
+      List<com.modcron.node.MessageRef> sources,
+      String id,
+      ErrorRecord error) {
+    this(payload, tags, priority, history, replyHandle, attachments, sources, id, error, Map.of());
+  }
+
+  /** The same message, its node able to use the secret (as the engine's lookup would give it). */
+  TestMessage withSecret(String name, String value) {
+    Map<String, String> s = new java.util.LinkedHashMap<>(secrets);
+    s.put(name, value);
+    return new TestMessage(
+        payload, tags, priority, history, replyHandle, attachments, sources, id, error, Map.copyOf(s));
+  }
+
+  @Override
+  public String secretValue(String name) {
+    return secrets.get(name);
+  }
 
   TestMessage(
       JsonNode payload,
@@ -42,7 +69,7 @@ record TestMessage(
   /** The same message as if it had left a node by its error output. */
   TestMessage withError(ErrorRecord e) {
     return new TestMessage(
-        payload, tags, priority, history, replyHandle, attachments, sources, id, e);
+        payload, tags, priority, history, replyHandle, attachments, sources, id, e, secrets);
   }
 
   TestMessage(
@@ -59,7 +86,7 @@ record TestMessage(
   /** The same message with another id. */
   TestMessage withId(String newId) {
     return new TestMessage(
-        payload, tags, priority, history, replyHandle, attachments, sources, newId, error);
+        payload, tags, priority, history, replyHandle, attachments, sources, newId, error, secrets);
   }
 
   TestMessage(
@@ -114,7 +141,7 @@ record TestMessage(
 
   public Message withPayload(JsonNode p) {
     return new TestMessage(
-        p, tags, priority, history, replyHandle, attachments, sources, id, error);
+        p, tags, priority, history, replyHandle, attachments, sources, id, error, secrets);
   }
 
   public Message withValueAt(String path, JsonNode value) {
@@ -128,23 +155,23 @@ record TestMessage(
   public Message withTags(Set<String> t) {
     return new TestMessage(
         payload, new LinkedHashSet<>(t), priority, history, replyHandle,
-        attachments, sources, id, error);
+        attachments, sources, id, error, secrets);
   }
 
   public Message withPriority(int p) {
-    return new TestMessage(payload, tags, p, history, replyHandle, attachments, sources, id, error);
+    return new TestMessage(payload, tags, p, history, replyHandle, attachments, sources, id, error, secrets);
   }
 
   public Message withAttachment(String name, String contentType, byte[] bytes) {
     Map<String, Attachment> a = new java.util.LinkedHashMap<>(attachments);
     a.put(name, new Att(name, contentType, bytes.clone()));
-    return new TestMessage(payload, tags, priority, history, replyHandle, a, sources, id, error);
+    return new TestMessage(payload, tags, priority, history, replyHandle, a, sources, id, error, secrets);
   }
 
   public Message withoutAttachment(String name) {
     Map<String, Attachment> a = new java.util.LinkedHashMap<>(attachments);
     a.remove(name);
-    return new TestMessage(payload, tags, priority, history, replyHandle, a, sources, id, error);
+    return new TestMessage(payload, tags, priority, history, replyHandle, a, sources, id, error, secrets);
   }
 
   /** A simple attachment. */
@@ -176,12 +203,12 @@ record TestMessage(
 
   public Message withReplyHandle(PendingReply reply) {
     return new TestMessage(
-        payload, tags, priority, history, reply, attachments, sources, id, error);
+        payload, tags, priority, history, reply, attachments, sources, id, error, secrets);
   }
 
   TestMessage withHistory(List<Hop> h) {
     return new TestMessage(
-        payload, tags, priority, h, replyHandle, attachments, sources, id, error);
+        payload, tags, priority, h, replyHandle, attachments, sources, id, error, secrets);
   }
 
   public Hop previous(int hopsBack) {
