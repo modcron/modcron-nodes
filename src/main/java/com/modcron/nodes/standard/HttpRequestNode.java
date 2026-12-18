@@ -68,6 +68,11 @@ import tools.jackson.databind.node.ObjectNode;
         `{{{secrets.name}}}` inserts it as it is, anywhere. The node's own words, output and log show `‹secret name›`, \
         never the value.
 
+        A name and password in the address (`https://me:{{secrets.password}}@host/…`) are sent \
+        as Basic authentication, not in the address, and the node shows the address with \
+        `‹name and password›` in their place. An Authorization header of your own, or the Bearer \
+        token secret, is sent instead of them. A redirect to another host is followed without them.
+
         A secret for the other server goes in a header as `{{secrets.name}}`, for example Authorization \
         `Bearer {{secrets.github}}`: the value is sent, and the node shows `‹secret github›`. A \
         secret that is not there is an error of that message, and nothing is sent.
@@ -189,7 +194,9 @@ public class HttpRequestNode
 
                   {{secrets.name}} inserts a secret, encoded like any value, before the path too \
                   (https://me:{{secrets.password}}@host); the node shows ‹secret name› in place \
-                  of it.""")
+                  of it. A name and password in the address (me:{{secrets.password}}@) are sent \
+                  as Basic authentication, unless Headers or the Bearer token secret give an \
+                  Authorization.""")
           String url,
       @Field(
               label = "Headers",
@@ -1036,6 +1043,51 @@ public class HttpRequestNode
     if (!sendable(value)) throw new NodeError(unsendable(name, Path.renderShown(template, in).strip()));
   }
 
+  /** What the node's words show in place of a URL's user info. */
+  static final String USER_INFO_SHOWN = "‹name and password›";
+
+  /**
+   * The Basic authentication for a URL's raw user info ({@code user:password}, each part
+   * percent-encoded as the URL holds it): decoded, joined by ':', base64 of its UTF-8.
+   */
+  static String basic(String rawUserInfo) {
+    int colon = rawUserInfo.indexOf(':');
+    String user = UserInfo.decode(colon < 0 ? rawUserInfo : rawUserInfo.substring(0, colon));
+    String password = colon < 0 ? "" : UserInfo.decode(rawUserInfo.substring(colon + 1));
+    return "Basic "
+        + java.util.Base64.getEncoder()
+            .encodeToString((user + ":" + password).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+  }
+
+  /** A URL's user info: found, taken out, decoded. */
+  static final class UserInfo {
+    private UserInfo() {}
+
+    /** The URL with the user info (and its '@') replaced by {@code with}; as it is if it has none. */
+    static String without(String url, String with) {
+      int scheme = url.indexOf("://");
+      if (scheme < 0) return url;
+      int start = scheme + 3;
+      int end = url.length();
+      for (char c : new char[] {'/', '?', '#'}) {
+        int i = url.indexOf(c, start);
+        if (i >= 0 && i < end) end = i;
+      }
+      int at = url.lastIndexOf('@', end - 1);
+      if (at < start) return url;
+      return url.substring(0, start) + with + url.substring(at + 1);
+    }
+
+    /** Percent-decoding as a URL means it ('+' is a plus, not a space). */
+    static String decode(String s) {
+      try {
+        return java.net.URLDecoder.decode(s.replace("+", "%2B"), java.nio.charset.StandardCharsets.UTF_8);
+      } catch (IllegalArgumentException e) {
+        return s; // a '%' not followed by two hex digits: taken as written
+      }
+    }
+  }
+
   /** Whether a header can carry the value as it is: printable ASCII and tabs, no line breaks. */
   static boolean sendable(String value) {
     for (int i = 0; i < value.length(); i++) {
@@ -1070,6 +1122,8 @@ public class HttpRequestNode
     String body;
     String renderedUrl;
     String shownUrl;
+    String urlGiven = null;
+    boolean credentials = false;
     boolean hasType;
     String urlTemplate = config.url() == null ? "" : config.url();
     List<String> templates = new ArrayList<>(List.of(urlTemplate));
@@ -1095,6 +1149,11 @@ public class HttpRequestNode
     } catch (NodeError e) {
       throw new NodeError(shown.words(e.getMessage()), shown.cause(e));
     }
+    // a name and password are never shown, whatever the client makes of the address (two raw '@'
+    // leave it no user info and no host)
+    urlGiven = renderedUrl;
+    shownUrl = UserInfo.without(shownUrl, USER_INFO_SHOWN + "@");
+    credentials = !UserInfo.without(urlGiven, "").equals(urlGiven);
     try {
       URI uri;
       try {
@@ -1102,10 +1161,18 @@ public class HttpRequestNode
       } catch (IllegalArgumentException e) {
         // the library's words quote the address: said again with the address as shown
         throw new IllegalArgumentException(
-            shown.words(Why.of(e).replace(renderedUrl, shownUrl)), shown.cause(e));
+            shown.words(Why.of(e).replace(renderedUrl, shownUrl)), credentials ? null : shown.cause(e));
       }
       if (uri.getScheme() == null || !uri.getScheme().matches("(?i)https?")) {
         throw new NodeError("The URL must start with http:// or https://: " + shownUrl);
+      }
+      // user info (https://me:pw@host) is sent as Basic authentication, never in the address: the
+      // HTTP client would drop it, and every word, log line and report shows the URL without it
+      String basic = null;
+      if (uri.getRawUserInfo() != null) {
+        basic = basic(uri.getRawUserInfo());
+        renderedUrl = UserInfo.without(renderedUrl, "");
+        uri = URI.create(renderedUrl);
       }
       builder = HttpRequest.newBuilder(uri);
       if (uri.getScheme().equalsIgnoreCase("http")) {
@@ -1144,6 +1211,11 @@ public class HttpRequestNode
         sent.put("authorization", new ArrayList<>(List.of("Bearer " + token)));
         names.put("authorization", "Authorization");
       }
+      // an Authorization of its own (a header, from the message, the bearer secret) wins
+      if (basic != null && !sent.containsKey("authorization")) {
+        sent.put("authorization", new ArrayList<>(List.of(basic)));
+        names.put("authorization", "Authorization");
+      }
       for (Map.Entry<String, List<String>> h : sent.entrySet()) {
         String name = names.getOrDefault(h.getKey(), h.getKey());
         for (String v : h.getValue()) {
@@ -1155,8 +1227,8 @@ public class HttpRequestNode
     } catch (IllegalArgumentException e) {
       throw new NodeError(
           "Invalid request: "
-              + shown.words(String.valueOf(e.getMessage()).replace(renderedUrl, shownUrl)),
-          shown.cause(e));
+              + shown.words(String.valueOf(e.getMessage()).replace(urlGiven, shownUrl).replace(renderedUrl, shownUrl)),
+          credentials ? null : shown.cause(e));
     }
     return new Prepared(method, renderedUrl, shownUrl, shown, builder, body, hasType);
   }

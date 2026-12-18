@@ -24,13 +24,16 @@ class HttpRequestShownUrlTest {
   }
 
   @Test
-  void userInfoIsEncodedAndShownByName() throws Exception {
+  void userInfoIsEncodedThenSentAsBasicAuthentication() throws Exception {
     String url = "http://me:{{secrets.pw}}@127.0.0.1:9/u";
     var host = host(Map.of("url", url));
     HttpRequestNode.Prepared p = HttpRequestNode.prepare(message(), host.config(), host, false);
-    assertThat(java.net.URI.create(p.url()).getRawUserInfo()).isEqualTo("me:p%40ss%3Aw%2Frd");
+    // encoded, so ':' '@' '/' in it keep the host; then sent as Basic authentication, out of the URL
+    assertThat(java.net.URI.create(p.url()).getRawUserInfo()).isNull();
     assertThat(java.net.URI.create(p.url()).getHost()).isEqualTo("127.0.0.1");
-    assertThat(p.shownUrl()).isEqualTo(url.replace("{{secrets.pw}}", Path.shownSecret("pw")));
+    assertThat(HttpRequestNode.basic("me:p%40ss%3Aw%2Frd"))
+        .isEqualTo("Basic " + java.util.Base64.getEncoder().encodeToString("me:p@ss:w/rd".getBytes()));
+    assertThat(p.shownUrl()).isEqualTo("http://" + HttpRequestNode.USER_INFO_SHOWN + "@127.0.0.1:9/u");
   }
 
   @Test
