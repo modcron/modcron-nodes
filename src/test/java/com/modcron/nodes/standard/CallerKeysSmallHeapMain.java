@@ -12,7 +12,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Run in a JVM of its own with a small heap by {@link CallerKeysSmallHeapTest}: HTTP In with
  * Callers need a key, on the real engine, sent bodies at the largest a listener for flows takes at
- * 128 MB (8 MiB): two at once from callers it does not know, then one from a caller it knows. Says
+ * 128 MB (8 MB): two at once from callers it does not know, then one from a caller it knows. Says
  * one line per request: {@code answered <status>}, {@code out <n>} for the messages that went into
  * the flow, {@code failed <why>} or {@code out of memory}.
  */
