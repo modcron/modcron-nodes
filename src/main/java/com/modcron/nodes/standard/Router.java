@@ -171,8 +171,11 @@ public class Router implements ProcessNode<Router.Config> {
     JsonNode actual;
     try {
       actual = Path.parse(rule.path()).read(in);
-    } catch (IllegalArgumentException | NullPointerException e) {
-      throw new NodeError("Invalid path in a rule: " + rule.path(), e);
+    } catch (IllegalArgumentException e) {
+      // the read's own words: a path that is not valid, or a secret that is not there
+      throw new NodeError("The path '" + rule.path() + "' in a rule: " + e.getMessage(), e);
+    } catch (NullPointerException e) {
+      throw new NodeError("A rule has no path.", e);
     }
     JsonNode expected = rule.value();
     return switch (op) {

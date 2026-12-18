@@ -76,6 +76,21 @@ class RouterTest {
     assertThat(Router.matches(rule(null, "has tag", "\"no\"", "o"), m)).isFalse();
   }
 
+  /** A failed read is never taken for "no match" or reworded: its own words go on to the error. */
+  @Test
+  void aFailedReadKeepsItsOwnWords() {
+    String path = "payload..x";
+    String words =
+        org.assertj.core.api.Assertions.catchThrowableOfType(
+                IllegalArgumentException.class, () -> com.modcron.node.Path.parse(path))
+            .getMessage();
+    var c = new Router.Config(List.of(rule(path, "equals", "1", "A")), "first", true);
+    assertThat(
+            org.assertj.core.api.Assertions.catchThrowableOfType(
+                com.modcron.node.NodeError.class, () -> outs(c, TestMessage.of("{}"))))
+        .hasMessage("The path '" + path + "' in a rule: " + words);
+  }
+
   @Test
   void outputsFollowTheConfig() {
     var c =
