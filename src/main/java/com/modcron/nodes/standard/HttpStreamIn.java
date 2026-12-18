@@ -107,6 +107,9 @@ import java.util.List;
         - A sender that hangs up takes the stream down, and its source is told (HTTP Request stops\
          reading the upstream answer).
         - While the node is disabled, being reset or redeployed, its path answers 503.
+        - Callers need a key works as on HTTP In: a caller without a known key is answered 401 \
+        and nothing goes into the flow, the record's value is on the message as `caller`, and the \
+        header that carried the key is left out of the message.
 
         ## Good to know
 

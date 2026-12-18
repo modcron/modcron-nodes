@@ -60,6 +60,23 @@ import tools.jackson.databind.node.ObjectNode;
         (repeats joined with a comma and a space);
         - the body is parsed as JSON when it is JSON.
 
+        With Callers need a key on, the payload also holds `caller`: the value of the record whose \
+        key the caller sent, and the header that carried the key is left out of `headers`.
+
+        ## Callers need a key
+
+        Off by default. When on, only a caller that sends a caller key is let in, and only if that\
+         key is the key of a record in the store of caller keys; anyone else is answered 401 by \
+        this node and nothing goes into the flow. Three common set-ups:
+
+        - `x-api-key` (the default): callers send `x-api-key: <key>`;
+        - `Authorization: Bearer`: callers send `Authorization: Bearer <key>`;
+        - a header of your own: type its name in Key sent in.
+
+        Add a caller by putting a record in the store (Settings › Stores, or Store Put in a \
+        sign-up flow): its key is the caller key, its value (a name, a plan) reaches the flow as \
+        `payload.caller`. Store Delete removes one; the next request with that key gets 401.
+
         ## Limits
 
         A JSON body of 64 KB or more is counted as working memory while it is read (about 12 times\
@@ -76,7 +93,10 @@ import tools.jackson.databind.node.ObjectNode;
         failed node does the same until a reset;
         - 404 for a path the new config drops, once the changed node is running;
         - 503 with `Retry-After` and the code `flow-busy` while the flow is backed up (its inbox \
-        is closed for want of memory); the node log says which node is backed up.""")
+        is closed for want of memory); the node log says which node is backed up;
+        - with Callers need a key on: 401 for a caller without a known key (with \
+        `WWW-Authenticate: Bearer` for Bearer), and 503 with `Retry-After` while the store of \
+        caller keys cannot be read (the node raises its alarm).""")
 public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   public record Config(
