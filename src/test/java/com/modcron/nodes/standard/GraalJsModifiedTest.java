@@ -103,4 +103,63 @@ class GraalJsModifiedTest {
     assertThat(m.path("f").asInt()).isEqualTo(300000);
     assertThat(m.path("b").asInt()).isEqualTo(2 << 20);
   }
+
+  /** The garbage collections the JVM has made so far, all collectors. */
+  static long collections() {
+    long n = 0;
+    for (var b : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) n += Math.max(0, b.getCollectionCount());
+    return n;
+  }
+
+  /**
+   * A block the working memory gives only once a collection has run: the first ask is refused, and
+   * the ask after the collection is given, so the script gets its block and gives its result. (A
+   * working memory that refuses a block of 1 MB or more until a collection has been made since its
+   * first refusal: what the server's does when the room is held by what the script let go of.)
+   */
+  @Test
+  void aBlockRefusedAtFirstIsMadeAfterOneCollection() throws Exception {
+    long[] inUse = {0};
+    long[] refusedAt = {-1};
+    int[] refusals = {0};
+    var room = JsFunctionMemoryTest.only(64L << 20, inUse);
+    var memory =
+        new com.modcron.node.NodeMemory() {
+          @Override
+          public com.modcron.node.MemoryLease reserve(long n) throws com.modcron.node.Overloaded {
+            return reserve(n, java.time.Duration.ZERO);
+          }
+
+          @Override
+          public com.modcron.node.MemoryLease reserve(long n, java.time.Duration wait)
+              throws com.modcron.node.Overloaded {
+            if (n >= LargeBlocks.ASKED_FROM && (refusedAt[0] < 0 || collections() == refusedAt[0])) {
+              if (refusedAt[0] < 0) refusedAt[0] = collections();
+              refusals[0]++;
+              throw new com.modcron.node.Overloaded("No room until what was let go of is collected.");
+            }
+            return room.reserve(n, wait);
+          }
+
+          @Override
+          public long share() {
+            return room.share();
+          }
+        };
+    var host =
+        new TestHost<>(
+            new JsFunction.Config(
+                "const f = new Float64Array(2000000); f[1] = 2; message.payload = {n: f.length}; return message;",
+                null,
+                null,
+                JsTestLimits.GENEROUS_MILLIS)) {
+          @Override
+          public com.modcron.node.NodeMemory memory() {
+            return memory;
+          }
+        };
+    var out = new JsFunction().onMessage((Message) TestMessage.of("{}"), host);
+    assertThat(out.emissions().getFirst().message().payload().path("n").asInt()).isEqualTo(2000000);
+    assertThat(refusals[0]).as("refused once, then given after the collection").isEqualTo(1);
+  }
 }
