@@ -582,9 +582,10 @@ class JsFunctionTest {
         .contains("The fourth is several scripts that keep growing at the same time on a small server, at"
             + " a raised time limit: now and then the server runs out of memory before they are stopped,"
             + " and then exits.")
-        .contains("- Large blocks: one step of an array's growth of 1 MB or more")
-        .contains("a typed array or ArrayBuffer of 1 MB or more, are first asked of the node's working"
-            + " memory.")
+        .contains("- Big arrays and buffers: when an array grows by a step that needs 1 MB or more")
+        .contains("or a script makes a typed array or ArrayBuffer of 1 MB or more, the node's working"
+            + " memory is asked first.")
+        .contains("(see Big arrays and buffers)")
         .doesNotContain("keeps pushing plain numbers onto one array")
         .contains(
             "A server that runs out of memory exits, stopping every flow, and starts again only if"

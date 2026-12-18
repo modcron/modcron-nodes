@@ -79,17 +79,17 @@ class JsLargeBlockSmallHeapTest {
 
   @Test
   void oneFloat64ArrayOf120MbEndsInWordsAt128Mb() throws Exception {
-    inWords("typed", "The script failed: RangeError: The script cannot make an ArrayBuffer of 114 MB at once,");
+    inWords("typed", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 114 MB at once,");
   }
 
   @Test
   void oneArrayBufferOf100MbEndsInWordsAt128Mb() throws Exception {
-    inWords("buffer", "The script failed: RangeError: The script cannot make an ArrayBuffer of 95 MB at once,");
+    inWords("buffer", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 95 MB at once,");
   }
 
   @Test
   void aFloat64ArrayDoubledInALoopEndsInWordsAt128Mb() throws Exception {
-    inWords("typed-doubling", "The script failed: RangeError: The script cannot make an ArrayBuffer of ");
+    inWords("typed-doubling", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of ");
   }
 
   @Test

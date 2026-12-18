@@ -140,7 +140,7 @@ import tools.jackson.databind.node.ObjectNode;
         it has, the scripts that were already running are not stopped on its account; after 200 \
         milliseconds they are judged again. Four cases are not caught yet. One is a script that \
         keeps many typed arrays or ArrayBuffers of a few MB each: each is asked for alone (see \
-        Large blocks), so together they can still run a small server out of memory, and it then \
+        Big arrays and buffers), so together they can still run a small server out of memory, and it then \
         exits. The second is one very large text made in one step (`'x'.repeat(n)`, `join` of a \
         long list, a long text doubled): the server can run out of memory and exit. The third \
         is a script that keeps growing while other work already holds 60% or more of the \
@@ -148,15 +148,14 @@ import tools.jackson.databind.node.ObjectNode;
         then exits. The fourth is several scripts that keep growing at the same time on a small \
         server, at a raised time limit: now and then the server runs out of memory before they \
         are stopped, and then exits.
-        - Large blocks: one step of an array's growth of 1 MB or more (the new block and the old \
-        one, held at once while the array is copied), and a typed array or ArrayBuffer of 1 MB or \
-        more, are first asked of the node's working memory. When the server cannot give that \
-        now, even after freeing what it can, the script ends with a RangeError, its message goes \
-        to the error output in words ("The array cannot grow to … items: that step needs … of \
-        working memory at once" or "The script cannot make an ArrayBuffer of … at once"), and the \
-        node takes the next message as usual. On the smallest server (128 MB) a node is given \
-        about 45 MB alone, so there a Float64Array of 120 MB, or numbers pushed onto one array \
-        past about 5 million, are refused in words; a server with more memory makes them.
+        - Big arrays and buffers: when an array grows by a step that needs 1 MB or more (the \
+        new copy and the old one are held at once while it is copied), or a script makes a typed \
+        array or ArrayBuffer of 1 MB or more, the node's working memory is asked first. When the \
+        server cannot give that now, even after freeing what it can, the script ends with a \
+        RangeError, its message goes to the error output in words, and the node takes the next \
+        message as usual. On the smallest server (128 MB) a node is given about 45 MB alone, so \
+        there a Float64Array of 120 MB, or more than about 5 million numbers pushed onto one \
+        array, are refused in words; a server with more memory makes them.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \

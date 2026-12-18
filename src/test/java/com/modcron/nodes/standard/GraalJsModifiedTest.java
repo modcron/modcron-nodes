@@ -67,20 +67,20 @@ class GraalJsModifiedTest {
   void anArrayGrowingPastATinyWorkingMemoryEndsInWords() {
     assertThat(words("const a = []; for (let i = 0; i < 4000000; i++) a.push(i * 0.5); return message;"))
         .startsWith("The script failed: RangeError: The array cannot grow to ")
-        .contains(" of working memory at once (the new block and the old one), more than the server can give this script now.");
+        .contains(" of working memory at once (the new copy and the old one), more than the server can give this script now.");
   }
 
   @Test
   void aLargeTypedArrayPastATinyWorkingMemoryEndsInWords() {
     assertThat(words("const a = new Float64Array(2000000); a[0] = 1; return message;"))
-        .startsWith("The script failed: RangeError: The script cannot make an ArrayBuffer of 15 MB at once,")
+        .startsWith("The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 15 MB at once,")
         .contains("more than the server can give this script now.");
   }
 
   @Test
   void aLargeArrayBufferPastATinyWorkingMemoryEndsInWords() {
     assertThat(words("const b = new ArrayBuffer(16 << 20); return message;"))
-        .startsWith("The script failed: RangeError: The script cannot make an ArrayBuffer of 16 MB at once,");
+        .startsWith("The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 16 MB at once,");
   }
 
   @Test

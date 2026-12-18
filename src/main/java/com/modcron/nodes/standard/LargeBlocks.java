@@ -41,11 +41,9 @@ public final class LargeBlocks {
     long need = newBytes + (long) capacity * itemBytes;
     return ask(
         need,
-        "The array cannot grow to "
-            + newCapacity
-            + " items: that step needs "
+        String.format("The array cannot grow to %,d items: that step needs ", newCapacity)
             + Sizes.words(need)
-            + " of working memory at once (the new block and the old one)");
+            + " of working memory at once (the new copy and the old one)");
   }
 
   /** The bytes of an ArrayBuffer: a lease to give back once they are made, null, or the words of a refusal. */
@@ -53,7 +51,7 @@ public final class LargeBlocks {
     if (length < ASKED_FROM) {
       return null;
     }
-    return ask(length, "The script cannot make an ArrayBuffer of " + Sizes.words(length) + " at once");
+    return ask(length, "The script cannot make a typed array or ArrayBuffer of " + Sizes.words(length) + " at once");
   }
 
   private static Object ask(long need, String what) {
