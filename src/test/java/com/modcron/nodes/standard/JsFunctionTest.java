@@ -568,16 +568,17 @@ class JsFunctionTest {
         .contains("the scripts running then that took a fifth of the server's memory or more since they"
             + " started are stopped, whatever their time limit")
         .contains("A script that runs while something else fills the memory is not stopped.")
-        .contains("A script that keeps growing ends in words, not in a stopped server, except in the three"
+        .contains("A script that keeps growing ends in words, not in a stopped server, except in the two"
             + " cases below.")
-        .contains("Three cases are not caught yet. One is a script that keeps pushing plain numbers onto"
+        .contains("When a script is stopped, the server waits up to 200 milliseconds for the memory it"
+            + " held to come free before it judges the others again; a script that has still taken a"
+            + " fifth of the memory or more since it started is then stopped too.")
+        .contains("Two cases are not caught yet. One is a script that keeps pushing plain numbers onto"
             + " one array")
-        .contains("The second is a script that keeps growing while other work already holds 60% or more"
+        .contains("The other is a script that keeps growing while other work already holds 60% or more"
             + " of the memory: the server can run out of memory before the script has taken a fifth of"
             + " it, and then exits.")
-        .contains("The third is several scripts that keep growing at the same time on a small server, at"
-            + " a raised time limit: now and then the server runs out of memory before they are stopped,"
-            + " and then exits.")
+        .doesNotContain("The third is")
         .contains("the array's growth asks for more than the server has free; the server then exits.")
         .contains(
             "A server that runs out of memory exits, stopping every flow, and starts again only if"
