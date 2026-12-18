@@ -98,6 +98,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
                   - list: the names, sizes and times in a folder.""")
           String operation,
       @Field(
+              intoMessage = true,
               label = "File",
               kind = FieldKind.FILE,
               required = true,
@@ -115,6 +116,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
                   output.""")
           String file,
       @Field(
+              intoMessage = true,
               label = "To",
               kind = FieldKind.FILE,
               templates = true,

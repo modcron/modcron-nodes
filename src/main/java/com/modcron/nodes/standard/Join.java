@@ -134,6 +134,7 @@ public class Join implements ProcessNode<Join.Config> {
                       + " Empty is no delimiter.")
           String delimiter,
       @Field(
+              intoMessage = true,
               label = "Object key path",
               kind = FieldKind.PATH,
               showWhen = "mode=count|key",
@@ -142,6 +143,7 @@ public class Join implements ProcessNode<Join.Config> {
                       + " key (as text).")
           String objectKeyPath,
       @Field(
+              intoMessage = true,
               label = "Part path",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",

@@ -130,6 +130,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
                       + " the message.")
           String attachmentName,
       @Field(
+              intoMessage = true,
               label = "Property",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",

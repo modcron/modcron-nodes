@@ -113,6 +113,7 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
 
   public record Config(
       @Field(
+              intoMessage = true,
               label = "File",
               kind = FieldKind.FILE,
               required = true,

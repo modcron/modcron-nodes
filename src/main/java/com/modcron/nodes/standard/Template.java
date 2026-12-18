@@ -48,7 +48,12 @@ import tools.jackson.databind.ObjectReader;
         - `{{vars.name}}` inserts a variable of the node's namespace (set in Settings › Variables): values a \
         namespace keeps in one place, such as a base address or a room name, read-only, those \
         of this node's namespace as deployed, never secret (an API key goes in a secret). One that is not set inserts nothing; the check \
-        warns before deploy and the node's log says so.
+        warns before deploy and the node's log says so;
+        - `{{secrets.name}}` inserts a secret of the node's namespace (Settings › Secrets). The \
+        text is then part of the message: the message log and Debug show it, and it is kept with \
+        waiting messages; the check warns. To send a secret to another server, use `{{secrets.name}}` in the field of \
+        the node that sends it (an HTTP Request header) instead. A secret that is not there is an \
+        error of that message.
 
         Example: Text 'Hello {{payload.name}}, your order of {{payload.items}} is on its way.'
 
@@ -107,13 +112,15 @@ public class Template implements ProcessNode<Template.Config> {
 
   public record Config(
       @Field(
+              intoMessage = true,
               label = "Text",
               kind = FieldKind.MULTILINE,
               templates = true,
               help =
                   "The text to make, over as many lines as you like.\n\n{{path}} inserts the value"
                       + " at the path: text as it is, other values as JSON, a missing path or"
-                      + " null as nothing. \\{{ writes {{ itself.")
+                      + " null as nothing. \\{{ writes {{ itself.\n\n{{secrets.name}} inserts a"
+                      + " secret, which is then in the message (see the help).")
           String text,
       @Field(
               label = "Write to",

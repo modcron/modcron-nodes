@@ -192,6 +192,7 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + "made; empty for data.csv.")
           String attachmentName,
       @Field(
+              intoMessage = true,
               label = "Text path",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",

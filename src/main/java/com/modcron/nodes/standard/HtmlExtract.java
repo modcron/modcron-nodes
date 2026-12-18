@@ -170,6 +170,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
 
   public record Config(
       @Field(
+              intoMessage = true,
               label = "Property",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
@@ -211,6 +212,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
                       + " priority can be written.")
           String resultPath,
       @Field(
+              intoMessage = true,
               label = "Base URL",
               kind = FieldKind.TEXT,
               templates = true,

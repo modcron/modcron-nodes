@@ -199,6 +199,7 @@ public class Regex implements ProcessNode<Regex.Config> {
                       + " are ASCII only, as in Java.")
           Boolean unicodeClasses,
       @Field(
+              intoMessage = true,
               label = "Property",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",

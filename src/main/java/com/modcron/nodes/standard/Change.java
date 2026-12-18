@@ -30,7 +30,9 @@ import tools.jackson.databind.JsonNode;
 
         ## Input
 
-        A text value may use `{{path}}` to take a value from the message.
+        A text value may use `{{path}}` to take a value from the message. `{{secrets.name}}` \
+        inserts a secret: the value is then part of the message, and the message log and Debug \
+        show it (the check warns). A secret that is not there is an error of that message.
 
         ## Errors
 
@@ -67,12 +69,13 @@ public class Change implements ProcessNode<Change.Config> {
               help = "Where to write, for example payload.customer.id.")
           String path,
       @Field(
+              intoMessage = true,
               label = "Value",
               kind = FieldKind.JSON,
               templates = true,
               help =
                   "Any JSON value. A text value may contain {{path}} to insert a value from the"
-                      + " message.")
+                      + " message. {{secrets.name}} inserts a secret, which is then in the message.")
           JsonNode value) {}
 
   @Override

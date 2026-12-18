@@ -107,6 +107,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
 
   public record Config(
       @Field(
+              intoMessage = true,
               label = "File",
               kind = FieldKind.FILE,
               required = true,

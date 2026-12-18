@@ -100,6 +100,7 @@ public class Batch implements ProcessNode<Batch.Config> {
                       + " either. Fractions are allowed.")
           Double intervalSeconds,
       @Field(
+              intoMessage = true,
               label = "Value path",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",

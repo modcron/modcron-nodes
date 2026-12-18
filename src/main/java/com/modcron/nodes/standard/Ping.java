@@ -69,6 +69,7 @@ public class Ping implements ProcessNode<Ping.Config> {
 
   public record Config(
       @Field(
+              intoMessage = true,
               label = "Host",
               kind = FieldKind.TEXT,
               required = true,

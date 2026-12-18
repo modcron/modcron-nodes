@@ -92,6 +92,7 @@ public class Dns implements ProcessNode<Dns.Config> {
 
   public record Config(
       @Field(
+              intoMessage = true,
               label = "Name",
               kind = FieldKind.TEXT,
               required = true,

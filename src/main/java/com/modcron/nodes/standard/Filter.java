@@ -80,6 +80,7 @@ public class Filter implements ProcessNode<Filter.Config> {
                       + " the change is measured from the last number that passed.")
           String mode,
       @Field(
+              intoContext = true,
               label = "Value path",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
@@ -109,6 +110,7 @@ public class Filter implements ProcessNode<Filter.Config> {
                       + " passes).")
           String unit,
       @Field(
+              intoContext = true,
               label = "Key path",
               kind = FieldKind.PATH,
               help =

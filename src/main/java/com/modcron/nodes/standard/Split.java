@@ -80,6 +80,7 @@ public class Split implements ProcessNode<Split.Config> {
                    tag for Join.""")
           String mode,
       @Field(
+              intoMessage = true,
               label = "Source path",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",

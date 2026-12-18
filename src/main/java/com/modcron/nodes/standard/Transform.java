@@ -134,6 +134,7 @@ public class Transform implements ProcessNode<Transform.Config> {
                       + " Encoding and decoding work on UTF-8 text.")
           String operation,
       @Field(
+              intoMessage = true,
               label = "Source path",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",

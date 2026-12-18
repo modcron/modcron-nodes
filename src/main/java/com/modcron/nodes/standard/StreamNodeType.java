@@ -117,6 +117,7 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
                       + " several goes to the error output).")
           String attachmentName,
       @Field(
+              intoMessage = true,
               label = "Stream name",
               kind = FieldKind.TEXT,
               templates = true,

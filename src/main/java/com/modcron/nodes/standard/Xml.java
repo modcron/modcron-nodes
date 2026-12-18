@@ -105,6 +105,7 @@ public class Xml implements ProcessNode<Xml.Config> {
                       + " named in Attachment name) is parsed, any other value is built.")
           String direction,
       @Field(
+              intoMessage = true,
               label = "Property",
               kind = FieldKind.PATH,
               defaultValue = "\"payload\"",
