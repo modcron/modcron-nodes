@@ -203,9 +203,10 @@ final class StreamCollect {
       case "nothing" -> "The stream";
       case "value" -> {
         try {
-          yield "The stream for " + com.modcron.node.Path.render(r.keepApartValue(), in);
+          // words: a secret as ‹secret name›, never read
+          yield "The stream for " + com.modcron.node.Path.renderShown(r.keepApartValue(), in);
         } catch (IllegalArgumentException e) {
-          yield "The stream";
+          yield "The stream"; // a template that cannot be rendered: key() has said why
         }
       }
       default -> "The stream of run " + in.traceId();

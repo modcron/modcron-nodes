@@ -283,12 +283,31 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     Config c = host.config();
     String folder = c.folder() == null ? "" : c.folder().strip();
     if (folder.isEmpty()) throw new NodeError("Folder is empty: name one of the server's script folders.");
-    String script = Path.render(c.script() == null ? "" : c.script().strip(), in);
+    String scriptTemplate = c.script() == null ? "" : c.script().strip();
+    String script;
+    try {
+      script = Path.render(scriptTemplate, in);
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("Script: " + e.getMessage(), e);
+    }
     String bad = badScriptName(script);
-    if (bad != null) throw new NodeError("Script " + shown(script) + ": " + bad);
+    if (bad != null) throw new NodeError("Script " + shown(Paths.shown(scriptTemplate, in, script)) + ": " + bad);
 
     List<String> args = new ArrayList<>();
-    if (c.arguments() != null) for (String a : c.arguments()) args.add(Path.render(a == null ? "" : a, in));
+    List<String> argsShown = new ArrayList<>();
+    // values filled in from secrets: never in the node's words, its preview or the script's output it quotes
+    List<String> filled = new ArrayList<>();
+    if (c.arguments() != null)
+      for (String a : c.arguments()) {
+        String t = a == null ? "" : a;
+        try {
+          args.add(Path.render(t, in));
+        } catch (IllegalArgumentException e) {
+          throw new NodeError("Arguments: " + e.getMessage(), e);
+        }
+        argsShown.add(Paths.shown(t, in, args.getLast()));
+        fill(t, in, filled);
+      }
     for (String a : args)
       if (a.indexOf('\0') >= 0) throw new NodeError("An argument holds a NUL character, which a script cannot be given.");
 
@@ -307,13 +326,20 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
           value = simulating ? "" : ScriptSecret.of(host, v.secretFrom(), name);
           if (!value.isEmpty()) secrets.add(value);
         } else {
-          value = Path.render(v.value() == null ? "" : v.value(), in);
+          String t = v.value() == null ? "" : v.value();
+          try {
+            value = Path.render(t, in);
+          } catch (IllegalArgumentException e) {
+            throw new NodeError("Environment variable " + name + ": " + e.getMessage(), e);
+          }
+          fill(t, in, filled);
         }
         if (value.indexOf('\0') >= 0)
           throw new NodeError("Environment variable " + name + " holds a NUL character, which a script cannot be given.");
         env.put(name, value);
       }
     }
+    secrets.addAll(filled);
 
     double seconds = c.timeLimit() == null ? DEFAULT_TIME_LIMIT_SECONDS : c.timeLimit();
     if (!(seconds > 0) || seconds > MAX_TIME_LIMIT_SECONDS)
@@ -335,7 +361,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
       throw new NodeError("Result path: " + e.getMessage(), e);
     }
 
-    if (simulating) return Outputs.to("out", target.write(in, preview(host, folder, script, args, env, c, seconds, kib, stdin)));
+    if (simulating) return Outputs.to("out", target.write(in, preview(host, folder, Paths.shown(scriptTemplate, in, script), argsShown, env, c, seconds, kib, stdin)));
 
     ScriptRun run =
         ScriptRun.of(folder, script)
@@ -348,7 +374,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     try {
       r = host.scripts().run(run); // never repeated: no retry anywhere below, whatever happens
     } catch (NotWhenSimulating e) {
-      return Outputs.to("out", target.write(in, preview(host, folder, script, args, env, c, seconds, kib, stdin)));
+      return Outputs.to("out", target.write(in, preview(host, folder, Paths.shown(scriptTemplate, in, script), argsShown, env, c, seconds, kib, stdin)));
     } catch (Overloaded e) {
       throw new NodeError("The script " + folder + "/" + script + " did not start: " + Why.of(e), e);
     }
@@ -397,6 +423,20 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     String from = c.stdinFrom() == null ? "none" : c.stdinFrom();
     if (from.equals("none")) return null;
     return FileWrite.content(in, from, c.attachmentName(), c.textPath(), false, c.stdinEncoding(), "send").bytes();
+  }
+
+  /** Adds the values of the secrets the template names (those the node may use) to the list. */
+  private static void fill(String template, Message in, List<String> filled) {
+    if (!Paths.namesSecret(template)) return;
+    for (String p : Path.templatePaths(template)) {
+      try {
+        Path path = Path.parse(p);
+        String v = path.isSecret() ? in.secretValue(path.secretName()) : null;
+        if (v != null && !v.isEmpty()) filled.add(v);
+      } catch (IllegalArgumentException e) {
+        // not a path: its render said so
+      }
+    }
   }
 
   // ---- the preview

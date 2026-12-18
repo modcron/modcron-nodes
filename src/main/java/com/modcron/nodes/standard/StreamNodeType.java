@@ -266,7 +266,7 @@ public class StreamNodeType implements ProcessNode<StreamNodeType.Config> {
       host.log()
           .info(
               "Stream"
-                  + (name == null ? "" : " " + name)
+                  + (name == null ? "" : " " + Paths.shown(c.streamName(), in, name))
                   + " on 'stream': "
                   + Sizes.words(bytes.length)
                   + "; "

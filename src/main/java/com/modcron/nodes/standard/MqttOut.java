@@ -222,7 +222,8 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
       throw new NodeError("There is no topic to publish to");
     }
     if (topic.contains("#") || topic.contains("+")) {
-      throw new NodeError("A topic to publish to cannot hold wildcards: " + topic);
+      throw new NodeError(
+          "A topic to publish to cannot hold wildcards: " + Paths.shown(c.topic(), in, topic));
     }
     int qos = c.qos() == null ? 0 : c.qos();
     if (qos < 0 || qos > 2) {

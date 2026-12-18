@@ -243,7 +243,14 @@ public class Dns implements ProcessNode<Dns.Config> {
     if (nameText.isEmpty()) {
       throw new NodeError("There is no name to look up");
     }
-    Name name = queryName(nameText, typeName);
+    Name name;
+    try {
+      name = queryName(nameText, typeName);
+    } catch (NodeError e) {
+      String shown = Paths.shown(c.name(), in, nameText);
+      if (shown.equals(nameText)) throw e;
+      throw new NodeError(e.getMessage().replace(nameText, shown)); // its cause would quote the value
+    }
     int port = c.port() == null ? 53 : c.port();
     if (port < 1 || port > 65535) {
       throw new NodeError("The port must be 1 to 65535");

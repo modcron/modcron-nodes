@@ -511,7 +511,7 @@ public class DateTime implements ProcessNode<DateTime.Config> {
         return Long.parseLong(rendered);
       } catch (NumberFormatException e) {
         throw new NodeError(
-            "Amount '" + rendered + "' is not a whole number (a negative number subtracts).");
+            "Amount '" + Paths.shown(text, current, rendered) + "' is not a whole number (a negative number subtracts).");
       }
     }
 

@@ -185,7 +185,12 @@ public class TcpResponse implements ProcessNode<TcpResponse.Config> {
     } catch (NotWhenSimulating e) {
       var p = NetworkNodes.preview(data.bytes(), NetworkNodes.charset(c.encoding()));
       host.log()
-          .info(NetworkNodes.wouldSend("TCP Response would answer on connection " + id + ":", p));
+          .info(
+              NetworkNodes.wouldSend(
+                  "TCP Response would answer on connection "
+                      + Paths.shown(c.connectionTemplate(), in, id)
+                      + ":",
+                  p));
       if (Boolean.TRUE.equals(c.closeAfterReply())) {
         host.log().info("It would then close the connection (Close after reply).");
       }

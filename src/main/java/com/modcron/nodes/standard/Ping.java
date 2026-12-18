@@ -160,7 +160,9 @@ public class Ping implements ProcessNode<Ping.Config> {
       }
       address = InetAddress.getByName(name);
     } catch (UnknownHostException e) {
-      throw new NodeError("Cannot find the host " + name, e);
+      String shown = Paths.shown(c.host(), in, name);
+      // the failure's own words name the host: kept only when nothing secret is in it
+      throw new NodeError("Cannot find the host " + shown, shown.equals(name) ? e : null);
     }
 
     String method = "system-ping";
@@ -206,7 +208,8 @@ public class Ping implements ProcessNode<Ping.Config> {
       throw new NodeError("Cannot write the result: " + e.getMessage(), e);
     }
     if (report.received() == 0 && Boolean.TRUE.equals(c.noReplyIsError())) {
-      return Outputs.error(out, "No reply from " + name + " (" + address.getHostAddress() + ")");
+      return Outputs.error(
+          out, "No reply from " + Paths.shown(c.host(), in, name) + " (" + address.getHostAddress() + ")");
     }
     return Outputs.to("out", out);
   }

@@ -491,7 +491,7 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
     if (!absolute(url))
       throw new NodeError(
           "The Base URL '"
-              + url
+              + Paths.shown(c.baseUrl(), in, url)
               + "' is not an absolute address (it needs a scheme and a host, such as"
               + " https://example.org/page).");
     return url;

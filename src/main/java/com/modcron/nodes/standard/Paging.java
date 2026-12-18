@@ -125,7 +125,7 @@ final class Paging {
     } catch (NumberFormatException e) {
       throw new NodeError(
           "From is '"
-              + cut(s)
+              + (Paths.namesSecret(t) ? Path.renderShown(t, in).strip() : cut(s))
               + "', not a "
               + what
               + ": give a number from "

@@ -34,10 +34,11 @@ final class FileNodes {
     } catch (IllegalArgumentException e) {
       throw new NodeError("File: " + e.getMessage(), e);
     }
+    String shown = Paths.shown(template, in, text); // for words: a secret as ‹secret name›
     if (onlyArea != null && !onlyArea.isBlank() && wholePath(text))
       throw new NodeError(
           "The file '"
-              + text
+              + shown
               + "' is a whole path, which names no area: this node reads only in the area '"
               + onlyArea.strip()
               + "' (its Only in area setting).");
@@ -47,12 +48,17 @@ final class FileNodes {
       if (!area.equals(onlyArea.strip()))
         throw new NodeError(
             "The file '"
-                + text
+                + shown
                 + "' is not in the area '"
                 + onlyArea.strip()
                 + "': this node reads only in that area (its Only in area setting).");
     }
-    return host.files().file(text);
+    if (shown.equals(text)) return host.files().file(text);
+    try {
+      return host.files().file(text);
+    } catch (NodeError e) {
+      throw new NodeError(e.getMessage().replace(text, shown)); // its cause would quote the value
+    }
   }
 
   /**

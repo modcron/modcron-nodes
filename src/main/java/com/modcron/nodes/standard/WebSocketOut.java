@@ -162,7 +162,7 @@ public class WebSocketOut implements ProcessNode<WebSocketOut.Config> {
               "Sent to "
                   + sent.queued()
                   + " connection(s) on "
-                  + path
+                  + Paths.shown(c.path(), in, path)
                   + (sent.dropped() > 0 ? "; " + sent.dropped() + " dropped" : ""));
     } else {
       String idPath =
