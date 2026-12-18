@@ -158,7 +158,7 @@ public class Dns implements ProcessNode<Dns.Config> {
    * replaced plugin's class loader is not kept alive. It starts again by
    * itself at the next lookup.
    */
-  private static final Shared<Object> RESOLVER = new Shared<>(Object::new, o -> closeSelector());
+  static final Shared<Object> RESOLVER = new Shared<>(Object::new, o -> closeSelector());
 
   /**
    * After the last release dnsjava's selector is closed; then, once more after {@link #RECHECK}, if

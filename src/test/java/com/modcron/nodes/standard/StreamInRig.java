@@ -48,6 +48,8 @@ final class StreamInRig implements AutoCloseable {
   final Map<Long, String> sentSha = new ConcurrentHashMap<>();
   final List<Long> eventSentNanos = java.util.Collections.synchronizedList(new ArrayList<>());
   final CountDownLatch upstreamStopped = new CountDownLatch(1);
+  /** Counted down when /late has a request (its answer has not started yet). */
+  final CountDownLatch lateAsked = new CountDownLatch(1);
   /** What /sink and /refuse received: one line per request, "<bytes> <sha>|cut". */
   final List<String> received = java.util.Collections.synchronizedList(new ArrayList<>());
   final List<Node> nodes = new ArrayList<>();
@@ -228,6 +230,25 @@ final class StreamInRig implements AutoCloseable {
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
           }
+        });
+    upstream.createContext(
+        "/late",
+        ex -> {
+          // no status or headers for ?ms=N, then a two-byte answer: a peer slow to start its answer
+          long ms = Long.parseLong(ex.getRequestURI().getQuery().substring(3));
+          lateAsked.countDown();
+          try {
+            Thread.sleep(ms);
+            ex.sendResponseHeaders(200, 2);
+            try (OutputStream out = ex.getResponseBody()) {
+              out.write("ok".getBytes(StandardCharsets.UTF_8));
+            }
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } catch (IOException e) {
+            // the caller went
+          }
+          ex.close();
         });
     upstream.createContext(
         "/silent",
