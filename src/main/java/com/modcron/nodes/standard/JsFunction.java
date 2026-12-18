@@ -73,6 +73,9 @@ import tools.jackson.databind.node.ObjectNode;
         cannot be changed by a flow: change it in Settings › Variables."). One that is not set is \
         `undefined`, and the node's log says so once. Example: \
         `if (message.payload.temp > Number(vars.threshold)) { return [['alarm', message]]; } return message;`
+        - `secrets`: not readable by a script. `secrets.x`, and `message.valueAt('secrets.x')`, \
+        throw ("A script cannot read secrets: use them in a node's fields."). Put \
+        `{{secrets.name}}` in the field of the node that needs it (an HTTP Request header).
 
         With the server setting `modcron.message.history-payload-bytes` an older hop may have \
         lost its payload: `previous(n)`, `previousByType` and `previousByName` still give its \
@@ -1363,6 +1366,21 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             return __varsNow;
           },
           set: __refuse });
+        // secrets: never readable by a script (Node API 0.19, path root secrets). The name is
+        // taken, so a script that tries says why instead of "secrets is not defined".
+        var NO_SECRETS = "A script cannot read secrets: use them in a node's fields."; // JsFunction.NO_SECRETS
+        var __noSecrets = function(){ throw new __Error(NO_SECRETS); };
+        // an empty, frozen object whose every named property throws the words when read: reading
+        // the global itself (a walk over the globals, typeof) is no error, secrets.x is
+        var __noSecretsObject = new __Proxy(__frozen(Object.create(null)), {
+          get: function(t, k){
+            if (typeof k === 'string' && k !== 'toJSON' && k !== 'then') __noSecrets();
+            return undefined;
+          },
+          has: function(t, k){ if (typeof k === 'string') __noSecrets(); return false; },
+          set: __noSecrets, deleteProperty: __noSecrets, defineProperty: __noSecrets });
+        __define(globalThis, 'secrets', { enumerable: false, configurable: false,
+          get: function(){ return __noSecretsObject; }, set: __noSecrets });
 
         var BIG = 65536; // JsFunction.APART_FROM
         var MAX = 16000000; // JsFunction.MAX_JSON_CHARS
@@ -3113,6 +3131,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   private static Object hopLookup(Message in, String kind, String arg, String refusal) {
     try {
       if (kind.equals("valueAt")) {
+        if (readsSecret(arg)) return refusal + "Error:" + NO_SECRETS;
         return capped(stringOrNull(in.valueAt(arg)), "That value");
       }
       Hop hop =
@@ -3153,6 +3172,18 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     } catch (RuntimeException e) {
       String words = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
       return refusal + "Error:" + words;
+    }
+  }
+
+  /** The words for a script's read of a secret: scripts never get one (Native Function may). */
+  static final String NO_SECRETS = "A script cannot read secrets: use them in a node's fields.";
+
+  /** Whether the path, parsed, reads a secret; a path that is not valid says so where it is read. */
+  private static boolean readsSecret(String path) {
+    try {
+      return path != null && com.modcron.node.Path.parse(path).isSecret();
+    } catch (IllegalArgumentException e) {
+      return false;
     }
   }
 
@@ -3374,7 +3405,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           for (long i = 0; i < names.getArraySize(); i++) {
             globals.add(names.getArrayElement(i).asString());
           }
-          globals.addAll(Set.of("console", "print", "printErr", "store", "vars"));
+          globals.addAll(Set.of("console", "print", "printErr", "store", "vars", "secrets"));
           problems.addAll(
               undeclared(
                   UndeclaredAssignments.in(config.code(), globals),
