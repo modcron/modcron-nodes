@@ -41,7 +41,9 @@ public final class LargeBlocks {
     long need = newBytes + (long) capacity * itemBytes;
     return ask(
         need,
-        String.format("The array cannot grow to %,d items: that step needs ", newCapacity)
+        "The array cannot grow to "
+            + Sizes.count(newCapacity)
+            + " items: that step needs "
             + Sizes.words(need)
             + " of working memory at once (the new copy and the old one)");
   }
