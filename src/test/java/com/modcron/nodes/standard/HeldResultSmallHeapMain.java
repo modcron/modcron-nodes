@@ -116,6 +116,50 @@ public final class HeldResultSmallHeapMain {
     return out.toByteArray();
   }
 
+  /**
+   * What the failure of the first result has to explain itself with: what came out of the error
+   * output, if anything, the status of every node (its inbox, what it is busy with, what it
+   * refused), what the inboxes hold together against their budget, the work memory figures, the
+   * alarms, and whether a node holds something while there is room for the result. Printed only
+   * when the run is about to fail; it changes nothing that passes or fails.
+   */
+  static String whatHappenedToTheFirst(StreamFlows f, long needed) {
+    String error = "nothing came out of the error output";
+    try {
+      Message err = StreamFlows.Sink.of("error").poll(100, TimeUnit.MILLISECONDS);
+      if (err != null) error = "the error output said: " + err.error().what();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      error = "interrupted before the error output could be read";
+    }
+    var inboxes = f.engine.monitor().inboxBytes();
+    long room = inboxes.budgetBytes() - inboxes.usedBytes();
+    StringBuilder nodes = new StringBuilder();
+    boolean somethingWaits = false;
+    for (var r : f.engine.monitor().status(null, null)) {
+      nodes.append("\n  node ").append(r);
+      boolean waits =
+          (r.inboxDepth() != null && r.inboxDepth() > 0)
+              || (r.processing() != null && r.processing() > 0)
+              || (r.notYet() != null && r.notYet() > 0);
+      somethingWaits |= waits;
+    }
+    return error
+        + "\ninboxes together: "
+        + inboxes
+        + "\nroom free: "
+        + room
+        + " bytes; the first result needs at least "
+        + needed
+        + "; a node holds or works on something while the room is enough: "
+        + (somethingWaits && room >= needed)
+        + "\nwork memory: "
+        + f.engine.monitor().work()
+        + "\nalarms: "
+        + f.engine.monitor().alarms()
+        + nodes;
+  }
+
   static void run(String mode, String type, byte[] archive, Path area) throws Exception {
     // the smallest server's shares, as the other small-heap runs
     StreamFlows f =
@@ -181,6 +225,7 @@ public final class HeldResultSmallHeapMain {
       Thread.sleep(20);
     }
     if (used < needed) {
+      System.out.println(whatHappenedToTheFirst(f, needed));
       throw new IllegalStateException(
           "the first result never reached the inboxes: they hold " + used + " bytes, expected at least " + needed);
     }
