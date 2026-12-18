@@ -314,7 +314,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     String text = request.bodyText();
     // A JSON body becomes a tree several times its size: counted as working memory while it is
     // read, as a parsed tree is (MemoryEstimate.jsonText), waiting for room; nothing for a body
-    // under 64 KiB, nor for one that is not parsed (a text kept as it is). The lease ends once the
+    // under 64 KB, nor for one that is not parsed (a text kept as it is). The lease ends once the
     // message is made; from there until an inbox takes it the tree is not counted (a short step:
     // straight to the emit)
     long parsed =
@@ -494,7 +494,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   /**
    * What a body will need of working memory, told to the listener before it is read: its
-   * parse, for a JSON body of 64 KiB or more, as {@link #parsesAsJson} reads it.
+   * parse, for a JSON body of 64 KB or more, as {@link #parsesAsJson} reads it.
    */
   static long bodyNeed(String contentType, long length) {
     String type = contentType == null ? "" : contentType.toLowerCase();
