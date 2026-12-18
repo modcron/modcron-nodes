@@ -13,8 +13,9 @@ Third-party software bundled in the plugin jar (shaded in; each is under its own
     third-party parts and their licences). https://github.com/oracle/graaljs
     Two classes are modified and replace the originals in this jar:
     com.oracle.truffle.js.runtime.array.dyn.AbstractWritableArray and
-    com.oracle.truffle.js.runtime.builtins.JSArrayBuffer; modified sources in third-party/graaljs-patched/ of the
-    source repository (with the diff against tag vm-25.0.1); UPL-1.0.
+    com.oracle.truffle.js.runtime.builtins.JSArrayBuffer: Oracle and/or its affiliates, UPL-1.0, modified by Luumo
+    Factory Limited. Modified sources in third-party/graaljs-patched/ of the source repository (with the diff
+    against tag vm-25.0.1).
   ICU4J as shadowed by GraalVM (org.graalvm.shadowed:icu4j 25.0.1)
     GraalVM's own third-party list names ICU4J 69.1 under the ICU licence (Unicode, Inc. and others). Text:
     LICENSES/ICU4J-69.1-licence-from-GraalVM-THIRD_PARTY_LICENSE.txt, the entry of oracle/graal THIRD_PARTY_LICENSE.txt
