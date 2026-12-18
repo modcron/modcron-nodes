@@ -123,10 +123,11 @@ public final class HeldResultSmallHeapMain {
    * alarms, and whether a node holds something while there is room for the result. Printed only
    * when the run is about to fail; it changes nothing that passes or fails.
    */
-  static String whatHappenedToTheFirst(StreamFlows f, long needed) {
+  static String whatHappenedToTheFirst(StreamFlows f, long needed, Message refusal) {
     String error = "nothing came out of the error output";
     try {
-      Message err = StreamFlows.Sink.of("error").poll(100, TimeUnit.MILLISECONDS);
+      Message err =
+          refusal != null ? refusal : StreamFlows.Sink.of("error").poll(100, TimeUnit.MILLISECONDS);
       if (err != null) error = "the error output said: " + err.error().what();
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
@@ -219,13 +220,18 @@ public final class HeldResultSmallHeapMain {
     long resultBytes = mode.startsWith("zip") ? zipResultBytes(mode) : FileRead.DEFAULT_SIZE_MIB * Sizes.MIB;
     long needed = resultBytes * 9 / 10; // the engine estimates by shape: a little under the data itself
     long used = 0;
+    Message refusal = null;
     for (long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(120); System.nanoTime() < end; ) {
       used = f.engine.monitor().inboxBytes().usedBytes();
       if (used >= needed) break;
-      Thread.sleep(20);
+      // a refusal comes out of the error output at once: nothing more will arrive in the inboxes
+      refusal = StreamFlows.Sink.of("error").poll(20, TimeUnit.MILLISECONDS);
+      if (refusal != null) break;
     }
     if (used < needed) {
-      System.out.println(whatHappenedToTheFirst(f, needed));
+      System.out.println(whatHappenedToTheFirst(f, needed, refusal));
+      if (refusal != null)
+        throw new IllegalStateException("refused instead of given: " + refusal.error().what());
       throw new IllegalStateException(
           "the first result never reached the inboxes: they hold " + used + " bytes, expected at least " + needed);
     }
