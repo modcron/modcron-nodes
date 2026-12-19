@@ -117,7 +117,20 @@ class MqttLargeMessageSmallHeapTest {
    */
   @Test
   void limitTestAKeptSessionSendingTheMessageAgainThreeTimesIsSaidOnce() throws Exception {
-    String out = run(1, 30, 1, "kept");
+    assertSaidOnceWhileSentAgain(run(1, 30, 1, "kept"));
+  }
+
+  /**
+   * The same, with the broker sending the kept message again before it answers the connect: the
+   * client is still connecting when the message is not read, so the attempt to connect fails rather
+   * than a connection being lost. Said once all the same, and not as a broker not reached.
+   */
+  @Test
+  void limitTestAKeptSessionSendingTheMessageAgainWhileConnectingIsSaidOnce() throws Exception {
+    assertSaidOnceWhileSentAgain(run(1, 30, 1, "kept-early"));
+  }
+
+  static void assertSaidOnceWhileSentAgain(String out) {
     assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
     assertThat(figure(out, "resends")).as(out).isGreaterThanOrEqualTo(3);
     assertThat(figure(out, "pubacks")).as(out).isZero();

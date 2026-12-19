@@ -78,6 +78,9 @@ public final class MqttLargeMessageSmallHeapMain {
     final java.util.Map<String, long[]> pending = new java.util.concurrent.ConcurrentHashMap<>();
     final java.util.Map<Socket, String> clientIds = new java.util.concurrent.ConcurrentHashMap<>();
     volatile String pendingTopic;
+
+    /** A kept message is sent again before the CONNACK, while the client is still connecting. */
+    volatile boolean early;
     final AtomicInteger resends = new AtomicInteger();
 
     StandInBroker() throws IOException {
@@ -126,8 +129,13 @@ public final class MqttLargeMessageSmallHeapMain {
               clientIds.put(s, id);
               if (clean) pending.remove(id);
               long[] p = pending.get(id);
+              if (p != null && early) {
+                // the kept message goes out before the CONNACK: the client is still connecting
+                resends.incrementAndGet();
+                publish(s, pendingTopic, p[0], (int) p[1]);
+              }
               write(out, new byte[] {0x20, 2, (byte) (p == null ? 0 : 1), 0}); // CONNACK
-              if (p != null) {
+              if (p != null && !early) {
                 resends.incrementAndGet();
                 Thread.ofPlatform().daemon().start(() -> publish(s, pendingTopic, p[0], (int) p[1]));
               }
@@ -225,11 +233,13 @@ public final class MqttLargeMessageSmallHeapMain {
     int nodes = Integer.parseInt(args[0]);
     long size = Long.parseLong(args[1]) << 20;
     int qos = Integer.parseInt(args[2]);
-    boolean kept = args.length > 3 && args[3].equals("kept"); // 'Keep messages while away' on
+    // 'Keep messages while away' on; kept-early: the broker sends the kept message before CONNACK
+    boolean kept = args.length > 3 && args[3].startsWith("kept");
     // then a small message that is taken, then the large one once more: a new episode
     boolean again = args.length > 3 && args[3].equals("again");
     com.modcron.testing.ServerJvm.requireImageCollector(); // what is proven holds on the image
     try (StandInBroker broker = new StandInBroker()) {
+      broker.early = args.length > 3 && args[3].equals("kept-early");
       long heap = Runtime.getRuntime().maxMemory();
       Engine engine =
           HeapShares.of(heap, nodes * 2, 0, Map.of())
@@ -298,6 +308,11 @@ public final class MqttLargeMessageSmallHeapMain {
           int before = Count.TAKEN.get();
           broker.publishToAll("plant/large", 1_000, qos, false);
           await(() -> Count.TAKEN.get() >= before + nodes, Duration.ofSeconds(30));
+          if (qos > 0) {
+            // its acknowledgement reaches the broker a moment after the flow took it
+            long ackBy = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+            while (broker.pubacks.get() < nodes && System.nanoTime() < ackBy) Thread.sleep(10);
+          }
           int connects = broker.connects.get();
           broker.publishToAll("plant/large", size, qos, false);
           long until = System.nanoTime() + Duration.ofSeconds(20).toNanos();

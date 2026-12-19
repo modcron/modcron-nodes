@@ -97,7 +97,7 @@ public final class MqttReadGate {
   /** What messages read and not yet handed to the nodes hold, by message. */
   private final Map<Object, Room> held = new IdentityHashMap<>();
 
-  /** The last packet not read, until the connection's end takes it ({@link #takeRefusal}). */
+  /** The last packet not read (its words), or null. */
   private volatile NotRead lastRefusal;
 
   private final java.util.concurrent.atomic.AtomicLong refusals =
@@ -108,11 +108,9 @@ public final class MqttReadGate {
     return refusals.get();
   }
 
-  /** The packet not read since the last call, or null: what ended the connection. */
-  NotRead takeRefusal() {
-    NotRead n = lastRefusal;
-    lastRefusal = null;
-    return n;
+  /** The last packet not read, or null: with {@link #refusals}, what ended a connection. */
+  NotRead lastRefusal() {
+    return lastRefusal;
   }
 
   /** What the packet being read now holds (the client's one reading thread), or null. */

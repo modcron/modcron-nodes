@@ -740,7 +740,7 @@ final class MqttShared {
     private volatile MqttReadGate gate;
 
     /** The gate's count of packets not read when the current connect began. */
-    private long refusalsBefore;
+    private volatile long refusalsBefore;
 
     /** The words of the message not read last said to the nodes, until a message gets through. */
     private volatile String notReadSaid;
@@ -1216,9 +1216,7 @@ final class MqttShared {
             drops = 0;
             continue;
           }
-          MqttReadGate g1 = gate;
-          if (notRead(e) | (g1 != null && g1.refusals() != refusalsBefore)) {
-            lostNotRead = true;
+          if (notRead()) {
             // a kept session's broker sent the message not read again while connecting: closed by
             // us, said once (notRead), neither a broker that flaps nor one not reached
             if (downSince == Long.MAX_VALUE) {
@@ -1459,19 +1457,17 @@ final class MqttShared {
     // ---- MqttCallback (called on Paho's thread)
 
     /**
-     * Whether this connection ended because the read gate did not read a message (the gate's own
-     * record, or the cause): sets {@link #lostNotRead}, and tells the links the words once per
-     * episode. A kept session's broker sends the same message again at every connection, while
-     * connecting too; it is said again only after a message got through, or for another message.
+     * Whether this connection, or this attempt to connect, ended because the read gate did not read
+     * a message: the gate refused one since the connect began. One test for both ends: a kept
+     * session's broker sends the message again while the client is still connecting, and then the
+     * connect fails (or times out) rather than the connection being lost. Sets {@link
+     * #lostNotRead}, and tells the links the words once per episode: said again only after a
+     * message got through, or for another message.
      */
-    private boolean notRead(Throwable cause) {
+    private boolean notRead() {
       MqttReadGate g = gate;
-      MqttReadGate.NotRead n = g == null ? null : g.takeRefusal();
-      for (Throwable t = cause; t != null && n == null; t = t.getCause()) {
-        if (t instanceof MqttReadGate.NotRead r) {
-          n = r;
-        }
-      }
+      MqttReadGate.NotRead n =
+          g != null && g.refusals() != refusalsBefore ? g.lastRefusal() : null;
       lostNotRead = n != null;
       if (n != null) {
         String words = n.words;
@@ -1494,7 +1490,7 @@ final class MqttShared {
       if (g != null) {
         g.clear(); // what Paho still holds is gone with the connection
       }
-      boolean notRead = notRead(cause);
+      boolean notRead = notRead();
       if (downSince == Long.MAX_VALUE) {
         downSince = System.nanoTime(); // not while it is flapping: the clock runs on
       }
