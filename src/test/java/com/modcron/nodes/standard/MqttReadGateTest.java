@@ -4,83 +4,22 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.modcron.node.Attachment;
 import com.modcron.node.ConnectionLease;
-import com.modcron.node.MemoryLease;
-import com.modcron.node.NodeMemory;
-import com.modcron.node.Overloaded;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 /**
- * The read gate on the MQTT client's socket stream: room is reserved when a fixed header's length is
+ * The read gate on the MQTT client's socket stream: held room is taken when a fixed header's length is
  * known, before the body is read; a packet past the bound, or one without room, is not read (the
- * stream gives no byte of its body beyond the topic), in words; what was reserved is given back.
+ * stream gives no byte of its body beyond the topic), in words; what was taken is given back.
  */
 class MqttReadGateTest {
-
-  /** Working memory of a given share; counts what is held, refuses past {@code room}. */
-  static final class Memory implements NodeMemory {
-    final long share;
-    long room;
-    final AtomicLong held = new AtomicLong();
-
-    Memory(long share, long room) {
-      this.share = share;
-      this.room = room;
-    }
-
-    @Override
-    public MemoryLease reserve(long bytes) throws Overloaded {
-      if (held.get() + bytes > room) {
-        throw new Overloaded(
-            "asked for " + Sizes.words(bytes) + "; " + Sizes.words(held.get()) + " is held",
-            "asked for " + Sizes.words(bytes) + "; " + Sizes.words(held.get()) + " is held",
-            "");
-      }
-      held.addAndGet(bytes);
-      long[] mine = {bytes};
-      return new MemoryLease() {
-        @Override
-        public long bytes() {
-          return mine[0];
-        }
-
-        @Override
-        public void grow(long more) {
-          throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public Attachment attachment(String name, String contentType, byte[] b) {
-          throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void close() {
-          held.addAndGet(-mine[0]);
-          mine[0] = 0;
-        }
-      };
-    }
-
-    @Override
-    public MemoryLease reserve(long bytes, Duration wait) throws Overloaded {
-      return reserve(bytes);
-    }
-
-    @Override
-    public long share() {
-      return share;
-    }
-  }
 
   /** A connection's place that counts the bytes it holds, refusing past {@code room}. */
   static final class Place implements ConnectionLease {
@@ -165,14 +104,12 @@ class MqttReadGateTest {
   @Test
   void aQos1MessageTakesItsHeldRoomBeforeItsBodyIsReadAndTheRoomPassesToTheMessage()
       throws Exception {
-    Memory m = new Memory(3 << 20, 16 << 20);
     Place p = new Place(8 << 20);
-    MqttReadGate gate = new MqttReadGate(() -> m, () -> p);
+    MqttReadGate gate = new MqttReadGate(() -> p);
     byte[] wire = publish("plant/a", 1, 100_000);
     byte[] body = readPacket(gate.watch(new ByteArrayInputStream(wire)));
     long length = body.length;
     assertThat(p.held.get()).isEqualTo(length + MqttReadGate.HELD_EXTRA_BYTES);
-    assertThat(m.held.get()).as("no working memory is reserved").isZero();
 
     Object message = new Object();
     gate.decoded(message);
@@ -189,7 +126,7 @@ class MqttReadGateTest {
   void aQos1MessageWithoutHeldRoomIsNotReadAndTheWordsNameSizeTopicAndTheWayOut()
       throws Exception {
     Place p = new Place(1 << 20);
-    MqttReadGate gate = new MqttReadGate(() -> null, () -> p);
+    MqttReadGate gate = new MqttReadGate(() -> p);
     Counting raw = new Counting(publish("plant/large", 1, 2 << 20));
     assertThatThrownBy(() -> readPacket(gate.watch(raw)))
         .isInstanceOfSatisfying(
@@ -209,10 +146,9 @@ class MqttReadGateTest {
   }
 
   @Test
-  void aQos0MessageHoldsNoRoomAndIsReadUpToTheWorkingMemory() throws Exception {
-    Memory m = new Memory(3 << 20, 0);
+  void aQos0MessageHoldsNoRoomAndIsReadAsBefore() throws Exception {
     Place p = new Place(100_000);
-    MqttReadGate gate = new MqttReadGate(() -> m, () -> p);
+    MqttReadGate gate = new MqttReadGate(() -> p);
     byte[] body = readPacket(gate.watch(new ByteArrayInputStream(publish("plant/b", 0, (3 << 20) - 100))));
     assertThat(body.length).isLessThanOrEqualTo(3 << 20);
     gate.decoded(new Object());
@@ -221,21 +157,9 @@ class MqttReadGateTest {
   }
 
   @Test
-  void aQos0MessageLargerThanTheWorkingMemoryIsNotRead() throws Exception {
-    Memory m = new Memory(3 << 20, 0);
-    MqttReadGate gate = new MqttReadGate(() -> m, () -> null);
-    Counting raw = new Counting(publish("plant/c", 0, 4 << 20));
-    assertThatThrownBy(() -> readPacket(gate.watch(raw)))
-        .isInstanceOfSatisfying(
-            MqttReadGate.NotRead.class,
-            e -> assertThat(e.words).startsWith("A message of 4.0 MB on plant/c was not read: larger than this server's working memory (" + Sizes.words(MqttReadGate.mostBytes(m)) + ")"));
-    assertThat(raw.consumed()).isLessThan(64);
-  }
-
-  @Test
   void smallPacketsAndPacketsThatAreNotMessagesHoldNothing() throws Exception {
     Place p = new Place(8 << 20);
-    MqttReadGate gate = new MqttReadGate(() -> null, () -> p);
+    MqttReadGate gate = new MqttReadGate(() -> p);
     ByteArrayOutputStream wire = new ByteArrayOutputStream();
     wire.writeBytes(packet(0x90, new byte[] {0, 1, 1})); // SUBACK
     wire.writeBytes(publish("plant/d", 1, 10));
@@ -258,7 +182,7 @@ class MqttReadGateTest {
   @Test
   void theEndOfTheConnectionGivesBackWhatEveryMessageNotYetHandedOverHeld() throws Exception {
     Place p = new Place(8 << 20);
-    MqttReadGate gate = new MqttReadGate(() -> null, () -> p);
+    MqttReadGate gate = new MqttReadGate(() -> p);
     ByteArrayOutputStream wire = new ByteArrayOutputStream();
     wire.writeBytes(publish("plant/f", 1, 200_000));
     wire.writeBytes(publish("plant/g", 2, 300_000));
@@ -275,8 +199,8 @@ class MqttReadGateTest {
   }
 
   @Test
-  void withoutWorkingMemoryToAskPacketsAreReadAsTheyCome() throws Exception {
-    MqttReadGate gate = new MqttReadGate(() -> null, () -> null);
+  void withoutAPlaceToTakeFromPacketsAreReadAsTheyCome() throws Exception {
+    MqttReadGate gate = new MqttReadGate(() -> null);
     byte[] body = readPacket(gate.watch(new ByteArrayInputStream(publish("plant/h", 1, 3 << 20))));
     assertThat(body.length).isGreaterThan(3 << 20);
   }

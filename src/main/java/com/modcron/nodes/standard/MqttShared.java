@@ -359,14 +359,6 @@ final class MqttShared {
 
     /** A topic filter's place: {@link #filterNeed}. */
     ConnectionLease filter(String filter);
-
-    /**
-     * The node's working memory: a QoS 0 message larger than it is not read ({@link
-     * MqttReadGate}). Null: no such bound.
-     */
-    default com.modcron.node.NodeMemory memory() {
-      return null;
-    }
   }
 
   /**
@@ -1123,7 +1115,6 @@ final class MqttShared {
         client.setManualAcks(true);
         gate =
             new MqttReadGate(
-                this::readMemory,
                 () -> {
                   List<ConnectionLease> l = lease;
                   return l == null || l.isEmpty() ? null : l.get(0);
@@ -1492,23 +1483,6 @@ final class MqttShared {
         }
       }
       return n != null;
-    }
-
-    /** The working memory of the first node on this connection that gives one, or null. */
-    private com.modcron.node.NodeMemory readMemory() {
-      for (Link l : links) {
-        if (l.leases != null && !l.gone) {
-          try {
-            com.modcron.node.NodeMemory m = l.leases.memory();
-            if (m != null) {
-              return m;
-            }
-          } catch (RuntimeException e) {
-            // a stale host: the next link's
-          }
-        }
-      }
-      return null;
     }
 
     @Override

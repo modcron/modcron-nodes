@@ -84,13 +84,11 @@ import tools.jackson.databind.node.ObjectNode;
         Some brokers send more (EMQX lets 32 wait by default); to avoid such drops, set the \
         broker's in-flight (or receive) window for this client to 10 or less.
 
-        A message is read only when this server can hold it. At QoS 1 or 2 it needs room in \
-        the server's connections memory (the setting modcron.connections.memory) until the \
-        flow takes it, as before; at QoS 0 it must not be larger than the server's working \
-        memory (16 MB on the smallest server, more with a larger heap). A message the server \
-        cannot hold is not read: the node closes the connection to the broker before the \
-        message's body arrives, says its size, its topic and why in the node log and alarm, \
-        and connects again. The message is not acknowledged.
+        A QoS 1 or 2 message is read only when this server can hold it until the flow takes \
+        it: when its connections memory (the setting modcron.connections.memory) has room for \
+        it, as before. One it cannot hold is not read: the node closes the connection to the \
+        broker before the message's body arrives, says its size, its topic and why in the node \
+        log and alarm, and connects again. The message is not acknowledged.
 
         With a clean session the broker does not send it again. With 'Keep messages while \
         away' at QoS 1 or 2 it sends it again at every connection, and the messages after it \
@@ -506,11 +504,6 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               @Override
               public com.modcron.node.ConnectionLease filter(String filter) {
                 return host.connections().open(MqttShared.filterNeed(settings, filter));
-              }
-
-              @Override
-              public com.modcron.node.NodeMemory memory() {
-                return host.memory();
               }
             },
             MqttShared.tlsFactory(host, settings));

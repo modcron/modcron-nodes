@@ -2,7 +2,6 @@
 package com.modcron.nodes.standard;
 
 import com.modcron.node.ConnectionLease;
-import com.modcron.node.NodeMemory;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -24,7 +23,7 @@ import java.util.function.Supplier;
  *       same test the held message had to pass after it was read, and it passes to the message
  *       ({@link #heldRoom});
  *   <li>any other packet (a QoS 0 message) is held by no one once the nodes have it: it is read
- *       unless it is larger than the server's working memory ({@link NodeMemory#share}).
+ *       as before.
  * </ul>
  *
  * A message that may not be read is not read: the connection is closed instead, with the reason
@@ -79,7 +78,6 @@ public final class MqttReadGate {
     }
   }
 
-  private final Supplier<NodeMemory> memory;
   private final Supplier<ConnectionLease> share;
 
   /** The held room a packet read and not yet handed to the nodes took. */
@@ -121,20 +119,11 @@ public final class MqttReadGate {
   private volatile Room reading;
 
   /**
-   * @param memory the working memory of a node on the connection, for the bound of a QoS 0 message
-   *     (null, or a share of 0: no bound)
    * @param share the connection's place in the server's connections share, for the room a QoS 1/2
    *     message holds until it is taken (null, or a null place: not counted)
    */
-  MqttReadGate(Supplier<NodeMemory> memory, Supplier<ConnectionLease> share) {
-    this.memory = memory;
+  MqttReadGate(Supplier<ConnectionLease> share) {
     this.share = share;
-  }
-
-  /** The most a QoS 0 message may be on this server: its working memory; 0 for no bound. */
-  static long mostBytes(NodeMemory m) {
-    long share = m == null ? 0 : m.share();
-    return Math.max(0, share);
   }
 
   /**
@@ -231,14 +220,7 @@ public final class MqttReadGate {
       return null;
     }
     if (!held) {
-      long most = mostBytes(memory == null ? null : memory.get());
-      if (most > 0 && remaining > most) {
-        return new Refusal(
-            "larger than this server's working memory ("
-                + Sizes.words(most)
-                + "), more than it can read at once");
-      }
-      return null;
+      return null; // a QoS 0 message is held by no one once the nodes have it: read as before
     }
     ConnectionLease place = share == null ? null : share.get();
     if (place == null) {

@@ -84,11 +84,6 @@ class MqttLargeMessageSmallHeapTest {
     assertRefusedInWords(run(2, 30, 1), 2, 30);
   }
 
-  @Test
-  void limitTestAThirtyMegabyteMessageAtQos0IsNotReadAndTheNodeSaysSo() throws Exception {
-    assertRefusedInWords(run(1, 30, 0), 1, 30);
-  }
-
   /**
    * A QoS 0 message of 15 MB, which a 128 MB server took before (under its working memory): read
    * and taken as before, no needless refusal.

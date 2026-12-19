@@ -20,7 +20,7 @@ _Avoid_: item, entry
 **List** (node) — A processing node that works on the list at a path in the message: sort, limit, remove duplicates, aggregate (one list per field) or summarize (count, sum, average and so on, over the whole list or per group). The result is written at a path; one message leaves.
 _Avoid_: items, Item Lists
 
-**Not read** (MQTT In) — A message the server cannot hold (at QoS 1 or 2: no room in its connections share; at QoS 0: larger than its working memory) is not read: the connection to the broker is closed before the message's body arrives, the message is not acknowledged, and the node says its size, topic and why. Not dropped: a dropped message was read (and, at QoS 1 or 2, acknowledged).
+**Not read** (MQTT In) — A QoS 1 or 2 message the server cannot hold until the flow takes it (no room in its connections memory) is not read: the connection to the broker is closed before the message's body arrives, the message is not acknowledged, and the node says its size, topic and why. Not dropped: a dropped message was read (and, at QoS 1 or 2, acknowledged).
 _Avoid_: rejected, too big
 
 **markdown-to-html** (Transform) — Turns Markdown into HTML: CommonMark with GitHub's tables and strikethrough. HTML written in the Markdown is shown as text unless *Allow raw HTML* is on.
