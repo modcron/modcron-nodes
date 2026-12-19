@@ -65,7 +65,7 @@ class JsWarmUpStopTest {
         long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
         while (!warm.endOnceRunning() && System.nanoTime() < until) Thread.onSpinWait();
         assertThat(warm.endOnceRunning())
-            .as("the warm-up's script runs, round %s", i)
+            .as("the warm-up's script runs, pass %s", i)
             .isTrue();
         var host =
             new TestHost<>(
