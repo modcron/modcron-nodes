@@ -1334,8 +1334,12 @@ final class MqttShared {
         return true;
       } catch (MqttException e) {
         if (e.getReasonCode() == MqttException.REASON_CODE_CLIENT_NOT_CONNECTED
-            || e.getReasonCode() == MqttException.REASON_CODE_CONNECTION_LOST) {
-          return false; // The loop will reconnect and subscribe again.
+            || e.getReasonCode() == MqttException.REASON_CODE_CONNECTION_LOST
+            || e.getReasonCode() == MqttException.REASON_CODE_CLIENT_DISCONNECTING) {
+          // The loop will reconnect and subscribe again. Disconnecting: the connection is being
+          // closed under the subscribe (a message not read, which a kept session's broker sends
+          // right after the connect), not a refusal by the broker.
+          return false;
         }
         String why = "The broker refused the subscription to " + filter + ": " + describe(e);
         for (Link l : links) {

@@ -138,6 +138,8 @@ class MqttLargeMessageSmallHeapTest {
         .as("said once:\n" + out)
         .isEqualTo(1);
     assertThat(out.lines().filter(l -> l.startsWith("LOG WARN in1: No connection")).count()).as(out).isZero();
+    // a subscribe cut short by the closing is not the broker refusing it: the node never fails
+    assertThat(out.lines().filter(l -> l.startsWith("LOG ERROR in1: ")).count()).as(out).isZero();
     assertThat(out.lines().filter(l -> l.startsWith("ALARM in1: ") && l.contains("30 MB on plant/large was not read")).count())
         .as("the alarm stands:\n" + out)
         .isEqualTo(1);
