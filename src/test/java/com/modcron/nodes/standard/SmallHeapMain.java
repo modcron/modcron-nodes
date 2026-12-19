@@ -95,6 +95,8 @@ public final class SmallHeapMain {
                   .withAttachment("data", "text/plain", doc.getBytes(StandardCharsets.UTF_8))
               : host.newMessage(json.valueToTree(doc));
     }
+    // a value to write as an attachment: a list of strings of 64 KiB, `bytes` of text in all
+    if (kind.contains("-write")) message = host.newMessage(writeValue(json, bytes));
     if (kind.equals("html")) message = host.newMessage(json.valueToTree(html(bytes)));
     if (kind.startsWith("html-alone") && !kind.contains("nested")) message = host.newMessage(json.valueToTree(html(bytes)));
     if (kind.contains("nested") && !kind.endsWith("-attach")) message = host.newMessage(json.valueToTree(htmlNested(bytes)));
@@ -148,6 +150,19 @@ public final class SmallHeapMain {
     engine.close();
   }
 
+  /**
+   * A value to write out: an object whose one key holds an object
+   * whose one key holds a list of strings of 64 KiB each, {@code
+   * bytes} of text in all (an XML document has one element at the top).
+   */
+  static tools.jackson.databind.JsonNode writeValue(JsonMapper json, long bytes) {
+    var value = json.createObjectNode();
+    var list = value.putObject("items").putArray("item");
+    String piece = "x".repeat(64 * 1024);
+    for (long n = 0; n < bytes; n += piece.length()) list.add(piece);
+    return value;
+  }
+
   /** The engine's own refusals already begin with "refused: ": the line adds it once. */
   static String words(String said) {
     return said.startsWith("refused: ") ? said.substring("refused: ".length()) : said;
@@ -165,6 +180,8 @@ public final class SmallHeapMain {
   static Map<String, Object> config(String kind) {
     if (kind.equals("file-read-text")) return Map.of("file", "files:big.bin", "readAs", "text");
     if (kind.startsWith("file-read")) return Map.of("file", "files:big.bin");
+    if (kind.contains("-write")) // the value written out as an attachment
+      return Map.of("direction", "build", "outputTo", "attachment");
     if (kind.startsWith("xml") || kind.startsWith("yaml")) return Map.of("direction", "parse");
     if (kind.startsWith("zip-unzip")) return Map.of("operation", "unzip");
     if (kind.startsWith("zip-pack")) return Map.of("operation", "zip");
