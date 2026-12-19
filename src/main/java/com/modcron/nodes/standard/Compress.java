@@ -182,7 +182,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
                   + "to 256, default 16. A stream has no such limit: it flows at the "
                   + "pipe's pace. On both, data may not decompress to more than "
                   + "1,000 times its compressed size.\n\n"
-                  + "The result is passed on whole, so on a small server don't hand "
+                  + "The result is passed on whole, so on a small server do not hand "
                   + "a script (a Function node, say) texts over about a megabyte. A "
                   + "larger result needs a server with the memory for it: the draft "
                   + "warns when this is more than the server gives a node. Data that "

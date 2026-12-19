@@ -111,7 +111,7 @@ class MqttNotConnectedAlarmTest {
     broker = new EmbeddedBroker().withTls();
     h = in(new MqttBroker("ssl://127.0.0.1:" + broker.sslPort, "nc-tls", null, null, true, false));
     assertThat(h.awaitAlarm().text())
-        .contains("the broker's certificate isn't trusted: see the node log")
+        .contains("the broker's certificate is not trusted: see the node log")
         .doesNotContain("modcron.tls.extra-certificates");
     assertThat(h.log()).anyMatch(l -> l.contains("modcron.tls.extra-certificates"));
   }

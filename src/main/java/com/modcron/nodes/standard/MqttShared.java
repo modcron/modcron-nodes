@@ -286,7 +286,7 @@ final class MqttShared {
   /** The short cause of a failed connect, for an alarm; the node log has the whole words. */
   static String shortCause(Throwable failure, String uri) {
     if (untrustedWords(failure, uri) != null) {
-      return "the broker's certificate isn't trusted: see the node log";
+      return "the broker's certificate is not trusted: see the node log";
     }
     if (failure instanceof MqttException m
         && (m.getReasonCode() == MqttException.REASON_CODE_FAILED_AUTHENTICATION
@@ -1841,7 +1841,7 @@ final class MqttShared {
    * make, naming both ways out, the option being on the broker service.
    */
   /** What an alarm says for {@link #untrustedWords}: it fits; the node log has the sentence. */
-  static final String UNTRUSTED_SHORT = "The broker's certificate isn't trusted: see the node log";
+  static final String UNTRUSTED_SHORT = "The broker's certificate is not trusted: see the node log";
 
   /** Whether {@code why} is the sentence of {@link #untrustedWords}. */
   static boolean isUntrusted(String why) {
