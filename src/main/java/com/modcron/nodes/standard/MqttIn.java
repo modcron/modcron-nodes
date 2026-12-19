@@ -85,16 +85,17 @@ import tools.jackson.databind.node.ObjectNode;
         broker's in-flight (or receive) window for this client to 10 or less.
 
         A message is read only when this server can hold it. At QoS 1 or 2 it needs room in \
-        the server's connections share until the flow takes it (the room it needed before); \
-        at QoS 0 it must not be larger than the server's working memory (16 MB on the \
-        smallest server, more with a larger heap). A message the server cannot hold is not \
-        read: the node closes the broker connection before the message's body arrives, says \
-        its size, its topic and why in the node log and alarm, and connects again. The \
-        message is not acknowledged. With a clean session the broker does not send it again. \
-        With 'Keep messages while away' at QoS 1 or 2 it sends it again at every connection, \
-        and the messages after it on this connection wait behind it: remove this client's \
-        session at the broker (or connect once with its client id and a clean session) to let \
-        them through.
+        the server's connections memory (the setting modcron.connections.memory) until the \
+        flow takes it, as before; at QoS 0 it must not be larger than the server's working \
+        memory (16 MB on the smallest server, more with a larger heap). A message the server \
+        cannot hold is not read: the node closes the connection to the broker before the \
+        message's body arrives, says its size, its topic and why in the node log and alarm, \
+        and connects again. The message is not acknowledged.
+
+        With a clean session the broker does not send it again. With 'Keep messages while \
+        away' at QoS 1 or 2 it sends it again at every connection, and the messages after it \
+        on this connection wait behind it until it is removed: remove this client's session at \
+        the broker (or connect once with its client id and a clean session).
 
         ## Errors
 
@@ -261,7 +262,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   /** The alarm for a message not read: its first sentence (size, topic, why), at most 200 characters. */
   static String notReadAlarm(String words) {
-    int end = words.indexOf(". The connection was closed");
+    int end = words.indexOf(". The connection to the broker was closed");
     String text = (end > 0 ? words.substring(0, end) : words) + " (see the node log)";
     return text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
   }

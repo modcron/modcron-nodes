@@ -232,7 +232,7 @@ public final class MqttReadGate {
         return new Refusal(
             "this server's connections have no room to hold it until the flow takes it ("
                 + Sizes.words(bytes)
-                + "; their memory is the setting modcron.connections.memory)");
+                + "; the setting modcron.connections.memory)");
       }
     } catch (RuntimeException e) {
       return null; // a lease that cannot count bytes (an older server): read as before
@@ -254,12 +254,12 @@ public final class MqttReadGate {
         what
             + ": "
             + why
-            + ". The connection was closed before its body arrived and the message was not"
-            + " acknowledged; the connection is made again. With a clean session the broker does"
-            + " not send it again. With 'Keep messages while away' at QoS 1 or 2 it sends it again"
-            + " at every connection, and the messages after it on this connection wait behind it:"
-            + " remove this client's session at the broker (or connect once with its client id and"
-            + " a clean session) to let them through.";
+            + ". The connection to the broker was closed before the message's body arrived, and"
+            + " the message was not acknowledged; the connection is made again. With a clean"
+            + " session the broker does not send it again; with 'Keep messages while away' at QoS"
+            + " 1 or 2 it does at every connection, and the messages after it on this connection"
+            + " wait behind it until it is removed: remove this client's session at the broker (or"
+            + " connect once with its client id and a clean session).";
     return new NotRead(what + " (too large for this server: see the node log)", words);
   }
 
