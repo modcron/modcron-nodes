@@ -51,6 +51,22 @@ class JsEndPathTest {
                         || l.contains("$$StringConcat"))
             .toList();
     assertThat(loaded).as("classes loaded by the end of the script").isEmpty();
+    // what an end loads only now and then (where in the script the end comes decides it) is loaded
+    // by the warm-up, every time: before the end begins
+    List<String> before =
+        lines.subList(0, begins).stream()
+            .filter(l -> l.contains("source:"))
+            .map(l -> l.replaceFirst("^(\\[[^]]*\\])+\\s*", "").replaceFirst(" source:.*", ""))
+            .toList();
+    assertThat(before)
+        .as("loaded before the end begins")
+        .contains(
+            // an end while the script is inside a call: the stack trace made as it leaves the call
+            "com.oracle.truffle.api.TruffleStackTrace$TracebackElement",
+            // an end while the script is inside a regular expression
+            "com.oracle.truffle.regex.tregex.util.DebugUtil",
+            // the words of a script that had room when it began
+            "com.modcron.nodes.standard.Sizes");
     assertThat(lines.stream().filter(l -> l.startsWith("words: ")).findFirst().orElse(""))
         .startsWith("words: The script was stopped because the server ran short of memory while it ran (about ");
   }

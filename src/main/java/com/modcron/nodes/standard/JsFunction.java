@@ -1898,7 +1898,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             scripting
                 .watchdog()
                 .schedule(this::close, endOnceBackstopMillis, TimeUnit.MILLISECONDS);
-        Value loop = compile.execute("for (;;) {} return message;");
+        // an error thrown through two calls and caught first: its stack trace, made as it passes
+        // the calls, is what an end that comes while a script is inside a call makes too
+        Value loop =
+            compile.execute(
+                "try { (function a() { (function b() { null.x; })(); })(); } catch (e) { e.stack; }"
+                    + " for (;;) {} return message;");
         run.execute(loop, message, none, none, none, "p:", null, null);
       } catch (PolyglotException e) {
         if (e.isCancelled() || e.isInterrupted()) {
@@ -1913,7 +1918,18 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         }
         close();
       }
+      // An end that comes while the script is inside a regular expression names the expression
+      // in the stack trace, which loads one class of the regular-expression engine. No script can
+      // be ended reliably inside an expression to warm it, so it is loaded by name.
+      try {
+        Class.forName(REGEX_SOURCE_WORDS, false, JsFunction.class.getClassLoader());
+      } catch (ClassNotFoundException | LinkageError e) {
+        // another engine version: nothing more to warm
+      }
     }
+
+    /** The class an end inside a regular expression loads (see {@link #endOnce}). */
+    private static final String REGEX_SOURCE_WORDS = "com.oracle.truffle.regex.tregex.util.DebugUtil";
 
     /** The node's code as a function, compiled once while the code stays the same. */
     Value function(String text) {

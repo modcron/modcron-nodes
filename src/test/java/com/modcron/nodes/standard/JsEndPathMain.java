@@ -9,8 +9,14 @@ package com.modcron.nodes.standard;
  * the last line is {@code words: ...}, what the message's error said.
  */
 public final class JsEndPathMain {
+  /**
+   * The script says "looping" just before its loop, so that it is ended inside the loop, where the
+   * warm-up's own script was ended; the first message says it too, so the log's classes are loaded
+   * before the end.
+   */
   static final String CODE =
-      "if (!message.payload.loop) { message.payload.ok = true; return message; } for (;;) {} return message;";
+      "console.info('looping'); if (!message.payload.loop) { message.payload.ok = true; return message; }"
+          + " for (;;) {} return message;";
 
   public static void main(String[] args) throws Exception {
     JsFunction node = new JsFunction();
@@ -31,7 +37,10 @@ public final class JsEndPathMain {
         .daemon()
         .start(
             () -> {
-              while (JsFunction.memoryRunning() == 0) Thread.onSpinWait();
+              while (JsFunction.memoryRunning() == 0
+                  || host.logLines.stream().filter(l -> l.equals("info: looping")).count() < 2) {
+                Thread.onSpinWait();
+              }
               JsFunction.memoryBound = 0;
             });
     System.out.println("end begins");
