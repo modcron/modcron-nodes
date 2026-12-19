@@ -19,7 +19,7 @@
  * (a field `ended`, set when run() ends, also ends start()'s wait); Paho issue #850:
  * https://github.com/eclipse-paho/paho.mqtt.java/issues/850
  *
- * Modified by Modcron on 2026-12-19 (still under EPL-2.0 / EDL-1.0 as above).
+ * Modified by Modcron (still under EPL-2.0 / EDL-1.0 as above).
  * Change: the socket stream is read through the client's read gate, if it has one
  * (com.modcron.nodes.standard.MqttReadGate): a packet's body is read only once the server has room
  * for it, and the gate is told each packet that was decoded.
@@ -65,7 +65,7 @@ public class CommsReceiver implements Runnable {
 	private MqttInputStream in;
 	private CommsTokenStore tokenStore = null;
 	private Thread recThread	= null;
-	// Modcron: room for each packet before its body is read; null reads as upstream does.
+	// Modcron: room for each packet before its body is read; null reads as the original Paho does.
 	private final com.modcron.nodes.standard.MqttReadGate gate;
 
 	public CommsReceiver(ClientComms clientComms, ClientState clientState,CommsTokenStore tokenStore, InputStream in) {
