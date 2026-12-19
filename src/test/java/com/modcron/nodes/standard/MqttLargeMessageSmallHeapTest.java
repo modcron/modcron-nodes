@@ -21,6 +21,10 @@ import org.junit.jupiter.api.Test;
 class MqttLargeMessageSmallHeapTest {
 
   static String run(int nodes, int mb, int qos) throws Exception {
+    return run(nodes, mb, qos, "");
+  }
+
+  static String run(int nodes, int mb, int qos, String kept) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx128m"));
     cmd.addAll(ServerJvm.collectorFor(128L << 20));
@@ -36,7 +40,8 @@ class MqttLargeMessageSmallHeapTest {
             MqttLargeMessageSmallHeapMain.class.getName(),
             Integer.toString(nodes),
             Integer.toString(mb),
-            Integer.toString(qos)));
+            Integer.toString(qos),
+            kept));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
     String out = Fork.output(p);
     return p.exitValue() + "\n" + out;
@@ -94,6 +99,40 @@ class MqttLargeMessageSmallHeapTest {
     assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
     assertThat(figure(out, "taken")).as(out).isEqualTo(1);
     assertThat(out).as(out).doesNotContain("was not read");
+  }
+
+  /**
+   * A QoS 1 message of 10 MB, more than this server's connections can hold until the flow takes
+   * it: it was read, acknowledged to the broker and dropped. Now it is not read and not
+   * acknowledged: the broker never counts an acknowledgement for a message the flow did not take.
+   */
+  @Test
+  void limitTestATenMegabyteQos1MessageTheServerCannotHoldIsNeverAcknowledgedWithoutBeingTaken()
+      throws Exception {
+    String out = run(1, 10, 1);
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "pubacks")).as("acknowledged, against taken:\n" + out).isLessThanOrEqualTo(figure(out, "taken"));
+    assertThat(out).as(out).contains("was not read");
+  }
+
+  /**
+   * With 'Keep messages while away' the broker sends the message again at every connection: it is
+   * not read each time, the server stays up, and the node says so once (log and alarm), not at
+   * every one.
+   */
+  @Test
+  void limitTestAKeptSessionSendingTheMessageAgainThreeTimesIsSaidOnce() throws Exception {
+    String out = run(1, 30, 1, "kept");
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "resends")).as(out).isGreaterThanOrEqualTo(3);
+    assertThat(figure(out, "pubacks")).as(out).isZero();
+    assertThat(out.lines().filter(l -> l.startsWith("LOG WARN in1: ") && l.contains("was not read")).count())
+        .as("said once:\n" + out)
+        .isEqualTo(1);
+    assertThat(out.lines().filter(l -> l.startsWith("LOG WARN in1: No connection")).count()).as(out).isZero();
+    assertThat(out.lines().filter(l -> l.startsWith("ALARM in1: ") && l.contains("30 MB on plant/large was not read")).count())
+        .as("the alarm stands:\n" + out)
+        .isEqualTo(1);
   }
 
   /** Messages well within the bound, two at once: read, taken and acknowledged, no needless refusal. */

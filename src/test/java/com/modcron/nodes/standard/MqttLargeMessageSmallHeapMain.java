@@ -71,6 +71,15 @@ public final class MqttLargeMessageSmallHeapMain {
     /** The most body bytes written on one connection before it ended. */
     final AtomicLong mostWrittenBeforeCut = new AtomicLong();
 
+    /**
+     * Kept sessions (clean session off): the message each client id has not acknowledged, sent
+     * again after each CONNECT of that id, as a broker keeping the session does.
+     */
+    final java.util.Map<String, long[]> pending = new java.util.concurrent.ConcurrentHashMap<>();
+    final java.util.Map<Socket, String> clientIds = new java.util.concurrent.ConcurrentHashMap<>();
+    volatile String pendingTopic;
+    final AtomicInteger resends = new AtomicInteger();
+
     StandInBroker() throws IOException {
       server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
       Thread.ofPlatform().daemon().name("stand-in-broker").start(this::accept);
@@ -108,7 +117,21 @@ public final class MqttLargeMessageSmallHeapMain {
           } while ((b & 128) != 0);
           byte[] body = in.readNBytes(length);
           switch (first >> 4) {
-            case 1 -> write(out, new byte[] {0x20, 2, 0, 0}); // CONNACK
+            case 1 -> {
+              int nameLength = ((body[0] & 255) << 8) | (body[1] & 255);
+              boolean clean = (body[2 + nameLength + 1] & 2) != 0;
+              int at = 2 + nameLength + 4;
+              int idLength = ((body[at] & 255) << 8) | (body[at + 1] & 255);
+              String id = new String(body, at + 2, idLength, StandardCharsets.UTF_8);
+              clientIds.put(s, id);
+              if (clean) pending.remove(id);
+              long[] p = pending.get(id);
+              write(out, new byte[] {0x20, 2, (byte) (p == null ? 0 : 1), 0}); // CONNACK
+              if (p != null) {
+                resends.incrementAndGet();
+                Thread.ofPlatform().daemon().start(() -> publish(s, pendingTopic, p[0], (int) p[1]));
+              }
+            }
             case 8 -> {
               int topicLength = ((body[2] & 255) << 8) | (body[3] & 255);
               int qos = body[4 + topicLength] & 3;
@@ -116,7 +139,11 @@ public final class MqttLargeMessageSmallHeapMain {
               subscribers.add(s);
             }
             case 12 -> write(out, new byte[] {(byte) 0xd0, 0}); // PINGRESP
-            case 4 -> pubacks.incrementAndGet();
+            case 4 -> {
+              pubacks.incrementAndGet();
+              String id = clientIds.get(s);
+              if (id != null) pending.remove(id);
+            }
             case 14 -> {
               return;
             }
@@ -138,9 +165,12 @@ public final class MqttLargeMessageSmallHeapMain {
     }
 
     /** Sends one PUBLISH of {@code size} body bytes on each subscription, in pieces. */
-    void publishToAll(String topic, long size, int qos) throws InterruptedException {
+    void publishToAll(String topic, long size, int qos, boolean kept) throws InterruptedException {
       List<Thread> writers = new ArrayList<>();
+      pendingTopic = topic;
       for (Socket s : List.copyOf(subscribers)) {
+        String id = clientIds.get(s);
+        if (kept && qos > 0 && id != null) pending.put(id, new long[] {size, qos});
         writers.add(Thread.ofPlatform().daemon().start(() -> publish(s, topic, size, qos)));
       }
       for (Thread t : writers) t.join(60_000);
@@ -195,6 +225,7 @@ public final class MqttLargeMessageSmallHeapMain {
     int nodes = Integer.parseInt(args[0]);
     long size = Long.parseLong(args[1]) << 20;
     int qos = Integer.parseInt(args[2]);
+    boolean kept = args.length > 3 && args[3].equals("kept"); // 'Keep messages while away' on
     com.modcron.testing.ServerJvm.requireImageCollector(); // what is proven holds on the image
     try (StandInBroker broker = new StandInBroker()) {
       long heap = Runtime.getRuntime().maxMemory();
@@ -219,7 +250,7 @@ public final class MqttLargeMessageSmallHeapMain {
                   "b" + i,
                   "mqtt-broker",
                   JSON.readTree(
-                      "{\"url\":\"tcp://127.0.0.1:" + broker.port() + "\",\"clientId\":\"large-" + i + "\"}"));
+                      "{\"url\":\"tcp://127.0.0.1:" + broker.port() + "\",\"clientId\":\"large-" + i + "\"" + (kept ? ",\"keepWhileAway\":true" : "") + "}"));
           flowNodes.add(
               new Node(
                   "in" + i,
@@ -236,7 +267,7 @@ public final class MqttLargeMessageSmallHeapMain {
         await(() -> broker.subscribers.size() == nodes, Duration.ofSeconds(30));
         int connectsBefore = broker.connects.get();
 
-        broker.publishToAll("plant/large", size, qos);
+        broker.publishToAll("plant/large", size, qos, kept);
         // what the nodes say, or what the flow took, within a while
         long end = System.nanoTime() + Duration.ofSeconds(20).toNanos();
         while (System.nanoTime() < end
@@ -245,6 +276,14 @@ public final class MqttLargeMessageSmallHeapMain {
           Thread.sleep(50);
         }
         Thread.sleep(1_000);
+        // a kept session: the broker sends it again at each connection; wait for three times
+        if (kept) {
+          long until = System.nanoTime() + Duration.ofSeconds(40).toNanos();
+          while (System.nanoTime() < until && broker.resends.get() < 3 * nodes && Count.TAKEN.get() < nodes) {
+            Thread.sleep(50);
+          }
+          Thread.sleep(500);
+        }
         // a node that did not read its message connects again
         if (Count.TAKEN.get() < nodes) {
           long until = System.nanoTime() + Duration.ofSeconds(15).toNanos();
@@ -261,6 +300,8 @@ public final class MqttLargeMessageSmallHeapMain {
                 + broker.cutOffWhileSending.get()
                 + " mostWrittenBeforeCut="
                 + broker.mostWrittenBeforeCut.get()
+                + " resends="
+                + broker.resends.get()
                 + " reconnects="
                 + (broker.connects.get() - connectsBefore)
                 + " heapUsedMB="

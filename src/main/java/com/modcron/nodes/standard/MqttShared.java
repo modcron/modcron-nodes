@@ -747,6 +747,12 @@ final class MqttShared {
     /** Room for each message before its body is read; made with the client. */
     private volatile MqttReadGate gate;
 
+    /** The gate's count of packets not read when the current connect began. */
+    private long refusalsBefore;
+
+    /** The words of the message not read last said to the nodes, until a message gets through. */
+    private volatile String notReadSaid;
+
     /** Whether the last connection was closed because a message was not read (not a drop). */
     private volatile boolean lostNotRead;
 
@@ -1158,6 +1164,8 @@ final class MqttShared {
           }
           // before the connect: a kept session's messages may come before connectOnce returns
           generation++;
+          MqttReadGate g0 = gate;
+          refusalsBefore = g0 == null ? 0 : g0.refusals();
           connectOnce();
           untrusted = null;
           long upSince = System.nanoTime();
@@ -1217,7 +1225,17 @@ final class MqttShared {
             drops = 0;
             continue;
           }
-          if (e.getReasonCode() == MqttException.REASON_CODE_CONNECTION_LOST) {
+          MqttReadGate g1 = gate;
+          if (notRead(e) | (g1 != null && g1.refusals() != refusalsBefore)) {
+            lostNotRead = true;
+            // a kept session's broker sent the message not read again while connecting: closed by
+            // us, said once (notRead), neither a broker that flaps nor one not reached
+            if (downSince == Long.MAX_VALUE) {
+              downSince = System.nanoTime();
+            }
+            lastWhy = describe(e);
+            lastCause = null;
+          } else if (e.getReasonCode() == MqttException.REASON_CODE_CONNECTION_LOST) {
             drops++; // the broker took the connection and dropped it before it was up
             tries = 0;
             since = null;
@@ -1227,15 +1245,17 @@ final class MqttShared {
               since = java.time.Instant.now();
             }
           }
-          if (downSince == Long.MAX_VALUE) {
-            downSince = System.nanoTime();
-          }
-          untrusted = untrustedWords(e, settings.uri());
-          lastWhy = untrusted != null ? untrusted : describe(e);
-          lastCause = shortCause(e, settings.uri());
-          String why = lastWhy;
-          for (Link l : links) {
-            safely(() -> l.events.lost(why));
+          if (!lostNotRead) {
+            if (downSince == Long.MAX_VALUE) {
+              downSince = System.nanoTime();
+            }
+            untrusted = untrustedWords(e, settings.uri());
+            lastWhy = untrusted != null ? untrusted : describe(e);
+            lastCause = shortCause(e, settings.uri());
+            String why = lastWhy;
+            for (Link l : links) {
+              safely(() -> l.events.lost(why));
+            }
           }
         } catch (InterruptedException e) {
           return;
@@ -1447,6 +1467,33 @@ final class MqttShared {
 
     // ---- MqttCallback (called on Paho's thread)
 
+    /**
+     * Whether this connection ended because the read gate did not read a message (the gate's own
+     * record, or the cause): sets {@link #lostNotRead}, and tells the links the words once per
+     * episode. A kept session's broker sends the same message again at every connection, while
+     * connecting too; it is said again only after a message got through, or for another message.
+     */
+    private boolean notRead(Throwable cause) {
+      MqttReadGate g = gate;
+      MqttReadGate.NotRead n = g == null ? null : g.takeRefusal();
+      for (Throwable t = cause; t != null && n == null; t = t.getCause()) {
+        if (t instanceof MqttReadGate.NotRead r) {
+          n = r;
+        }
+      }
+      lostNotRead = n != null;
+      if (n != null) {
+        String words = n.words;
+        if (!words.equals(notReadSaid)) {
+          notReadSaid = words;
+          for (Link l : links) {
+            safely(() -> l.events.notRead(words));
+          }
+        }
+      }
+      return n != null;
+    }
+
     /** The working memory of the first node on this connection that gives one, or null. */
     private com.modcron.node.NodeMemory readMemory() {
       for (Link l : links) {
@@ -1473,19 +1520,7 @@ final class MqttShared {
       if (g != null) {
         g.clear(); // what Paho still holds is gone with the connection
       }
-      MqttReadGate.NotRead notRead = null;
-      for (Throwable t = cause; t != null && notRead == null; t = t.getCause()) {
-        if (t instanceof MqttReadGate.NotRead n) {
-          notRead = n;
-        }
-      }
-      lostNotRead = notRead != null;
-      if (notRead != null) {
-        String words = notRead.words;
-        for (Link l : links) {
-          safely(() -> l.events.notRead(words));
-        }
-      }
+      boolean notRead = notRead(cause);
       if (downSince == Long.MAX_VALUE) {
         downSince = System.nanoTime(); // not while it is flapping: the clock runs on
       }
@@ -1529,8 +1564,10 @@ final class MqttShared {
       }
       String why = cause == null ? "unknown reason" : Why.of(cause);
       lostWhy = why;
-      for (Link l : links) {
-        safely(() -> l.events.lost(why));
+      if (!notRead) { // a message not read: its own words say the connection was closed
+        for (Link l : links) {
+          safely(() -> l.events.lost(why));
+        }
       }
       lost.release();
     }
@@ -1549,6 +1586,7 @@ final class MqttShared {
     }
 
     private void arrived(String topic, MqttMessage message) {
+      notReadSaid = null; // a message got through: the next one not read is a new episode
       Incoming in =
           new Incoming(
               topic,

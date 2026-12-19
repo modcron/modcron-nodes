@@ -99,6 +99,24 @@ public final class MqttReadGate {
   /** What messages read and not yet handed to the nodes hold, by message. */
   private final Map<Object, Room> held = new IdentityHashMap<>();
 
+  /** The last packet not read, until the connection's end takes it ({@link #takeRefusal}). */
+  private volatile NotRead lastRefusal;
+
+  private final java.util.concurrent.atomic.AtomicLong refusals =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /** How many packets were not read so far. */
+  long refusals() {
+    return refusals.get();
+  }
+
+  /** The packet not read since the last call, or null: what ended the connection. */
+  NotRead takeRefusal() {
+    NotRead n = lastRefusal;
+    lastRefusal = null;
+    return n;
+  }
+
   /** What the packet being read now holds (the client's one reading thread), or null. */
   private volatile Room reading;
 
@@ -349,7 +367,10 @@ public final class MqttReadGate {
         return;
       }
       String topic = type == PUBLISH ? readTopic() : null;
-      throw notRead(length, topic, r.why());
+      NotRead n = notRead(length, topic, r.why());
+      lastRefusal = n;
+      refusals.incrementAndGet();
+      throw n;
     }
 
     /** The topic at the start of a PUBLISH body (at most 64 KB), for the words; null if unreadable. */
