@@ -84,15 +84,17 @@ import tools.jackson.databind.node.ObjectNode;
         Some brokers send more (EMQX lets 32 wait by default); to avoid such drops, set the \
         broker's in-flight (or receive) window for this client to 10 or less.
 
-        A message is read only when this server has room for it. One larger than a third of \
-        the server's working memory (about 5 MB on the smallest server, more with a larger \
-        heap), or one it has no room for now (working memory while it is read, and at QoS 1 \
-        or 2 room in its connections share to hold it until the flow takes it), is not read: \
-        the node closes the broker connection before the message's body arrives, says its \
-        size, its topic and why in the node log and alarm, and connects again. The message is \
-        not acknowledged. With a clean session the broker does not send it again; with 'Keep \
-        messages while away' at QoS 1 or 2 it does, and it is not read again each time, until \
-        it is removed at the broker.
+        A message is read only when this server can hold it. At QoS 1 or 2 it needs room in \
+        the server's connections share until the flow takes it (the room it needed before); \
+        at QoS 0 it must not be larger than the server's working memory (16 MB on the \
+        smallest server, more with a larger heap). A message the server cannot hold is not \
+        read: the node closes the broker connection before the message's body arrives, says \
+        its size, its topic and why in the node log and alarm, and connects again. The \
+        message is not acknowledged. With a clean session the broker does not send it again. \
+        With 'Keep messages while away' at QoS 1 or 2 it sends it again at every connection, \
+        and the messages after it on this connection wait behind it: remove this client's \
+        session at the broker (or connect once with its client id and a clean session) to let \
+        them through.
 
         ## Errors
 

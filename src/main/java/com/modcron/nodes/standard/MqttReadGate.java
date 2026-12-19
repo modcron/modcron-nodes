@@ -2,9 +2,7 @@
 package com.modcron.nodes.standard;
 
 import com.modcron.node.ConnectionLease;
-import com.modcron.node.MemoryLease;
 import com.modcron.node.NodeMemory;
-import com.modcron.node.Overloaded;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -15,34 +13,36 @@ import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
 /**
- * Room for an MQTT packet before its body is read. The MQTT client (Paho) reads a whole packet into
- * one array before it hands it over; the fixed header says how long the rest is. This gate sits on
- * the client's socket stream: when a header's remaining length is known, and before a byte of the
- * body is read, it reserves working memory for the packet while it is read and decoded (twice its
- * length: the client holds the packet and then the message's own copy of the body). A packet past
- * the most one message may take, or one the server has no working memory for now, is not read: the
- * connection is closed instead, with the reason in words ({@link NotRead}), and the message is not
- * acknowledged.
+ * Room for an MQTT message before its body is read. The MQTT client (Paho) reads a whole packet
+ * into one array before it hands it over; the fixed header says how long the rest is. This gate
+ * sits on the client's socket stream and decides, when a header's remaining length is known and
+ * before a byte of the body is read:
  *
- * <p>A QoS 1 or 2 message is also held until the flow takes it, from the connection's place in
- * the server's connections share: that room is taken before the body is read too, and the message
- * is not read if there is none (it would otherwise be read, acknowledged and dropped). The held
- * room passes to the message ({@link #heldRoom}).
+ * <ul>
+ *   <li>a QoS 1 or 2 message is held until the flow takes it, from the connection's place in the
+ *       server's connections share: that room is taken now ({@link ConnectionLease#take}), the
+ *       same test the held message had to pass after it was read, and it passes to the message
+ *       ({@link #heldRoom});
+ *   <li>any other packet (a QoS 0 message) is held by no one once the nodes have it: it is read
+ *       unless it is larger than the server's working memory ({@link NodeMemory#share}).
+ * </ul>
  *
- * <p>The reservation of a message stays with it until the nodes have been handed it ({@link
- * #handedOver}); it is given back at once for a packet that is not a message, and for all of them
- * when the connection ends ({@link #clear}).
+ * A message that may not be read is not read: the connection is closed instead, with the reason
+ * in words ({@link NotRead}), and the message is not acknowledged. Room taken for a message is
+ * given back when the nodes have been handed it ({@link #handedOver}) unless it passed to the
+ * held message, at once for a packet that is not a message, and for all of them when the
+ * connection ends ({@link #clear}).
  */
 public final class MqttReadGate {
 
   /**
-   * Packets up to this length are read without a reservation: they fit in the place the client
-   * already holds in the server's connections share ({@link MqttShared#CLIENT_BYTES}).
+   * Packets up to this length are read as they come: they fit in the place the client already
+   * holds in the server's connections share ({@link MqttShared#CLIENT_BYTES}).
    */
   static final long UNCOUNTED_BYTES = 8 * 1024;
 
-  /** The most one message may be: this part of the server's working memory. */
-  static final int SHARE_PARTS = 3;
+  /** Held room taken for a QoS 1/2 message besides its length: the frame around it. */
+  static final long HELD_EXTRA_BYTES = 16;
 
   /** The PUBLISH packet type: the one whose topic the words can name. */
   private static final int PUBLISH = 3;
@@ -82,18 +82,13 @@ public final class MqttReadGate {
   private final Supplier<NodeMemory> memory;
   private final Supplier<ConnectionLease> share;
 
-  /** What a packet read and not yet handed to the nodes holds: working memory, and held room. */
-  private record Room(MemoryLease work, ConnectionLease share, long shareBytes) {
+  /** The held room a packet read and not yet handed to the nodes took. */
+  private record Room(ConnectionLease share, long shareBytes) {
     void close() {
-      if (work != null) {
-        work.close();
-      }
-      if (share != null) {
-        try {
-          share.give(shareBytes);
-        } catch (RuntimeException e) {
-          // a closed lease has given everything back already
-        }
+      try {
+        share.give(shareBytes);
+      } catch (RuntimeException e) {
+        // a closed lease has given everything back already
       }
     }
   }
@@ -108,8 +103,8 @@ public final class MqttReadGate {
   private volatile Room reading;
 
   /**
-   * @param memory the working memory of a node on the connection, asked at each packet (null: not
-   *     counted, packets are read as they come)
+   * @param memory the working memory of a node on the connection, for the bound of a QoS 0 message
+   *     (null, or a share of 0: no bound)
    * @param share the connection's place in the server's connections share, for the room a QoS 1/2
    *     message holds until it is taken (null, or a null place: not counted)
    */
@@ -118,10 +113,10 @@ public final class MqttReadGate {
     this.share = share;
   }
 
-  /** The most one message may be on this server: a part of its working memory; 0 for no bound. */
+  /** The most a QoS 0 message may be on this server: its working memory; 0 for no bound. */
   static long mostBytes(NodeMemory m) {
     long share = m == null ? 0 : m.share();
-    return share <= 0 ? 0 : share / SHARE_PARTS;
+    return Math.max(0, share);
   }
 
   /**
@@ -133,7 +128,7 @@ public final class MqttReadGate {
   }
 
   /**
-   * The packet just read has been decoded: a message's reservation is kept for it until {@link
+   * The packet just read has been decoded: a message's held room is kept for it until {@link
    * #handedOver}; any other packet's ({@code message} null) is given back.
    */
   public void decoded(Object message) {
@@ -161,12 +156,8 @@ public final class MqttReadGate {
    */
   HeldRoom heldRoom(Object message) {
     synchronized (held) {
-      Room r = held.get(message);
-      if (r == null || r.share() == null) {
-        return null;
-      }
-      held.put(message, new Room(r.work(), null, 0));
-      return new HeldRoom(r.share(), r.shareBytes());
+      Room r = held.remove(message);
+      return r == null ? null : new HeldRoom(r.share(), r.shareBytes());
     }
   }
 
@@ -181,7 +172,7 @@ public final class MqttReadGate {
     }
   }
 
-  /** The connection ended: what the client still held is gone with it, and so are their reservations. */
+  /** The connection ended: what the client still held is gone with it, and so is their held room. */
   void clear() {
     Room r = reading;
     reading = null;
@@ -198,7 +189,7 @@ public final class MqttReadGate {
     }
   }
 
-  /** Whether messages are held with a reservation now (tests). */
+  /** How many messages hold room now (tests). */
   int heldCount() {
     synchronized (held) {
       return held.size();
@@ -206,8 +197,10 @@ public final class MqttReadGate {
   }
 
   /**
-   * Reserves room for a packet of this remaining length before its body is read.
+   * Decides on a packet of this remaining length before its body is read, taking held room for a
+   * QoS 1/2 message.
    *
+   * @param held whether it is a QoS 1/2 message (held until the flow takes it)
    * @return null if it may be read; else the reason it may not, without the topic
    */
   private Refusal admit(long remaining, boolean held) {
@@ -219,55 +212,34 @@ public final class MqttReadGate {
     if (remaining <= UNCOUNTED_BYTES) {
       return null;
     }
-    NodeMemory m = memory == null ? null : memory.get();
-    if (m == null) {
+    if (!held) {
+      long most = mostBytes(memory == null ? null : memory.get());
+      if (most > 0 && remaining > most) {
+        return new Refusal(
+            "larger than this server's working memory ("
+                + Sizes.words(most)
+                + "), more than it can read at once");
+      }
       return null;
     }
-    long most = mostBytes(m);
-    if (most > 0 && remaining > most) {
-      return new Refusal(
-          "larger than this server takes for one MQTT message ("
-              + Sizes.words(most)
-              + ", a third of its working memory)");
+    ConnectionLease place = share == null ? null : share.get();
+    if (place == null) {
+      return null;
     }
-    MemoryLease work;
+    long bytes = remaining + HELD_EXTRA_BYTES;
     try {
-      work = m.reserve(2 * remaining);
-    } catch (Overloaded e) {
-      return new Refusal(
-          "this server has no working memory for it now ("
-              + Sizes.words(2 * remaining)
-              + " while it is read): "
-              + e.fact());
-    } catch (RuntimeException e) {
-      work = null; // a host that cannot count: read as before
-    }
-    ConnectionLease place = held && share != null ? share.get() : null;
-    long shareBytes = remaining + HELD_EXTRA_BYTES;
-    if (place != null) {
-      boolean taken;
-      try {
-        taken = place.take(shareBytes);
-      } catch (RuntimeException e) {
-        taken = true; // a lease that cannot count bytes (an older server): not counted
-        place = null;
-      }
-      if (!taken) {
-        if (work != null) {
-          work.close();
-        }
+      if (!place.take(bytes)) {
         return new Refusal(
             "this server's connections have no room to hold it until the flow takes it ("
-                + Sizes.words(shareBytes)
+                + Sizes.words(bytes)
                 + "; their memory is the setting modcron.connections.memory)");
       }
+    } catch (RuntimeException e) {
+      return null; // a lease that cannot count bytes (an older server): read as before
     }
-    reading = new Room(work, place, place == null ? 0 : shareBytes);
+    reading = new Room(place, bytes);
     return null;
   }
-
-  /** Held room taken for a QoS 1/2 message besides its length: the frame around it. */
-  static final long HELD_EXTRA_BYTES = 16;
 
   private record Refusal(String why) {}
 
@@ -282,10 +254,12 @@ public final class MqttReadGate {
         what
             + ": "
             + why
-            + ". The connection was closed before its body was read, and it was not"
+            + ". The connection was closed before its body arrived and the message was not"
             + " acknowledged; the connection is made again. With a clean session the broker does"
-            + " not send it again; with 'Keep messages while away' at QoS 1 or 2 it does, and it"
-            + " is not read again each time, until it is removed at the broker.";
+            + " not send it again. With 'Keep messages while away' at QoS 1 or 2 it sends it again"
+            + " at every connection, and the messages after it on this connection wait behind it:"
+            + " remove this client's session at the broker (or connect once with its client id and"
+            + " a clean session) to let them through.";
     return new NotRead(what + " (too large for this server: see the node log)", words);
   }
 

@@ -361,8 +361,8 @@ final class MqttShared {
     ConnectionLease filter(String filter);
 
     /**
-     * The node's working memory: room for a message is reserved from it before its body is read
-     * ({@link MqttReadGate}). Null: not counted, messages are read as they come.
+     * The node's working memory: a QoS 0 message larger than it is not read ({@link
+     * MqttReadGate}). Null: no such bound.
      */
     default com.modcron.node.NodeMemory memory() {
       return null;

@@ -84,6 +84,18 @@ class MqttLargeMessageSmallHeapTest {
     assertRefusedInWords(run(1, 30, 0), 1, 30);
   }
 
+  /**
+   * A QoS 0 message of 15 MB, which a 128 MB server took before (under its working memory): read
+   * and taken as before, no needless refusal.
+   */
+  @Test
+  void limitTestAFifteenMegabyteMessageAtQos0IsReadAndTakenAsBefore() throws Exception {
+    String out = run(1, 15, 0);
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "taken")).as(out).isEqualTo(1);
+    assertThat(out).as(out).doesNotContain("was not read");
+  }
+
   /** Messages well within the bound, two at once: read, taken and acknowledged, no needless refusal. */
   @Test
   void limitTestTwoNodesEachSentATwoMegabyteMessageAtOnceTakeThemBoth() throws Exception {

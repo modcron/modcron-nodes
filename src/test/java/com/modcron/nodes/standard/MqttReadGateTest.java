@@ -163,16 +163,16 @@ class MqttReadGateTest {
   }
 
   @Test
-  void aMessageWithinTheBoundIsReadWithRoomReservedForItUntilItIsHandedOver() throws Exception {
+  void aQos1MessageTakesItsHeldRoomBeforeItsBodyIsReadAndTheRoomPassesToTheMessage()
+      throws Exception {
     Memory m = new Memory(3 << 20, 16 << 20);
     Place p = new Place(8 << 20);
     MqttReadGate gate = new MqttReadGate(() -> m, () -> p);
     byte[] wire = publish("plant/a", 1, 100_000);
-    InputStream watched = gate.watch(new ByteArrayInputStream(wire));
-    byte[] body = readPacket(watched);
+    byte[] body = readPacket(gate.watch(new ByteArrayInputStream(wire)));
     long length = body.length;
-    assertThat(m.held.get()).as("twice the length while it is read").isEqualTo(2 * length);
     assertThat(p.held.get()).isEqualTo(length + MqttReadGate.HELD_EXTRA_BYTES);
+    assertThat(m.held.get()).as("no working memory is reserved").isZero();
 
     Object message = new Object();
     gate.decoded(message);
@@ -180,71 +180,62 @@ class MqttReadGateTest {
     assertThat(room).isNotNull();
     assertThat(room.bytes()).isEqualTo(length + MqttReadGate.HELD_EXTRA_BYTES);
     gate.handedOver(message);
-    assertThat(m.held.get()).isZero();
     assertThat(p.held.get()).as("the held room is now the message's").isEqualTo(room.bytes());
     room.lease().give(room.bytes());
     assertThat(gate.heldCount()).isZero();
   }
 
   @Test
-  void aMessagePastAThirdOfTheWorkingMemoryIsNotReadAndTheWordsNameSizeTopicAndBound()
+  void aQos1MessageWithoutHeldRoomIsNotReadAndTheWordsNameSizeTopicAndTheWayOut()
       throws Exception {
-    Memory m = new Memory(3 << 20, 64 << 20);
-    MqttReadGate gate = new MqttReadGate(() -> m, () -> null);
-    byte[] wire = publish("plant/large", 1, 2 << 20);
-    Counting raw = new Counting(wire);
+    Place p = new Place(1 << 20);
+    MqttReadGate gate = new MqttReadGate(() -> null, () -> p);
+    Counting raw = new Counting(publish("plant/large", 1, 2 << 20));
     assertThatThrownBy(() -> readPacket(gate.watch(raw)))
         .isInstanceOfSatisfying(
             MqttReadGate.NotRead.class,
             e -> {
               assertThat(e.words)
-                  .startsWith("A message of 2.0 MB on plant/large was not read: larger than this server takes for one MQTT message (" + Sizes.words(MqttReadGate.mostBytes(m)) + ", a third of its working memory)")
+                  .startsWith("A message of 2.0 MB on plant/large was not read: this server's connections have no room to hold it until the flow takes it")
+                  .contains("modcron.connections.memory")
                   .contains("not acknowledged")
-                  .contains("Keep messages while away");
+                  .contains("the messages after it on this connection wait behind it")
+                  .contains("remove this client's session at the broker");
               assertThat(e.getMessage()).contains("plant/large").contains("2.0 MB");
             });
     // the header (5 bytes) and the topic (2 + 11) were read, no byte of the body
     assertThat(raw.consumed()).isEqualTo(5 + 2 + "plant/large".length());
-    assertThat(m.held.get()).isZero();
+    assertThat(p.held.get()).isZero();
   }
 
   @Test
-  void aMessageWithoutWorkingMemoryNowIsNotReadAndTheWordsAreTheServers() throws Exception {
-    Memory m = new Memory(16 << 20, 1 << 20);
-    MqttReadGate gate = new MqttReadGate(() -> m, () -> null);
-    byte[] wire = publish("plant/b", 0, 1 << 20);
-    Counting raw = new Counting(wire);
-    assertThatThrownBy(() -> readPacket(gate.watch(raw)))
-        .isInstanceOfSatisfying(
-            MqttReadGate.NotRead.class,
-            e -> assertThat(e.words).contains("on plant/b was not read: this server has no working memory for it now").contains("asked for 2.0 MB"));
-    assertThat(raw.consumed()).isLessThan(64);
-    assertThat(m.held.get()).isZero();
-  }
-
-  @Test
-  void aQos1MessageWithoutHeldRoomIsNotReadAndItsWorkingMemoryIsGivenBack() throws Exception {
-    Memory m = new Memory(16 << 20, 16 << 20);
+  void aQos0MessageHoldsNoRoomAndIsReadUpToTheWorkingMemory() throws Exception {
+    Memory m = new Memory(3 << 20, 0);
     Place p = new Place(100_000);
     MqttReadGate gate = new MqttReadGate(() -> m, () -> p);
-    Counting raw = new Counting(publish("plant/c", 1, 1 << 20));
+    byte[] body = readPacket(gate.watch(new ByteArrayInputStream(publish("plant/b", 0, (3 << 20) - 100))));
+    assertThat(body.length).isLessThanOrEqualTo(3 << 20);
+    gate.decoded(new Object());
+    assertThat(p.held.get()).isZero();
+    assertThat(gate.heldCount()).isZero();
+  }
+
+  @Test
+  void aQos0MessageLargerThanTheWorkingMemoryIsNotRead() throws Exception {
+    Memory m = new Memory(3 << 20, 0);
+    MqttReadGate gate = new MqttReadGate(() -> m, () -> null);
+    Counting raw = new Counting(publish("plant/c", 0, 4 << 20));
     assertThatThrownBy(() -> readPacket(gate.watch(raw)))
         .isInstanceOfSatisfying(
             MqttReadGate.NotRead.class,
-            e -> assertThat(e.words).contains("connections have no room to hold it until the flow takes it").contains("modcron.connections.memory"));
-    assertThat(m.held.get()).isZero();
-    assertThat(p.held.get()).isZero();
-    // at QoS 0 nothing is held for the flow: the same message is read
-    MqttReadGate gate0 = new MqttReadGate(() -> m, () -> p);
-    readPacket(gate0.watch(new ByteArrayInputStream(publish("plant/c", 0, 1 << 20))));
-    assertThat(p.held.get()).isZero();
+            e -> assertThat(e.words).startsWith("A message of 4.0 MB on plant/c was not read: larger than this server's working memory (" + Sizes.words(MqttReadGate.mostBytes(m)) + ")"));
+    assertThat(raw.consumed()).isLessThan(64);
   }
 
   @Test
   void smallPacketsAndPacketsThatAreNotMessagesHoldNothing() throws Exception {
-    Memory m = new Memory(16 << 20, 16 << 20);
     Place p = new Place(8 << 20);
-    MqttReadGate gate = new MqttReadGate(() -> m, () -> p);
+    MqttReadGate gate = new MqttReadGate(() -> null, () -> p);
     ByteArrayOutputStream wire = new ByteArrayOutputStream();
     wire.writeBytes(packet(0x90, new byte[] {0, 1, 1})); // SUBACK
     wire.writeBytes(publish("plant/d", 1, 10));
@@ -255,21 +246,19 @@ class MqttReadGateTest {
     gate.decoded(null);
     readPacket(watched);
     gate.decoded(new Object());
-    assertThat(m.held.get()).isZero();
+    assertThat(p.held.get()).isZero();
     readPacket(watched);
     gate.decoded(null);
     readPacket(watched);
-    assertThat(m.held.get()).isPositive();
+    assertThat(p.held.get()).isPositive();
     gate.decoded(null); // not a message after all: given back at once
-    assertThat(m.held.get()).isZero();
     assertThat(p.held.get()).isZero();
   }
 
   @Test
   void theEndOfTheConnectionGivesBackWhatEveryMessageNotYetHandedOverHeld() throws Exception {
-    Memory m = new Memory(16 << 20, 16 << 20);
     Place p = new Place(8 << 20);
-    MqttReadGate gate = new MqttReadGate(() -> m, () -> p);
+    MqttReadGate gate = new MqttReadGate(() -> null, () -> p);
     ByteArrayOutputStream wire = new ByteArrayOutputStream();
     wire.writeBytes(publish("plant/f", 1, 200_000));
     wire.writeBytes(publish("plant/g", 2, 300_000));
@@ -278,10 +267,9 @@ class MqttReadGateTest {
     gate.decoded(new Object());
     readPacket(watched);
     gate.decoded(new Object());
-    assertThat(m.held.get()).isPositive();
+    assertThat(p.held.get()).isPositive();
     assertThat(gate.heldCount()).isEqualTo(2);
     gate.clear();
-    assertThat(m.held.get()).isZero();
     assertThat(p.held.get()).isZero();
     assertThat(gate.heldCount()).isZero();
   }
