@@ -308,7 +308,9 @@ final class Documents {
 
   /** What a refused growth of a written document says asks for less. */
   static String writeHint(String what) {
-    return "The " + what + " written grows past what working memory has now: a smaller value asks"
+    return "The "
+        + what
+        + " written grows past the working memory the server can give now: a smaller value asks"
         + " for less.";
   }
 
