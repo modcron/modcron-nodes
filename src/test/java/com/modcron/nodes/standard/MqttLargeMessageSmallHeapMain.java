@@ -226,6 +226,8 @@ public final class MqttLargeMessageSmallHeapMain {
     long size = Long.parseLong(args[1]) << 20;
     int qos = Integer.parseInt(args[2]);
     boolean kept = args.length > 3 && args[3].equals("kept"); // 'Keep messages while away' on
+    // then a small message that is taken, then the large one once more: a new episode
+    boolean again = args.length > 3 && args[3].equals("again");
     com.modcron.testing.ServerJvm.requireImageCollector(); // what is proven holds on the image
     try (StandInBroker broker = new StandInBroker()) {
       long heap = Runtime.getRuntime().maxMemory();
@@ -290,6 +292,19 @@ public final class MqttLargeMessageSmallHeapMain {
           while (System.nanoTime() < until && broker.connects.get() - connectsBefore < nodes - Count.TAKEN.get()) {
             Thread.sleep(50);
           }
+        }
+        if (again) {
+          await(() -> broker.subscribers.size() == nodes, Duration.ofSeconds(30));
+          int before = Count.TAKEN.get();
+          broker.publishToAll("plant/large", 1_000, qos, false);
+          await(() -> Count.TAKEN.get() >= before + nodes, Duration.ofSeconds(30));
+          int connects = broker.connects.get();
+          broker.publishToAll("plant/large", size, qos, false);
+          long until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+          while (System.nanoTime() < until && broker.connects.get() - connects < nodes) {
+            Thread.sleep(50);
+          }
+          Thread.sleep(500);
         }
         System.out.println(
             "OUTCOME taken="

@@ -130,6 +130,22 @@ class MqttLargeMessageSmallHeapTest {
         .isEqualTo(1);
   }
 
+  /**
+   * A message not read, then one that gets through, then the large one again: the second refusal is
+   * a new episode and is said again (once said, a refusal is not said again only until a message
+   * gets through).
+   */
+  @Test
+  void limitTestAMessageNotReadIsSaidAgainOnceAMessageGotThroughInBetween() throws Exception {
+    String out = run(1, 30, 1, "again");
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "taken")).as("the small one in between:\n" + out).isEqualTo(1);
+    assertThat(figure(out, "pubacks")).as(out).isEqualTo(1);
+    assertThat(out.lines().filter(l -> l.startsWith("LOG WARN in1: ") && l.contains("30 MB on plant/large was not read")).count())
+        .as("said for each episode:\n" + out)
+        .isEqualTo(2);
+  }
+
   /** Messages well within the bound, two at once: read, taken and acknowledged, no needless refusal. */
   @Test
   void limitTestTwoNodesEachSentATwoMegabyteMessageAtOnceTakeThemBoth() throws Exception {
