@@ -1902,9 +1902,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         run.execute(loop, message, none, none, none, "p:", null, null);
       } catch (PolyglotException e) {
         if (e.isCancelled() || e.isInterrupted()) {
-          // what the node does with an ended script: the words, and an error that keeps no cause
-          new NodeError(memoryWords(Sizes.MIB));
-          new NodeError(memoryWords(0));
+          // the words the node says for a script the memory watch ended (they load Sizes)
+          memoryWords(Sizes.MIB);
         }
       } catch (RuntimeException e) {
         // no watchdog left (the engine is being closed), or closed by a stop: nothing to warm

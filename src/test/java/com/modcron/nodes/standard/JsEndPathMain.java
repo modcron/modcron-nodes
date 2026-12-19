@@ -23,10 +23,17 @@ public final class JsEndPathMain {
             .anyMatch(t -> t.getName().equals("modcron-js-warmup"))) {
       Thread.sleep(50);
     }
-    // the heap counts as past the bound, and as grown by the script: the watch ends it at once
+    // the script starts with room in the heap; once it runs, the heap counts as past the bound and
+    // as grown by it: the watch ends it, and the words give the room it had (as on a server)
     System.gc();
-    JsFunction.memoryBound = 0;
     JsFunction.memoryGrowth = 0;
+    Thread.ofPlatform()
+        .daemon()
+        .start(
+            () -> {
+              while (JsFunction.memoryRunning() == 0) Thread.onSpinWait();
+              JsFunction.memoryBound = 0;
+            });
     System.out.println("end begins");
     String words;
     try {

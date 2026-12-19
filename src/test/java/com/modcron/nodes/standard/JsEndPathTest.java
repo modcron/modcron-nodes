@@ -40,18 +40,19 @@ class JsEndPathTest {
         lines.subList(begins + 1, done).stream()
             .filter(l -> l.contains("source:"))
             .map(l -> l.replaceFirst("^(\\[[^]]*\\])+\\s*", "").replaceFirst(" source:.*", ""))
-            // a lambda's or a string concatenation's hidden class is made without the class-loading
-            // lock; only named classes are loaded under it
-            .filter(l -> !l.contains("$$Lambda") && !l.contains("$$StringConcat"))
+            // a lambda's hidden class is made without the class-loading lock; the words' string
+            // concatenation is linked through the plugin's class loader, so it counts
+            .filter(l -> !l.contains("$$Lambda"))
             .filter(
                 l ->
                     l.startsWith("com.oracle.truffle.")
                         || l.startsWith("org.graalvm.")
-                        || l.startsWith("com.modcron."))
+                        || l.startsWith("com.modcron.")
+                        || l.contains("$$StringConcat"))
             .toList();
     assertThat(loaded).as("classes loaded by the end of the script").isEmpty();
     assertThat(lines.stream().filter(l -> l.startsWith("words: ")).findFirst().orElse(""))
-        .isEqualTo("words: " + JsFunction.memoryWords(0));
+        .startsWith("words: The script was stopped because the server ran short of memory while it ran (about ");
   }
 
   private static String tail(String out) {
