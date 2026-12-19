@@ -1705,6 +1705,17 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static final java.util.concurrent.atomic.AtomicLong startsCut =
       new java.util.concurrent.atomic.AtomicLong();
 
+  /**
+   * Set once a script has been ended in its loop after the warm-up's error ({@link Realm#endOnce}):
+   * the classes an end loads are loaded. Until then a worker's first new realm does it, should the
+   * warm-up have been cut short (a server so short of CPU that the warm-up ran past its bound).
+   */
+  static volatile boolean endPathWarm;
+
+  /** How many times a worker's new realm warmed the end path instead of the warm-up (for tests). */
+  static final java.util.concurrent.atomic.AtomicLong endPathWarmedOnClaim =
+      new java.util.concurrent.atomic.AtomicLong();
+
   /** How long the warm-up's script runs before it is ended (see {@link Realm#endOnce}); tests change it. */
   static volatile long endOnceAfterMillis = 20;
 
@@ -1881,15 +1892,32 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     volatile boolean endOnceRunning;
 
     void endOnce() {
+      // An end that comes while the script is inside a regular expression names the expression
+      // in the stack trace, which loads one class of the regular-expression engine. No script can
+      // be ended reliably inside an expression to warm it, so it is loaded by name; first, as
+      // nothing can cut it short.
+      try {
+        Class.forName(REGEX_SOURCE_WORDS, false, JsFunction.class.getClassLoader());
+      } catch (ClassNotFoundException | LinkageError e) {
+        // another engine version: nothing more to warm
+      }
       ProxyExecutable none = args -> null;
       ProxyExecutable message =
           args -> {
-            // the script runs now: it is ended a moment later, in its loop
             endOnceRunning = true;
-            scripting
-                .watchdog()
-                .schedule(this::close, endOnceAfterMillis, TimeUnit.MILLISECONDS);
             return PRIMING_MESSAGE;
+          };
+      // the script says so once it has thrown its error through two calls and is about to
+      // loop: only then is it ended, in its loop, however slowly it got there
+      var looping = new java.util.concurrent.atomic.AtomicBoolean();
+      ProxyExecutable log =
+          args -> {
+            if (looping.compareAndSet(false, true)) {
+              scripting
+                  .watchdog()
+                  .schedule(this::close, endOnceAfterMillis, TimeUnit.MILLISECONDS);
+            }
+            return null;
           };
       ScheduledFuture<?> backstop = null;
       try {
@@ -1903,12 +1931,13 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         Value loop =
             compile.execute(
                 "try { (function a() { (function b() { null.x; })(); })(); } catch (e) { e.stack; }"
-                    + " for (;;) {} return message;");
-        run.execute(loop, message, none, none, none, "p:", null, null);
+                    + " console.info('looping'); for (;;) {} return message;");
+        run.execute(loop, message, none, none, log, "p:", null, null);
       } catch (PolyglotException e) {
         if (e.isCancelled() || e.isInterrupted()) {
           // the words the node says for a script the memory watch ended (they load Sizes)
           memoryWords(Sizes.MIB);
+          endPathWarm = looping.get();
         }
       } catch (RuntimeException e) {
         // no watchdog left (the engine is being closed), or closed by a stop: nothing to warm
@@ -1917,14 +1946,6 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           backstop.cancel(false);
         }
         close();
-      }
-      // An end that comes while the script is inside a regular expression names the expression
-      // in the stack trace, which loads one class of the regular-expression engine. No script can
-      // be ended reliably inside an expression to warm it, so it is loaded by name.
-      try {
-        Class.forName(REGEX_SOURCE_WORDS, false, JsFunction.class.getClassLoader());
-      } catch (ClassNotFoundException | LinkageError e) {
-        // another engine version: nothing more to warm
       }
     }
 
@@ -2520,6 +2541,15 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     }
     if (r != null) {
       r.close(); // another engine or time zone, or closed by the idle release
+    }
+    if (!endPathWarm) {
+      // the warm-up was cut short: the end path is warmed here, once, before the script's time
+      try {
+        new Realm(scripting, zone).endOnce();
+        endPathWarmedOnClaim.incrementAndGet();
+      } catch (RuntimeException e) {
+        // too slow or the engine is closing: the next new realm tries again
+      }
     }
     r = new Realm(scripting, zone);
     r.call.set(token); // nobody else has seen it yet

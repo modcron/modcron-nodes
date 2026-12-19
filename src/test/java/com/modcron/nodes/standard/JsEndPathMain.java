@@ -20,6 +20,19 @@ public final class JsEndPathMain {
 
   public static void main(String[] args) throws Exception {
     JsFunction node = new JsFunction();
+    // "cut": the warm-up is cut short before it ends its script (as by its own bound on a server
+    // short of CPU); the worker's first new realm warms the end path instead
+    boolean cut = java.util.Arrays.asList(args).contains("cut");
+    long backstop = JsFunction.endOnceBackstopMillis;
+    if (cut) {
+      JsFunction.endOnceBackstopMillis = 1; // the warm-up's script is ended before it gets anywhere
+      while (Thread.getAllStackTraces().keySet().stream()
+          .anyMatch(t -> t.getName().equals("modcron-js-warmup"))) {
+        Thread.sleep(20);
+      }
+      System.out.println("warm-up warmed the end path: " + JsFunction.endPathWarm);
+      JsFunction.endOnceBackstopMillis = backstop;
+    }
     var host = new TestHost<>(new JsFunction.Config(CODE, null, null, 60_000));
     node.onMessage(TestMessage.of("{}"), host); // waits for the warm-up, makes the worker's realm
     // the warm-up's thread has ended: nothing else loads classes from here on
@@ -52,6 +65,7 @@ public final class JsEndPathMain {
       words = e.getMessage();
     }
     System.out.println("end done");
+    System.out.println("warmed by a new realm: " + JsFunction.endPathWarmedOnClaim.get());
     System.out.println("words: " + words);
     System.exit(0);
   }

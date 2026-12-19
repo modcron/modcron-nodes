@@ -19,6 +19,22 @@ import org.junit.jupiter.api.Test;
 class JsEndPathTest {
   @Test
   void endingAScriptAfterTheWarmUpLoadsNoClassOfTheEngineOrThePlugin() throws Exception {
+    endLoadsNothing("warm-up");
+  }
+
+  /**
+   * A warm-up cut short (by its own bound, on a server short of CPU) warms nothing: the worker's
+   * first new realm warms the end path then, before the script's time, and the end loads nothing.
+   */
+  @Test
+  void aWarmUpCutShortLeavesTheEndPathToTheFirstNewRealm() throws Exception {
+    String out = endLoadsNothing("cut");
+    assertThat(out)
+        .contains("warm-up warmed the end path: false")
+        .contains("warmed by a new realm: 1");
+  }
+
+  private static String endLoadsNothing(String how) throws Exception {
     Process p =
         new ProcessBuilder(
                 List.of(
@@ -27,7 +43,8 @@ class JsEndPathTest {
                     "--enable-native-access=ALL-UNNAMED",
                     "-cp",
                     System.getProperty("java.class.path"),
-                    JsEndPathMain.class.getName()))
+                    JsEndPathMain.class.getName(),
+                    how))
             .redirectErrorStream(true)
             .start();
     String out = Fork.output(p);
@@ -69,6 +86,7 @@ class JsEndPathTest {
             "com.modcron.nodes.standard.Sizes");
     assertThat(lines.stream().filter(l -> l.startsWith("words: ")).findFirst().orElse(""))
         .startsWith("words: The script was stopped because the server ran short of memory while it ran (about ");
+    return out;
   }
 
   private static String tail(String out) {
