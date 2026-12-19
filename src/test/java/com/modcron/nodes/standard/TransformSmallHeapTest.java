@@ -74,15 +74,20 @@ class TransformSmallHeapTest {
 
   @Test
   void jsonParseOfAListOfSmallRecordsIsAResultOrWords() throws Exception {
+    // 1 MB (alone and two at once): results before the help followed a server that has run a
+    // while; refused there
+    run("json-parse", "1");
+    run("json-parse", "1", "2");
     run("json-parse", "4");
     run("json-parse", "8");
     run("json-parse", "3", "2");
     run("json-parse", "2", "2");
   }
 
+  /** The size the help states for the smallest server once it has run a while, two at once. */
   @Test
-  void jsonParseOfOneMibStillGivesAResultTwiceAtOnce() throws Exception {
-    allResults(run("json-parse", "1", "2"));
+  void jsonParseOfThreeQuartersOfAMbStillGivesAResultTwiceAtOnce() throws Exception {
+    allResults(run("json-parse", "0.75", "2"));
   }
 
   /** A list of short texts holds its texts once, not in every copy: 2 MiB is a value. */

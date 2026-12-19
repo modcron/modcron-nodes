@@ -72,8 +72,27 @@ class ListSmallHeapTest {
       })
   void twoAtTheStatedLimitAtOnceAreResultsOrWords(String mode) throws Exception {
     List<String> lines = run(mode, String.valueOf(AT_THE_LIMIT));
-    // at the stated size, one of the two at least is a result
+    // at the stated size, one of the two at least is a result (summarize-every: one result and
+    // one refusal, as the help says)
     assertThat(lines).anyMatch(l -> l.startsWith("result: "));
+  }
+
+  @Test
+  void summarizeEveryAtTheStatedLimitAloneIsAResult() throws Exception {
+    assertThat(run("summarize-every", String.valueOf(AT_THE_LIMIT), "1"))
+        .allSatisfy(l -> assertThat(l).startsWith("result: "));
+  }
+
+  /**
+   * The sizes the help stated before it followed a server that has run a while: two at once were
+   * results there early on, and are refused once it has run a while. Results or words here.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"summarize-every 20000", "compare 10000", "compare-two-keys 10000",
+          "combine-position 10000"})
+  void twoAtTheFormerFiguresAtOnceAreResultsOrWords(String modeAndRecords) throws Exception {
+    run(modeAndRecords.split(" "));
   }
 
   @ParameterizedTest

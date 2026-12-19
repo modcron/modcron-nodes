@@ -8,19 +8,21 @@ import org.junit.jupiter.api.Test;
 /**
  * CSV parse, all rows in one message, on the smallest server (a JVM of 128 MB with the image's
  * collector, the smallest server's shares): an attachment of rows of ten four-letter fields, of
- * the size given in MiB. A result or words, never an exit; 1 MiB, a result before the server
- * counted what a growing reservation already holds, is a result again. Run by {@link
- * TransformSmallHeapMain}.
+ * the size given in MB. A result or words, never an exit; 0.5 MB, the size the help states
+ * for the smallest server once it has run a while, is a result even when its reservation grows.
+ * Run by {@link TransformSmallHeapMain}.
  */
 class CsvSmallHeapTest {
   @Test
-  void allRowsOfOneMibIsAResultEvenWhenItsReservationGrows() throws Exception {
-    TransformSmallHeapTest.allResults(TransformSmallHeapTest.run("csv-all", "1"));
+  void allRowsOfHalfAMbIsAResultEvenWhenItsReservationGrows() throws Exception {
+    TransformSmallHeapTest.allResults(TransformSmallHeapTest.run("csv-all", "0.5"));
     assertThat(TransformSmallHeapTest.lastOut).contains("result: list of ");
   }
 
   @Test
   void allRowsOfALargerFileIsAResultOrWords() throws Exception {
+    // 1 MB: a result before the help followed a server that has run a while; refused there
+    TransformSmallHeapTest.run("csv-all", "1");
     TransformSmallHeapTest.run("csv-all", "1.5");
     TransformSmallHeapTest.run("csv-all", "3");
     TransformSmallHeapTest.run("csv-all", "1", "2");

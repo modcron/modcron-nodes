@@ -176,9 +176,10 @@ import tools.jackson.databind.node.ObjectNode;
         The copies the node makes of the message are counted before the script runs (about 4 \
         bytes a character of its JSON, 8 when a text in it has a character outside Latin-1): a \
         message too big for the server's working memory goes to the error output in words. On \
-        the smallest server (128 MB) a script is given about 6 MB of text with characters \
-        outside Latin-1, or about 8 MB of plain text, depending on what else the server holds; \
-        above that it is refused in words.
+        the smallest server (128 MB), once it has run a while, a script is given about 3 MB of \
+        text with characters outside Latin-1 (about 2 MB each to two scripts at once), or about \
+        6 MB of plain text, depending on what else the server holds; above that it is refused \
+        in words.
 
         What `find` and `get` (and `record` and `update`) return is charged to the node's \
         working memory like message data; a result too large for it is refused in words, never \

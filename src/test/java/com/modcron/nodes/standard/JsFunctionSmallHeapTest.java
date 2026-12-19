@@ -79,6 +79,8 @@ class JsFunctionSmallHeapTest {
 
   @Test
   void largeTextsOutsideLatin1AreAResultOrWords() throws Exception {
+    // 4 MB: a result before the help followed a server that has run a while; refused there
+    run("text", "4");
     run("text", "8");
     run("text", "12");
     run("text", "15.9");
@@ -86,6 +88,8 @@ class JsFunctionSmallHeapTest {
 
   @Test
   void aLargeAsciiTextIsAResultOrWords() throws Exception {
+    // 8 MB: a result before the help followed a server that has run a while; refused there
+    run("ascii", "8");
     run("ascii", "15.9");
   }
 
@@ -95,9 +99,10 @@ class JsFunctionSmallHeapTest {
     run("ascii", "8", "2");
   }
 
+  /** The plain text the help states for the smallest server once it has run a while. */
   @Test
-  void eightMibOfAsciiStillGivesAResult() throws Exception {
-    assertThat(run("ascii", "8")).allSatisfy(l -> assertThat(l).startsWith("result: "));
+  void sixMbOfAsciiStillGivesAResult() throws Exception {
+    assertThat(run("ascii", "6")).allSatisfy(l -> assertThat(l).startsWith("result: "));
   }
 
   @Test
@@ -176,10 +181,14 @@ class JsFunctionSmallHeapTest {
     assertThat(runOn("g1", "built-json", "1")).allSatisfy(l -> assertThat(l).startsWith("result: "));
   }
 
+  /**
+   * The text outside Latin-1 the help states for the smallest server once it has run a while: 3
+   * MB alone, 2 MB to each of two at once.
+   */
   @Test
-  void fourMibOfTextOutsideLatin1StillGivesAResultTwiceAtOnce() throws Exception {
+  void threeMbOfTextOutsideLatin1StillGivesAResultAndTwoMbTwiceAtOnce() throws Exception {
     assertThat(run("text", "2", "2")).allSatisfy(l -> assertThat(l).startsWith("result: "));
-    assertThat(run("text", "4")).allSatisfy(l -> assertThat(l).startsWith("result: "));
+    assertThat(run("text", "3")).allSatisfy(l -> assertThat(l).startsWith("result: "));
   }
 
   @Test

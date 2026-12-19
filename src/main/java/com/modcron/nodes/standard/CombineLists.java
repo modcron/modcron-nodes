@@ -62,7 +62,7 @@ import tools.jackson.databind.node.ObjectNode;
         the words name the Key field and the value with the most matches).
 
         The server reserves working memory for the result before it is built; on the smallest \
-        server (128 MB) lists of about\s"""
+        server (128 MB), once it has run a while, lists of about\s"""
             + CombineLists.SMALLEST_RECORDS_TEXT
             + """
         \040small records each are combined, also two arriving together (one may wait for the \
@@ -100,13 +100,13 @@ public class CombineLists implements ProcessNode<CombineLists.Config> {
   static final List<String> KEEPS = List.of(ONLY_MATCHES, ALL_OF_A, EVERYTHING);
 
   /**
-   * Records of each list combined two at once on the smallest server: measured by
-   * ListSmallHeapTest.
+   * Records of each list combined two at once on the smallest server once it has run a while:
+   * measured on a real server and by ListSmallHeapTest.
    */
-  static final int SMALLEST_RECORDS = 10_000;
+  static final int SMALLEST_RECORDS = 5_000;
 
   /** {@link #SMALLEST_RECORDS} as the help writes it (a test keeps the two in step). */
-  static final String SMALLEST_RECORDS_TEXT = "10,000";
+  static final String SMALLEST_RECORDS_TEXT = "5,000";
 
   static final String HINT = "Shorter lists ask for less.";
 

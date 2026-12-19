@@ -78,7 +78,7 @@ import tools.jackson.databind.node.ObjectNode;
         ## Limits
 
         The server reserves working memory for the sets before they are made; on the smallest \
-        server (128 MB) lists of about\s"""
+        server (128 MB), once it has run a while, lists of about\s"""
             + CompareLists.SMALLEST_RECORDS_TEXT
             + """
         \040small records each are compared, also two arriving together (one may wait for the \
@@ -110,13 +110,13 @@ public class CompareLists implements ProcessNode<CompareLists.Config> {
   static final String DIFFERENT = "different";
 
   /**
-   * Records of each list compared two at once on the smallest server: measured by
-   * ListSmallHeapTest.
+   * Records of each list compared two at once on the smallest server once it has run a while:
+   * measured on a real server and by ListSmallHeapTest.
    */
-  static final int SMALLEST_RECORDS = 10_000;
+  static final int SMALLEST_RECORDS = 5_000;
 
   /** {@link #SMALLEST_RECORDS} as the help writes it (a test keeps the two in step). */
-  static final String SMALLEST_RECORDS_TEXT = "10,000";
+  static final String SMALLEST_RECORDS_TEXT = "5,000";
 
   static final String HINT = "Shorter lists ask for less.";
 

@@ -73,12 +73,13 @@ import tools.jackson.databind.node.ObjectNode;
         by asks for the result's memory once the groups are counted, and is refused in words \
         if there is none then.
 
-        On the smallest server (128 MB) a list of about\s"""
+        On the smallest server (128 MB), once it has run a while, a list of about\s"""
             + ListNode.SMALLEST_RECORDS_TEXT
             + """
-        \040small records (about half a MB as JSON) is worked on, also two arriving together \
-        (one may wait for the other's working memory); a longer list may wait for working \
-        memory or be refused it.
+        \040small records (about 0.25 MB as JSON) is worked on. Of two arriving \
+        together, one may wait for the other's working memory or be refused it (summarize with \
+        a group for nearly every record does that: one gives its result, the other is refused). \
+        A longer list may wait for working memory or be refused it.
 
         """
             + WorkWait.PARAGRAPH
@@ -123,13 +124,15 @@ public class ListNode implements ProcessNode<ListNode.Config> {
   static final long MAX_TEXT = Sizes.MIB;
 
   /**
-   * Records of a few fields ({"i":1,"v":"ab3","g":1}) a list may hold and be worked on, two at
-   * once, on the smallest server (128 MB): measured by ListSmallHeapTest, stated in the help.
+   * Records of a few fields ({"i":1,"v":"ab3","g":1}) a list may hold and be worked on on the
+   * smallest server (128 MB) once it has run a while, two at once with at least one result (summarize
+   * with a group for every record: one result and one refusal): measured on a real server and by
+   * ListSmallHeapTest, stated in the help.
    */
-  static final int SMALLEST_RECORDS = 20_000;
+  static final int SMALLEST_RECORDS = 10_000;
 
   /** {@link #SMALLEST_RECORDS} as the help writes it (a test keeps the two in step). */
-  static final String SMALLEST_RECORDS_TEXT = "20,000";
+  static final String SMALLEST_RECORDS_TEXT = "10,000";
 
   /** After the server's words, when a wait for working memory ran out. */
   static final String HINT = "A shorter list asks for less.";
