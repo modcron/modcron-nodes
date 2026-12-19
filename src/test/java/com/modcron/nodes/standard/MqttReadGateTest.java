@@ -179,6 +179,23 @@ class MqttReadGateTest {
     assertThat(p.held.get()).isZero();
   }
 
+  /**
+   * A message handed over (or dropped) before its held room passed to it (the nodes' callback
+   * failed first): the room is given back at the hand-over, not kept for ever.
+   */
+  @Test
+  void aMessageHandedOverBeforeItsHeldRoomPassedToItGivesTheRoomBack() throws Exception {
+    Place p = new Place(8 << 20);
+    MqttReadGate gate = new MqttReadGate(() -> p);
+    readPacket(gate.watch(new ByteArrayInputStream(publish("plant/i", 1, 50_000))));
+    Object message = new Object();
+    gate.decoded(message);
+    assertThat(p.held.get()).isPositive();
+    gate.handedOver(message);
+    assertThat(p.held.get()).isZero();
+    assertThat(gate.heldCount()).isZero();
+  }
+
   @Test
   void theEndOfTheConnectionGivesBackWhatEveryMessageNotYetHandedOverHeld() throws Exception {
     Place p = new Place(8 << 20);
