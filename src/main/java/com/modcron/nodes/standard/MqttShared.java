@@ -224,6 +224,14 @@ final class MqttShared {
   /** Tests: runs after a message was acknowledged and before it leaves the line. */
   static volatile Runnable afterAck = null;
 
+  /** Tests: runs before each subscribe, and may fail it as the client would. */
+  interface SubscribeHook {
+    void before(String filter) throws MqttException;
+  }
+
+  /** Tests: {@link SubscribeHook}; null in use. */
+  static volatile SubscribeHook beforeSubscribe = null;
+
   /** 1, 2, 4 ... 30 seconds, each 20 % earlier or later at random: when to offer it again. */
   static long refusedBackoffMillis(int attempt) {
     long base = Math.min(MAX_REFUSED_BACKOFF_SECONDS, 1L << Math.min(attempt, 20)) * unitMillis;
@@ -1324,6 +1332,10 @@ final class MqttShared {
           SUBSCRIBED
               .computeIfAbsent(settings.key(), k -> java.util.concurrent.ConcurrentHashMap.newKeySet())
               .add(filter);
+        }
+        SubscribeHook hook = beforeSubscribe;
+        if (hook != null) {
+          hook.before(filter);
         }
         IMqttToken token = client.subscribe(filter, qos);
         token.waitForCompletion(15_000);
