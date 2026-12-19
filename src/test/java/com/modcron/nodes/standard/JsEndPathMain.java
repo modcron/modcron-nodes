@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+/**
+ * Run by {@link JsEndPathTest} in a JVM of its own, as a freshly started server: the node type is
+ * loaded (which starts the warm-up), one small message runs, and then a script that the memory watch
+ * ends. Between the lines {@code end begins} and {@code end done} the JVM's own class-loading log
+ * (the test starts it with {@code -Xlog:class+load}) shows every class the end of the script loaded;
+ * the last line is {@code words: ...}, what the message's error said.
+ */
+public final class JsEndPathMain {
+  static final String CODE =
+      "if (!message.payload.loop) { message.payload.ok = true; return message; } for (;;) {} return message;";
+
+  public static void main(String[] args) throws Exception {
+    JsFunction node = new JsFunction();
+    var host = new TestHost<>(new JsFunction.Config(CODE, null, null, 60_000));
+    node.onMessage(TestMessage.of("{}"), host); // waits for the warm-up, makes the worker's realm
+    // the warm-up's thread has ended: nothing else loads classes from here on
+    long until = System.nanoTime() + 60_000_000_000L;
+    while (System.nanoTime() < until
+        && Thread.getAllStackTraces().keySet().stream()
+            .anyMatch(t -> t.getName().equals("modcron-js-warmup"))) {
+      Thread.sleep(50);
+    }
+    // the heap counts as past the bound, and as grown by the script: the watch ends it at once
+    System.gc();
+    JsFunction.memoryBound = 0;
+    JsFunction.memoryGrowth = 0;
+    System.out.println("end begins");
+    String words;
+    try {
+      node.onMessage(TestMessage.of("{\"loop\":true}"), host);
+      words = "none: the script returned";
+    } catch (com.modcron.node.NodeError e) {
+      words = e.getMessage();
+    }
+    System.out.println("end done");
+    System.out.println("words: " + words);
+    System.exit(0);
+  }
+}
