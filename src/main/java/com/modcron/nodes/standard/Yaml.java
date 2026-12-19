@@ -230,16 +230,21 @@ public class Yaml implements ProcessNode<Yaml.Config> {
               + "): each item is written as a document.");
     Documents.checkValue(value, "YAML");
     int indent = c.indent() == null ? DEFAULT_INDENT : c.indent();
-    String yaml = all ? YamlWriter.writeAll(value, indent) : YamlWriter.write(value, indent);
     if ("attachment".equals(c.outputTo())) {
       String name = Documents.blank(c.attachmentName()) ? "data.yaml" : c.attachmentName();
-      byte[] bytes = yaml.getBytes(StandardCharsets.UTF_8);
-      ObjectNode p = host.json().objectNode();
-      p.put("attachment", name);
-      p.put("size", bytes.length);
-      Message out = Documents.write(in, c.resultPath(), property, p);
-      return Outputs.to("out", out.withAttachment(name, "application/yaml; charset=utf-8", bytes));
+      // written as bytes into working memory counted as it grows, and attached without a copy
+      try (MemoryLease lease = Documents.writeLease(host.memory(), "YAML")) {
+        CountedBytes w = new CountedBytes(new WorkBudget(lease, Documents.writeHint("YAML")));
+        byte[] bytes = YamlWriter.write(value, indent, all, w);
+        ObjectNode p = host.json().objectNode();
+        p.put("attachment", name);
+        p.put("size", bytes.length);
+        Message out = Documents.write(in, c.resultPath(), property, p);
+        return Outputs.to(
+            "out", Documents.attach(out, lease, name, "application/yaml; charset=utf-8", bytes));
+      }
     }
+    String yaml = all ? YamlWriter.writeAll(value, indent) : YamlWriter.write(value, indent);
     return Outputs.to(
         "out", Documents.write(in, c.resultPath(), property, host.json().stringNode(yaml)));
   }

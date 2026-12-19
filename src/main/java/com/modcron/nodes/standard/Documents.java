@@ -305,4 +305,37 @@ final class Documents {
   static boolean blank(String s) {
     return s == null || s.isBlank();
   }
+
+  /** What a refused growth of a written document says asks for less. */
+  static String writeHint(String what) {
+    return "The " + what + " written grows past what working memory has now: a smaller value asks"
+        + " for less.";
+  }
+
+  /**
+   * The working memory a document written out as an attachment starts from, waiting for it as a
+   * read does: a first step, grown as the bytes are written ({@link CountedBytes}).
+   *
+   * @throws com.modcron.node.Overloaded in words if there is none now
+   */
+  static com.modcron.node.MemoryLease writeLease(com.modcron.node.NodeMemory memory, String what) {
+    return WorkWait.reserve(memory, WorkBudget.STEP, writeHint(what));
+  }
+
+  /**
+   * The message with these bytes, made in {@code lease}'s room, as an attachment without a copy.
+   * On a host without a server it is a plain attachment, copied onto the message.
+   */
+  static Message attach(
+      Message out,
+      com.modcron.node.MemoryLease lease,
+      String name,
+      String contentType,
+      byte[] bytes) {
+    try {
+      return out.withAttachment(lease.attachment(name, contentType, bytes));
+    } catch (UnsupportedOperationException noServer) {
+      return out.withAttachment(name, contentType, bytes);
+    }
+  }
 }

@@ -24,22 +24,61 @@ final class XmlWriter {
       Pattern.compile("[\\p{L}_:][\\p{L}\\p{N}_:.\\-\\u00B7\\p{M}]*");
 
   private final Options o;
-  private final StringBuilder sb = new StringBuilder();
+  private final Out sb;
+
+  /** Where the text goes: a string, or UTF-8 bytes counted in working memory. */
+  private static final class Out {
+    private final StringBuilder text;
+    private final CountedBytes bytes;
+
+    Out(StringBuilder text, CountedBytes bytes) {
+      this.text = text;
+      this.bytes = bytes;
+    }
+
+    Out append(char c) {
+      if (text != null) text.append(c);
+      else bytes.append(c);
+      return this;
+    }
+
+    Out append(String s) {
+      if (text != null) text.append(s);
+      else bytes.append(s);
+      return this;
+    }
+
+    int length() {
+      return text != null ? text.length() : bytes.length();
+    }
+  }
   private long elements;
 
-  private XmlWriter(Options o) {
+  private XmlWriter(Options o, Out out) {
     this.o = o;
+    this.sb = out;
   }
 
   static String write(JsonNode value, Options o) throws NodeError {
-    return new XmlWriter(o).run(value);
+    StringBuilder text = new StringBuilder();
+    new XmlWriter(o, new Out(text, null)).run(value);
+    return text.toString();
+  }
+
+  /**
+   * The document as UTF-8 bytes, written into {@code out}, counted in working memory as it grows
+   * (never an uncounted string first).
+   */
+  static byte[] write(JsonNode value, Options o, CountedBytes out) throws NodeError {
+    new XmlWriter(o, new Out(null, out)).run(value);
+    return out.bytes();
   }
 
   private boolean isAttribute(String key) {
     return key.startsWith(o.attributePrefix()) && key.length() > o.attributePrefix().length();
   }
 
-  private String run(JsonNode value) throws NodeError {
+  private void run(JsonNode value) throws NodeError {
     String root;
     JsonNode content;
     if (value != null && value.isObject() && value.size() == 1) {
@@ -64,7 +103,6 @@ final class XmlWriter {
       sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
     }
     element(root, content, 1);
-    return sb.toString();
   }
 
   private void element(String name, JsonNode v, int depth) throws NodeError {

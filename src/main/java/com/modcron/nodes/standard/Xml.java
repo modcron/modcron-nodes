@@ -296,16 +296,21 @@ public class Xml implements ProcessNode<Xml.Config> {
             Documents.blank(c.rootElement()) ? DEFAULT_ROOT : c.rootElement(),
             Boolean.TRUE.equals(c.declaration()),
             Boolean.TRUE.equals(c.prettyPrint()));
-    String xml = XmlWriter.write(value, o);
     if ("attachment".equals(c.outputTo())) {
       String name = Documents.blank(c.attachmentName()) ? "data.xml" : c.attachmentName();
-      byte[] bytes = xml.getBytes(StandardCharsets.UTF_8);
-      ObjectNode p = host.json().objectNode();
-      p.put("attachment", name);
-      p.put("size", bytes.length);
-      Message out = Documents.write(in, c.resultPath(), property, p);
-      return Outputs.to("out", out.withAttachment(name, "application/xml; charset=utf-8", bytes));
+      // written as bytes into working memory counted as it grows, and attached without a copy
+      try (MemoryLease lease = Documents.writeLease(host.memory(), "XML")) {
+        CountedBytes w = new CountedBytes(new WorkBudget(lease, Documents.writeHint("XML")));
+        byte[] bytes = XmlWriter.write(value, o, w);
+        ObjectNode p = host.json().objectNode();
+        p.put("attachment", name);
+        p.put("size", bytes.length);
+        Message out = Documents.write(in, c.resultPath(), property, p);
+        return Outputs.to(
+            "out", Documents.attach(out, lease, name, "application/xml; charset=utf-8", bytes));
+      }
     }
+    String xml = XmlWriter.write(value, o);
     return Outputs.to(
         "out", Documents.write(in, c.resultPath(), property, host.json().stringNode(xml)));
   }

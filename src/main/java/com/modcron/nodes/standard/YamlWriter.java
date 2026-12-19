@@ -19,6 +19,21 @@ final class YamlWriter {
     return dump(indent).dumpToString(plain(value));
   }
 
+  /**
+   * As {@link #write} and {@link #writeAll} ({@code all}), the document as UTF-8 bytes written into
+   * {@code out}, counted in working memory as it grows (never an uncounted string first).
+   */
+  static byte[] write(JsonNode value, int indent, boolean all, CountedBytes out) {
+    if (all) {
+      List<Object> docs = new ArrayList<>();
+      for (JsonNode d : value) docs.add(plain(d));
+      dump(indent).dumpAll(docs.iterator(), out);
+    } else {
+      dump(indent).dump(plain(value), out);
+    }
+    return out.bytes();
+  }
+
   /** Each element of a list as its own document, one after the other. */
   static String writeAll(JsonNode list, int indent) {
     List<Object> docs = new ArrayList<>();
