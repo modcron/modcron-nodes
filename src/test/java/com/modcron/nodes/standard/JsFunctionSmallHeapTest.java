@@ -60,6 +60,9 @@ class JsFunctionSmallHeapTest {
       if (l.startsWith("result: ")) continue;
       assertThat(l).as(what).doesNotContain("nothing came out");
       assertThat(l).as(what).startsWith("refused");
+      // the server's own refusal of a result no inbox could hold: told by its kind (the error
+      // carries the note that its payload was not kept), whatever its words are
+      if (l.startsWith("refused (the server's refusal of the result): ")) continue;
       // in words: no room in working memory, over the cap on what crosses to a script, the
       // server running short of memory while the script ran, or the time limit (a loaded host
       // may take longer than the limit; an exit or a hang still fails above)

@@ -179,6 +179,16 @@ public final class JsFunctionSmallHeapMain {
     }
   }
 
+  /**
+   * What an error message says: "refused: " and its words; when it carries a note that its payload
+   * was not kept (payloadNotKept), the server itself refused the result, so no inbox could hold
+   * it: that is said by its kind, whatever the server's words are.
+   */
+  static String refused(Message err) {
+    boolean server = err.payload() != null && err.payload().has("payloadNotKept");
+    return (server ? "refused (the server's refusal of the result): " : "refused: ") + err.error().what();
+  }
+
   /** Sends {@code count} messages at once and prints what came of each, within 120 s. */
   static void collect(NodeHarness h, int count, ObjectNode payload) throws Exception {
     List<String> said = new ArrayList<>();
@@ -194,7 +204,7 @@ public final class JsFunctionSmallHeapMain {
       Message m = h.poll("out", Duration.ofMillis(50));
       if (m != null) said.add("result: " + TransformSmallHeapMain.what(m));
       Message err = h.poll("error", Duration.ofMillis(50));
-      if (err != null) said.add("refused: " + err.error().what());
+      if (err != null) said.add(refused(err));
     }
     while (said.size() < count)
       said.add("refused: nothing came out within 120 s; the node log: " + h.log());
@@ -218,7 +228,7 @@ public final class JsFunctionSmallHeapMain {
         Message m = h.poll("out", Duration.ofMillis(50));
         if (m != null) said.add("result: " + TransformSmallHeapMain.what(m));
         Message err = h.poll("error", Duration.ofMillis(50));
-        if (err != null) said.add("refused: " + err.error().what());
+        if (err != null) said.add(refused(err));
       }
       while (said.size() < n) said.add("refused: nothing came out within 120 s; the node log: " + h.log());
       said.forEach(System.out::println);
