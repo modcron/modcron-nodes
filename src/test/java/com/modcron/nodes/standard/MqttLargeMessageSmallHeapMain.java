@@ -290,7 +290,7 @@ public final class MqttLargeMessageSmallHeapMain {
         Thread.sleep(1_000);
         // a kept session: the broker sends it again at each connection; wait for three times
         if (kept) {
-          long until = System.nanoTime() + Duration.ofSeconds(40).toNanos();
+          long until = System.nanoTime() + Duration.ofSeconds(120).toNanos(); // waits of 1, 2, 4 s, and connects that time out
           while (System.nanoTime() < until && broker.resends.get() < 3 * nodes && Count.TAKEN.get() < nodes) {
             Thread.sleep(50);
           }
