@@ -180,17 +180,15 @@ public final class JsFunctionSmallHeapMain {
   }
 
   /**
-   * What an error message says: "refused: " and its words. The server's own refusal of a result no
-   * inbox could hold has one of two shapes: its payload swapped for a note that it was not kept
-   * (payloadNotKept) when the refusal is for memory, or the node's input as it was when the room
-   * was not what was short; either way its words begin "Nothing of this result was delivered". It
-   * is said by that, not by the rest of its words. (The input riding on to the error target is
-   * itself subject to room there.)
+   * What an error message says: "refused: " and its words. The server's own refusal of a result is
+   * told by its kind, {@code result-refused}, in the error's details, whatever its words are and
+   * whatever its payload holds. (The input riding on to the error target is itself subject to room
+   * there.)
    */
   static String refused(Message err) {
     boolean server =
-        err.payload() != null && err.payload().has("payloadNotKept")
-            || err.error().what().startsWith("Nothing of this result was delivered");
+        err.error().details() != null
+            && "result-refused".equals(err.error().details().path("kind").asString(""));
     return (server ? "refused (the server's refusal of the result): " : "refused: ") + err.error().what();
   }
 
