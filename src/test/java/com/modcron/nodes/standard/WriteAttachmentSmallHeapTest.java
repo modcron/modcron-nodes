@@ -14,27 +14,27 @@ import org.junit.jupiter.api.Test;
  */
 class WriteAttachmentSmallHeapTest {
   /**
-   * Two nodes at once, each writing a value of 20 MiB of text: the written text, its bytes and the
+   * Two nodes at once, each writing a value of 20 MB of text: the written text, its bytes and the
    * copy made of them as an attachment ended the server here before they were counted.
    */
   @Test
-  void twoXmlWritesOfTwentyMibAtOnceAt128MbAreWrittenOrRefusedInWords() throws Exception {
+  void twoXmlWritesOfTwentyMbAtOnceAt128MbAreWrittenOrRefusedInWords() throws Exception {
     assertThat(SmallHeapTest.run("xml-write", 20L << 20)).allMatch(WriteAttachmentSmallHeapTest::ok);
   }
 
   @Test
-  void twoYamlWritesOfTwentyMibAtOnceAt128MbAreWrittenOrRefusedInWords() throws Exception {
+  void twoYamlWritesOfTwentyMbAtOnceAt128MbAreWrittenOrRefusedInWords() throws Exception {
     assertThat(SmallHeapTest.run("yaml-write", 20L << 20)).allMatch(WriteAttachmentSmallHeapTest::ok);
   }
 
-  /** One node alone, a value of 4 MiB: written. */
+  /** One node alone, a value of 4 MB: written. */
   @Test
-  void oneXmlWriteOfFourMibAt128MbIsWritten() throws Exception {
+  void oneXmlWriteOfFourMbAt128MbIsWritten() throws Exception {
     assertThat(SmallHeapTest.run("xml-write-alone", 4L << 20)).containsExactly("read");
   }
 
   @Test
-  void oneYamlWriteOfFourMibAt128MbIsWritten() throws Exception {
+  void oneYamlWriteOfFourMbAt128MbIsWritten() throws Exception {
     assertThat(SmallHeapTest.run("yaml-write-alone", 4L << 20)).containsExactly("read");
   }
 
