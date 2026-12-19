@@ -178,7 +178,10 @@ class JsFunctionStartTest {
           .hasMessageContaining("not the script's time limit")
           .hasMessageNotContaining("ran longer than");
       assertThat(n.hasRealm()).isFalse();
+      // the refusal does not stick: the next message runs (with the default bound, as a real
+      // build on a busy test host may take longer than the 200 ms that made this one too slow)
       JsFunction.realmBuilt = null;
+      JsFunction.realmStartMillis = 30_000;
       var out = n.onMessage(TestMessage.of("{}"), host);
       assertThat(out.emissions().getFirst().message().payload().asString()).isEqualTo("ran");
     } finally {
@@ -198,7 +201,9 @@ class JsFunctionStartTest {
           .isInstanceOf(NodeError.class)
           .hasMessageContaining("Starting the script took longer than 200 ms")
           .hasMessageNotContaining("ran longer than");
+      // the refusal does not stick (the default bound again, as above)
       JsFunction.codeCompiled = null;
+      JsFunction.realmStartMillis = 30_000;
       var out = n.onMessage(TestMessage.of("{}"), host);
       assertThat(out.emissions().getFirst().message().payload().asString()).isEqualTo("ran");
     } finally {
