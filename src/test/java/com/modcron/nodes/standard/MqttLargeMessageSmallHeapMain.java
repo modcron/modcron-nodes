@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.engine.Engine;
+import com.modcron.engine.HeapShares;
+import com.modcron.engine.LogQuery;
+import com.modcron.engine.configuration.Connection;
+import com.modcron.engine.configuration.Flow;
+import com.modcron.engine.configuration.Node;
+import com.modcron.node.Message;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.NoConfig;
+import com.modcron.node.Outputs;
+import com.modcron.node.ProcessNode;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Run in a JVM of its own by {@link MqttLargeMessageSmallHeapTest}, with the image's flags at 128
+ * MB: MQTT In nodes in a real engine sized as a server of this heap, each on its own broker
+ * connection, and a local stand-in broker that sends each of them one message of the given size.
+ * The stand-in writes the message in small pieces and never holds it whole, so the heap is the
+ * nodes' alone. It prints what it saw, then "SURVIVED"; an out-of-memory error ends the JVM (the
+ * test sets {@code -XX:+ExitOnOutOfMemoryError}), so the exit code is the outcome.
+ *
+ * <p>Arguments: the number of nodes, the size in MB (1,048,576 bytes, as the server says MB), the QoS.
+ */
+public final class MqttLargeMessageSmallHeapMain {
+  static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** Counts what reaches it and keeps nothing. */
+  @NodeType(id = "mqtt-large-test-count", name = "Count", category = "functions")
+  public static class Count implements ProcessNode<NoConfig> {
+    static final AtomicInteger TAKEN = new AtomicInteger();
+
+    @Override
+    public Outputs onMessage(Message in, NodeHost<NoConfig> host) {
+      TAKEN.incrementAndGet();
+      return Outputs.none();
+    }
+  }
+
+  /**
+   * Just enough of an MQTT 3.1.1 broker for these subscribers: it answers CONNECT, SUBSCRIBE and
+   * PINGREQ, counts PUBACKs, and sends one large PUBLISH on each subscription when asked.
+   */
+  static final class StandInBroker implements AutoCloseable {
+    final ServerSocket server;
+    final List<Socket> subscribers = new CopyOnWriteArrayList<>();
+    final AtomicInteger connects = new AtomicInteger();
+    final AtomicInteger pubacks = new AtomicInteger();
+
+    /** Connections that ended while the broker was still writing the message's body. */
+    final AtomicInteger cutOffWhileSending = new AtomicInteger();
+
+    /** The most body bytes written on one connection before it ended. */
+    final AtomicLong mostWrittenBeforeCut = new AtomicLong();
+
+    StandInBroker() throws IOException {
+      server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+      Thread.ofPlatform().daemon().name("stand-in-broker").start(this::accept);
+    }
+
+    int port() {
+      return server.getLocalPort();
+    }
+
+    private void accept() {
+      while (!server.isClosed()) {
+        try {
+          Socket s = server.accept();
+          connects.incrementAndGet();
+          Thread.ofPlatform().daemon().start(() -> serve(s));
+        } catch (IOException e) {
+          return;
+        }
+      }
+    }
+
+    private void serve(Socket s) {
+      try (s) {
+        DataInputStream in = new DataInputStream(s.getInputStream());
+        OutputStream out = s.getOutputStream();
+        while (true) {
+          int first = in.readUnsignedByte();
+          int length = 0;
+          int multiplier = 1;
+          int b;
+          do {
+            b = in.readUnsignedByte();
+            length += (b & 127) * multiplier;
+            multiplier *= 128;
+          } while ((b & 128) != 0);
+          byte[] body = in.readNBytes(length);
+          switch (first >> 4) {
+            case 1 -> write(out, new byte[] {0x20, 2, 0, 0}); // CONNACK
+            case 8 -> {
+              int topicLength = ((body[2] & 255) << 8) | (body[3] & 255);
+              int qos = body[4 + topicLength] & 3;
+              write(out, new byte[] {(byte) 0x90, 3, body[0], body[1], (byte) qos}); // SUBACK
+              subscribers.add(s);
+            }
+            case 12 -> write(out, new byte[] {(byte) 0xd0, 0}); // PINGRESP
+            case 4 -> pubacks.incrementAndGet();
+            case 14 -> {
+              return;
+            }
+            default -> {}
+          }
+        }
+      } catch (IOException e) {
+        // the client went away
+      } finally {
+        subscribers.remove(s);
+      }
+    }
+
+    private static void write(OutputStream out, byte[] b) throws IOException {
+      synchronized (out) {
+        out.write(b);
+        out.flush();
+      }
+    }
+
+    /** Sends one PUBLISH of {@code size} body bytes on each subscription, in pieces. */
+    void publishToAll(String topic, long size, int qos) throws InterruptedException {
+      List<Thread> writers = new ArrayList<>();
+      for (Socket s : List.copyOf(subscribers)) {
+        writers.add(Thread.ofPlatform().daemon().start(() -> publish(s, topic, size, qos)));
+      }
+      for (Thread t : writers) t.join(60_000);
+    }
+
+    private void publish(Socket s, String topic, long size, int qos) {
+      byte[] t = topic.getBytes(StandardCharsets.UTF_8);
+      long variable = 2 + t.length + (qos > 0 ? 2 : 0);
+      long remaining = variable + size;
+      byte[] piece = new byte[64 * 1024];
+      byte[] pattern = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
+      for (int i = 0; i < piece.length; i++) piece[i] = pattern[i % pattern.length];
+      long written = 0;
+      try {
+        OutputStream out = s.getOutputStream();
+        synchronized (out) {
+          out.write(0x30 | (qos << 1));
+          long r = remaining;
+          do {
+            int d = (int) (r % 128);
+            r /= 128;
+            out.write(r > 0 ? d | 128 : d);
+          } while (r > 0);
+          out.write(t.length >> 8);
+          out.write(t.length & 255);
+          out.write(t);
+          if (qos > 0) {
+            out.write(0);
+            out.write(1);
+          }
+          while (written < size) {
+            int n = (int) Math.min(piece.length, size - written);
+            out.write(piece, 0, n);
+            written += n;
+          }
+          out.flush();
+        }
+      } catch (IOException e) {
+        cutOffWhileSending.incrementAndGet();
+        mostWrittenBeforeCut.accumulateAndGet(written, Math::max);
+      }
+    }
+
+    @Override
+    public void close() throws IOException {
+      server.close();
+      for (Socket s : subscribers) s.close();
+    }
+  }
+
+  public static void main(String[] args) throws Exception {
+    int nodes = Integer.parseInt(args[0]);
+    long size = Long.parseLong(args[1]) << 20;
+    int qos = Integer.parseInt(args[2]);
+    com.modcron.testing.ServerJvm.requireImageCollector(); // what is proven holds on the image
+    try (StandInBroker broker = new StandInBroker()) {
+      long heap = Runtime.getRuntime().maxMemory();
+      Engine engine =
+          HeapShares.of(heap, nodes * 2, 0, Map.of())
+              .applyTo(
+                  Engine.builder()
+                      .classPathNodeTypes(false)
+                      .nodeTypes(MqttIn.class, MqttBroker.class, Count.class),
+                  null)
+              .build();
+      engine.start();
+      try {
+        List<Node> flowNodes = new ArrayList<>();
+        List<Connection> wires = new ArrayList<>();
+        flowNodes.add(new Node("count", null, "count", "mqtt-large-test-count", JSON.readTree("{}"), null, null));
+        for (int i = 1; i <= nodes; i++) {
+          engine
+              .configure()
+              .putService(
+                  "default",
+                  "b" + i,
+                  "mqtt-broker",
+                  JSON.readTree(
+                      "{\"url\":\"tcp://127.0.0.1:" + broker.port() + "\",\"clientId\":\"large-" + i + "\"}"));
+          flowNodes.add(
+              new Node(
+                  "in" + i,
+                  null,
+                  "in" + i,
+                  "mqtt-in",
+                  JSON.readTree("{\"broker\":\"b" + i + "\",\"topic\":\"plant/large\",\"qos\":" + qos + "}"),
+                  null,
+                  null));
+          wires.add(new Connection("c" + i, new Connection.From("in" + i, "out"), new Connection.To("count")));
+        }
+        engine.configure().putFlow(new Flow("f", "default", "f", "", flowNodes, wires, List.of()));
+        engine.configure().deploy("test");
+        await(() -> broker.subscribers.size() == nodes, Duration.ofSeconds(30));
+        int connectsBefore = broker.connects.get();
+
+        broker.publishToAll("plant/large", size, qos);
+        // what the nodes say, or what the flow took, within a while
+        long end = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (System.nanoTime() < end
+            && Count.TAKEN.get() < nodes
+            && engine.monitor().alarms().stream().filter(a -> "node".equals(a.kind())).count() < nodes) {
+          Thread.sleep(50);
+        }
+        Thread.sleep(1_000);
+        // a node that did not read its message connects again
+        if (Count.TAKEN.get() < nodes) {
+          long until = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+          while (System.nanoTime() < until && broker.connects.get() - connectsBefore < nodes - Count.TAKEN.get()) {
+            Thread.sleep(50);
+          }
+        }
+        System.out.println(
+            "OUTCOME taken="
+                + Count.TAKEN.get()
+                + " pubacks="
+                + broker.pubacks.get()
+                + " cutOffWhileSending="
+                + broker.cutOffWhileSending.get()
+                + " mostWrittenBeforeCut="
+                + broker.mostWrittenBeforeCut.get()
+                + " reconnects="
+                + (broker.connects.get() - connectsBefore)
+                + " heapUsedMB="
+                + (Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / 1_000_000
+                + " maxMB="
+                + heap / 1_000_000);
+        for (var a : engine.monitor().alarms()) {
+          if ("node".equals(a.kind())) System.out.println("ALARM " + a.nodeId() + ": " + a.text());
+        }
+        for (var l : engine.operate().log(new LogQuery(null, null, null, null, null, 1000, null))) {
+          if (l.nodeId() != null && l.nodeId().startsWith("in") && !"INFO".equals(String.valueOf(l.level()))) {
+            System.out.println("LOG " + l.level() + " " + l.nodeId() + ": " + l.text());
+          }
+        }
+      } finally {
+        engine.shutdown(Duration.ofSeconds(5));
+      }
+    }
+    System.out.println("SURVIVED");
+  }
+
+  static void await(java.util.function.BooleanSupplier condition, Duration within)
+      throws InterruptedException {
+    long end = System.nanoTime() + within.toNanos();
+    while (!condition.getAsBoolean()) {
+      if (System.nanoTime() > end) throw new AssertionError("not within " + within);
+      Thread.sleep(10);
+    }
+  }
+}

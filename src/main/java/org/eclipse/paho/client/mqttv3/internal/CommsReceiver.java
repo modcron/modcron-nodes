@@ -18,6 +18,11 @@
  * Change: start() no longer waits for ever when the thread it started has already run and ended
  * (a field `ended`, set when run() ends, also ends start()'s wait); Paho issue #850:
  * https://github.com/eclipse-paho/paho.mqtt.java/issues/850
+ *
+ * Modified by Modcron on 2026-12-19 (still under EPL-2.0 / EDL-1.0 as above).
+ * Change: the socket stream is read through the client's read gate, if it has one
+ * (com.modcron.nodes.standard.MqttReadGate): a packet's body is read only once the server has room
+ * for it, and the gate is told each packet that was decoded.
  */
 package org.eclipse.paho.client.mqttv3.internal;
 
@@ -60,9 +65,12 @@ public class CommsReceiver implements Runnable {
 	private MqttInputStream in;
 	private CommsTokenStore tokenStore = null;
 	private Thread recThread	= null;
+	// Modcron: room for each packet before its body is read; null reads as upstream does.
+	private final com.modcron.nodes.standard.MqttReadGate gate;
 
 	public CommsReceiver(ClientComms clientComms, ClientState clientState,CommsTokenStore tokenStore, InputStream in) {
-		this.in = new MqttInputStream(clientState, in);
+		this.gate = com.modcron.nodes.standard.MqttReadGate.of(clientComms.getClient());
+		this.in = new MqttInputStream(clientState, gate == null ? in : gate.watch(in));
 		this.clientComms = clientComms;
 		this.clientState = clientState;
 		this.tokenStore = tokenStore;
@@ -145,6 +153,10 @@ public class CommsReceiver implements Runnable {
 						}
 					}
 					MqttWireMessage message = in.readMqttWireMessage();
+					if (gate != null && message != null) {
+						gate.decoded(message instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish
+								? ((org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish) message).getMessage() : null);
+					}
 					synchronized (lifecycle) {
 						current_state = State.RUNNING;
 					}

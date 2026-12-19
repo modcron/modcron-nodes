@@ -65,4 +65,6 @@ EPL-2.0 / EDL-1.0 (not this repository's licence); each file says what changed a
   - src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
     original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
   The change: start() no longer waits for ever when the thread it started has already ended
-  (upstream issue https://github.com/eclipse-paho/paho.mqtt.java/issues/850).
+  (upstream issue https://github.com/eclipse-paho/paho.mqtt.java/issues/850). And in
+  CommsReceiver.java: the socket stream is read through the client's read gate, if it has one
+  (this plugin's MqttReadGate), so a packet's body is read only once the server has room for it.

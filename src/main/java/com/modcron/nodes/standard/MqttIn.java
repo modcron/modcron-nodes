@@ -84,6 +84,16 @@ import tools.jackson.databind.node.ObjectNode;
         Some brokers send more (EMQX lets 32 wait by default); to avoid such drops, set the \
         broker's in-flight (or receive) window for this client to 10 or less.
 
+        A message is read only when this server has room for it. One larger than a third of \
+        the server's working memory (about 5 MB on the smallest server, more with a larger \
+        heap), or one it has no room for now (working memory while it is read, and at QoS 1 \
+        or 2 room in its connections share to hold it until the flow takes it), is not read: \
+        the node closes the broker connection before the message's body arrives, says its \
+        size, its topic and why in the node log and alarm, and connects again. The message is \
+        not acknowledged. With a clean session the broker does not send it again; with 'Keep \
+        messages while away' at QoS 1 or 2 it does, and it is not read again each time, until \
+        it is removed at the broker.
+
         ## Errors
 
         A trigger has no error output: a message that cannot be turned into a flow message is \
@@ -242,6 +252,17 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   final java.util.concurrent.atomic.AtomicInteger lostTotal =
       new java.util.concurrent.atomic.AtomicInteger();
+
+  /** Messages not read for want of room on this server (the connection closed before the body). */
+  final java.util.concurrent.atomic.AtomicInteger notReadTotal =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  /** The alarm for a message not read: its first sentence (size, topic, why), at most 200 characters. */
+  static String notReadAlarm(String words) {
+    int end = words.indexOf(". The connection was closed");
+    String text = (end > 0 ? words.substring(0, end) : words) + " (see the node log)";
+    return text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
+  }
 
   /** One more message was refused: the full reason to the log, the count to the alarm. */
   private void refused(TriggerHost<Config> host, Overloaded e) {
@@ -415,6 +436,25 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               }
 
               @Override
+              public void notRead(String words) {
+                notReadTotal.incrementAndGet();
+                host.log().warn(words);
+                synchronized (busyLock) {
+                  // stands as a drop alarm does: until a message is taken again
+                  busyActive = true;
+                  busyUp = true;
+                  busyAlarmAt = host.now();
+                  if (busySince == null) busySince = busyAlarmAt;
+                }
+                holdAlarm = null;
+                try {
+                  host.alarm(notReadAlarm(words));
+                } catch (TriggerDisabled ex) {
+                  // A stale host refuses alarms; the node was replaced.
+                }
+              }
+
+              @Override
               public void droppedOnStop(String topic) {
                 host.log()
                     .warn(
@@ -463,6 +503,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               @Override
               public com.modcron.node.ConnectionLease filter(String filter) {
                 return host.connections().open(MqttShared.filterNeed(settings, filter));
+              }
+
+              @Override
+              public com.modcron.node.NodeMemory memory() {
+                return host.memory();
               }
             },
             MqttShared.tlsFactory(host, settings));

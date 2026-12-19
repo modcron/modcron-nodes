@@ -359,6 +359,14 @@ final class MqttShared {
 
     /** A topic filter's place: {@link #filterNeed}. */
     ConnectionLease filter(String filter);
+
+    /**
+     * The node's working memory: room for a message is reserved from it before its body is read
+     * ({@link MqttReadGate}). Null: not counted, messages are read as they come.
+     */
+    default com.modcron.node.NodeMemory memory() {
+      return null;
+    }
   }
 
   /**
@@ -454,6 +462,13 @@ final class MqttShared {
 
     /** Something worth one info line in the node log (told to one node of the connection). */
     default void note(String line) {}
+
+    /**
+     * A message was not read, for want of room on this server: its size, topic and why, in words
+     * for the node log; the connection was closed before its body was read, and the message was
+     * not acknowledged. Told to every link on the connection.
+     */
+    default void notRead(String words) {}
   }
 
   /**
@@ -729,6 +744,12 @@ final class MqttShared {
     private volatile long downSince = System.nanoTime();
     private volatile String lostWhy;
 
+    /** Room for each message before its body is read; made with the client. */
+    private volatile MqttReadGate gate;
+
+    /** Whether the last connection was closed because a message was not read (not a drop). */
+    private volatile boolean lostNotRead;
+
     /** The connection of the same key that was closed just before this one, still ending. */
     private final Connection predecessor;
 
@@ -818,6 +839,7 @@ final class MqttShared {
       if (c == null) {
         return;
       }
+      MqttReadGate.unregister(c); // and what it held reserved is given back
       long slow = slowDisconnectMillis;
       if (slow > 0) {
         try {
@@ -1093,6 +1115,14 @@ final class MqttShared {
         client.setCallback(this);
         // acknowledged once the nodes have taken it; QoS 0 has nothing to acknowledge
         client.setManualAcks(true);
+        gate =
+            new MqttReadGate(
+                this::readMemory,
+                () -> {
+                  List<ConnectionLease> l = lease;
+                  return l == null || l.isEmpty() ? null : l.get(0);
+                });
+        MqttReadGate.register(client, gate);
         checkPahoInbound(client);
         deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverAll);
       } catch (MqttException e) {
@@ -1148,7 +1178,9 @@ final class MqttShared {
           again = true;
           long stayLeft = stableMillis - (System.nanoTime() - upSince) / 1_000_000;
           if (lost.tryAcquire(Math.max(0, stayLeft), TimeUnit.MILLISECONDS)) {
-            drops++; // lost before it stayed up long enough
+            if (!lostNotRead) {
+              drops++; // lost before it stayed up long enough
+            } // else closed by us for a message not read: not the broker flapping
           } else {
             attempt = 0;
             // The broker counts as reachable again, for "Give up after" too, only now.
@@ -1415,10 +1447,44 @@ final class MqttShared {
 
     // ---- MqttCallback (called on Paho's thread)
 
+    /** The working memory of the first node on this connection that gives one, or null. */
+    private com.modcron.node.NodeMemory readMemory() {
+      for (Link l : links) {
+        if (l.leases != null && !l.gone) {
+          try {
+            com.modcron.node.NodeMemory m = l.leases.memory();
+            if (m != null) {
+              return m;
+            }
+          } catch (RuntimeException e) {
+            // a stale host: the next link's
+          }
+        }
+      }
+      return null;
+    }
+
     @Override
     public void connectionLost(Throwable cause) {
       synchronized (stateLock) {
         connected = false;
+      }
+      MqttReadGate g = gate;
+      if (g != null) {
+        g.clear(); // what Paho still holds is gone with the connection
+      }
+      MqttReadGate.NotRead notRead = null;
+      for (Throwable t = cause; t != null && notRead == null; t = t.getCause()) {
+        if (t instanceof MqttReadGate.NotRead n) {
+          notRead = n;
+        }
+      }
+      lostNotRead = notRead != null;
+      if (notRead != null) {
+        String words = notRead.words;
+        for (Link l : links) {
+          safely(() -> l.events.notRead(words));
+        }
       }
       if (downSince == Long.MAX_VALUE) {
         downSince = System.nanoTime(); // not while it is flapping: the clock runs on
@@ -1471,6 +1537,18 @@ final class MqttShared {
 
     @Override
     public void messageArrived(String topic, MqttMessage message) {
+      try {
+        arrived(topic, message);
+      } finally {
+        // handed to the nodes, held (and counted as held), or dropped: the read's room is given back
+        MqttReadGate g = gate;
+        if (g != null) {
+          g.handedOver(message);
+        }
+      }
+    }
+
+    private void arrived(String topic, MqttMessage message) {
       Incoming in =
           new Incoming(
               topic,
@@ -1500,19 +1578,24 @@ final class MqttShared {
         return;
       }
       Arrival a = new Arrival(in, message.getId(), message.getQos(), generation, targets);
+      MqttReadGate g = gate;
+      // the held room taken before the body was read, if it was large: now this arrival's
+      MqttReadGate.HeldRoom pre = g == null ? null : g.heldRoom(message);
       boolean full;
       synchronized (arrivals) {
         if (closed) {
+          giveBack(pre);
           return; // not acknowledged: the broker has it (sent again with a kept session)
         }
         for (Arrival h : arrivals) {
           if (h.id == a.id && h.generation == a.generation) {
             // the broker sent it again while we hold it unacknowledged (some brokers resend on a
             // timer, Moquette among them): the held one is acknowledged when taken
+            giveBack(pre);
             return;
           }
         }
-        full = !hold(a);
+        full = !hold(a, pre);
         if (!full) {
           arrivals.add(a);
           arrivals.notifyAll();
@@ -1528,8 +1611,22 @@ final class MqttShared {
       }
     }
 
-    /** Takes the arrival's bytes, under the bounds and from the share; false if it may not. */
-    private boolean hold(Arrival a) {
+    private static void giveBack(MqttReadGate.HeldRoom pre) {
+      if (pre != null) {
+        try {
+          pre.lease().give(pre.bytes());
+        } catch (RuntimeException e) {
+          // a closed lease has given everything back already
+        }
+      }
+    }
+
+    /**
+     * Takes the arrival's bytes, under the bounds and from the share; false if it may not. {@code
+     * pre}: the room taken for it before it was read (null: none), which it holds instead, or gives
+     * back if it may not be held.
+     */
+    private boolean hold(Arrival a, MqttReadGate.HeldRoom pre) {
       long bytes = frameBytes(a.in);
       long held = 0;
       int waiting = 0;
@@ -1540,7 +1637,13 @@ final class MqttShared {
         }
       }
       if (waiting > 0 && (waiting >= maxHeld || held + bytes > maxHeldBytes)) {
+        giveBack(pre);
         return false;
+      }
+      if (pre != null) {
+        a.bytes = pre.bytes();
+        a.charged = pre.lease();
+        return true;
       }
       List<ConnectionLease> l = lease;
       ConnectionLease share = l == null || l.isEmpty() ? null : l.get(0);

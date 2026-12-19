@@ -20,6 +20,9 @@ _Avoid_: item, entry
 **List** (node) — A processing node that works on the list at a path in the message: sort, limit, remove duplicates, aggregate (one list per field) or summarize (count, sum, average and so on, over the whole list or per group). The result is written at a path; one message leaves.
 _Avoid_: items, Item Lists
 
+**Not read** (MQTT In) — A message the server has no room for (larger than a third of its working memory, or no room now) is not read: the connection to the broker is closed before the message's body arrives, the message is not acknowledged, and the node says its size, topic and why. Not dropped: a dropped message was read (and, at QoS 1 or 2, acknowledged).
+_Avoid_: rejected, too big
+
 **markdown-to-html** (Transform) — Turns Markdown into HTML: CommonMark with GitHub's tables and strikethrough. HTML written in the Markdown is shown as text unless *Allow raw HTML* is on.
 
 **Stores** (JS Function) — The list of stores a script may use with `store('name')`: `orders` for a store of the flow's namespace, `server/orders` (`Server › orders` in the field) for one of the server. A store (Modcron's term: a named set of records, each a text key and a JSON value) not in the list throws `StoreUnavailable`. Never filled from the code; the draft check warns about a `store('x')` it does not list.
