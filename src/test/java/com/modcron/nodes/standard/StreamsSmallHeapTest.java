@@ -54,7 +54,7 @@ class StreamsSmallHeapTest {
   }
 
   static long liveMib(List<String> lines, String which) {
-    String l = lines.stream().filter(x -> x.startsWith("live heap MiB:")).findFirst().orElseThrow();
+    String l = lines.stream().filter(x -> x.startsWith("live heap MB:")).findFirst().orElseThrow();
     var m = java.util.regex.Pattern.compile(which + " (\\d+)").matcher(l);
     assertThat(m.find()).isTrue();
     return Long.parseLong(m.group(1));

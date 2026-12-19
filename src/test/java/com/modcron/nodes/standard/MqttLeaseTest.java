@@ -43,7 +43,7 @@ class MqttLeaseTest {
         refusals.incrementAndGet();
         throw new ConnectionsFull(
             "too many connections for this server's memory: MQTT client refused, 40 open hold"
-                + " 5120 KiB of 5120 KiB (set modcron.connections.memory)");
+                + " 5120 KB of 5120 KB (set modcron.connections.memory)");
       }
       opened.incrementAndGet();
       lastFilters.clear();

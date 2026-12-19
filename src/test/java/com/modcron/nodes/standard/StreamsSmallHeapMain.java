@@ -185,7 +185,7 @@ public final class StreamsSmallHeapMain {
       System.out.println("error: at " + m.history().getLast().nodeName() + ": " + m.error().what());
     for (Message m : StreamFlows.all("ended")) System.out.println("ended: " + m.payload().get("status").asString());
     System.out.printf(
-        "live heap MiB: start %d, peak %d, end %d; %.1f s; budgets MiB: inboxes %d, connections %d, work %d%n",
+        "live heap MB: start %d, peak %d, end %d; %.1f s; budgets MB: inboxes %d, connections %d, work %d%n",
         startLive >> 20, peakLive.get() >> 20, endLive >> 20, seconds, inboxes >> 20, connections >> 20, work >> 20);
     f.close();
     for (String n : new String[] {"a-copy.txt", "b-copy.txt"}) Files.deleteIfExists(area.resolve(n));

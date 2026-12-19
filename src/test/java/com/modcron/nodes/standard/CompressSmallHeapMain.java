@@ -130,7 +130,7 @@ public final class CompressSmallHeapMain {
     // what everything was waiting on, for the run that shows it
     StringBuilder why = new StringBuilder("refused: nothing came out within 90 s; the node log: ").append(h.log());
     Runtime rt = Runtime.getRuntime();
-    why.append("; heap used ").append((rt.totalMemory() - rt.freeMemory()) >> 20).append(" MiB of ").append(rt.maxMemory() >> 20);
+    why.append("; heap used ").append((rt.totalMemory() - rt.freeMemory()) >> 20).append(" MB of ").append(rt.maxMemory() >> 20);
     Thread.getAllStackTraces().forEach((t, st) -> {
       why.append("\n--- ").append(t.getName()).append(' ').append(t.getState());
       for (StackTraceElement e : st) why.append("\n    at ").append(e);

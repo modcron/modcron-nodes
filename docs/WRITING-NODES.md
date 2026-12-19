@@ -383,7 +383,7 @@ A plugin jar may carry other jars under `lib/`. Use it for a library that must s
 - Only top-level `lib/<name>.jar` is taken. The name has letters, digits and `.` `_` `+` `-`, and never two dots in a row, a slash, a backslash or a space. Any other entry under `lib/` refuses the plugin, in words.
 - At load, the server unpacks them into `<plugins folder>/.lib/plugin-<name>-<n>/`, puts them on your plugin's class loader **after** your own classes, and deletes them when your plugin is replaced or removed or the server stops. A class or file in both is yours.
 - One plugin never sees another plugin's `lib/` jars.
-- Limits: 32 jars, 64 MiB each, 128 MiB together (bytes unpacked).
+- Limits: 32 jars, 64 MB each, 128 MB together (bytes unpacked).
 - Your jar's checksum, node type index and contract check cover the outer jar only. `GET /plugins/{name}.jar` lists the jars a plugin carries (`libraries`: name and size).
 - A library's own `META-INF/services` files work, since it is on your class loader. Do not leave its `java.sql.Driver` service file reachable through DriverManager: use the driver directly (see the databases plugin's README, "no DriverManager").
 - In Maven: put the dependency at `provided` scope for compiling, and copy the jar unmodified into `target/classes/lib/` before the jar is packed (maven-dependency-plugin `copy`, phase `prepare-package`). Test that the copy is byte-identical to the published jar.

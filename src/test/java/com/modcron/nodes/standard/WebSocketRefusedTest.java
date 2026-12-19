@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
 class WebSocketRefusedTest {
   static final String REASON =
       "too many outbound WebSocket connections for this server's memory: no room for another (16"
-          + " open) (1024 KiB for all connections, setting"
+          + " open) (1024 KB for all connections, setting"
           + " modcron.connections.memory)";
 
   static WebSocketIn.Config connect(boolean reconnect) {
@@ -387,7 +387,7 @@ class WebSocketRefusedTest {
   void theFramesNoteAtTheEndOfTheReasonDoesNotCutTheSettingOutOfTheAlarm() throws Exception {
     for (String note :
         new String[] {
-          "; 3 frames accepted but not sent (12 KiB)", "; 1 frame accepted but not sent (700 bytes)"
+          "; 3 frames accepted but not sent (12 KB)", "; 1 frame accepted but not sent (700 bytes)"
         }) {
       var h = new TestHost<>(connect(false));
       h.recordFailures = true;

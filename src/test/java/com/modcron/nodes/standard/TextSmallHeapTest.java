@@ -38,7 +38,7 @@ class TextSmallHeapTest {
             mib));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
     String out = Fork.output(p);
-    String what = kase + " " + content + " " + mib + " MiB, exit " + p.exitValue() + ": " + out;
+    String what = kase + " " + content + " " + mib + " MB, exit " + p.exitValue() + ": " + out;
     LAST_OUTPUT.set(what);
     assertThat(p.exitValue()).as(what).isZero();
     List<String> lines = out.lines().filter(l -> l.startsWith("done") || l.startsWith("refused") || l.startsWith("out of memory")).toList();
@@ -47,7 +47,7 @@ class TextSmallHeapTest {
   }
 
   /** The sizes at which these took the server down. */
-  @ParameterizedTest(name = "{0} {1} {2} MiB")
+  @ParameterizedTest(name = "{0} {1} {2} MB")
   @CsvSource({
     "encrypt-text, wide, 15.9",
     "encrypt-text, ascii, 15.9",
@@ -74,7 +74,7 @@ class TextSmallHeapTest {
    * (An alone reservation is judged against the old generation, about 62 MiB at 128 MB: 16.5 MiB
    * of wide text, 4 bytes a character with the builder, is past it and refused in words.)
    */
-  @ParameterizedTest(name = "{0} {1} {2} MiB")
+  @ParameterizedTest(name = "{0} {1} {2} MB")
   @CsvSource({
     "encrypt-text, wide, 8",
     "encrypt-attachment, random, 15.9",

@@ -39,6 +39,6 @@ class JsNewKeysSmallHeapTest {
     long kept =
         Long.parseLong(
             out.lines().filter(l -> l.startsWith("after 60: kept ")).findFirst().orElseThrow().substring(15));
-    assertThat(kept).as("MiB still on the heap after 60 messages; " + out).isLessThan(8);
+    assertThat(kept).as("MB still on the heap after 60 messages; " + out).isLessThan(8);
   }
 }

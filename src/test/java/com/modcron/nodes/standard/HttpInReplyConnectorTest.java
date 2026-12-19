@@ -385,7 +385,7 @@ class HttpInReplyConnectorTest {
       assertThat(a.bytes()).isEqualTo(big.length());
     }
     long ms = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-    assertThat(ms).as("20 answers of 2 MiB to clients that never read").isLessThan(2_000);
+    assertThat(ms).as("20 answers of 2 MB to clients that never read").isLessThan(2_000);
     for (SlowClient c : clients) {
       assertThat(c.answer).isCompleted();
     }
