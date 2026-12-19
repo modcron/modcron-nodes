@@ -165,8 +165,8 @@ final class HttpRequestStreamBody {
       call.cancel(true);
       throw new NodeError(
           "No answer within "
-              + seconds
-              + " seconds after the body was sent ("
+              + Sizes.seconds(seconds)
+              + " after the body was sent ("
               + Sizes.words(sent.get())
               + ")."
               + mayHaveHappened(p.method()),

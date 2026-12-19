@@ -97,7 +97,7 @@ class MqttNotConnectedAlarmTest {
     assertThat(h.awaitAlarm().text()).contains(MqttShared.CAUSE_REFUSED);
     h.send("\"x\"");
     assertThat(h.nextError().error().what())
-        .startsWith("Not published within 1 seconds: Not connected to the broker");
+        .startsWith("Not published within 1 second: Not connected to the broker");
 
     broker = new EmbeddedBroker(port, null);
     awaitTrue("the alarm ended at the connection", () -> h.alarm() == null);

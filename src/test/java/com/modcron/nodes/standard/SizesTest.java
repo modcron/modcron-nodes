@@ -20,4 +20,14 @@ class SizesTest {
     assertThat(Sizes.words(48 * Sizes.MIB)).isEqualTo("48 MB");
     assertThat(Sizes.words(Sizes.GIB + Sizes.GIB / 2)).isEqualTo("1.5 GB");
   }
+
+  @Test
+  void durationsAreSaidInTheRightNumber() {
+    assertThat(Sizes.seconds(1)).isEqualTo("1 second");
+    assertThat(Sizes.seconds(0)).isEqualTo("0 seconds");
+    assertThat(Sizes.seconds(30)).isEqualTo("30 seconds");
+    assertThat(Sizes.seconds(1500)).isEqualTo("1,500 seconds");
+    assertThat(Sizes.minutes(1)).isEqualTo("1 minute");
+    assertThat(Sizes.minutes(5)).isEqualTo("5 minutes");
+  }
 }

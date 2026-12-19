@@ -264,8 +264,8 @@ public class Join implements ProcessNode<Join.Config> {
     if ("error".equals(c.onTimeout())) {
       String what =
           "The group did not complete in "
-              + timeoutMillis / 1000
-              + " seconds ("
+              + Sizes.seconds(timeoutMillis / 1000)
+              + " ("
               + (1 + taken.size())
               + (expected > 0 ? " of " + expected : "")
               + " messages came)";

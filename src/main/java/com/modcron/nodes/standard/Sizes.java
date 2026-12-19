@@ -31,6 +31,16 @@ final class Sizes {
     return figure + (mb ? " MB" : " GB");
   }
 
+  /** "1 second", "30 seconds". */
+  static String seconds(long n) {
+    return count(n) + (n == 1 ? " second" : " seconds");
+  }
+
+  /** "1 minute", "5 minutes". */
+  static String minutes(long n) {
+    return count(n) + (n == 1 ? " minute" : " minutes");
+  }
+
   /** 10,000 */
   static String count(long n) {
     return String.format(Locale.ROOT, "%,d", n);

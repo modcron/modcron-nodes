@@ -1409,7 +1409,7 @@ final class MqttShared {
         if (l.giveUpMillis > 0 && downMillis >= l.giveUpMillis && !l.givenUp) {
           l.givenUp = true;
           String why =
-              "The broker has not been reachable for " + (downMillis / 60_000) + " minutes";
+              "The broker has not been reachable for " + Sizes.minutes(downMillis / 60_000);
           safely(() -> l.events.failed(why, new java.io.IOException(why)));
         }
       }

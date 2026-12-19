@@ -193,7 +193,7 @@ class HttpRequestNodeTest {
                 TestMessage.of("{\"id\":1}"),
                 new TestHost<>(config("GET", base + "/slow", null, null, null, 1, null))))
         .isInstanceOf(NodeError.class)
-        .hasMessageContaining("longer than 1 seconds");
+        .hasMessageContaining("longer than 1 second");
     assertThatThrownBy(() ->
             node.onMessage(
                 TestMessage.of("{\"id\":1}"),

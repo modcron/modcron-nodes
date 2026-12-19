@@ -236,7 +236,7 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
       l.publish(topic, body, qos, Boolean.TRUE.equals(c.retain()), timeoutMillis);
     } catch (java.util.concurrent.TimeoutException e) {
       throw new NodeError(
-          "Not published within " + timeoutMillis / 1000 + " seconds: " + Why.of(e), e);
+          "Not published within " + Sizes.seconds(timeoutMillis / 1000) + ": " + Why.of(e), e);
     } catch (MqttException e) {
       throw new NodeError("Not published: " + Why.of(e), e);
     } catch (InterruptedException e) {

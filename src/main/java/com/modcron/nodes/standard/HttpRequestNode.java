@@ -918,8 +918,7 @@ public class HttpRequestNode
     } catch (java.net.http.HttpTimeoutException e) {
       throw new NodeError(
           "The call took longer than "
-              + seconds
-              + " seconds"
+              + Sizes.seconds(seconds)
               + (safeToRepeat(method) ? "" : MAY_HAVE_HAPPENED),
           e);
     } catch (IOException e) {
@@ -1534,8 +1533,8 @@ public class HttpRequestNode
                   throw new NodeError(
                       "The answer's body was given up: the stream did not start within the time"
                           + " limit of "
-                          + seconds
-                          + " seconds.");
+                          + Sizes.seconds(seconds)
+                          + ".");
                 giveUp.interrupt();
                 long n = 0;
                 long started = System.nanoTime();

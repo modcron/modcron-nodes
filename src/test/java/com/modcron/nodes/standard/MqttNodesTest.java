@@ -461,7 +461,7 @@ class MqttNodesTest {
     long start = System.currentTimeMillis();
     assertThatThrownBy(() -> out.onMessage(TestMessage.of("\"x\""), host))
         .isInstanceOf(NodeError.class)
-        .hasMessageContaining("Not published within 1 seconds");
+        .hasMessageContaining("Not published within 1 second");
     assertThat(System.currentTimeMillis() - start).isBetween(900L, 4000L);
   }
 

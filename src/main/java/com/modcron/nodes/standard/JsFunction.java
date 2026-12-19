@@ -1739,7 +1739,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   static String startWords(long boundMillis) {
     String bound =
-        boundMillis % 1000 == 0 ? (boundMillis / 1000) + " seconds" : boundMillis + " ms";
+        boundMillis % 1000 == 0 ? Sizes.seconds(boundMillis / 1000) : boundMillis + " ms";
     return "Starting the script took longer than "
         + bound
         + ", so it did not run: the server is very busy or slow. This is not the script's time"
