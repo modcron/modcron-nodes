@@ -883,6 +883,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     /** Set when the warm-up's realm was built and ran its made-up message (for tests). */
     volatile boolean primed;
 
+    /** Set when the warm-up has ended a script once (for tests). */
+    volatile boolean endedOnce;
+
     /** What ended the warm-up early, if anything did (for tests). */
     volatile Throwable failure;
 
@@ -990,6 +993,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                 });
         realm = r;
         primed = true;
+        if (!cancelled) {
+          r.endOnce();
+          endedOnce = true;
+        }
         r.close();
       } catch (RuntimeException | LinkageError e) {
         // Only a head start: kept for tests, so a warm-up that warms nothing is seen.
@@ -1676,6 +1683,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static final java.util.concurrent.atomic.AtomicLong startsCut =
       new java.util.concurrent.atomic.AtomicLong();
 
+  /** How long the warm-up's script runs before it is ended (see {@link Realm#endOnce}). */
+  private static final long END_ONCE_AFTER_MILLIS = 20;
+
   /** The made-up message a new realm runs once (see {@link Realm#prime}). */
   private static final String PRIMING_MESSAGE =
       "{\"id\":\"p\",\"parentId\":null,\"traceId\":\"p\",\"payload\":{\"n\":1,\"text\":\"a\","
@@ -1827,6 +1837,50 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           && back.getArrayElement(0).isString()
           && back.getArrayElement(0).asString().contains("\"traceId\":\"p\"")) {
         realmsPrimed.incrementAndGet();
+      }
+    }
+
+    /**
+     * Runs a script that never returns and ends it from another thread, as the memory watch and the
+     * time limit end one, and builds the words the node then says; the realm is closed afterwards.
+     * For the warm-up: the classes an end needs (stopping the script, its stack trace, the error
+     * the node is handed, the words) are loaded now, while the heap has room. They are loaded under
+     * one lock for the whole plugin, and an end comes when the heap is nearly full: on a server
+     * short of CPU, a class loaded then took longer than the heap lasted, and every script being
+     * ended waited for it. Once per JVM is enough: a class stays loaded.
+     */
+    void endOnce() {
+      ProxyExecutable none = args -> null;
+      ProxyExecutable message =
+          args -> {
+            // the script runs now: it is ended a moment later, in its loop
+            scripting
+                .watchdog()
+                .schedule(this::close, END_ONCE_AFTER_MILLIS, TimeUnit.MILLISECONDS);
+            return PRIMING_MESSAGE;
+          };
+      ScheduledFuture<?> backstop = null;
+      try {
+        // should the script never reach its loop, it is ended all the same
+        backstop =
+            scripting
+                .watchdog()
+                .schedule(this::close, WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
+        Value loop = compile.execute("for (;;) {} return message;");
+        run.execute(loop, message, none, none, none, "p:", null, null);
+      } catch (PolyglotException e) {
+        if (e.isCancelled() || e.isInterrupted()) {
+          // what the node does with an ended script: the words, and an error that keeps no cause
+          new NodeError(memoryWords(Sizes.MIB));
+          new NodeError(memoryWords(0));
+        }
+      } catch (RuntimeException e) {
+        // no watchdog left (the engine is being closed), or closed by a stop: nothing to warm
+      } finally {
+        if (backstop != null) {
+          backstop.cancel(false);
+        }
+        close();
       }
     }
 
