@@ -886,6 +886,28 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     /** Set when the warm-up has ended a script once (for tests). */
     volatile boolean endedOnce;
 
+    /** Whether the script the warm-up ends on purpose has begun (for tests). */
+    boolean endOnceRunning() {
+      Realm r = realm;
+      return r != null && r.endOnceRunning;
+    }
+
+    /** Whether the warm-up's realm is closed, its context too (for tests). */
+    boolean realmClosed() {
+      Realm r = realm;
+      if (r == null || !r.closed) {
+        return false;
+      }
+      try {
+        r.js.eval("js", "1");
+        return false;
+      } catch (IllegalStateException closed) {
+        return true;
+      } catch (PolyglotException e) {
+        return e.isCancelled(); // closed by cancelling what ran in it
+      }
+    }
+
     /** What ended the warm-up early, if anything did (for tests). */
     volatile Throwable failure;
 
@@ -995,7 +1017,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         primed = true;
         if (!cancelled) {
           r.endOnce();
-          endedOnce = true;
+          endedOnce = !cancelled; // a stop may have ended it instead
         }
         r.close();
       } catch (RuntimeException | LinkageError e) {
@@ -1683,8 +1705,14 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static final java.util.concurrent.atomic.AtomicLong startsCut =
       new java.util.concurrent.atomic.AtomicLong();
 
-  /** How long the warm-up's script runs before it is ended (see {@link Realm#endOnce}). */
-  private static final long END_ONCE_AFTER_MILLIS = 20;
+  /** How long the warm-up's script runs before it is ended (see {@link Realm#endOnce}); tests change it. */
+  static volatile long endOnceAfterMillis = 20;
+
+  /**
+   * When the warm-up's script is ended even if it never reached its loop (see {@link
+   * Realm#endOnce}); tests change it.
+   */
+  static volatile long endOnceBackstopMillis = WARM_UP_LIMIT_MILLIS;
 
   /** The made-up message a new realm runs once (see {@link Realm#prime}). */
   private static final String PRIMING_MESSAGE =
@@ -1849,14 +1877,18 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      * short of CPU, a class loaded then took longer than the heap lasted, and every script being
      * ended waited for it. Once per JVM is enough: a class stays loaded.
      */
+    /** Set once the warm-up's script of {@link #endOnce} has begun (for tests). */
+    volatile boolean endOnceRunning;
+
     void endOnce() {
       ProxyExecutable none = args -> null;
       ProxyExecutable message =
           args -> {
             // the script runs now: it is ended a moment later, in its loop
+            endOnceRunning = true;
             scripting
                 .watchdog()
-                .schedule(this::close, END_ONCE_AFTER_MILLIS, TimeUnit.MILLISECONDS);
+                .schedule(this::close, endOnceAfterMillis, TimeUnit.MILLISECONDS);
             return PRIMING_MESSAGE;
           };
       ScheduledFuture<?> backstop = null;
@@ -1865,7 +1897,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         backstop =
             scripting
                 .watchdog()
-                .schedule(this::close, WARM_UP_LIMIT_MILLIS, TimeUnit.MILLISECONDS);
+                .schedule(this::close, endOnceBackstopMillis, TimeUnit.MILLISECONDS);
         Value loop = compile.execute("for (;;) {} return message;");
         run.execute(loop, message, none, none, none, "p:", null, null);
       } catch (PolyglotException e) {
