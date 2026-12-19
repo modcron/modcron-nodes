@@ -48,6 +48,7 @@ public final class WatchdogSmallHeapMain {
       small.next("out", SOON);
 
       long first = 0;
+      Message last = null;
       for (int i = 1; i <= silences; i++) {
         // both at once: their wakes fall due together, each on its own worker
         Thread a = Thread.ofPlatform().start(() -> large.advance(N));
@@ -55,13 +56,14 @@ public final class WatchdogSmallHeapMain {
         a.join();
         b.join();
         Message l = large.next("silent", SOON);
+        last = l;
         Message s = small.next("silent", SOON);
         if (l.payload().at("/watchdog/count").asInt() != i || s.payload().at("/watchdog/count").asInt() != i)
           throw new AssertionError("silence " + i + " counted " + l.payload().get("watchdog") + " and " + s.payload().get("watchdog"));
         if (i == 1) first = liveHeap();
       }
       long grew = liveHeap() - first;
-      Message last = large.received("silent").getLast();
+      // the last silence as next() gave it: received() may keep only a summary of one this large
       boolean shared =
           last.payload().get("last") == out.payload()
               && last.attachments().get("big.bin") == out.attachments().get("big.bin");
