@@ -257,8 +257,8 @@ public final class MqttReadGate {
             + ". The connection to the broker was closed before the message's body arrived, and"
             + " the message was not acknowledged; the connection is made again. With a clean"
             + " session the broker does not send it again; with 'Keep messages while away' at QoS"
-            + " 1 or 2 it does at every connection, and the messages after it on this connection"
-            + " wait behind it until it is removed: remove this client's session at the broker (or"
+            + " 1 or 2 it does at every connection, and the messages that follow it on this"
+            + " connection wait until it is removed: remove this client's session at the broker (or"
             + " connect once with its client id and a clean session).";
     return new NotRead(what + " (too large for this server: see the node log)", words);
   }

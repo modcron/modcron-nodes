@@ -91,8 +91,8 @@ import tools.jackson.databind.node.ObjectNode;
         log and alarm, and connects again. The message is not acknowledged.
 
         With a clean session the broker does not send it again. With 'Keep messages while \
-        away' at QoS 1 or 2 it sends it again at every connection, and the messages after it \
-        on this connection wait behind it until it is removed: remove this client's session at \
+        away' at QoS 1 or 2 it sends it again at every connection, and the messages that \
+        follow it on this connection wait until it is removed: remove this client's session at \
         the broker (or connect once with its client id and a clean session).
 
         ## Errors

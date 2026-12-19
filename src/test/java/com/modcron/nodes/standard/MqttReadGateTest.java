@@ -136,7 +136,7 @@ class MqttReadGateTest {
                   .startsWith("A message of 2.0 MB on plant/large was not read: this server's connections have no room to hold it until the flow takes it")
                   .contains("modcron.connections.memory")
                   .contains("not acknowledged")
-                  .contains("the messages after it on this connection wait behind it")
+                  .contains("the messages that follow it on this connection wait until it is removed")
                   .contains("remove this client's session at the broker");
               assertThat(e.getMessage()).contains("plant/large").contains("2.0 MB");
             });
