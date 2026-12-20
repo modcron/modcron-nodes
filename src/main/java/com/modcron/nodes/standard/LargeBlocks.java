@@ -90,12 +90,12 @@ public final class LargeBlocks {
       long held = held();
       if (held + block > limit) {
         return what
-            + ": this node's limit for big arrays and buffers is "
+            + ". This node's limit for big arrays and buffers is "
             + Sizes.words(limit)
             + (held > 0 ? ", and " + Sizes.words(held) + " of it is in use now" : "")
-            + ". Raise '"
+            + ": raise '"
             + JsFunction.BIG_ARRAYS_LABEL
-            + "' in the node's settings if the script needs more.";
+            + "' in the node if the script needs more.";
       }
     }
     try {

@@ -401,11 +401,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               defaultValue = "" + BIG_ARRAYS_UNSET_MB,
               newNodeValue = "" + BIG_ARRAYS_NEW_NODE_MB,
               help =
-                  "The most memory a script may hold at once in big arrays and buffers (1 MB or"
-                      + " more each), per worker: each worker's message counts on its own, until its"
-                      + " script returns. Past it the script fails in words. Default 8 MB; 0 means"
-                      + " no limit beyond the server's own room. Small values and text are not"
-                      + " counted here.")
+                  "The most working memory this node may hold at once in big arrays and buffers"
+                      + " (1 MB or more each) while it handles a message, per worker. Default 8 MB;"
+                      + " 0 means no limit beyond what the server can give.")
           Integer bigArraysMb) {
     /** As before the big arrays setting: its default. */
     public Config(String code, List<String> stores, List<String> outputNames, Integer timeoutMillis) {

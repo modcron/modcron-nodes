@@ -43,9 +43,8 @@ class JsBigArraysLimitTest {
     assertThat(run("const a = new Uint8Array(9 * 1048576); a[0] = 1; return message;", JsFunction.BIG_ARRAYS_NEW_NODE_MB))
         .isEqualTo(
             "words The script failed: RangeError: The script cannot make a typed array or ArrayBuffer"
-                + " of 9.0 MB at once: this node's limit for big arrays and buffers is 8.0 MB."
-                + " Raise 'Big arrays and buffers (MB)' in the node's settings if the script needs"
-                + " more.");
+                + " of 9.0 MB at once. This node's limit for big arrays and buffers is 8.0 MB:"
+                + " raise 'Big arrays and buffers (MB)' in the node if the script needs more.");
   }
 
   @Test
@@ -63,8 +62,9 @@ class JsBigArraysLimitTest {
                 JsFunction.BIG_ARRAYS_NEW_NODE_MB))
         .startsWith(
             "words The script failed: RangeError: The script cannot make a typed array or ArrayBuffer"
-                + " of 5.0 MB at once: this node's limit for big arrays and buffers is 8.0 MB, and 5.0"
-                + " MB of it is in use now.");
+                + " of 5.0 MB at once. This node's limit for big arrays and buffers is 8.0 MB, and 5.0"
+                + " MB of it is in use now: raise 'Big arrays and buffers (MB)' in the node if the"
+                + " script needs more.");
   }
 
   @Test
@@ -130,7 +130,7 @@ class JsBigArraysLimitTest {
     if (JsFunction.BIG_ARRAYS_UNSET_MB == 0) {
       assertThat(saved).as("an existing flow keeps running unchanged").isEqualTo("result {\"n\":20971520}");
     } else {
-      assertThat(saved).contains("this node's limit for big arrays and buffers is " + JsFunction.BIG_ARRAYS_UNSET_MB + ".0 MB");
+      assertThat(saved).contains("This node's limit for big arrays and buffers is " + JsFunction.BIG_ARRAYS_UNSET_MB + ".0 MB");
     }
     var field = JsFunction.Config.class.getRecordComponents()[4].getAnnotation(com.modcron.node.Field.class);
     assertThat(field.newNodeValue()).isEqualTo("" + JsFunction.BIG_ARRAYS_NEW_NODE_MB);
