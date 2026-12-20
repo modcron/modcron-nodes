@@ -2,6 +2,9 @@
 package com.modcron.nodes.standard;
 
 import com.modcron.node.MemoryEstimate;
+import com.modcron.node.MemoryLease;
+import com.modcron.node.NodeMemory;
+import com.modcron.node.Overloaded;
 import tools.jackson.core.StreamReadConstraints;
 import tools.jackson.core.exc.StreamConstraintsException;
 import tools.jackson.core.json.JsonFactory;
@@ -95,6 +98,59 @@ final class Json {
       // counted so far; the parse that follows fails in its own words
     }
     return COPIES * c.bytes + values;
+  }
+
+  /**
+   * A JSON text under this many characters reserves nothing before its parse: the collector's
+   * headroom is there for small things, and a lease per small message is cost on the commonest
+   * path.
+   */
+  static final long RESERVE_FROM = 64 * 1024;
+
+  /**
+   * The working memory for the value a trigger is about to parse from JSON text it received (an
+   * HTTP body, a WebSocket message), asked for before the parse: what {@link #treeEstimate} counts,
+   * as Transform's json-parse and HTTP Request ask for. Nothing (null) for a text under {@link
+   * #RESERVE_FROM}. The caller closes the lease once the message is made.
+   *
+   * @param mayWait wait for room (up to {@link WorkWait#WAIT} or the node's time limit), or ask
+   *     once and be refused at once when there is none
+   * @param hint what the sender can do about a refusal, after the server's words
+   * @throws Overloaded no room for the value, in the server's words with the hint
+   */
+  static MemoryLease reserveTree(NodeMemory memory, String text, boolean mayWait, String hint)
+      throws Overloaded {
+    return reserveTree(memory, null, text, mayWait, hint);
+  }
+
+  /**
+   * {@link #reserveTree(NodeMemory, String, boolean, String)}, growing {@code held} by the value
+   * when the caller already holds a lease for this message (the read's own): one ask, so a value
+   * larger than the server's working memory is still given when nothing else is held, where a
+   * second lease beside it would never be alone. A grow does not wait. Returns null when it grew
+   * {@code held} (the caller gives that back as before) or asked for nothing.
+   */
+  static MemoryLease reserveTree(
+      NodeMemory memory, MemoryLease held, String text, boolean mayWait, String hint)
+      throws Overloaded {
+    long needs = treeNeed(text);
+    if (needs == 0) {
+      return null; // the commonest path pays nothing for the rule
+    }
+    if (held != null) {
+      try {
+        held.grow(needs);
+        return null;
+      } catch (Overloaded e) {
+        throw WorkWait.hinted(e, hint);
+      }
+    }
+    return mayWait ? WorkWait.reserve(memory, needs, hint) : WorkWait.now(memory, needs, hint);
+  }
+
+  /** What {@link #reserveTree} asks for this text: nothing under {@link #RESERVE_FROM}. */
+  static long treeNeed(String text) {
+    return text.length() < RESERVE_FROM ? 0 : treeEstimate(text);
   }
 
   /**

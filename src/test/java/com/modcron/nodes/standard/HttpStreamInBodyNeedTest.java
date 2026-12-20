@@ -117,7 +117,7 @@ class HttpStreamInBodyNeedTest {
     String body = "[" + "{\"i\":1},".repeat(20_000) + "{\"i\":0}]";
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request(body, true), reply);
-    assertThat(memory.asked).as("HTTP In's reserve").containsExactly(HttpIn.bodyNeed("application/json", body.length()));
+    assertThat(memory.asked).as("HTTP In's reserve").containsExactly(Json.treeEstimate(body));
     assertThat(reply.answer.status()).isEqualTo(503);
     assertThat(host.emitted).isEmpty();
     assertThat(host.held).isEmpty();
@@ -148,7 +148,7 @@ class HttpStreamInBodyNeedTest {
     String body = "[" + "{\"i\":1},".repeat(20_000) + "{\"i\":0}]";
     var reply = new TestHost.Reply();
     host.httpHandler.handle(request(body, false), reply);
-    assertThat(memory.asked).containsExactly(HttpIn.bodyNeed("application/json", body.length()));
+    assertThat(memory.asked).containsExactly(Json.treeEstimate(body));
     assertThat(memory.waited).as("asked without waiting").isEmpty();
     assertThat(reply.answer.status()).isEqualTo(503);
     assertThat(host.emitted).isEmpty();

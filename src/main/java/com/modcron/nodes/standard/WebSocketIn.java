@@ -4,6 +4,7 @@ package com.modcron.nodes.standard;
 import com.modcron.node.DraftView;
 import com.modcron.node.Field;
 import com.modcron.node.FieldKind;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
 import com.modcron.node.NodeType;
@@ -68,7 +69,10 @@ import tools.jackson.databind.node.ObjectNode;
         ## When the flow is busy
 
         When the flow is too busy to take a message (an inbox closed for want of memory) the \
-        frame is dropped and the sender is told.
+        frame is dropped and the sender is told. A message read as JSON, 64 KB or more, is \
+        dropped the same way when the server has no working memory for its value now: the \
+        value is counted from the text before it is built (about 20 times the text for a list \
+        of texts, 37 for a list of small records, the server's copies included).
 
         - In listen mode the setting 'When the flow is busy' decides: 'close' (the default) \
         closes that client's connection with code 1013, 'reply' keeps it and sends the client \
@@ -739,16 +743,28 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
 
       @Override
       public void text(WebSocketConnection connection, String text) {
-        ObjectNode p = envelope(connection);
-        JsonNode body;
-        try {
-          body = parse(host, text, host.config().textAs());
+        WebSocketConnection client = outgoing ? null : connection;
+        String as = host.config().textAs();
+        Message m;
+        // a message read as JSON becomes a value many times its size: counted as working memory
+        // while it is read (Json.treeEstimate), without waiting (the frames that follow it on the
+        // connection are not read until it is handled); with no room it is refused as a busy flow
+        // refuses it
+        try (MemoryLease tree =
+            readsAsJson(text, as)
+                ? Json.reserveTree(host.memory(), text, false, TREE_HINT)
+                : null) {
+          ObjectNode p = envelope(connection);
+          p.set("payload", parse(host, text, as));
+          m = host.newMessage(p);
         } catch (Json.TooDeepException e) {
           host.log().warn("A WebSocket message was dropped: it is " + Json.TOO_DEEP_TEXT);
           return;
+        } catch (Overloaded e) {
+          turnedAway(host, "out", client, e);
+          return;
         }
-        p.set("payload", body);
-        emit(host, "out", host.newMessage(p), outgoing ? null : connection);
+        emit(host, "out", m, client);
       }
 
       @Override
@@ -832,21 +848,31 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
         recovered(host);
       }
     } catch (Overloaded e) {
-      busy.note(host.log(), e);
-      if (!"out".equals(output)) {
-        return; // an event, not a client's message: nobody to tell
-      }
-      if (client != null) {
-        if (host.config().replies()) {
-          client.send(FlowBusy.text());
-        } else {
-          closeBusy(client);
-        }
-      } else if ("connect".equals(host.config().mode())) {
-        droppedFromRemote(host);
-      }
+      turnedAway(host, output, client, e);
     } catch (TriggerDisabled e) {
       // A disabled trigger refuses; the frame is dropped.
+    }
+  }
+
+  /**
+   * A message the flow or the server's working memory refused: the frame is dropped, the full
+   * reason goes to the node log (once in ten seconds at most), and the sender is told as {@link
+   * #emit} says.
+   */
+  private void turnedAway(
+      TriggerHost<Config> host, String output, WebSocketConnection client, Overloaded e) {
+    busy.note(host.log(), e);
+    if (!"out".equals(output)) {
+      return; // an event, not a client's message: nobody to tell
+    }
+    if (client != null) {
+      if (host.config().replies()) {
+        client.send(FlowBusy.text());
+      } else {
+        closeBusy(client);
+      }
+    } else if ("connect".equals(host.config().mode())) {
+      droppedFromRemote(host);
     }
   }
 
@@ -901,6 +927,17 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
       busyAlarmAt = null;
       return was;
     }
+  }
+
+  /** What a sender of a message refused for want of working memory can do about it. */
+  static final String TREE_HINT = "A smaller message asks for less.";
+
+  /** Whether {@link #parse} reads a text message as JSON in this mode ('Text as'). */
+  static boolean readsAsJson(String text, String mode) {
+    String as = mode == null || mode.isBlank() ? "auto" : mode;
+    if (as.equals("text")) return false;
+    String t = text.strip();
+    return as.equals("json") ? !t.isEmpty() : t.startsWith("{") || t.startsWith("[");
   }
 
   static JsonNode parse(TriggerHost<?> host, String text, String mode) {

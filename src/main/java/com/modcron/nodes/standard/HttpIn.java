@@ -79,9 +79,10 @@ import tools.jackson.databind.node.ObjectNode;
 
         ## Limits
 
-        A JSON body of 64 KB or more is counted as working memory while it is read (about 12 times\
-         its size, as a parsed tree takes): it waits for room up to 30 seconds, then is answered \
-        503 with `Retry-After`.
+        A JSON body of 64 KB or more also needs working memory for its value, counted from the \
+        text before the value is built (about 20 times the text for a list of texts, 37 for a \
+        list of small records, the server's copies included). It waits for room up to 30 \
+        seconds, then is answered 503 with `Retry-After`.
 
         ## Errors
 
@@ -313,8 +314,8 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     boolean connector = isHeld(config.reply());
     Message message;
     String text = request.bodyText();
-    // A JSON body becomes a tree several times its size: counted as working memory while it is
-    // read, as a parsed tree is (MemoryEstimate.jsonText), waiting for room; nothing for a body
+    // A JSON body becomes a tree many times its size: counted as working memory while it is
+    // read, as its value is counted from the text (Json.treeEstimate), waiting for room; nothing for a body
     // under 64 KB, nor for one that is not parsed (a text kept as it is). The lease ends once the
     // message is made; from there until an inbox takes it the tree is not counted (a short step:
     // straight to the emit)
@@ -472,29 +473,25 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
    * A body under this many characters reserves nothing: the collector's headroom is there for small
    * things, and a lease per small request is cost on the commonest path.
    */
-  static final long PARSE_RESERVE_FROM = 64 * 1024;
+  static final long PARSE_RESERVE_FROM = Json.RESERVE_FROM;
 
   private static final String PARSE_HINT = "A smaller request body asks for less.";
 
   /**
    * The working memory a request body's parse takes while the message is made from it (also HTTP
-   * Stream In's, for a whole body): nothing for a body under {@link #PARSE_RESERVE_FROM} or one
-   * that is not parsed; a body sent without a Content-Length could not be told before it was
-   * read, so its memory is asked for without waiting (it never holds the listener's room while it
-   * waits).
+   * Stream In's, for a whole body): the value as counted from the text ({@link
+   * Json#reserveTree}); nothing for a body under {@link #PARSE_RESERVE_FROM} or one that is not
+   * parsed. A body sent without a Content-Length could not be told before it was read, so its
+   * memory is asked for without waiting (it never holds the listener's room while it waits).
    */
   static MemoryLease parseLease(TriggerHost<?> host, HttpRequest request, String text)
       throws Overloaded {
-    long parsed =
-        text.length() < PARSE_RESERVE_FROM || !parsesAsJson(request, text)
-            ? 0
-            : MemoryEstimate.jsonText(text.length());
-    if (parsed == 0) {
-      return null; // the commonest path pays nothing for the rule
+    if (!parsesAsJson(request, text)) {
+      return null;
     }
     return request.header("Content-Length") == null
-        ? WorkWait.now(host.memory(), parsed, CHUNKED_HINT)
-        : WorkWait.reserve(host.memory(), parsed, PARSE_HINT);
+        ? Json.reserveTree(host.memory(), text, false, CHUNKED_HINT)
+        : Json.reserveTree(host.memory(), text, true, PARSE_HINT);
   }
 
   /** The payload of the message for one request. */
@@ -504,7 +501,9 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   /**
    * What a body will need of working memory, told to the listener before it is read: its
-   * parse, for a JSON body of 64 KB or more, as {@link #parsesAsJson} reads it.
+   * parse, for a JSON body of 64 KB or more, as {@link #parsesAsJson} reads it. Only the length is
+   * known here, so this is a first count to turn a body away unread; once it is read, {@link
+   * #parseLease} asks for its value as counted from the text.
    */
   static long bodyNeed(String contentType, long length) {
     String type = contentType == null ? "" : contentType.toLowerCase();
