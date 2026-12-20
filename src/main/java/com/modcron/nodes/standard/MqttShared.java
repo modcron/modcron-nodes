@@ -152,6 +152,24 @@ final class MqttShared {
     REFUSED
   }
 
+  /**
+   * Thrown by a node for a QoS 1/2 message it can never take (more than this server can ever give
+   * it): handled as a message not read. When no node has taken it yet, the connection is closed
+   * before it is acknowledged, with {@code closing}'s words; when another node took it already, it
+   * is acknowledged (not sent again to that node) and dropped for this one, said in {@code
+   * dropping}'s words.
+   */
+  static final class NeverTaken extends RuntimeException {
+    final MqttReadGate.NotRead closing;
+    final String dropping;
+
+    NeverTaken(MqttReadGate.NotRead closing, String dropping) {
+      super(closing.getMessage(), null, false, false);
+      this.closing = closing;
+      this.dropping = dropping;
+    }
+  }
+
   /** A node's handling of the messages of one subscription. */
   @FunctionalInterface
   interface Receiver {
@@ -1673,7 +1691,6 @@ final class MqttShared {
     }
 
     private void arrived(String topic, MqttMessage message) {
-      notReadSaid = null; // a message got through: the next one not read is a new episode
       List<Target> targets = new java.util.ArrayList<>();
       for (Link l : links) {
         for (Sub s : l.subs) {
@@ -1694,6 +1711,7 @@ final class MqttShared {
       // Paho's callback thread never waits here : it also reads PINGRESPs'
       // turn and completes MQTT Out's tokens, so a wait for the flow cost the connection.
       if (message.getQos() == 0) {
+        notReadSaid = null; // a message got through: the next one not read is a new episode
         // nothing to acknowledge, nothing to hold: handed over at once, out of the line, a refused
         // one dropped with the node's alarm, as before
         for (Target t : targets) {
@@ -1835,6 +1853,9 @@ final class MqttShared {
         }
         boolean done = deliver(a);
         if (done) {
+          // a message got through: the next one not read is a new episode (one the server can
+          // never take, read and refused at every connection, is not)
+          notReadSaid = null;
           acknowledge(a); // while still held: a resend of it meanwhile is recognised, not queued
           Runnable hook = afterAck;
           if (hook != null) {
@@ -1884,6 +1905,20 @@ final class MqttShared {
           Delivery d;
           try {
             d = t.sub().receiver().receive(a.in);
+          } catch (NeverTaken e) {
+            if (i == 0 && a.qos > 0) {
+              // no node has it: as a message not read, the connection ends unacknowledged
+              MqttReadGate g = gate;
+              if (g != null && g.closeFor(e.closing)) {
+                tellFlowing(told);
+                awaitLost(); // nothing that follows it is handed over on this connection
+                return false;
+              }
+            }
+            // another node took it already (or there is no connection to close): acknowledged,
+            // so it is not sent again to them; dropped for this one, in its words
+            safely(() -> t.link().events.notRead(e.dropping));
+            d = Delivery.DROPPED;
           } catch (RuntimeException e) {
             d = Delivery.DROPPED; // a node's own handler failed; it must not stop the others
           }
@@ -1918,6 +1953,27 @@ final class MqttShared {
       a.next = a.targets.size();
       return true;
     }
+
+    /**
+     * Waits, at most {@link #LOST_WAIT_MILLIS}, until the connection closed under the reading thread
+     * is seen as lost (or this connection is closed).
+     */
+    private void awaitLost() {
+      long until = System.nanoTime() + LOST_WAIT_MILLIS * 1_000_000;
+      synchronized (arrivals) {
+        while (!closed && connected && System.nanoTime() < until) {
+          try {
+            arrivals.wait(20);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+          }
+        }
+      }
+    }
+
+    /** The longest {@link #awaitLost} waits: the reading thread fails at once on a closed socket. */
+    static final long LOST_WAIT_MILLIS = 10_000;
 
     /** With a kept session, an arrival from a lost connection: the broker sends it again. */
     private boolean stale(Arrival a) {

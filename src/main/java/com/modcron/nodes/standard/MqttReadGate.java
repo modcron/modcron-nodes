@@ -180,7 +180,35 @@ public final class MqttReadGate {
    * once there is room for it.
    */
   public InputStream watch(InputStream raw) {
-    return new Watch(raw);
+    Watch w = new Watch(raw);
+    current = w;
+    return w;
+  }
+
+  /** The stream of the connection now, or null before the first. */
+  private volatile Watch current;
+
+  /**
+   * Ends the connection now for a message already read that this server can never take: as a
+   * packet not read ends it, with the same words and the same ways out (not acknowledged; the
+   * connection is made again; a kept session's broker sends it again until its session is
+   * removed). The socket's stream is closed under the reading thread, which fails with these
+   * words; false if there is no connection to close.
+   */
+  boolean closeFor(NotRead why) {
+    Watch w = current;
+    if (w == null) {
+      return false;
+    }
+    lastRefusal = why;
+    refusals.incrementAndGet();
+    w.ended = why;
+    try {
+      w.in().close();
+    } catch (IOException e) {
+      // closed already: the reading thread has failed or is failing
+    }
+    return true;
   }
 
   /**
@@ -331,6 +359,24 @@ public final class MqttReadGate {
 
   private record Refusal(String why) {}
 
+  /**
+   * The words for a message already read that this server can never take: as {@link #notRead}'s,
+   * the connection closed after its body arrived.
+   */
+  static NotRead neverTaken(String what, String why) {
+    String words =
+        what
+            + ": "
+            + why
+            + " The connection to the broker was closed before the message was acknowledged; the"
+            + " connection is made again. With a clean session the broker does not send it again;"
+            + " with 'Keep messages while away' at QoS 1 or 2 it does at every connection, and the"
+            + " messages that follow it on this connection wait until it is removed: remove this"
+            + " client's session at the broker (or connect once with its client id and a clean"
+            + " session).";
+    return new NotRead(what + " (too large for this server: see the node log)", words);
+  }
+
   /** The words for a message that was not read. */
   static NotRead notRead(long remaining, String topic, String why) {
     String what =
@@ -364,14 +410,38 @@ public final class MqttReadGate {
     private long multiplier;
     private long left;
 
+    /** Set when the connection is ended for a message already read ({@link #closeFor}). */
+    volatile NotRead ended;
+
     Watch(InputStream in) {
       super(in);
     }
 
+    InputStream in() {
+      return in;
+    }
+
+    /** The words the connection ended with, in place of the closed socket's own. */
+    private IOException why(IOException e) {
+      NotRead n = ended;
+      return n != null ? n : e;
+    }
+
     @Override
     public int read() throws IOException {
-      int b = in.read();
+      if (ended != null) {
+        throw ended;
+      }
+      int b;
+      try {
+        b = in.read();
+      } catch (IOException e) {
+        throw why(e);
+      }
       if (b < 0) {
+        if (ended != null) {
+          throw ended;
+        }
         return b;
       }
       switch (state) {
@@ -407,7 +477,18 @@ public final class MqttReadGate {
         b[off] = (byte) one;
         return 1;
       }
-      int n = in.read(b, off, (int) Math.min(len, left));
+      if (ended != null) {
+        throw ended;
+      }
+      int n;
+      try {
+        n = in.read(b, off, (int) Math.min(len, left));
+      } catch (IOException e) {
+        throw why(e);
+      }
+      if (n < 0 && ended != null) {
+        throw ended;
+      }
       if (n > 0) {
         bodyRead(n);
       }

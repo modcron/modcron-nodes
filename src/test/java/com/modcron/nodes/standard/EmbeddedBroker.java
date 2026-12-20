@@ -96,6 +96,9 @@ final class EmbeddedBroker implements AutoCloseable {
     p.setProperty(BrokerConstants.PERSISTENCE_ENABLED_PROPERTY_NAME, "false");
     p.setProperty(BrokerConstants.DATA_PATH_PROPERTY_NAME, dataPath);
     p.setProperty(BrokerConstants.ENABLE_TELEMETRY_NAME, "false");
+    // messages up to 1 MB (Moquette's default is 8,092 bytes): large enough for a JSON body MQTT
+    // In counts before it parses it (64 KB and more)
+    p.setProperty(BrokerConstants.NETTY_MAX_BYTES_PROPERTY_NAME, String.valueOf(1 << 20));
     p.setProperty(
         BrokerConstants.ALLOW_ANONYMOUS_PROPERTY_NAME, String.valueOf(authenticator == null));
     if (sslPort > 0) {
