@@ -42,8 +42,13 @@ final class Json {
     long values = 64;
     java.util.Set<String> names = new java.util.HashSet<>();
     long nameChars = 0;
+    long stringAt = -1; // a text value's opening quote, its end not yet known
     try (tools.jackson.core.JsonParser p = MAPPER.createParser(text)) {
       for (tools.jackson.core.JsonToken t; (t = p.nextToken()) != null; ) {
+        if (stringAt >= 0) {
+          values += textBetween(text, stringAt, p.currentTokenLocation().getCharOffset());
+          stringAt = -1;
+        }
         switch (t) {
           case START_OBJECT -> c.open(true);
           case START_ARRAY -> c.open(false);
@@ -60,8 +65,12 @@ final class Json {
             }
           }
           case VALUE_STRING -> {
+            // counted from the source between its quote and the next token, never read into a
+            // string here: the parser skips a text not asked for, so a long one is not copied
+            // (its escapes count as written, at least what they become)
             c.item();
-            values += 16 + text(p.getString());
+            values += 16;
+            stringAt = p.currentTokenLocation().getCharOffset();
           }
           case VALUE_NUMBER_INT -> {
             c.item();
@@ -78,6 +87,9 @@ final class Json {
           }
           default -> c.item(); // true, false, null: one shared node each
         }
+      }
+      if (stringAt >= 0) {
+        values += textBetween(text, stringAt, text.length());
       }
     } catch (RuntimeException notJson) {
       // counted so far; the parse that follows fails in its own words
@@ -101,14 +113,28 @@ final class Json {
   /** What the help says a value takes, as {@link #treeEstimate(String)} counts it. */
   static final String SIZES_HELP =
       "about 20 times the text for a list of texts, 37 for a list of small records and up to 100"
-          + " for lists of empty lists or objects (the value, and the engine's copies of its lists"
-          + " and objects as the message moves on), counted from the text before it is read";
+          + " for lists of empty lists or objects (the value, and the server's copies of its lists"
+          + " and objects as the message moves on), counted from the text, before the value is"
+          + " built";
 
   /** Field names kept apart to count each once; beyond this many, every name is counted. */
   static final int DISTINCT_NAMES = 10_000;
 
   /** The characters of the names kept apart, at most: the set holds them beside the text. */
   static final int NAME_CHARS = 64 * 1024;
+
+  /**
+   * A text value's string, from the source between its opening quote ({@code from}) and the next
+   * token ({@code to}): at most the characters there, two bytes each if any is past Latin-1.
+   */
+  private static long textBetween(String source, long from, long to) {
+    int a = (int) Math.max(0, from + 1);
+    int b = (int) Math.min(source.length(), Math.max(a, to));
+    boolean wide = false;
+    for (int i = a; i < b && !wide; i++) wide = source.charAt(i) > 0xFF;
+    long bytes = wide ? 2L * (b - a) : (b - a);
+    return 24 + 16 + (bytes + 7) / 8 * 8;
+  }
 
   /** A text node's string: the string and its bytes, one a character for Latin-1, else two. */
   private static long text(String s) {

@@ -71,4 +71,23 @@ class JsonTreeEstimateTest {
     assertThat(Json.treeEstimate("[[1],[2],")).isEqualTo(Json.treeEstimate("[[1],[2],]x"));
     assertThat(Json.treeEstimate("not json")).isPositive();
   }
+
+  /**
+   * A text value is counted from the source, without being read into a string: never less than
+   * the string it becomes (its characters, two bytes each when one is past Latin-1), whatever its
+   * escapes, and a long one without a copy of it (pinned by the MQTT limit test's allocations).
+   */
+  @Test
+  void aTextIsCountedAtLeastAsTheStringItBecomes() {
+    String plain = "x".repeat(100_000);
+    String wide = "\u4e2d".repeat(100_000);
+    String escaped = "\\u4e2d".repeat(20_000); // the escape as written: 6 characters each
+    long empty = Json.treeEstimate("[\"\"]");
+    assertThat(Json.treeEstimate("[\"" + plain + "\"]") - empty).isGreaterThanOrEqualTo(100_000);
+    assertThat(Json.treeEstimate("[\"" + wide + "\"]") - empty).isGreaterThanOrEqualTo(200_000);
+    assertThat(Json.treeEstimate("[\"" + escaped + "\"]") - empty).isGreaterThanOrEqualTo(40_000);
+    assertThat(Json.treeEstimate("{\"a\":\"" + plain + "\",\"b\":1}"))
+        .isGreaterThanOrEqualTo(Json.treeEstimate("{\"a\":\"\",\"b\":1}") + 100_000);
+    assertThat(Json.treeEstimate("\"" + plain + "\"")).as("a text alone").isGreaterThanOrEqualTo(100_000);
+  }
 }
