@@ -277,29 +277,7 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
     if (c.bytes()) {
       String name =
           c.attachmentName() == null || c.attachmentName().isBlank() ? "answer" : c.attachmentName();
-      // the answer is counted from here and becomes the attachment without a copy
-      com.modcron.node.MemoryLease lease;
-      try {
-        lease =
-            host.memory().reserve(com.modcron.node.MemoryEstimate.bytes(answer.length));
-      } catch (com.modcron.node.Overloaded noRoom) {
-        throw new NodeError(
-            "The device answered "
-                + Sizes.words(answer.length)
-                + ", and there is no working memory to keep it now: "
-                + noRoom.getMessage()
-                + " The request was sent and may have been carried out: check before sending it"
-                + " again.");
-      }
-      try (lease) {
-        Message out;
-        try {
-          out = in.withAttachment(lease.attachment(name, "application/octet-stream", answer));
-        } catch (UnsupportedOperationException noServer) {
-          out = in.withAttachment(name, "application/octet-stream", answer);
-        }
-        return Outputs.to("out", out);
-      }
+      return Outputs.to("out", keep(in, host.memory(), name, answer));
     }
     int[] replaced = new int[1];
     String text = NetworkNodes.decode(answer, c.encoding(), replaced);
@@ -316,6 +294,35 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
                   + "; they were replaced.");
     }
     return Outputs.to("out", write(in, resultPath, host.json().textNode(text)));
+  }
+
+  /**
+   * The message with the device's answer as an attachment: the answer is counted from here and
+   * becomes the attachment without a copy. With no room it is refused in words that say the
+   * request was sent.
+   */
+  static Message keep(
+      Message in, com.modcron.node.NodeMemory memory, String name, byte[] answer)
+      throws NodeError {
+    com.modcron.node.MemoryLease lease;
+    try {
+      lease = memory.reserve(com.modcron.node.MemoryEstimate.bytes(answer.length));
+    } catch (com.modcron.node.Overloaded noRoom) {
+      throw new NodeError(
+          "The device answered "
+              + Sizes.words(answer.length)
+              + ", and there is no working memory to keep it now: "
+              + noRoom.getMessage()
+              + " The request was sent and may have been carried out: check before sending it"
+              + " again.");
+    }
+    try (lease) {
+      try {
+        return in.withAttachment(lease.attachment(name, "application/octet-stream", answer));
+      } catch (UnsupportedOperationException noServer) {
+        return in.withAttachment(name, "application/octet-stream", answer);
+      }
+    }
   }
 
   private static Message write(Message in, String path, tools.jackson.databind.JsonNode value)
