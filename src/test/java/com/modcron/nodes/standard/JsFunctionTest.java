@@ -576,7 +576,7 @@ class JsFunctionTest {
         .contains("Four cases are not caught yet. One is `ArrayBuffer.prototype.transfer` making a"
             + " buffer larger, which the server is not asked about (see Big arrays and buffers)")
         .contains("The block stays held until the script returns, whether the script keeps it or not.")
-        .contains("One message's script may hold at most `Big arrays and buffers (MB)` (8 MB unless set)")
+        .contains("script may hold at most `Big arrays and buffers (MB)` (8 MB unless set) in such blocks at once, per worker")
         .contains("The second is one very large text made in one step")
         .contains("The third is a script that keeps growing while other work already holds 60% or more"
             + " of the memory: the server can run out of memory before the script has taken a fifth of"

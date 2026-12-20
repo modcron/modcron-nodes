@@ -151,9 +151,9 @@ import tools.jackson.databind.node.ObjectNode;
         - Big arrays and buffers: when an array grows by a step that needs 1 MB or more (the \
         new copy and the old one are held at once while it is copied), or a script makes a typed \
         array or ArrayBuffer of 1 MB or more, the node's working memory is asked first. The block \
-        stays held until the script returns, whether the script keeps it or not. One \
-        message's script may hold at most `Big arrays and buffers (MB)` (8 MB unless set) in \
-        such blocks at once; past it the script ends in words that name the setting. When the \
+        stays held until the script returns, whether the script keeps it or not. A \
+        script may hold at most `Big arrays and buffers (MB)` (8 MB unless set) in such blocks \
+        at once, per worker; past it the script ends in words that name the setting. When the \
         server cannot give that now, even after freeing what it can, the script ends with a \
         RangeError, its message goes to the error output in words, and the node takes the next \
         message as usual. What a node is given depends on the server's memory, and is less while other scripts \
@@ -401,10 +401,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               defaultValue = "" + BIG_ARRAYS_UNSET_MB,
               newNodeValue = "" + BIG_ARRAYS_NEW_NODE_MB,
               help =
-                  "The most memory one message's script may hold at once in big arrays and"
-                      + " buffers (1 MB or more each), until it returns. Past it the script fails"
-                      + " in words. Default 8 MB; 0 means no limit beyond the server's own room."
-                      + " Small values and text are not counted here.")
+                  "The most memory a script may hold at once in big arrays and buffers (1 MB or"
+                      + " more each), per worker: each worker's message counts on its own, until its"
+                      + " script returns. Past it the script fails in words. Default 8 MB; 0 means"
+                      + " no limit beyond the server's own room. Small values and text are not"
+                      + " counted here.")
           Integer bigArraysMb) {
     /** As before the big arrays setting: its default. */
     public Config(String code, List<String> stores, List<String> outputNames, Integer timeoutMillis) {
