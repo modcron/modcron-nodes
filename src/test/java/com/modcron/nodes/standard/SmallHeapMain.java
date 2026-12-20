@@ -32,6 +32,7 @@ public final class SmallHeapMain {
         for (long n = 0; n < bytes; n += block.length) out.write(block, 0, (int) Math.min(block.length, bytes - n));
       }
     }
+    if (kind.startsWith("tcp-request")) device = device(bytes, kind.contains("alone") ? 1 : 2);
     String text = "{}";
     var json = JsonMapper.builder().build();
     Engine engine =
@@ -45,7 +46,8 @@ public final class SmallHeapMain {
                 Xml.class,
                 Yaml.class,
                 HtmlExtract.class,
-                Zip.class)
+                Zip.class,
+                TcpRequest.class)
             // as a server at 128 MiB sets it: half the collector's headroom is working memory
             .fileAreas(area == null ? null : new com.modcron.engine.spi.FileAreas(List.of(new com.modcron.engine.spi.FileAreas.Area("files", area, java.util.Set.of())), p -> 0))
             .workBytes(heapMib << 17, heapMib << 17) // 1/8 of the heap each: 16 MiB at 128
@@ -163,12 +165,58 @@ public final class SmallHeapMain {
     return value;
   }
 
+  /** The port of the stand-in device, for the TCP Request kinds. */
+  static int device;
+
+  /**
+   * A stand-in device on this machine: for each request (length-prefixed, 4 bytes) it answers one frame of {@code
+   * bytes}, length-prefixed (4 bytes), written a block at a time, never held whole; it holds the
+   * answers until {@code requests} have come, so they are read at once.
+   */
+  static int device(long bytes, int requests) throws java.io.IOException {
+    var server = new java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"));
+    var all = new java.util.concurrent.CountDownLatch(requests);
+    Thread.ofVirtual()
+        .start(
+            () -> {
+              while (true) {
+                java.net.Socket s;
+                try {
+                  s = server.accept();
+                } catch (java.io.IOException e) {
+                  return;
+                }
+                Thread.ofVirtual()
+                    .start(
+                        () -> {
+                          try (s) {
+                            var in = new java.io.DataInputStream(s.getInputStream());
+                            in.readNBytes(in.readInt()); // the request, length-prefixed as the answer
+                            all.countDown();
+                            all.await(30, TimeUnit.SECONDS);
+                            var out = new java.io.BufferedOutputStream(s.getOutputStream(), 1 << 16);
+                            new java.io.DataOutputStream(out).writeInt((int) bytes);
+                            byte[] block = new byte[1 << 16];
+                            for (long n = 0; n < bytes; n += block.length)
+                              out.write(block, 0, (int) Math.min(block.length, bytes - n));
+                            out.flush();
+                            Thread.sleep(2000);
+                          } catch (Exception e) {
+                            // the node closed: nothing more to say
+                          }
+                        });
+              }
+            });
+    return server.getLocalPort();
+  }
+
   /** The engine's own refusals already begin with "refused: ": the line adds it once. */
   static String words(String said) {
     return said.startsWith("refused: ") ? said.substring("refused: ".length()) : said;
   }
 
   static String type(String kind) {
+    if (kind.startsWith("tcp-request")) return "tcp-request";
     if (kind.startsWith("xml-")) return "xml";
     if (kind.startsWith("yaml-")) return "yaml";
     return kind.startsWith("file-read")
@@ -182,6 +230,11 @@ public final class SmallHeapMain {
     if (kind.startsWith("file-read")) return Map.of("file", "files:big.bin");
     if (kind.contains("-write")) // the value written out as an attachment
       return Map.of("direction", "build", "outputTo", "attachment");
+    if (kind.startsWith("tcp-request")) // the answer, as bytes, of the largest frame a setting allows
+      return Map.of(
+          "host", "127.0.0.1", "port", device, "send", "payload", "framing", "length prefix",
+          "prefixBytes", "4", "maxFrameKib", 16384, "answerAs", "Bytes", "closeAfterEach", true,
+          "readSeconds", 60);
     if (kind.startsWith("xml") || kind.startsWith("yaml")) return Map.of("direction", "parse");
     if (kind.startsWith("zip-unzip")) return Map.of("operation", "unzip");
     if (kind.startsWith("zip-pack")) return Map.of("operation", "zip");
