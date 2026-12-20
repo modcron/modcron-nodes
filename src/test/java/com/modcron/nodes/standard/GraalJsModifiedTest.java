@@ -98,10 +98,23 @@ class GraalJsModifiedTest {
   void blocksTheWorkingMemoryCanGiveAreMade() {
     var m =
         result(
-            "const f = new Float64Array(300000); f[1] = 2; const b = new ArrayBuffer(2 << 20);"
+            "const f = new Float64Array(300000); f[1] = 2; const b = new ArrayBuffer(1 << 20);"
                 + " message.payload = {f: f.length, b: b.byteLength}; return message;");
     assertThat(m.path("f").asInt()).isEqualTo(300000);
-    assertThat(m.path("b").asInt()).isEqualTo(2 << 20);
+    assertThat(m.path("b").asInt()).isEqualTo(1 << 20);
+  }
+
+  /**
+   * The blocks a script made are held until it returns: two that fit the working memory one at a
+   * time but not together end the script in words at the second.
+   */
+  @Test
+  void blocksTheScriptHoldsTogetherPastTheWorkingMemoryEndInWords() {
+    assertThat(
+            words(
+                "const f = new Float64Array(300000); f[1] = 2; const b = new ArrayBuffer(2 << 20);"
+                    + " return message;"))
+        .startsWith("The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 2.0 MB at once,");
   }
 
   /** The garbage collections the JVM has made so far, all collectors. */
@@ -152,7 +165,8 @@ class GraalJsModifiedTest {
                 "const f = new Float64Array(2000000); f[1] = 2; message.payload = {n: f.length}; return message;",
                 null,
                 null,
-                JsTestLimits.GENEROUS_MILLIS)) {
+                JsTestLimits.GENEROUS_MILLIS,
+                JsFunctionMemoryTest.NO_BIG_ARRAYS_LIMIT)) {
           @Override
           public com.modcron.node.NodeMemory memory() {
             return memory;
