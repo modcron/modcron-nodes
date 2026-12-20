@@ -20,12 +20,34 @@ class JsBigArraysLimitTest {
 
   /** What the script gives on a node with this limit (null: the default): its words, or its payload. */
   static String run(String code, Integer limitMb) {
+    return run(code, limitMb, ROOMY, 0);
+  }
+
+  /** The same on a server with this much room and this working memory (0: not counted). */
+  static String run(String code, Integer limitMb, long room, long share) {
     long[] inUse = {0};
     var host =
         new TestHost<>(new JsFunction.Config(code, null, null, JsTestLimits.GENEROUS_MILLIS, limitMb)) {
           @Override
           public com.modcron.node.NodeMemory memory() {
-            return JsFunctionMemoryTest.only(ROOMY, inUse);
+            var only = JsFunctionMemoryTest.only(room, inUse);
+            return new com.modcron.node.NodeMemory() {
+              @Override
+              public com.modcron.node.MemoryLease reserve(long n) throws com.modcron.node.Overloaded {
+                return only.reserve(n);
+              }
+
+              @Override
+              public com.modcron.node.MemoryLease reserve(long n, java.time.Duration wait)
+                  throws com.modcron.node.Overloaded {
+                return only.reserve(n, wait);
+              }
+
+              @Override
+              public long share() {
+                return share;
+              }
+            };
           }
         };
     try {
@@ -65,6 +87,56 @@ class JsBigArraysLimitTest {
                 + " of 5.0 MB at once. This node's limit for big arrays and buffers is 8.0 MB, and 5.0"
                 + " MB of it is in use now: raise 'Big arrays and buffers (MB)' in the node if the"
                 + " script needs more.");
+  }
+
+  /**
+   * Past the server's working memory raising the limit does not help, as blocks are held until the
+   * script returns: the node's words say so and what the user can do instead.
+   */
+  @Test
+  void theNodesWordsSayRaisingDoesNotHelpPastTheServersWorkingMemory() {
+    assertThat(
+            run(
+                "const a = new Uint8Array(20 * 1048576); const b = new Uint8Array(20 * 1048576);"
+                    + " const c = new Uint8Array(30 * 1048576); return message;",
+                50,
+                ROOMY,
+                64L << 20))
+        .isEqualTo(
+            "words The script failed: RangeError: The script cannot make a typed array or ArrayBuffer"
+                + " of 30 MB at once. This node's limit for big arrays and buffers is 50 MB, and 40 MB"
+                + " of it is in use now. Raising 'Big arrays and buffers (MB)' does not help here: the"
+                + " server's working memory (64 MB) is the limit now. Big arrays and buffers are held"
+                + " until the script returns: make fewer or smaller ones in one message, or give the"
+                + " server more memory.");
+  }
+
+  /**
+   * Under the server's working memory, or for one block alone (given past it only when nothing else
+   * is held), the node's words still say to raise the limit.
+   */
+  @Test
+  void underTheServersWorkingMemoryTheWordsSayToRaiseTheLimit() {
+    assertThat(run("const a = new Uint8Array(9 * 1048576); return message;", JsFunction.BIG_ARRAYS_NEW_NODE_MB, ROOMY, 64L << 20))
+        .endsWith("8.0 MB: raise 'Big arrays and buffers (MB)' in the node if the script needs more.");
+    assertThat(run("const a = new Uint8Array(100 * 1048576); return message;", JsFunction.BIG_ARRAYS_NEW_NODE_MB, ROOMY, 64L << 20))
+        .endsWith("8.0 MB: raise 'Big arrays and buffers (MB)' in the node if the script needs more.");
+  }
+
+  /** When the server refuses, at any limit, the words say what the user can do. */
+  @Test
+  void theServersRefusalSaysWhatTheUserCanDo() {
+    assertThat(
+            run(
+                "const a = []; for (let i = 0; i < 4; i++) { a.push(new Uint8Array(30 * 1048576)); }"
+                    + " return message;",
+                256,
+                64L << 20,
+                64L << 20))
+        .contains("more than the server can give this script now. No room: the server's working memory is held. Big")
+        .endsWith(
+            " Big arrays and buffers are held until the script returns: make fewer or smaller ones"
+                + " in one message, or give the server more memory.");
   }
 
   @Test

@@ -93,9 +93,14 @@ public final class LargeBlocks {
             + ". This node's limit for big arrays and buffers is "
             + Sizes.words(limit)
             + (held > 0 ? ", and " + Sizes.words(held) + " of it is in use now" : "")
-            + ": raise '"
-            + JsFunction.BIG_ARRAYS_LABEL
-            + "' in the node if the script needs more.";
+            + (held > 0 && pastWorkingMemory(memory, held + block)
+                ? ". Raising '"
+                    + JsFunction.BIG_ARRAYS_LABEL
+                    + "' does not help here: the server's working memory ("
+                    + Sizes.words(memory.share())
+                    + ") is the limit now. "
+                    + WHAT_TO_DO
+                : ": raise '" + JsFunction.BIG_ARRAYS_LABEL + "' in the node if the script needs more.");
       }
     }
     try {
@@ -107,8 +112,31 @@ public final class LargeBlocks {
     try {
       return reserve(memory, block, copy);
     } catch (Overloaded e) {
-      return what + ", more than the server can give this script now. " + e.getMessage();
+      String words = e.getMessage();
+      return what
+          + ", more than the server can give this script now. "
+          + words
+          + (words.endsWith(".") ? " " : ". ")
+          + WHAT_TO_DO;
     }
+  }
+
+  /**
+   * What the script's user can do once the server's working memory, not the node's limit, is what
+   * refuses: blocks are held until the script returns, so raising the limit does not help past it.
+   */
+  static final String WHAT_TO_DO =
+      "Big arrays and buffers are held until the script returns: make fewer or smaller ones in one"
+          + " message, or give the server more memory.";
+
+  /**
+   * Whether holding this much at once would pass the server's working memory (0: not counted). With
+   * something already held the server cannot give it (a block past the working memory alone is given
+   * only when nothing else is held).
+   */
+  static boolean pastWorkingMemory(NodeMemory memory, long bytes) {
+    long share = memory.share();
+    return share > 0 && bytes > share;
   }
 
   private static Held reserve(NodeMemory memory, long block, long copy) throws Overloaded {
