@@ -333,7 +333,9 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
                 path,
                 (request, body, reply) -> handleStreaming(host, request, body, reply),
                 check)
-            : http.listen(m, path, (request, reply) -> handle(host, request, reply), null, check);
+            // a whole body is parsed as HTTP In parses it: the same need, told before it is read
+            : http.listen(
+                m, path, (request, reply) -> handle(host, request, reply), HttpIn::bodyNeed, check);
   }
 
   @Override
@@ -349,12 +351,17 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     CallerKeys.Outcome in = admit(host, request, reply);
     if (!in.lets()) return;
     Message message;
-    try {
-      var payload = (tools.jackson.databind.node.ObjectNode) HttpIn.describe(request);
+    String text = request.bodyText();
+    // a JSON body is parsed as HTTP In parses it, with the same reserve while the message is made
+    try (com.modcron.node.MemoryLease parse = HttpIn.parseLease(host, request, text)) {
+      var payload = (tools.jackson.databind.node.ObjectNode) HttpIn.describe(request, text);
       CallerKeys.onMessage(payload, config.keys(), in.caller());
       message = host.newMessage(payload);
     } catch (Json.TooDeepException e) {
       reply.send(HttpReply.text(400, "The body is " + Json.TOO_DEEP_TEXT + "."));
+      return;
+    } catch (com.modcron.node.Overloaded e) {
+      reply.send(busy.answer(host.log(), e)); // no room to read the body now: try again later
       return;
     }
     try {

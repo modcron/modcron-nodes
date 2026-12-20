@@ -318,19 +318,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     // under 64 KB, nor for one that is not parsed (a text kept as it is). The lease ends once the
     // message is made; from there until an inbox takes it the tree is not counted (a short step:
     // straight to the emit)
-    long parsed =
-        text.length() < PARSE_RESERVE_FROM || !parsesAsJson(request, text)
-            ? 0
-            : MemoryEstimate.jsonText(text.length());
-    // a body sent without a Content-Length could not be told before it was read: its memory is
-    // asked for without waiting, so it never holds the listener's room while it waits
-    // a small body takes no lease at all: the commonest path pays nothing for the rule
-    try (MemoryLease parse =
-        parsed == 0
-            ? null
-            : request.header("Content-Length") == null
-                ? WorkWait.now(host.memory(), parsed, CHUNKED_HINT)
-                : WorkWait.reserve(host.memory(), parsed, PARSE_HINT)) {
+    try (MemoryLease parse = parseLease(host, request, text)) {
       JsonNode payload = describe(request, text);
       CallerKeys.onMessage((ObjectNode) payload, keys, caller);
       message = host.newMessage(payload);
@@ -487,6 +475,27 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
   static final long PARSE_RESERVE_FROM = 64 * 1024;
 
   private static final String PARSE_HINT = "A smaller request body asks for less.";
+
+  /**
+   * The working memory a request body's parse takes while the message is made from it (also HTTP
+   * Stream In's, for a whole body): nothing for a body under {@link #PARSE_RESERVE_FROM} or one
+   * that is not parsed; a body sent without a Content-Length could not be told before it was
+   * read, so its memory is asked for without waiting (it never holds the listener's room while it
+   * waits).
+   */
+  static MemoryLease parseLease(TriggerHost<?> host, HttpRequest request, String text)
+      throws Overloaded {
+    long parsed =
+        text.length() < PARSE_RESERVE_FROM || !parsesAsJson(request, text)
+            ? 0
+            : MemoryEstimate.jsonText(text.length());
+    if (parsed == 0) {
+      return null; // the commonest path pays nothing for the rule
+    }
+    return request.header("Content-Length") == null
+        ? WorkWait.now(host.memory(), parsed, CHUNKED_HINT)
+        : WorkWait.reserve(host.memory(), parsed, PARSE_HINT);
+  }
 
   /** The payload of the message for one request. */
   static JsonNode describe(HttpRequest request) {
