@@ -50,13 +50,13 @@ Third-party software bundled in the plugin jar (shaded in; each is under its own
     Copyright (c) 2009, 2018 IBM Corp. and others.
     Dual-licensed under the Eclipse Public License 2.0 and the
     Eclipse Distribution License 1.0 (BSD-3-Clause style); this jar uses it under the EDL-1.0, and the EPL-2.0 text
-    is included too. Texts from Paho's repository at tag v1.2.5 (edl-v10, epl-v20): LICENSES/EDL-1.0.txt and LICENSES/EPL-2.0.txt; the jar also holds Paho's own about.html. Three of its classes are modified copies (see below): the jar holds those in place of Paho's own, and the rest of Paho unmodified.
+    is included too. Texts from Paho's repository at tag v1.2.5 (edl-v10, epl-v20): LICENSES/EDL-1.0.txt and LICENSES/EPL-2.0.txt; the jar also holds Paho's own about.html. Six of its classes are modified copies (see below): the jar holds those in place of Paho's own, and the rest of Paho unmodified.
     Source: https://github.com/eclipse-paho/paho.mqtt.java (tag v1.2.5).
 
 Third-party code included in this repository's source
 -----------------------------------------------------
 
-Eclipse Paho MQTT client 1.2.5 (above): three files modified by Modcron, still under Paho's
+Eclipse Paho MQTT client 1.2.5 (above): six files modified by Modcron, still under Paho's
 EPL-2.0 / EDL-1.0 (not this repository's licence); each file says what changed and when:
   - src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
     original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
@@ -64,7 +64,18 @@ EPL-2.0 / EDL-1.0 (not this repository's licence); each file says what changed a
     original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsSender.java
   - src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
     original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
+  - src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttInputStream.java
+    original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttInputStream.java
+  - src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttPublish.java
+    original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttPublish.java
+  - src/main/java/org/eclipse/paho/client/mqttv3/MqttMessage.java
+    original: https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/MqttMessage.java
   The change: start() no longer waits for ever when the thread it started has already ended
   (upstream issue https://github.com/eclipse-paho/paho.mqtt.java/issues/850). And in
   CommsReceiver.java: the socket stream is read through the client's read gate, if it has one
   (this plugin's MqttReadGate), so a packet's body is read only once the server has room for it.
+  And in MqttInputStream.java, MqttPublish.java and MqttMessage.java: a received PUBLISH is read
+  in parts, its payload straight into an array of its own that the message takes without a copy,
+  so a received message is held once (not as the packet, a copy of its body and a copy of the
+  payload), and no packet array is kept once decoded.
+  The whole change against the tag, and what each file changes: third-party/paho-patched/.

@@ -2,10 +2,14 @@
 package com.modcron.nodes.standard;
 
 import com.modcron.node.ConnectionLease;
+import com.modcron.node.MemoryLease;
+import com.modcron.node.NodeMemory;
+import com.modcron.node.Overloaded;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -81,8 +85,18 @@ public final class MqttReadGate {
   private final Supplier<ConnectionLease> share;
 
   /** The held room a packet read and not yet handed to the nodes took. */
-  private record Room(ConnectionLease share, long shareBytes) {
+  private record Room(ConnectionLease share, long shareBytes, MemoryLease work) {
+    Room(ConnectionLease share, long shareBytes) {
+      this(share, shareBytes, null);
+    }
+
     void close() {
+      if (work != null) {
+        work.close();
+      }
+      if (share == null) {
+        return;
+      }
       try {
         share.give(shareBytes);
       } catch (RuntimeException e) {
@@ -121,7 +135,44 @@ public final class MqttReadGate {
    *     message holds until it is taken (null, or a null place: not counted)
    */
   MqttReadGate(Supplier<ConnectionLease> share) {
+    this(share, () -> null, length -> 0);
+  }
+
+  /** The working memory of a node on the connection, for a QoS 0 message; null: not counted. */
+  private final Supplier<NodeMemory> memory;
+
+  /** What a QoS 0 message of a length needs while it is read and the nodes build from it. */
+  private final java.util.function.LongUnaryOperator need;
+
+  /**
+   * @param memory the working memory a QoS 0 message is reserved from before its body is read
+   * @param need the bytes a QoS 0 message of a length needs, read and built on by the nodes it is
+   *     for (0: nothing reserved)
+   */
+  MqttReadGate(
+      Supplier<ConnectionLease> share,
+      Supplier<NodeMemory> memory,
+      java.util.function.LongUnaryOperator need) {
+    this(share, memory, need, () -> Duration.ZERO);
+  }
+
+  /** How long a QoS 0 message waits for working memory that other nodes hold. */
+  private final Supplier<Duration> wait;
+
+  /**
+   * @param wait how long a QoS 0 message may wait, before its body is read, for working memory
+   *     other nodes hold (two large messages arriving together: one is read, the other waits until
+   *     the first has been handed over)
+   */
+  MqttReadGate(
+      Supplier<ConnectionLease> share,
+      Supplier<NodeMemory> memory,
+      java.util.function.LongUnaryOperator need,
+      Supplier<Duration> wait) {
     this.share = share;
+    this.memory = memory;
+    this.need = need;
+    this.wait = wait;
   }
 
   /**
@@ -159,6 +210,17 @@ public final class MqttReadGate {
    * The held room this message brought (a QoS 1/2 message's, taken before it was read), now the
    * caller's to give back; null if it brought none.
    */
+  /**
+   * The working memory reserved for this (QoS 0) message before its body was read, still held until
+   * {@link #handedOver}; null if none. For the one node it is for to build within.
+   */
+  MemoryLease workLease(Object message) {
+    synchronized (held) {
+      Room r = held.get(message);
+      return r == null ? null : r.work();
+    }
+  }
+
   HeldRoom heldRoom(Object message) {
     synchronized (held) {
       Room r = held.remove(message);
@@ -208,7 +270,7 @@ public final class MqttReadGate {
    * @param held whether it is a QoS 1/2 message (held until the flow takes it)
    * @return null if it may be read; else the reason it may not, without the topic
    */
-  private Refusal admit(long remaining, boolean held) {
+  private Refusal admit(long remaining, boolean held) throws java.io.InterruptedIOException {
     Room old = reading;
     reading = null;
     if (old != null) {
@@ -218,7 +280,35 @@ public final class MqttReadGate {
       return null;
     }
     if (!held) {
-      return null; // a QoS 0 message is held by no one once the nodes have it: read as before
+      // held by no one once the nodes have it: working memory while it is read and built on
+      NodeMemory m = memory == null ? null : memory.get();
+      long bytes = need == null ? 0 : need.applyAsLong(remaining);
+      if (m == null || bytes <= 0) {
+        return null;
+      }
+      long began = System.nanoTime();
+      try {
+        Duration w = wait.get();
+        reading =
+            new Room(null, 0, w == null || w.isZero() ? m.reserve(bytes) : m.reserve(bytes, w));
+        return null;
+      } catch (Overloaded e) {
+        long waited = Duration.ofNanos(System.nanoTime() - began).toSeconds();
+        return new Refusal(
+            "this server has no working memory for it now ("
+                + Sizes.words(bytes)
+                + " while it is read and the node builds its message): "
+                + e.fact()
+                + (waited >= 1
+                    ? " It waited " + waited + (waited == 1 ? " second" : " seconds") + " for room."
+                    : ""));
+      } catch (com.modcron.node.WaitCancelled e) {
+        // the node was stopped or reset while the message waited: the connection ends with it
+        throw new java.io.InterruptedIOException(
+            "the node stopped while a message waited for working memory");
+      } catch (RuntimeException e) {
+        return null; // a host that cannot count: read as before
+      }
     }
     ConnectionLease place = share == null ? null : share.get();
     if (place == null) {

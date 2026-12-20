@@ -263,13 +263,16 @@
                   <excludes><exclude>META-INF/LICENSE</exclude></excludes>
                 </filter>
                 <!-- Our patched copies of these Paho classes (src/main/java/org/eclipse/paho/...,
-                     Paho issue #850) are the only ones in the jar. -->
+                     Paho issue #850, and a received message read once) are the only ones in the jar. -->
                 <filter>
                   <artifact>org.eclipse.paho:org.eclipse.paho.client.mqttv3</artifact>
                   <excludes>
                     <exclude>org/eclipse/paho/client/mqttv3/internal/CommsReceiver*.class</exclude>
                     <exclude>org/eclipse/paho/client/mqttv3/internal/CommsSender*.class</exclude>
                     <exclude>org/eclipse/paho/client/mqttv3/internal/CommsCallback*.class</exclude>
+                    <exclude>org/eclipse/paho/client/mqttv3/internal/wire/MqttInputStream*.class</exclude>
+                    <exclude>org/eclipse/paho/client/mqttv3/internal/wire/MqttPublish*.class</exclude>
+                    <exclude>org/eclipse/paho/client/mqttv3/MqttMessage*.class</exclude>
                   </excludes>
                 </filter>
                 <filter>

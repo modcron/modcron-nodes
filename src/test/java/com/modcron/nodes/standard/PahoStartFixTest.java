@@ -41,7 +41,10 @@ class PahoStartFixTest {
           "CommsSender", "e79b5aab224f711bc987ef337202774487ce2f7ed9365584832376535f3b86da",
           "CommsSender$State", "2f6aa740cbcf1d0a1a874f6f572e79e3b04445c9a25e0f5008d2b8be17ba5705",
           "CommsCallback", "173ea176588f63afe16716c83e32c96f4ec28ba68486d40c68e15816ca3528ef",
-          "CommsCallback$State", "6c9752f4e8e66d931631369d9c3fee8fbf662f0e4791b60c307bde6aca04bcb4");
+          "CommsCallback$State", "6c9752f4e8e66d931631369d9c3fee8fbf662f0e4791b60c307bde6aca04bcb4",
+          "wire/MqttInputStream", "f2b3046908e0e94f675bd18c230bf0ffd2db851ca1e22f363d1abbcdc0ed620e",
+          "wire/MqttPublish", "09a5e27b26dc58b6286974cb3d4824428243ff532d57d134ada022dd8ca36ae6",
+          "../MqttMessage", "26f16d0c5b47dbf99cc9d2d975613f7fc17a9e19c06effb5b44a805d9e288743");
 
   /** A broker that accepts every connection and closes it at once. */
   static final class Dropping implements AutoCloseable {
@@ -106,10 +109,12 @@ class PahoStartFixTest {
   void theCopiesStillMatchThePahoReleaseTheyWereTakenFrom() throws Exception {
     Path paho = Path.of(MqttAsyncClient.class.getProtectionDomain().getCodeSource().getLocation().toURI());
     String why =
-        "Paho changed under our patched copies of CommsReceiver, CommsSender and CommsCallback"
-            + " (src/main/java/org/eclipse/paho/client/mqttv3/internal). Take the three files again"
-            + " from the new release's sources and apply the start() fix (Paho issue #850) again, or"
-            + " delete them if the release fixes it; then update PAHO_VERSION and ORIGINALS here."
+        "Paho changed under our patched copies of CommsReceiver, CommsSender, CommsCallback,"
+            + " wire/MqttInputStream, wire/MqttPublish and MqttMessage"
+            + " (src/main/java/org/eclipse/paho/client/mqttv3). Take the files again from the new"
+            + " release's sources and apply their changes again (each file's header says what"
+            + " changed), or delete those the release makes needless; then update PAHO_VERSION and"
+            + " ORIGINALS here."
             + " Check too that the private fields PahoTeardown and MqttShared.pahoInbound read"
             + " through reflection are still there under the same names.";
     try (JarFile jar = new JarFile(paho.toFile())) {
@@ -117,7 +122,11 @@ class PahoStartFixTest {
           .as(why)
           .isEqualTo(PAHO_VERSION);
       for (var e : ORIGINALS.entrySet()) {
-        var entry = jar.getJarEntry("org/eclipse/paho/client/mqttv3/internal/" + e.getKey() + ".class");
+        String name =
+            e.getKey().startsWith("../")
+                ? "org/eclipse/paho/client/mqttv3/" + e.getKey().substring(3)
+                : "org/eclipse/paho/client/mqttv3/internal/" + e.getKey();
+        var entry = jar.getJarEntry(name + ".class");
         assertThat(entry).as(why + " (" + e.getKey() + " is gone)").isNotNull();
         try (InputStream in = jar.getInputStream(entry)) {
           String sha =

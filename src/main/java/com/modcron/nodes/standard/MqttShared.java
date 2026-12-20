@@ -121,7 +121,26 @@ final class MqttShared {
       boolean keepWhileAway) {}
 
   /** One incoming message, as the broker sent it. */
-  record Incoming(String topic, byte[] payload, int qos, boolean retained, boolean duplicate) {}
+  record Incoming(
+      String topic,
+      byte[] payload,
+      int qos,
+      boolean retained,
+      boolean duplicate,
+      com.modcron.node.MemoryLease work) {
+    Incoming(String topic, byte[] payload, int qos, boolean retained, boolean duplicate) {
+      this(topic, payload, qos, retained, duplicate, null);
+    }
+
+    /**
+     * The working memory reserved for this message before its body was read, which the one node it
+     * is for builds within (a QoS 0 message for a single node); null otherwise.
+     */
+    @Override
+    public com.modcron.node.MemoryLease work() {
+      return work;
+    }
+  }
 
   /** What a node did with a message it was handed. */
   enum Delivery {
@@ -367,6 +386,22 @@ final class MqttShared {
 
     /** A topic filter's place: {@link #filterNeed}. */
     ConnectionLease filter(String filter);
+
+    /**
+     * The node's working memory, from which a QoS 0 message is reserved before its body is read
+     * ({@link MqttReadGate}). Null: not counted.
+     */
+    default com.modcron.node.NodeMemory memory() {
+      return null;
+    }
+
+    /**
+     * The working memory a QoS 0 message of this length needs while it is read and this node
+     * builds its message from it. 0: nothing reserved.
+     */
+    default long qos0Need(long length) {
+      return 0;
+    }
   }
 
   /**
@@ -580,6 +615,34 @@ final class MqttShared {
   }
 
   /** A node's hold on a shared connection. */
+  /**
+   * The working memory a message's one node builds within: a QoS 0 message for one node builds
+   * within what was reserved for its read (and may attach the payload from it without a copy);
+   * several nodes share the message, so none does, and QoS 1/2 hold connections room instead.
+   */
+  static com.modcron.node.MemoryLease workFor(
+      MqttReadGate g, Object message, int qos, int targets) {
+    return qos == 0 && targets == 1 && g != null ? g.workLease(message) : null;
+  }
+
+  /**
+   * How long a QoS 0 message waits for working memory other nodes hold, before its body is read:
+   * the client's reading thread waits, so at most half the keepalive (pings are still answered
+   * in time), and never longer than any node's wait for working memory.
+   */
+  static java.time.Duration qos0Wait() {
+    return qos0Wait(keepAliveSeconds);
+  }
+
+  /** The same for a keepalive of these seconds; 0 (no pings): a node's wait for working memory. */
+  static java.time.Duration qos0Wait(int keepAlive) {
+    if (keepAlive <= 0) {
+      return WorkWait.asked;
+    }
+    java.time.Duration half = java.time.Duration.ofSeconds(keepAlive).dividedBy(2);
+    return half.compareTo(WorkWait.asked) < 0 ? half : WorkWait.asked;
+  }
+
   static final class Link implements AutoCloseable {
     private final Connection connection;
     final long giveUpMillis;
@@ -1126,7 +1189,10 @@ final class MqttShared {
                 () -> {
                   List<ConnectionLease> l = lease;
                   return l == null || l.isEmpty() ? null : l.get(0);
-                });
+                },
+                this::readMemory,
+                this::qos0Need,
+                MqttShared::qos0Wait);
         MqttReadGate.register(client, gate);
         checkPahoInbound(client);
         deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverAll);
@@ -1497,6 +1563,41 @@ final class MqttShared {
       return n != null;
     }
 
+    /** The working memory of the first node on this connection that gives one, or null. */
+    private com.modcron.node.NodeMemory readMemory() {
+      for (Link l : links) {
+        if (l.leases != null && !l.gone) {
+          try {
+            com.modcron.node.NodeMemory m = l.leases.memory();
+            if (m != null) {
+              return m;
+            }
+          } catch (RuntimeException e) {
+            // a stale host: the next link's
+          }
+        }
+      }
+      return null;
+    }
+
+    /**
+     * What a QoS 0 message of this length needs: the most any node on this connection needs (they
+     * build their messages from it one after the other).
+     */
+    private long qos0Need(long length) {
+      long most = 0;
+      for (Link l : links) {
+        if (l.leases != null && !l.gone) {
+          try {
+            most = Math.max(most, l.leases.qos0Need(length));
+          } catch (RuntimeException e) {
+            // a stale host: the others'
+          }
+        }
+      }
+      return most;
+    }
+
     @Override
     public void connectionLost(Throwable cause) {
       synchronized (stateLock) {
@@ -1573,13 +1674,6 @@ final class MqttShared {
 
     private void arrived(String topic, MqttMessage message) {
       notReadSaid = null; // a message got through: the next one not read is a new episode
-      Incoming in =
-          new Incoming(
-              topic,
-              message.getPayload(),
-              message.getQos(),
-              message.isRetained(),
-              message.isDuplicate());
       List<Target> targets = new java.util.ArrayList<>();
       for (Link l : links) {
         for (Sub s : l.subs) {
@@ -1588,6 +1682,15 @@ final class MqttShared {
           }
         }
       }
+      com.modcron.node.MemoryLease work = workFor(gate, message, message.getQos(), targets.size());
+      Incoming in =
+          new Incoming(
+              topic,
+              message.getPayload(),
+              message.getQos(),
+              message.isRetained(),
+              message.isDuplicate(),
+              work);
       // Paho's callback thread never waits here : it also reads PINGRESPs'
       // turn and completes MQTT Out's tokens, so a wait for the flow cost the connection.
       if (message.getQos() == 0) {

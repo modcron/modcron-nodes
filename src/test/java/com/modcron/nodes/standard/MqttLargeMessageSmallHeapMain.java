@@ -79,6 +79,9 @@ public final class MqttLargeMessageSmallHeapMain {
     final java.util.Map<Socket, String> clientIds = new java.util.concurrent.ConcurrentHashMap<>();
     volatile String pendingTopic;
 
+    /** What the message's body is: text (printable ASCII), binary (not UTF-8), or json (one object, one long string). */
+    volatile String kind = "text";
+
     /** A kept message is sent again before the CONNACK, while the client is still connecting. */
     volatile boolean early;
     final AtomicInteger resends = new AtomicInteger();
@@ -190,7 +193,9 @@ public final class MqttLargeMessageSmallHeapMain {
       long remaining = variable + size;
       byte[] piece = new byte[64 * 1024];
       byte[] pattern = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
-      for (int i = 0; i < piece.length; i++) piece[i] = pattern[i % pattern.length];
+      for (int i = 0; i < piece.length; i++) {
+        piece[i] = "binary".equals(kind) ? (byte) (i & 255) : pattern[i % pattern.length];
+      }
       long written = 0;
       try {
         OutputStream out = s.getOutputStream();
@@ -209,10 +214,22 @@ public final class MqttLargeMessageSmallHeapMain {
             out.write(0);
             out.write(1);
           }
-          while (written < size) {
-            int n = (int) Math.min(piece.length, size - written);
+          byte[] open = "{\"d\":\"".getBytes(StandardCharsets.US_ASCII);
+          byte[] close = "\"}".getBytes(StandardCharsets.US_ASCII);
+          boolean json = "json".equals(kind);
+          if (json) {
+            out.write(open);
+            written += open.length;
+          }
+          long body = json ? size - close.length : size;
+          while (written < body) {
+            int n = (int) Math.min(piece.length, body - written);
             out.write(piece, 0, n);
             written += n;
+          }
+          if (json) {
+            out.write(close);
+            written += close.length;
           }
           out.flush();
         }
@@ -237,6 +254,8 @@ public final class MqttLargeMessageSmallHeapMain {
     boolean kept = args.length > 3 && args[3].startsWith("kept");
     // then a small message that is taken, then the large one once more: a new episode
     boolean again = args.length > 3 && args[3].equals("again");
+    // alloc:<payloadAs>:<kind>: what the MQTT client's threads allocate for one message, in lengths
+    String[] alloc = args.length > 3 && args[3].startsWith("alloc:") ? args[3].split(":") : null;
     com.modcron.testing.ServerJvm.requireImageCollector(); // what is proven holds on the image
     try (StandInBroker broker = new StandInBroker()) {
       broker.early = args.length > 3 && args[3].equals("kept-early");
@@ -269,7 +288,9 @@ public final class MqttLargeMessageSmallHeapMain {
                   null,
                   "in" + i,
                   "mqtt-in",
-                  JSON.readTree("{\"broker\":\"b" + i + "\",\"topic\":\"plant/large\",\"qos\":" + qos + "}"),
+                  JSON.readTree(
+                      "{\"broker\":\"b" + i + "\",\"topic\":\"plant/large\",\"qos\":" + qos
+                          + (alloc != null ? ",\"payloadAs\":\"" + alloc[1] + "\"" : "") + "}"),
                   null,
                   null));
           wires.add(new Connection("c" + i, new Connection.From("in" + i, "out"), new Connection.To("count")));
@@ -279,6 +300,8 @@ public final class MqttLargeMessageSmallHeapMain {
         await(() -> broker.subscribers.size() == nodes, Duration.ofSeconds(30));
         int connectsBefore = broker.connects.get();
 
+        if (alloc != null) broker.kind = alloc[2];
+        java.util.Map<Long, Long> allocBefore = alloc != null ? allocated() : null;
         broker.publishToAll("plant/large", size, qos, kept);
         // what the nodes say, or what the flow took, within a while
         long end = System.nanoTime() + Duration.ofSeconds(20).toNanos();
@@ -321,6 +344,20 @@ public final class MqttLargeMessageSmallHeapMain {
           }
           Thread.sleep(500);
         }
+        if (allocBefore != null) {
+          Thread.sleep(500);
+          java.util.Map<Long, Long> after = allocated();
+          double rec = 0;
+          double call = 0;
+          for (var t : Thread.getAllStackTraces().keySet()) {
+            Long a = after.get(t.threadId());
+            if (a == null) continue;
+            long d = a - allocBefore.getOrDefault(t.threadId(), 0L);
+            if (t.getName().startsWith("MQTT Rec")) rec += d;
+            if (t.getName().startsWith("MQTT Call")) call += d;
+          }
+          System.out.printf(java.util.Locale.ROOT, "ALLOC rec=%.2f call=%.2f%n", rec / size, call / size);
+        }
         System.out.println(
             "OUTCOME taken="
                 + Count.TAKEN.get()
@@ -351,6 +388,17 @@ public final class MqttLargeMessageSmallHeapMain {
       }
     }
     System.out.println("SURVIVED");
+  }
+
+  /** The bytes each live thread has allocated so far, by thread id. */
+  static java.util.Map<Long, Long> allocated() {
+    var mx = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+    java.util.Map<Long, Long> out = new java.util.HashMap<>();
+    for (var t : Thread.getAllStackTraces().keySet()) {
+      long a = mx.getThreadAllocatedBytes(t.threadId());
+      if (a >= 0) out.put(t.threadId(), a);
+    }
+    return out;
   }
 
   static void await(java.util.function.BooleanSupplier condition, Duration within)

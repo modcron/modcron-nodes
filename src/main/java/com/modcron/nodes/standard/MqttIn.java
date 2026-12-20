@@ -84,11 +84,15 @@ import tools.jackson.databind.node.ObjectNode;
         Some brokers send more (EMQX lets 32 wait by default); to avoid such drops, set the \
         broker's in-flight (or receive) window for this client to 10 or less.
 
-        A QoS 1 or 2 message is read only when this server can hold it until the flow takes \
-        it: when its connections memory (the setting modcron.connections.memory) has room for \
-        it, as before. One it cannot hold is not read: the node closes the connection to the \
-        broker before the message's body arrives, says its size, its topic and why in the node \
-        log and alarm, and connects again. The message is not acknowledged.
+        A message is read only when this server can hold it. A QoS 1 or 2 message needs room \
+        in the server's connections memory (the setting modcron.connections.memory) until the \
+        flow takes it, as before. A QoS 0 message needs working memory while it is read and \
+        the node builds its message from it: about twice its size. While other nodes hold that \
+        memory, it waits for it up to 15 seconds, and the messages that follow it on this \
+        connection wait with it. A message the server cannot hold is not read: the node closes \
+        the connection to the broker before the message's body arrives, says its size, its \
+        topic and why in the node log and alarm, and connects again. The message is not \
+        acknowledged (a QoS 0 message never is).
 
         With a clean session the broker does not send it again. With 'Keep messages while \
         away' at QoS 1 or 2 it sends it again at every connection, and the messages that \
@@ -505,6 +509,16 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               public com.modcron.node.ConnectionLease filter(String filter) {
                 return host.connections().open(MqttShared.filterNeed(settings, filter));
               }
+
+              @Override
+              public com.modcron.node.NodeMemory memory() {
+                return host.memory();
+              }
+
+              @Override
+              public long qos0Need(long length) {
+                return readNeed(c.payloadAs(), length);
+              }
             },
             MqttShared.tlsFactory(host, settings));
     link.receive(c.topic(), qos, incoming -> receive(host, c.payloadAs(), incoming));
@@ -717,6 +731,33 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     return text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
   }
 
+  /**
+   * The working memory a message of this length needs at its peak, from its first byte read until
+   * this node has built its message from it: the payload, and what is built from it in this mode.
+   * MEASURED per mode (flight recordings at 128, 256 and 512 MB): see PEAK_*.
+   */
+  static long readNeed(String payloadAs, long length) {
+    String mode = payloadAs == null || payloadAs.isBlank() ? "auto" : payloadAs;
+    double peak =
+        switch (mode) {
+          case "binary" -> PEAK_BINARY;
+          case "text" -> PEAK_TEXT;
+          case "json" -> PEAK_JSON;
+          default -> PEAK_AUTO;
+        };
+    return (long) Math.ceil(peak * length);
+  }
+
+  // The peak held per byte of payload until the message is built, by mode, measured with flight
+  // recordings (every large allocation, with its stack): the payload as read, plus the String (text,
+  // auto, json) or the attachment's copy (binary, when several nodes share the message; one node
+  // attaches it from the reservation without a copy). The tree a JSON parse builds is not counted
+  // here (as before): counting it as it is built is a change of its own.
+  static final double PEAK_BINARY = 2.0;
+  static final double PEAK_TEXT = 2.0;
+  static final double PEAK_JSON = 2.0;
+  static final double PEAK_AUTO = 2.0;
+
   static Message build(TriggerHost<Config> host, MqttShared.Incoming in, String payloadAs) {
     String mode = payloadAs == null || payloadAs.isBlank() ? "auto" : payloadAs;
     ObjectNode payload = JSON.createObjectNode();
@@ -760,23 +801,69 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     Message m = host.newMessage(payload);
     if (text == null) {
       payload.put("size", in.payload().length);
-      m = m.withAttachment("payload", "application/octet-stream", in.payload());
+      com.modcron.node.MemoryLease work = in.work();
+      m =
+          work != null
+              // the payload array becomes the attachment without a copy, leaving the reservation
+              ? m.withAttachment(work.attachment("payload", "application/octet-stream", in.payload()))
+              : m.withAttachment("payload", "application/octet-stream", in.payload());
     }
     return m;
   }
 
-  /** The bytes as text, or null if they are not valid UTF-8. */
+
+  /**
+   * The bytes as text, or null if they are not valid UTF-8. Checked first without a copy, then
+   * made into one String (one copy, held compactly when it is all Latin-1).
+   */
   static String utf8(byte[] bytes) {
-    try {
-      return StandardCharsets.UTF_8
-          .newDecoder()
-          .onMalformedInput(CodingErrorAction.REPORT)
-          .onUnmappableCharacter(CodingErrorAction.REPORT)
-          .decode(ByteBuffer.wrap(bytes))
-          .toString();
-    } catch (CharacterCodingException e) {
+    if (!validUtf8(bytes)) {
       return null;
     }
+    return new String(bytes, StandardCharsets.UTF_8);
+  }
+
+  /** Whether the bytes are well-formed UTF-8: no overlong form, no surrogate, at most U+10FFFF. */
+  static boolean validUtf8(byte[] b) {
+    int i = 0;
+    int n = b.length;
+    while (i < n) {
+      int c = b[i] & 0xFF;
+      if (c < 0x80) {
+        i++;
+        continue;
+      }
+      int more;
+      int least;
+      if (c >= 0xC2 && c <= 0xDF) {
+        more = 1;
+        least = 0x80;
+      } else if (c >= 0xE0 && c <= 0xEF) {
+        more = 2;
+        least = 0x800;
+      } else if (c >= 0xF0 && c <= 0xF4) {
+        more = 3;
+        least = 0x10000;
+      } else {
+        return false;
+      }
+      if (i + more >= n) {
+        return false;
+      }
+      int cp = c & (0x3F >> more);
+      for (int k = 1; k <= more; k++) {
+        int cc = b[i + k] & 0xFF;
+        if ((cc & 0xC0) != 0x80) {
+          return false;
+        }
+        cp = (cp << 6) | (cc & 0x3F);
+      }
+      if (cp < least || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+        return false;
+      }
+      i += more + 1;
+    }
+    return true;
   }
 
   /**

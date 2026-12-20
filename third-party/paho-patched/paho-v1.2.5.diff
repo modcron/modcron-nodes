@@ -1,0 +1,401 @@
+--- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
++++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
+@@ -12,6 +12,17 @@
+  *
+  * Contributors:
+  *    Dave Locke - initial API and implementation and/or initial documentation
++ *
++ * Modified by Modcron on 2026-12-06 (still under EPL-2.0 / EDL-1.0 as above). Original:
++ * https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
++ * Change: start() no longer waits for ever when the thread it started has already run and ended
++ * (a field `ended`, set when run() ends, also ends start()'s wait); Paho issue #850:
++ * https://github.com/eclipse-paho/paho.mqtt.java/issues/850
++ *
++ * Modified by Modcron (still under EPL-2.0 / EDL-1.0 as above).
++ * Change: the socket stream is read through the client's read gate, if it has one
++ * (com.modcron.nodes.standard.MqttReadGate): a packet's body is read only once the server has room
++ * for it, and the gate is told each packet that was decoded.
+  */
+ package org.eclipse.paho.client.mqttv3.internal;
+ 
+@@ -45,15 +56,21 @@
+ 	private final Object lifecycle = new Object();
+ 	private String threadName;
+ 	private Future<?> receiverFuture;
++	// Modcron: set when the thread started by start() has ended; start() then stops waiting (Paho issue #850).
++	private volatile boolean ended = false;
++
+ 	
+ 	private ClientState clientState = null;
+ 	private ClientComms clientComms = null;
+ 	private MqttInputStream in;
+ 	private CommsTokenStore tokenStore = null;
+ 	private Thread recThread	= null;
++	// Modcron: room for each packet before its body is read; null reads as the original Paho does.
++	private final com.modcron.nodes.standard.MqttReadGate gate;
+ 
+ 	public CommsReceiver(ClientComms clientComms, ClientState clientState,CommsTokenStore tokenStore, InputStream in) {
+-		this.in = new MqttInputStream(clientState, in);
++		this.gate = com.modcron.nodes.standard.MqttReadGate.of(clientComms.getClient());
++		this.in = new MqttInputStream(clientState, gate == null ? in : gate.watch(in));
+ 		this.clientComms = clientComms;
+ 		this.clientState = clientState;
+ 		this.tokenStore = tokenStore;
+@@ -72,6 +89,7 @@
+ 		log.fine(CLASS_NAME,methodName, "855");
+ 		synchronized (lifecycle) {
+ 			if (current_state == State.STOPPED && target_state == State.STOPPED) {
++				ended = false;
+ 				target_state = State.RUNNING;
+ 				if (executorService == null) {
+ 					new Thread(this).start();
+@@ -80,7 +98,7 @@
+ 				}
+ 			}
+ 		}
+-		while (!isRunning()) {
++		while (!isRunning() && !ended && !(receiverFuture != null && receiverFuture.isDone())) {
+ 			try { Thread.sleep(100); } catch (Exception e) { }
+ 		}
+ 	}
+@@ -135,6 +153,10 @@
+ 						}
+ 					}
+ 					MqttWireMessage message = in.readMqttWireMessage();
++					if (gate != null && message != null) {
++						gate.decoded(message instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish
++								? ((org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish) message).getMessage() : null);
++					}
+ 					synchronized (lifecycle) {
+ 						current_state = State.RUNNING;
+ 					}
+@@ -210,6 +232,7 @@
+ 		} finally {
+ 			synchronized (lifecycle) {
+ 				current_state = State.STOPPED;
++				ended = true;
+ 			}
+ 		} // end try
+ 
+--- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsSender.java
++++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsSender.java
+@@ -12,6 +12,12 @@
+  *
+  * Contributors:
+  *    Dave Locke - initial API and implementation and/or initial documentation
++ *
++ * Modified by Modcron on 2026-12-06 (still under EPL-2.0 / EDL-1.0 as above). Original:
++ * https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsSender.java
++ * Change: start() no longer waits for ever when the thread it started has already run and ended
++ * (a field `ended`, set when run() ends, also ends start()'s wait); Paho issue #850:
++ * https://github.com/eclipse-paho/paho.mqtt.java/issues/850
+  */
+ package org.eclipse.paho.client.mqttv3.internal;
+ 
+@@ -43,6 +49,9 @@
+ 	private Thread 	sendThread		= null;
+ 	private String threadName;
+ 	private Future<?> senderFuture;
++	// Modcron: set when the thread started by start() has ended; start() then stops waiting (Paho issue #850).
++	private volatile boolean ended = false;
++
+ 	
+ 	private ClientState clientState = null;
+ 	private MqttOutputStream out;
+@@ -67,6 +76,7 @@
+ 		this.threadName = threadName;
+ 		synchronized (lifecycle) {
+ 			if (current_state == State.STOPPED && target_state == State.STOPPED) {
++				ended = false;
+ 				target_state = State.RUNNING;
+ 				if (executorService == null) {
+ 					new Thread(this).start();
+@@ -75,7 +85,7 @@
+ 				}
+ 			}
+ 		}
+-		while (!isRunning()) {
++		while (!isRunning() && !ended && !(senderFuture != null && senderFuture.isDone())) {
+ 			try { Thread.sleep(100); } catch (Exception e) { }
+ 		}
+ 	}
+@@ -178,6 +188,7 @@
+ 			synchronized (lifecycle) {
+ 				current_state = State.STOPPED;
+ 				sendThread = null;
++				ended = true;
+ 			}
+ 		}
+ 
+--- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
++++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
+@@ -15,6 +15,12 @@
+  *    Ian Craggs - per subscription message handlers (bug 466579)
+  *    Ian Craggs - ack control (bug 472172)
+  *    James Sutton - Automatic Reconnect & Offline Buffering    
++ *
++ * Modified by Modcron on 2026-12-06 (still under EPL-2.0 / EDL-1.0 as above). Original:
++ * https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsCallback.java
++ * Change: start() no longer waits for ever when the thread it started has already run and ended
++ * (a field `ended`, set when run() ends, also ends start()'s wait); Paho issue #850:
++ * https://github.com/eclipse-paho/paho.mqtt.java/issues/850
+  */
+ package org.eclipse.paho.client.mqttv3.internal;
+ 
+@@ -65,6 +71,9 @@
+ 	private Thread callbackThread;
+ 	private String threadName;
+ 	private Future<?> callbackFuture;
++	// Modcron: set when the thread started by start() has ended; start() then stops waiting (Paho issue #850).
++	private volatile boolean ended = false;
++
+ 	
+ 	private final Object workAvailable = new Object();
+ 	private final Object spaceAvailable = new Object();
+@@ -93,6 +102,7 @@
+ 
+ 		synchronized (lifecycle) {
+ 			if (current_state == State.STOPPED) {
++				ended = false;
+ 				// Preparatory work before starting the background thread.
+ 				// For safety ensure any old events are cleared.
+ 				messageQueue.clear();
+@@ -106,7 +116,7 @@
+ 				}
+ 			}
+ 		}
+-		while (!isRunning()) {
++		while (!isRunning() && !ended && !(callbackFuture != null && callbackFuture.isDone())) {
+ 			try { Thread.sleep(100); } catch (Exception e) { }
+ 		}			
+ 	}
+@@ -240,6 +250,7 @@
+ 		}
+ 		synchronized (lifecycle) {
+ 			current_state = State.STOPPED;
++			ended = true;
+ 		}
+ 		callbackThread = null;
+ 	}
+--- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttInputStream.java
++++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttInputStream.java
+@@ -12,6 +12,14 @@
+  *
+  * Contributors:
+  *    Dave Locke - initial API and implementation and/or initial documentation
++ *
++ * Modified by Modcron (still under EPL-2.0 / EDL-1.0 as above). Original:
++ * https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttInputStream.java
++ * Change: a PUBLISH is read in parts: its topic and message id into a small array, then its
++ * payload straight into an array of its own, handed to MqttPublish without a copy, so a received
++ * message is held once (not as the whole packet, a copy of its body and a copy of the payload).
++ * Every other packet is read as before, and no packet array is kept once it is decoded. A read
++ * cut short by the socket's timeout goes on where it stopped, as before.
+  */
+ package org.eclipse.paho.client.mqttv3.internal.wire;
+ 
+@@ -44,6 +52,13 @@
+ 	private int packetLen;
+ 	private byte[] packet;
+ 
++	// Modcron: the PUBLISH being read in parts (see readPublish), or not (publishInfo < 0)
++	private int publishInfo = -1;
++	private byte[] publishHead;    // the topic's length, the topic and the message id
++	private int publishHeadRead;
++	private byte[] publishPayload;
++	private int publishPayloadRead;
++
+ 	public MqttInputStream(ClientState clientState, InputStream in) {
+ 		this.clientState = clientState;
+ 		this.in = new DataInputStream(in);		
+@@ -99,15 +114,32 @@
+ 					throw ExceptionHelper.createMqttException(MqttException.REASON_CODE_INVALID_MESSAGE);
+ 				}
+ 				remLen = MqttWireMessage.readMBI(in).getValue();
+-				bais.write(first);
+-				// bit silly, we decode it then encode it
+-				bais.write(MqttWireMessage.encodeMBI(remLen));
+-				packet = new byte[(int)(bais.size()+remLen)];
+-				packetLen = 0;
++				if (type == MqttWireMessage.MESSAGE_TYPE_PUBLISH) {
++					// Modcron: read in parts by readPublish, no packet array
++					publishInfo = first & 0x0F;
++					publishHead = null;
++					publishHeadRead = 0;
++					publishPayload = null;
++					publishPayloadRead = 0;
++				} else {
++					bais.write(first);
++					// bit silly, we decode it then encode it
++					bais.write(MqttWireMessage.encodeMBI(remLen));
++					packet = new byte[(int)(bais.size()+remLen)];
++					packetLen = 0;
++				}
+ 			}
+ 			
+ 			// read remaining packet
+ 			if (remLen >= 0) {
++				if (publishInfo >= 0) {
++					// Modcron: a PUBLISH, in parts (can be read with timeouts too)
++					message = readPublish();
++					remLen = -1;
++					publishInfo = -1;
++					publishHead = null;
++					publishPayload = null;
++				} else {
+ 				// the remaining packet can be read with timeouts
+ 				readFully();
+ 
+@@ -117,6 +149,8 @@
+ 				byte[] header = bais.toByteArray();
+ 				System.arraycopy(header,0,packet,0, header.length);
+ 				message = MqttWireMessage.createWireMessage(packet);
++				packet = null; // Modcron: not kept once decoded
++				}
+ 				// @TRACE 301= received {0} 
+ 				log.fine(CLASS_NAME, methodName, "301",new Object[] {message});
+ 			}
+@@ -127,6 +161,62 @@
+ 		return message;
+ 	}
+ 	
++	/**
++	 * Modcron: reads the rest of a PUBLISH: the topic's length (2 bytes), then the topic and, at
++	 * QoS 1 or 2, the message id, into a small array, then the payload into an array of its own.
++	 * A socket timeout leaves the parts read so far in the fields, and the next call goes on from
++	 * there.
++	 */
++	private MqttWireMessage readPublish() throws IOException, MqttException {
++		int qos = (publishInfo >> 1) & 0x03;
++		if (remLen < 2) {
++			throw ExceptionHelper.createMqttException(MqttException.REASON_CODE_INVALID_MESSAGE);
++		}
++		if (publishHead == null) {
++			publishHead = new byte[2];
++		}
++		if (publishHead.length == 2) {
++			readHead(2);
++			int topicLength = ((publishHead[0] & 0xFF) << 8) | (publishHead[1] & 0xFF);
++			int head = 2 + topicLength + (qos > 0 ? 2 : 0);
++			if (head > remLen) {
++				throw ExceptionHelper.createMqttException(MqttException.REASON_CODE_INVALID_MESSAGE);
++			}
++			byte[] grown = new byte[head];
++			grown[0] = publishHead[0];
++			grown[1] = publishHead[1];
++			publishHead = grown;
++		}
++		readHead(publishHead.length);
++		if (publishPayload == null) {
++			publishPayload = new byte[remLen - publishHead.length];
++		}
++		while (publishPayloadRead < publishPayload.length) {
++			int count = in.read(publishPayload, publishPayloadRead, publishPayload.length - publishPayloadRead);
++			if (count < 0) {
++				throw new EOFException();
++			}
++			clientState.notifyReceivedBytes(count);
++			publishPayloadRead += count;
++		}
++		DataInputStream head = new DataInputStream(new java.io.ByteArrayInputStream(publishHead));
++		String topic = MqttWireMessage.decodeUTF8(head);
++		int id = qos > 0 ? head.readUnsignedShort() : 0;
++		return new MqttPublish((byte) publishInfo, topic, id, publishPayload);
++	}
++
++	/** Modcron: reads publishHead up to upTo bytes, keeping its progress in publishHeadRead. */
++	private void readHead(int upTo) throws IOException {
++		while (publishHeadRead < upTo) {
++			int count = in.read(publishHead, publishHeadRead, upTo - publishHeadRead);
++			if (count < 0) {
++				throw new EOFException();
++			}
++			clientState.notifyReceivedBytes(count);
++			publishHeadRead += count;
++		}
++	}
++
+     private void readFully() throws IOException {
+     	int off = bais.size() + (int) packetLen;
+     	int len = (int) (remLen - packetLen);
+--- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttPublish.java
++++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttPublish.java
+@@ -12,6 +12,12 @@
+  *
+  * Contributors:
+  *    Dave Locke - initial API and implementation and/or initial documentation
++ *
++ * Modified by Modcron (still under EPL-2.0 / EDL-1.0 as above). Original:
++ * https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/wire/MqttPublish.java
++ * Change: a constructor from the parts of a received PUBLISH read separately (the
++ * topic, the message id and the payload in an array of its own), which takes the payload array
++ * without a copy.
+  */
+ package org.eclipse.paho.client.mqttv3.internal.wire;
+ 
+@@ -71,6 +77,31 @@
+ 		message.setPayload(payload);
+ 	}
+ 
++	/**
++	 * Modcron: a received PUBLISH from its parts, read separately by MqttInputStream; the payload
++	 * array is taken as it is (no copy).
++	 * @param info the message info byte
++	 * @param topic the topic name
++	 * @param id the message id (QoS 1 and 2; ignored for QoS 0)
++	 * @param payload the payload, in an array of its own
++	 */
++	public MqttPublish(byte info, String topic, int id, byte[] payload) {
++		super(MqttWireMessage.MESSAGE_TYPE_PUBLISH);
++		message = new MqttReceivedMessage();
++		message.setQos((info >> 1) & 0x03);
++		if ((info & 0x01) == 0x01) {
++			message.setRetained(true);
++		}
++		if ((info & 0x08) == 0x08) {
++			((MqttReceivedMessage) message).setDuplicate(true);
++		}
++		topicName = topic;
++		if (message.getQos() > 0) {
++			msgId = id;
++		}
++		message.setPayloadAsReceived(payload);
++	}
++
+ 	public String toString() {
+ 
+ 		// Convert the first few bytes of the payload into a hex string
+--- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/MqttMessage.java
++++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/MqttMessage.java
+@@ -13,6 +13,11 @@
+  * Contributors:
+  *    Dave Locke - initial API and implementation and/or initial documentation
+  *    Ian Craggs - ack control (bug 472172)
++ *
++ * Modified by Modcron (still under EPL-2.0 / EDL-1.0 as above). Original:
++ * https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/MqttMessage.java
++ * Change: setPayloadAsReceived takes a received message's payload array as it is, without
++ * the copy setPayload makes, so one received message is held once.
+  */
+ package org.eclipse.paho.client.mqttv3;
+ 
+@@ -99,6 +104,19 @@
+ 	}
+ 
+ 	/**
++	 * Modcron: sets a received message's payload, taking the array as it is (no copy): the client
++	 * gives up the array it read the payload into. For the client's own use only.
++	 * @param payload the payload array, not to be changed or reused by the caller
++	 */
++	public void setPayloadAsReceived(byte[] payload) {
++		checkMutable();
++		if (payload == null) {
++			throw new NullPointerException();
++		}
++		this.payload = payload;
++	}
++
++	/**
+ 	 * Returns whether or not this message should be/was retained by the server.
+ 	 * For messages received from the server, this method returns whether or not
+ 	 * the message was from a current publisher, or was "retained" by the server as

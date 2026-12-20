@@ -161,6 +161,70 @@ class MqttLargeMessageSmallHeapTest {
         .isEqualTo(2);
   }
 
+  /**
+   * QoS 0: a 30 MB message, held by no node once the flow has it, was read with five copies and a
+   * buffer twice its size, uncounted: it ended the 128 MB JVM. Now working memory is reserved for
+   * it before its body is read and it is held once: it is taken, or not read in words, and the JVM
+   * keeps running.
+   */
+  @Test
+  void limitTestAThirtyMegabyteMessageAtQos0IsTakenOrNotReadInWordsNeverAnExit() throws Exception {
+    String out = run(1, 30, 0);
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    boolean taken = figure(out, "taken") == 1;
+    boolean said = out.lines().anyMatch(l -> l.startsWith("LOG WARN in1: ") && l.contains("30 MB on plant/large was not read"));
+    assertThat(taken || said).as("taken, or not read in words:\n" + out).isTrue();
+  }
+
+  /** Two QoS 0 messages of 20 MB at once: judged together, never an exit. */
+  @Test
+  void limitTestTwoTwentyMegabyteQos0MessagesAtOnceAreJudgedTogether() throws Exception {
+    String out = run(2, 20, 0);
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    long said = out.lines().filter(l -> l.startsWith("LOG WARN in") && l.contains("20 MB on plant/large was not read")).count();
+    assertThat(figure(out, "taken") + said).as("each taken or not read in words:\n" + out).isEqualTo(2);
+  }
+
+  /**
+   * What 0.17.0 delivered stays delivered: two 8 MB QoS 0 messages at once on a 128 MB server,
+   * each on its own connection, are both taken. The second waits for the working memory the
+   * first holds and is read once the first has been handed over.
+   */
+  @Test
+  void limitTestTwoEightMegabyteQos0MessagesAtOnceAreBothTaken() throws Exception {
+    String out = run(2, 8, 0);
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "taken")).as("both taken:\n" + out).isEqualTo(2);
+  }
+
+  /**
+   * Each copy of a received message that was cut stays cut. What the MQTT client's threads
+   * allocate for one 8 MB QoS 0 message, in lengths of the message: the receiving thread reads it
+   * once (it made the packet, a copy of its body, the payload and a clone of it: about 4); the
+   * thread that hands it over makes the text once (a 2-length char buffer came first), attaches a
+   * binary body without a copy, and for a JSON body adds the parser's text. The engine's own copy
+   * for its message log is on that thread too (about 1 for an attachment). A copy coming back
+   * makes its row red.
+   */
+  @org.junit.jupiter.params.ParameterizedTest(name = "{0} body as {1}")
+  @org.junit.jupiter.params.provider.CsvSource({
+    "text, text, 1.3",
+    "auto, text, 1.3",
+    "binary, binary, 1.3",
+    "auto, binary, 1.3",
+    "json, json, 5.5",
+  })
+  void limitTestEachCopyOfAReceivedMessageThatWasCutStaysCut(String payloadAs, String kind, double handOverMost)
+      throws Exception {
+    String out = run(1, 8, 0, "alloc:" + payloadAs + ":" + kind);
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "taken")).as(out).isEqualTo(1);
+    Matcher m = Pattern.compile("ALLOC rec=([0-9.]+) call=([0-9.]+)").matcher(out);
+    assertThat(m.find()).as(out).isTrue();
+    assertThat(Double.parseDouble(m.group(1))).as("the receiving thread reads it once:\n" + out).isLessThan(1.3);
+    assertThat(Double.parseDouble(m.group(2))).as("the handing-over thread:\n" + out).isLessThan(handOverMost);
+  }
+
   /** Messages well within the bound, two at once: read, taken and acknowledged, no needless refusal. */
   @Test
   void limitTestTwoNodesEachSentATwoMegabyteMessageAtOnceTakeThemBoth() throws Exception {
