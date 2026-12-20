@@ -134,6 +134,15 @@ final class FileWatchHeld {
         if (m != null && m.payload().path("path").asString("").startsWith("in/after-")) after = "x";
       }
     }
+    // the flow has the change when the node's own sender thread may not yet have noted that the
+    // engine took it, which is what ends the alarm: wait for the end, not for a moment after it
+    if (after != null) {
+      long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+      while (h.alarm() != null && System.nanoTime() < until) {
+        h.advance(Duration.ofMillis(50));
+        Thread.sleep(10);
+      }
+    }
     out.add("alarm after new: " + (after == null ? "no new change arrived" : alarmText(h)));
     for (var e : h.alarmHistory())
       if (e.seq() > eventsFrom) out.add("event: " + e.kind() + " " + e.text());
