@@ -97,7 +97,7 @@ public final class SmallHeapMain {
                   .withAttachment("data", "text/plain", doc.getBytes(StandardCharsets.UTF_8))
               : host.newMessage(json.valueToTree(doc));
     }
-    // a value to write as an attachment: a list of strings of 64 KiB, `bytes` of text in all
+    // a value to write as an attachment: a list of strings of 64 KB, `bytes` of text in all
     if (kind.contains("-write")) message = host.newMessage(writeValue(json, bytes));
     if (kind.equals("html")) message = host.newMessage(json.valueToTree(html(bytes)));
     if (kind.startsWith("html-alone") && !kind.contains("nested")) message = host.newMessage(json.valueToTree(html(bytes)));
@@ -154,7 +154,7 @@ public final class SmallHeapMain {
 
   /**
    * A value to write out: an object whose one key holds an object
-   * whose one key holds a list of strings of 64 KiB each, {@code
+   * whose one key holds a list of strings of 64 KB each, {@code
    * bytes} of text in all (an XML document has one element at the top).
    */
   static tools.jackson.databind.JsonNode writeValue(JsonMapper json, long bytes) {
