@@ -72,7 +72,7 @@ class LargeBlocksHeldTest {
   void aMadeBlockIsHeldUntilTheHandlerReturns() {
     LargeBlocks.MEMORY.set(memory);
     LargeBlocks.done(LargeBlocks.askBuffer(3 << 20));
-    assertThat(open).isEqualTo(3L << 20);
+    assertThat(open).isEqualTo(G1Footprint.of(3L << 20));
     assertThat(LargeBlocks.held()).isEqualTo(3L << 20);
     LargeBlocks.handlerReturned();
     assertThat(open).isZero();
@@ -84,9 +84,9 @@ class LargeBlocksHeldTest {
     LargeBlocks.MEMORY.set(memory);
     // 1 MB of doubles grows to 2 MB: 3 MB asked while it copies, and all of it held until return
     Object asked = LargeBlocks.askGrowth(8, 131072, 262144);
-    assertThat(open).isEqualTo(3L << 20);
+    assertThat(open).isEqualTo(G1Footprint.of(2L << 20) + G1Footprint.of(1L << 20));
     LargeBlocks.done(asked);
-    assertThat(open).isEqualTo(3L << 20);
+    assertThat(open).isEqualTo(G1Footprint.of(2L << 20) + G1Footprint.of(1L << 20));
     assertThat(LargeBlocks.held()).as("the node's limit counts the blocks, not the copies").isEqualTo(2L << 20);
     LargeBlocks.handlerReturned();
     assertThat(open).isZero();
@@ -100,7 +100,7 @@ class LargeBlocksHeldTest {
     }
     LargeBlocks.done(LargeBlocks.askGrowth(8, 131072, 262144));
     assertThat(leases).isEqualTo(1);
-    assertThat(open).isEqualTo(9L << 20);
+    assertThat(open).isEqualTo(3 * G1Footprint.of(2L << 20) + G1Footprint.of(2L << 20) + G1Footprint.of(1L << 20));
     LargeBlocks.handlerReturned();
     assertThat(open).isZero();
     LargeBlocks.MEMORY.set(memory);
@@ -176,9 +176,20 @@ class LargeBlocksHeldTest {
       assertThat(asked).as("block " + (i + 1)).isNotInstanceOf(String.class);
       LargeBlocks.done(asked);
     }
-    assertThat(server.held).isEqualTo(400L << 20);
+    assertThat(server.held).isEqualTo(4 * G1Footprint.of(100L << 20));
     LargeBlocks.handlerReturned();
     assertThat(server.held).isZero();
+  }
+
+  @Test
+  void underG1ABlockIsAskedForAtTheRegionsItTakes() {
+    long region = G1Footprint.REGION;
+    org.junit.jupiter.api.Assumptions.assumeTrue(region > 0, "G1 only");
+    LargeBlocks.MEMORY.set(memory);
+    long block = region / 2 + region / 10; // humongous: takes two regions with its header
+    LargeBlocks.done(LargeBlocks.askBuffer((int) block));
+    assertThat(open).isEqualTo(G1Footprint.of(block, region));
+    assertThat(LargeBlocks.held()).as("the node's limit counts the bytes the script asked for").isEqualTo(block);
   }
 
   @Test

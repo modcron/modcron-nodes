@@ -19,7 +19,8 @@ import com.modcron.node.Overloaded;
  * stays held in the node's working memory until the handler returns, whether the script keeps it or
  * not: what a script holds at once is what it may make, and a block it keeps is never uncounted. The
  * old copy of a growing array stays counted too, until the handler returns. All of it is one lease
- * per handler call, so the server judges it as one reservation.
+ * per handler call, so the server judges it as one reservation; each block is asked for at what it
+ * takes of the heap ({@link G1Footprint}: whole regions for a large one under G1).
  */
 public final class LargeBlocks {
   private LargeBlocks() {}
@@ -103,14 +104,14 @@ public final class LargeBlocks {
       }
     }
     try {
-      take(memory, block + copy);
+      take(memory, G1Footprint.of(block) + G1Footprint.of(copy));
       return new Held(block);
     } catch (Overloaded first) {
       // one collection first: what the script let go of may make the room
       System.gc();
     }
     try {
-      take(memory, block + copy);
+      take(memory, G1Footprint.of(block) + G1Footprint.of(copy));
       return new Held(block);
     } catch (Overloaded e) {
       String words = e.getMessage();
