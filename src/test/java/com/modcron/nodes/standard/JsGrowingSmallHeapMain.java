@@ -75,6 +75,29 @@ public final class JsGrowingSmallHeapMain {
           "const a = new Float64Array(2500000); for (let i = 0; i < a.length; i++) a[i] = i;"
               + " message.payload = {n: a.length}; return message;");
 
+  /**
+   * More scripts, beside {@link #SCRIPTS}: {@code kept-buffers} (four Uint8Arrays of 30 MB kept, then
+   * three seconds of work: more than the heap, each alone within the node's working memory) and
+   * {@code two-kept-buffers} (two of them: one node holds them, two nodes at once do not) and {@code
+   * kept-100} (six Uint8Arrays of 100 MB kept: more than a heap of 512 MB, each alone within it), {@code
+   * kept-30} (twenty Uint8Arrays of 30 MB kept: each within the node's working memory at 512 MB, all of
+   * them more than the heap).
+   */
+  static final Map<String, String> MORE_SCRIPTS =
+      Map.of(
+          "kept-buffers",
+          "const a = []; for (let i = 0; i < 4; i++) { a.push(new Uint8Array(30 * 1048576)); a[i][0] = 1; }"
+              + " const t0 = Date.now(); while (Date.now() - t0 < 3000) {} message.payload = {n: a.length}; return message;",
+          "kept-100",
+          "const a = []; for (let i = 0; i < 6; i++) { a.push(new Uint8Array(100 * 1048576)); a[i][0] = 1; }"
+              + " const t0 = Date.now(); while (Date.now() - t0 < 300) {} message.payload = {n: a.length}; return message;",
+          "kept-30",
+          "const a = []; for (let i = 0; i < 20; i++) { a.push(new Uint8Array(30 * 1048576)); a[i][0] = 1; }"
+              + " const t0 = Date.now(); while (Date.now() - t0 < 300) {} message.payload = {n: a.length}; return message;",
+          "two-kept-buffers",
+          "const a = []; for (let i = 0; i < 2; i++) { a.push(new Uint8Array(30 * 1048576)); a[i][0] = 1; }"
+              + " const t0 = Date.now(); while (Date.now() - t0 < 3000) {} message.payload = {n: a.length}; return message;");
+
   /** A message without {@code payload.grow} is answered at once, with {@code payload.ok}. */
   static final String SMALL = "if (!message.payload.grow) { message.payload.ok = true; return message; } ";
 
@@ -84,6 +107,17 @@ public final class JsGrowingSmallHeapMain {
           + " const a = Array.from({length: 50000}, (_, i) => ({i: i, v: 'x'.repeat(60)}));"
           + " made += a.filter(x => x.i % 2).length; }"
           + " message.payload.made = made; return message;";
+
+  /**
+   * The memory a server with this JVM's heap gives a node: the smallest server's at 128 MB (and at
+   * 256 MB, as the large-block rows there were measured), every share as such a server has it above
+   * that (at 512 MB a node's working memory is 64 MB, so a block of 30 MB is given within it).
+   */
+  static NodeHarness.Builder server(NodeHarness.Builder b) {
+    return Runtime.getRuntime().maxMemory() > (300L << 20)
+        ? b.serverMemory().recordAllocations()
+        : b.smallestServer();
+  }
 
   static void again(String script, int n) throws Exception {
     try (NodeHarness grow =
@@ -171,6 +205,7 @@ public final class JsGrowingSmallHeapMain {
 
   public static void main(String[] args) throws Exception {
     ForkedWait.shorten();
+    if (Boolean.getBoolean("js.small-heap.no-watch")) JsFunction.memoryBound = 2.0;
     if (args[0].equals("held")) {
       // the heap held after a collection, the server's own share included, up to that part
       long want = (long) (Runtime.getRuntime().maxMemory() * Integer.parseInt(args[1]) / 100.0);
@@ -202,7 +237,7 @@ public final class JsGrowingSmallHeapMain {
       again(args[1], Integer.parseInt(args[2]));
       return;
     }
-    String code = SCRIPTS.get(args[0]);
+    String code = SCRIPTS.containsKey(args[0]) ? SCRIPTS.get(args[0]) : MORE_SCRIPTS.get(args[0]);
     if (code == null) throw new IllegalArgumentException(args[0]);
     int nodes = Integer.parseInt(args[1]);
     int workers = args.length > 2 ? Integer.parseInt(args[2]) : 1;
@@ -210,7 +245,7 @@ public final class JsGrowingSmallHeapMain {
     List<NodeHarness> hs = new ArrayList<>();
     try {
       for (int i = 0; i < nodes; i++) {
-        hs.add(NodeHarness.of(JsFunction.class).config(config).workers(workers).smallestServer().start());
+        hs.add(server(NodeHarness.of(JsFunction.class).config(config).workers(workers)).start());
       }
       long t0 = System.nanoTime();
       for (NodeHarness h : hs) {

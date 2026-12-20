@@ -24,9 +24,20 @@ class JsLargeBlockSmallHeapTest {
 
   /** What the forked JVM printed for one message of {@code script}; fails if it did not end well. */
   static List<String> run(long heapMb, String gc, String script, int nodes) throws Exception {
+    return run(heapMb, gc, script, nodes, false);
+  }
+
+  /**
+   * As above; {@code noWatch}: the script's memory watch is kept out of it (its bound past the whole
+   * heap), so what stops a script that keeps too much is its ask alone, and an ask given without room
+   * shows as the exit it is rather than as the watch's words.
+   */
+  static List<String> run(long heapMb, String gc, String script, int nodes, boolean noWatch)
+      throws Exception {
     long heap = heapMb << 20;
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + heapMb + "m"));
+    if (noWatch) cmd.add("-Djs.small-heap.no-watch=true");
     if (gc == null) {
       cmd.addAll(ServerJvm.collectorFor(heap));
     } else {
@@ -90,6 +101,79 @@ class JsLargeBlockSmallHeapTest {
   @Test
   void aFloat64ArrayDoubledInALoopEndsInWordsAt128Mb() throws Exception {
     inWords("typed-doubling", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of ");
+  }
+
+  /**
+   * Four Uint8Arrays of 30 MB, each kept: each one alone fits the node's working memory, all four do
+   * not fit the heap. Each block stays counted while the script holds it, so a later one is refused
+   * in words, never an exit.
+   */
+  @Test
+  void fourKeptBuffersOf30MbEndInWordsAt128Mb() throws Exception {
+    inWords("kept-buffers", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 30 MB at once,");
+  }
+
+  /**
+   * Two nodes at once, each keeping two Uint8Arrays of 30 MB: one node alone holds its two, both
+   * together do not fit the heap. The other node's kept blocks stay counted, so a block that would
+   * not fit is refused in words, never an exit; at least one node is refused.
+   */
+  @Test
+  void twoNodesEachKeepingTwoBuffersOf30MbAreRefusedInWordsAt128Mb() throws Exception {
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      List<String> said = run(128, null, "two-kept-buffers", 2);
+      assertThat(said)
+          .allSatisfy(
+              l ->
+                  assertThat(l)
+                      .satisfiesAnyOf(
+                          w -> assertThat(w).startsWith("result: "),
+                          w ->
+                              assertThat(w)
+                                  .startsWith(
+                                      "words: The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 30 MB at once,")));
+      assertThat(said).anySatisfy(l -> assertThat(l).startsWith("words: "));
+    }
+  }
+
+  /**
+   * The same at the proven floor, 512 MB on G1: six Uint8Arrays of 100 MB, each kept, one node and two
+   * at once. Each one alone fits the heap, all of them do not: a later one is refused in words, never
+   * an exit.
+   */
+  @Test
+  void sixKeptBuffersOf100MbEndInWordsAt512MbOnG1() throws Exception {
+    for (int nodes : new int[] {1, 2}) {
+      for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+        assertThat(run(512, "g1", "kept-100", nodes))
+            .allSatisfy(
+                l ->
+                    assertThat(l)
+                        .startsWith(
+                            "words: The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 100 MB at once,"));
+      }
+    }
+  }
+
+  /**
+   * Twenty Uint8Arrays of 30 MB, each kept, at 512 MB on G1, one node and two at once. Each one fits
+   * the node's working memory (64 MB at this heap), so it is given without a look at the heap unless
+   * the blocks kept before it are counted there too: a later one is refused at its ask, in words, never
+   * an exit. The memory watch is kept out of this script, so that the ask alone decides (with the watch,
+   * it may end the script first on a slow server, and would hide a block given without room).
+   */
+  @Test
+  void twentyKeptBuffersOf30MbEndInWordsAt512MbOnG1() throws Exception {
+    for (int nodes : new int[] {1, 2}) {
+      for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+        assertThat(run(512, "g1", "kept-30", nodes, true))
+            .allSatisfy(
+                l ->
+                    assertThat(l)
+                        .startsWith(
+                            "words: The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 30 MB at once,"));
+      }
+    }
   }
 
   @Test
