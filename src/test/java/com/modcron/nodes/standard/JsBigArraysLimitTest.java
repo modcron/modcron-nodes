@@ -39,8 +39,8 @@ class JsBigArraysLimitTest {
   }
 
   @Test
-  void aBlockOf9MbIsRefusedAtTheDefaultLimitInWordsThatNameTheSetting() {
-    assertThat(run("const a = new Uint8Array(9 * 1048576); a[0] = 1; return message;", null))
+  void aBlockOf9MbIsRefusedAtANewNodesLimitInWordsThatNameTheSetting() {
+    assertThat(run("const a = new Uint8Array(9 * 1048576); a[0] = 1; return message;", JsFunction.BIG_ARRAYS_NEW_NODE_MB))
         .isEqualTo(
             "words The script failed: RangeError: The script cannot make a typed array or ArrayBuffer"
                 + " of 9.0 MB at once: this node's limit for big arrays and buffers is 8.0 MB."
@@ -49,8 +49,8 @@ class JsBigArraysLimitTest {
   }
 
   @Test
-  void aBlockOf7MbIsMadeAtTheDefaultLimit() {
-    assertThat(run("const a = new Uint8Array(7 * 1048576); a[0] = 1; message.payload = {n: a.length}; return message;", null))
+  void aBlockOf7MbIsMadeAtANewNodesLimit() {
+    assertThat(run("const a = new Uint8Array(7 * 1048576); a[0] = 1; message.payload = {n: a.length}; return message;", JsFunction.BIG_ARRAYS_NEW_NODE_MB))
         .isEqualTo("result {\"n\":7340032}");
   }
 
@@ -60,11 +60,11 @@ class JsBigArraysLimitTest {
             run(
                 "const a = new Uint8Array(5 * 1048576); const b = new Uint8Array(5 * 1048576);"
                     + " return message;",
-                null))
+                JsFunction.BIG_ARRAYS_NEW_NODE_MB))
         .startsWith(
             "words The script failed: RangeError: The script cannot make a typed array or ArrayBuffer"
                 + " of 5.0 MB at once: this node's limit for big arrays and buffers is 8.0 MB, and 5.0"
-                + " MB of it is held.");
+                + " MB of it is in use now.");
   }
 
   @Test
@@ -101,8 +101,39 @@ class JsBigArraysLimitTest {
   }
 
   @Test
-  void aLimitBelowOneMbIsAProblemAtDeploy() {
-    assertThat(new JsFunction().validate(new JsFunction.Config("return message;", null, null, null, 0), null))
+  void aNegativeLimitIsAProblemAtDeployAndZeroIsNot() {
+    assertThat(new JsFunction().validate(new JsFunction.Config("return message;", null, null, null, -1), null))
         .anySatisfy(p -> assertThat(p.toString()).contains("bigArraysMb"));
+    assertThat(new JsFunction().validate(new JsFunction.Config("return message;", null, null, null, 0), null))
+        .isEmpty();
+  }
+
+  @Test
+  void zeroMeansNoLimitBeyondTheServersRoom() {
+    assertThat(
+            run(
+                "const a = []; for (let i = 0; i < 3; i++) { a.push(new Uint8Array(30 * 1048576)); }"
+                    + " message.payload = {n: a.length}; return message;",
+                0))
+        .isEqualTo("result {\"n\":3}");
+  }
+
+  /**
+   * A node saved before the setting existed (no bigArraysMb) runs as the unset choice says; a new
+   * node starts at its own value. The two are separate choices.
+   */
+  @Test
+  void aNodeSavedWithoutTheSettingGetsTheUnsetChoiceAndANewNodeItsStart() throws Exception {
+    String script =
+        "const a = new Uint8Array(20 * 1048576); a[0] = 1; message.payload = {n: a.length}; return message;";
+    String saved = run(script, null);
+    if (JsFunction.BIG_ARRAYS_UNSET_MB == 0) {
+      assertThat(saved).as("an existing flow keeps running unchanged").isEqualTo("result {\"n\":20971520}");
+    } else {
+      assertThat(saved).contains("this node's limit for big arrays and buffers is " + JsFunction.BIG_ARRAYS_UNSET_MB + ".0 MB");
+    }
+    var field = JsFunction.Config.class.getRecordComponents()[4].getAnnotation(com.modcron.node.Field.class);
+    assertThat(field.newNodeValue()).isEqualTo("" + JsFunction.BIG_ARRAYS_NEW_NODE_MB);
+    assertThat(field.defaultValue()).isEqualTo("" + JsFunction.BIG_ARRAYS_UNSET_MB);
   }
 }

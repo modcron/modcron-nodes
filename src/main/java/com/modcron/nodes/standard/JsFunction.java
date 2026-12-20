@@ -398,11 +398,13 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       @Field(
               label = BIG_ARRAYS_LABEL,
               kind = FieldKind.NUMBER,
-              defaultValue = "8",
+              defaultValue = "" + BIG_ARRAYS_UNSET_MB,
+              newNodeValue = "" + BIG_ARRAYS_NEW_NODE_MB,
               help =
                   "The most memory one message's script may hold at once in big arrays and"
                       + " buffers (1 MB or more each), until it returns. Past it the script fails"
-                      + " in words. Small values and text are not counted here.")
+                      + " in words. Default 8 MB; 0 means no limit beyond the server's own room."
+                      + " Small values and text are not counted here.")
           Integer bigArraysMb) {
     /** As before the big arrays setting: its default. */
     public Config(String code, List<String> stores, List<String> outputNames, Integer timeoutMillis) {
@@ -413,8 +415,20 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /** The label of {@link Config#bigArraysMb}, as the words of a refusal name it. */
   static final String BIG_ARRAYS_LABEL = "Big arrays and buffers (MB)";
 
-  /** The default of {@link Config#bigArraysMb}: 8 MB. */
-  static final int BIG_ARRAYS_DEFAULT_MB = 8;
+  /** What a new node's {@link Config#bigArraysMb} starts at: 8 MB. */
+  static final int BIG_ARRAYS_NEW_NODE_MB = 8;
+
+  /**
+   * What a node saved without {@link Config#bigArraysMb} gets (one saved before the setting
+   * existed): a separate choice from a new node's start. 0: no limit beyond what the server can give.
+   */
+  static final int BIG_ARRAYS_UNSET_MB = 8;
+
+  /** The limit in bytes for this config; 0: none beyond what the server can give. */
+  static long bigArraysBytes(Config c) {
+    int mb = c.bigArraysMb() == null ? BIG_ARRAYS_UNSET_MB : c.bigArraysMb();
+    return Math.max(0, mb) * Sizes.MIB;
+  }
 
   private static final JsonMapper JSON = Json.MAPPER;
 
@@ -2825,9 +2839,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       started = true;
       // a large block the script makes is asked of the node's working memory first (LargeBlocks)
       LargeBlocks.MEMORY.set(host.memory());
-      LargeBlocks.LIMIT.set(
-          (long) (host.config().bigArraysMb() == null ? BIG_ARRAYS_DEFAULT_MB : host.config().bigArraysMb())
-              * Sizes.MIB);
+      long bigArrays = bigArraysBytes(host.config());
+      if (bigArrays > 0) LargeBlocks.LIMIT.set(bigArrays);
       try {
         back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
       } finally {
@@ -3610,8 +3623,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         SCRIPTING.release();
       }
     }
-    if (config.bigArraysMb() != null && config.bigArraysMb() < 1) {
-      problems.add(Problem.error("bigArraysMb", "The limit for big arrays and buffers is at least 1 MB."));
+    if (config.bigArraysMb() != null && config.bigArraysMb() < 0) {
+      problems.add(Problem.error("bigArraysMb", "The limit for big arrays and buffers is 0 (no limit) or more."));
     }
     if (config.timeoutMillis() != null && config.timeoutMillis() < 1) {
       problems.add(Problem.error("timeoutMillis", "The script time limit is at least 1 millisecond."));
