@@ -43,7 +43,35 @@ final class Json {
    * at once and still be read into a large value.
    */
   static long treeEstimate(String text) {
+    return estimate(text).tree();
+  }
+
+  /**
+   * What {@link #treeEstimate} counts, with the longest text value met: its characters, and
+   * whether any of them is past Latin-1 (the string then takes two bytes a character).
+   */
+  record Estimate(long tree, long longestText, boolean wide) {}
+
+  /**
+   * What the parser holds beyond the value while it reads the longest text value, at most: the
+   * text in its pieces (two bytes a character) and the builder it joins them in (one byte a
+   * character for Latin-1, else two); the string it makes is the value's own, counted in {@link
+   * Estimate#tree}. MEASURED with a heap dump at the end of an 80 MB text: the pieces 160 MB, the
+   * builder 80 MB, the string 80 MB. Below {@link #TRANSIENT_FROM} characters it is not counted.
+   */
+  static long parseTransient(Estimate e) {
+    if (e.longestText() < TRANSIENT_FROM) return 0;
+    return 2 * e.longestText() + (e.wide() ? 2 : 1) * e.longestText();
+  }
+
+  /** The longest text value from which {@link #parseTransient} is counted: a parse's own small buffers below. */
+  static final long TRANSIENT_FROM = 64 * 1024;
+
+  /** {@link #treeEstimate}'s count, with the longest text value. */
+  static Estimate estimate(String text) {
     Containers c = new Containers();
+    long[] longest = {0};
+    boolean[] longestWide = {false};
     long values = 64;
     java.util.Set<String> names = new java.util.HashSet<>();
     long nameChars = 0;
@@ -51,7 +79,7 @@ final class Json {
     try (tools.jackson.core.JsonParser p = MAPPER.createParser(text)) {
       for (tools.jackson.core.JsonToken t; (t = p.nextToken()) != null; ) {
         if (stringAt >= 0) {
-          values += textBetween(text, stringAt, p.currentTokenLocation().getCharOffset());
+          values += textBetween(text, stringAt, p.currentTokenLocation().getCharOffset(), longest, longestWide);
           stringAt = -1;
         }
         switch (t) {
@@ -94,12 +122,12 @@ final class Json {
         }
       }
       if (stringAt >= 0) {
-        values += textBetween(text, stringAt, text.length());
+        values += textBetween(text, stringAt, text.length(), longest, longestWide);
       }
     } catch (RuntimeException notJson) {
       // counted so far; the parse that follows fails in its own words
     }
-    return COPIES * c.bytes + values;
+    return new Estimate(COPIES * c.bytes + values, longest[0], longestWide[0]);
   }
 
   /**
@@ -111,8 +139,9 @@ final class Json {
 
   /**
    * The working memory for the value a trigger is about to parse from JSON text it received (an
-   * HTTP body, a WebSocket message), asked for before the parse: what {@link #treeEstimate} counts,
-   * as Transform's json-parse and HTTP Request ask for. Nothing (null) for a text under {@link
+   * HTTP body, a WebSocket message, an MQTT message), asked for before the parse: {@link
+   * #treeNeed}, the value as Transform's json-parse and HTTP Request count it, and what the parser
+   * holds while it reads a long text. Nothing (null) for a text under {@link
    * #RESERVE_FROM}. The caller closes the lease once the message is made.
    *
    * @param mayWait wait for room (up to {@link WorkWait#WAIT} or the node's time limit), or ask
@@ -150,9 +179,15 @@ final class Json {
     return mayWait ? WorkWait.reserve(memory, needs, hint) : WorkWait.now(memory, needs, hint);
   }
 
-  /** What {@link #reserveTree} asks for this text: nothing under {@link #RESERVE_FROM}. */
+  /**
+   * What {@link #reserveTree} asks for this text: the value ({@link #treeEstimate}) and what the
+   * parser holds beside it while it reads the longest text value ({@link #parseTransient});
+   * nothing under {@link #RESERVE_FROM}.
+   */
   static long treeNeed(String text) {
-    return text.length() < RESERVE_FROM ? 0 : treeEstimate(text);
+    if (text.length() < RESERVE_FROM) return 0;
+    Estimate e = estimate(text);
+    return e.tree() + parseTransient(e);
   }
 
   /**
@@ -185,11 +220,16 @@ final class Json {
    * A text value's string, from the source between its opening quote ({@code from}) and the next
    * token ({@code to}): at most the characters there, two bytes each if any is past Latin-1.
    */
-  private static long textBetween(String source, long from, long to) {
+  private static long textBetween(
+      String source, long from, long to, long[] longest, boolean[] longestWide) {
     int a = (int) Math.max(0, from + 1);
     int b = (int) Math.min(source.length(), Math.max(a, to));
     boolean wide = false;
     for (int i = a; i < b && !wide; i++) wide = source.charAt(i) > 0xFF;
+    if (b - a > longest[0]) {
+      longest[0] = b - a;
+      longestWide[0] = wide;
+    }
     long bytes = wide ? 2L * (b - a) : (b - a);
     return 24 + 16 + (bytes + 7) / 8 * 8;
   }

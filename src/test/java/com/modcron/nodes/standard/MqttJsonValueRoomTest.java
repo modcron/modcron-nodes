@@ -244,4 +244,20 @@ class MqttJsonValueRoomTest {
     new MqttIn().receive(host("auto", 0, memory), "auto", incoming(text, 0));
     assertThat(memory.waits).containsExactly(java.time.Duration.ZERO);
   }
+
+  /**
+   * One long text: the parser holds it in pieces (two bytes a character) and joins them in a
+   * builder (one byte a character for Latin-1) while it reads it, beside the value: counted with
+   * the value, in the same ask.
+   */
+  @Test
+  void aLongTextAsksForWhatTheParserHoldsWhileItReadsIt() {
+    String text = "{\"d\":\"" + "x".repeat(300_000) + "\"}";
+    var memory = new Memory();
+    var h = host("auto", 0, memory);
+    assertThat(new MqttIn().receive(h, "auto", incoming(text, 0))).isEqualTo(MqttShared.Delivery.TAKEN);
+    Json.Estimate e = Json.estimate(text);
+    assertThat(e.longestText()).isGreaterThanOrEqualTo(300_000);
+    assertThat(memory.asked).containsExactly(e.tree() + 3L * e.longestText());
+  }
 }

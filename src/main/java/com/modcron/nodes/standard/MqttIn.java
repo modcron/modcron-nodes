@@ -945,23 +945,18 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       MqttShared.Incoming in,
       String text,
       com.modcron.node.MemoryLease[] tree) {
-    if (text.length() < HttpIn.PARSE_RESERVE_FROM || !startsAsJson(text)) {
+    if (text.length() < Json.RESERVE_FROM || !startsAsJson(text)) {
       return JSON.readTree(text); // small, or not JSON: fails at once and stays text
     }
-    long needs = Json.treeEstimate(text);
-    // the read's reservation, when this node has one, grows by the value: one ask, so a value
-    // larger than the server's working memory is still given when nothing else is held (a second
-    // lease beside the read's would never be alone)
-    com.modcron.node.MemoryLease work = in.work();
-    com.modcron.node.MemoryLease lease = null;
+    // the value and what the parser holds while it reads a long text (Json.treeNeed), the shared
+    // rule of the triggers that parse JSON they receive; the read's reservation, when this node
+    // has one, grows by it: one ask, so a value larger than the server's working memory is still
+    // given when nothing else is held (a second lease beside the read's would never be alone)
+    com.modcron.node.MemoryLease lease;
     try {
-      if (work != null) {
-        work.grow(needs);
-      } else {
-        lease = host.memory().reserve(needs);
-      }
+      lease = Json.reserveTree(host.memory(), in.work(), text, false, null);
     } catch (Overloaded e) {
-      throw new NoRoomForValue(in, text.length(), needs, e);
+      throw new NoRoomForValue(in, text.length(), Json.treeNeed(text), e);
     }
     try {
       JsonNode value = JSON.readTree(text);

@@ -155,7 +155,8 @@ class TriggerJsonValueReserveTest {
       memory.asked.clear();
       var reply = new TestHost.Reply();
       host.httpHandler.handle(request(body, "application/json", true), reply);
-      assertThat(memory.asked).containsExactly(new Recording.Ask(Json.treeEstimate(body), true));
+      // the value, and for the long text what the parser holds while it reads it
+      assertThat(memory.asked).containsExactly(new Recording.Ask(Json.treeNeed(body), true));
       assertThat(reply.answer.status()).isEqualTo(202);
       assertThat(memory.open).as("given back once the message is made").isEmpty();
     }
@@ -352,5 +353,18 @@ class TriggerJsonValueReserveTest {
     assertThat(host.emitted).isEmpty();
     assertThat(host.alarm)
         .isEqualTo("the flow is backed up: 1 message from the remote dropped since 12:34 UTC");
+  }
+
+  /**
+   * One long text: the shared rule also counts what the parser holds while it reads it (its pieces
+   * and the builder it joins them in), so HTTP In, HTTP Stream In, WebSocket In and MQTT In all
+   * ask for it.
+   */
+  @org.junit.jupiter.api.Test
+  void aLongTextAlsoAsksForWhatTheParserHoldsWhileItReadsIt() {
+    String text = "{\"d\":\"" + "x".repeat(300_000) + "\"}";
+    Json.Estimate e = Json.estimate(text);
+    assertThat(Json.treeNeed(text)).isEqualTo(e.tree() + Json.parseTransient(e));
+    assertThat(Json.parseTransient(e)).isEqualTo(3 * e.longestText());
   }
 }

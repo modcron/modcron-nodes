@@ -25,9 +25,14 @@ class MqttLargeMessageSmallHeapTest {
   }
 
   static String run(int nodes, int mb, int qos, String kept) throws Exception {
+    return runAt(128, nodes, mb, qos, kept);
+  }
+
+  /** The same on a server of this heap (MB), with the image's collector for it. */
+  static String runAt(int heapMb, int nodes, int mb, int qos, String kept) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-    List<String> cmd = new ArrayList<>(List.of(java, "-Xmx128m"));
-    cmd.addAll(ServerJvm.collectorFor(128L << 20));
+    List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + heapMb + "m"));
+    cmd.addAll(ServerJvm.collectorFor((long) heapMb << 20));
     // the image's options at this heap (they exit on running out of memory); the forked JVM checks
     // them itself (ServerJvm.requireImageCollector)
     cmd.addAll(
@@ -259,5 +264,19 @@ class MqttLargeMessageSmallHeapTest {
     assertThat(figure(out, "taken")).as(out).isEqualTo(2);
     assertThat(figure(out, "pubacks")).as(out).isEqualTo(2);
     assertThat(out).as(out).doesNotContain("ALARM");
+  }
+
+  /**
+   * On the proven floor (512 MB): one JSON body of a single 80 MB text, read as 'auto'. The parser
+   * holds the text in pieces and joins them while it reads it, several times its size beside the
+   * value: counted before the parse, so the message is taken or refused in words, and the server
+   * keeps running (the version before ended with an out-of-memory error).
+   */
+  @Test
+  void limitTestOneLongJsonTextAt512MegabytesIsTakenOrRefusedInWords() throws Exception {
+    String out = runAt(512, 1, 80, 0, "alloc:auto:json");
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    long said = out.lines().filter(l -> l.startsWith("LOG WARN in1") && l.contains("was dropped: its JSON")).count();
+    assertThat(figure(out, "taken") + said).as("taken or dropped in words:\n" + out).isEqualTo(1);
   }
 }

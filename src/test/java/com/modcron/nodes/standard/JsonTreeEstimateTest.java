@@ -90,4 +90,23 @@ class JsonTreeEstimateTest {
         .isGreaterThanOrEqualTo(Json.treeEstimate("{\"a\":\"\",\"b\":1}") + 100_000);
     assertThat(Json.treeEstimate("\"" + plain + "\"")).as("a text alone").isGreaterThanOrEqualTo(100_000);
   }
+
+  /** The longest text value is found in the same walk, with its width; the parse's transient follows from it. */
+  @Test
+  void theLongestTextAndWhatTheParserHoldsWhileReadingIt() {
+    Json.Estimate plain = Json.estimate("[\"ab\",\"" + "x".repeat(100_000) + "\",\"cd\"]");
+    assertThat(plain.longestText()).isBetween(100_000L, 100_002L);
+    assertThat(plain.wide()).isFalse();
+    assertThat(Json.parseTransient(plain)).isEqualTo(3 * plain.longestText());
+    assertThat(plain.tree()).isEqualTo(Json.treeEstimate("[\"ab\",\"" + "x".repeat(100_000) + "\",\"cd\"]"));
+
+    Json.Estimate wide = Json.estimate("[\"" + "\u4e2d".repeat(100_000) + "\"]");
+    assertThat(wide.wide()).isTrue();
+    assertThat(Json.parseTransient(wide)).isEqualTo(4 * wide.longestText());
+
+    assertThat(Json.parseTransient(Json.estimate("[\"" + "x".repeat(60_000) + "\"]")))
+        .as("small texts: the parser's own buffers")
+        .isZero();
+    assertThat(Json.parseTransient(Json.estimate("[" + "1,".repeat(100_000) + "1]"))).isZero();
+  }
 }
