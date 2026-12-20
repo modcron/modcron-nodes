@@ -65,10 +65,38 @@ public final class LargeBlocks {
   static final ThreadLocal<java.util.List<MemoryLease>> HELD =
       ThreadLocal.withInitial(java.util.ArrayList::new);
 
+  /**
+   * The most one message's script may hold at once in big blocks (its node's {@code bigArraysMb}),
+   * in bytes; unset outside a script's run.
+   */
+  static final ThreadLocal<Long> LIMIT = new ThreadLocal<>();
+
+  /** What the blocks this thread's script holds take, in bytes. */
+  static long held() {
+    long n = 0;
+    for (MemoryLease l : HELD.get()) {
+      n += l.bytes();
+    }
+    return n;
+  }
+
   private static Object ask(long block, long copy, String what) {
     NodeMemory memory = MEMORY.get();
     if (memory == null) {
       return null;
+    }
+    Long limit = LIMIT.get();
+    if (limit != null) {
+      long held = held();
+      if (held + block > limit) {
+        return what
+            + ": this node's limit for big arrays and buffers is "
+            + Sizes.words(limit)
+            + (held > 0 ? ", and " + Sizes.words(held) + " of it is held" : "")
+            + ". Raise '"
+            + JsFunction.BIG_ARRAYS_LABEL
+            + "' in the node's settings if the script needs more.";
+      }
     }
     try {
       return reserve(memory, block, copy);

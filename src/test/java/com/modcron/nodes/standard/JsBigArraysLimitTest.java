@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Message;
+import com.modcron.node.NodeError;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The node's limit for big arrays and buffers ({@code bigArraysMb}, default 8 MB): what one
+ * message's script holds at once in blocks of 1 MB or more, until it returns. Past it the script
+ * fails in words that name the setting, however much room the server has; under it, the server's
+ * room decides as before. Each message's script starts from nothing held.
+ */
+class JsBigArraysLimitTest {
+  /** Room far past anything the scripts below ask for: only the node's limit can refuse. */
+  static final long ROOMY = 1L << 30;
+
+  /** What the script gives on a node with this limit (null: the default): its words, or its payload. */
+  static String run(String code, Integer limitMb) {
+    long[] inUse = {0};
+    var host =
+        new TestHost<>(new JsFunction.Config(code, null, null, JsTestLimits.GENEROUS_MILLIS, limitMb)) {
+          @Override
+          public com.modcron.node.NodeMemory memory() {
+            return JsFunctionMemoryTest.only(ROOMY, inUse);
+          }
+        };
+    try {
+      var out = new JsFunction().onMessage((Message) TestMessage.of("{}"), host);
+      return "result " + out.emissions().getFirst().message().payload();
+    } catch (NodeError e) {
+      return "words " + e.getMessage();
+    } catch (Exception e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  @Test
+  void aBlockOf9MbIsRefusedAtTheDefaultLimitInWordsThatNameTheSetting() {
+    assertThat(run("const a = new Uint8Array(9 * 1048576); a[0] = 1; return message;", null))
+        .isEqualTo(
+            "words The script failed: RangeError: The script cannot make a typed array or ArrayBuffer"
+                + " of 9.0 MB at once: this node's limit for big arrays and buffers is 8.0 MB."
+                + " Raise 'Big arrays and buffers (MB)' in the node's settings if the script needs"
+                + " more.");
+  }
+
+  @Test
+  void aBlockOf7MbIsMadeAtTheDefaultLimit() {
+    assertThat(run("const a = new Uint8Array(7 * 1048576); a[0] = 1; message.payload = {n: a.length}; return message;", null))
+        .isEqualTo("result {\"n\":7340032}");
+  }
+
+  @Test
+  void whatTheScriptAlreadyHoldsCountsAndTheWordsSayHowMuch() {
+    assertThat(
+            run(
+                "const a = new Uint8Array(5 * 1048576); const b = new Uint8Array(5 * 1048576);"
+                    + " return message;",
+                null))
+        .startsWith(
+            "words The script failed: RangeError: The script cannot make a typed array or ArrayBuffer"
+                + " of 5.0 MB at once: this node's limit for big arrays and buffers is 8.0 MB, and 5.0"
+                + " MB of it is held.");
+  }
+
+  @Test
+  void aRaisedLimitLetsTheScriptHoldMore() {
+    assertThat(
+            run(
+                "const a = []; for (let i = 0; i < 4; i++) { a.push(new Uint8Array(30 * 1048576)); }"
+                    + " message.payload = {n: a.length}; return message;",
+                256))
+        .isEqualTo("result {\"n\":4}");
+  }
+
+  @Test
+  void eachMessageStartsFromNothingHeld() throws Exception {
+    long[] inUse = {0};
+    var host =
+        new TestHost<>(
+            new JsFunction.Config(
+                "const a = new Uint8Array(6 * 1048576); a[0] = 1; message.payload = {n: a.length}; return message;",
+                null,
+                null,
+                JsTestLimits.GENEROUS_MILLIS)) {
+          @Override
+          public com.modcron.node.NodeMemory memory() {
+            return JsFunctionMemoryTest.only(ROOMY, inUse);
+          }
+        };
+    var node = new JsFunction();
+    for (int i : List.of(1, 2, 3)) {
+      var out = node.onMessage((Message) TestMessage.of("{}"), host);
+      assertThat(out.emissions().getFirst().message().payload().path("n").asInt()).as("message " + i).isEqualTo(6 << 20);
+    }
+    assertThat(inUse[0]).as("every block's lease given back").isLessThan(1L << 20);
+  }
+
+  @Test
+  void aLimitBelowOneMbIsAProblemAtDeploy() {
+    assertThat(new JsFunction().validate(new JsFunction.Config("return message;", null, null, null, 0), null))
+        .anySatisfy(p -> assertThat(p.toString()).contains("bigArraysMb"));
+  }
+}

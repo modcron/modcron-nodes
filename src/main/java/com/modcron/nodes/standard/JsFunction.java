@@ -138,11 +138,10 @@ import tools.jackson.databind.node.ObjectNode;
         memory is not stopped. One that runs beside a script that keeps growing can be stopped \
         with it. A stopped script normally lets go of its memory within a few milliseconds. Until \
         it has, the scripts that were already running are not stopped on its account; after 200 \
-        milliseconds they are judged again. Four cases are not caught yet. One is a script that \
-        keeps many typed arrays or ArrayBuffers of a few MB each: each is asked for alone (see \
-        Big arrays and buffers), so together they can still run a small server out of memory, and \
-        it then exits; so can `ArrayBuffer.prototype.transfer` making a buffer larger, which the \
-        server is not asked about. The second is one very large text made in one step (`'x'.repeat(n)`, `join` of a \
+        milliseconds they are judged again. Four cases are not caught yet. One is \
+        `ArrayBuffer.prototype.transfer` making a buffer larger, which the server is not asked \
+        about (see Big arrays and buffers): it can run a small server out of memory, and it then \
+        exits. The second is one very large text made in one step (`'x'.repeat(n)`, `join` of a \
         long list, a long text doubled): the server can run out of memory and exit. The third \
         is a script that keeps growing while other work already holds 60% or more of the \
         memory: the server can run out of memory before the script has taken a fifth of it, and \
@@ -151,7 +150,10 @@ import tools.jackson.databind.node.ObjectNode;
         are stopped, and then exits.
         - Big arrays and buffers: when an array grows by a step that needs 1 MB or more (the \
         new copy and the old one are held at once while it is copied), or a script makes a typed \
-        array or ArrayBuffer of 1 MB or more, the node's working memory is asked first. When the \
+        array or ArrayBuffer of 1 MB or more, the node's working memory is asked first. The block \
+        stays held until the script returns, whether the script keeps it or not. One \
+        message's script may hold at most `Big arrays and buffers (MB)` (8 MB unless set) in \
+        such blocks at once; past it the script ends in words that name the setting. When the \
         server cannot give that now, even after freeing what it can, the script ends with a \
         RangeError, its message goes to the error output in words, and the node takes the next \
         message as usual. What a node is given depends on the server's memory, and is less while other scripts \
@@ -392,7 +394,27 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                   "A script still running after this long is stopped and the message goes to the"
                       + " error output."
                       + " Setting up the script's environment first is not counted.")
-          Integer timeoutMillis) {}
+          Integer timeoutMillis,
+      @Field(
+              label = BIG_ARRAYS_LABEL,
+              kind = FieldKind.NUMBER,
+              defaultValue = "8",
+              help =
+                  "The most memory one message's script may hold at once in big arrays and"
+                      + " buffers (1 MB or more each), until it returns. Past it the script fails"
+                      + " in words. Small values and text are not counted here.")
+          Integer bigArraysMb) {
+    /** As before the big arrays setting: its default. */
+    public Config(String code, List<String> stores, List<String> outputNames, Integer timeoutMillis) {
+      this(code, stores, outputNames, timeoutMillis, null);
+    }
+  }
+
+  /** The label of {@link Config#bigArraysMb}, as the words of a refusal name it. */
+  static final String BIG_ARRAYS_LABEL = "Big arrays and buffers (MB)";
+
+  /** The default of {@link Config#bigArraysMb}: 8 MB. */
+  static final int BIG_ARRAYS_DEFAULT_MB = 8;
 
   private static final JsonMapper JSON = Json.MAPPER;
 
@@ -2803,10 +2825,14 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       started = true;
       // a large block the script makes is asked of the node's working memory first (LargeBlocks)
       LargeBlocks.MEMORY.set(host.memory());
+      LargeBlocks.LIMIT.set(
+          (long) (host.config().bigArraysMb() == null ? BIG_ARRAYS_DEFAULT_MB : host.config().bigArraysMb())
+              * Sizes.MIB);
       try {
         back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
       } finally {
         LargeBlocks.MEMORY.remove();
+        LargeBlocks.LIMIT.remove();
         LargeBlocks.handlerReturned();
       }
       keep = true;
@@ -3583,6 +3609,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         }
         SCRIPTING.release();
       }
+    }
+    if (config.bigArraysMb() != null && config.bigArraysMb() < 1) {
+      problems.add(Problem.error("bigArraysMb", "The limit for big arrays and buffers is at least 1 MB."));
     }
     if (config.timeoutMillis() != null && config.timeoutMillis() < 1) {
       problems.add(Problem.error("timeoutMillis", "The script time limit is at least 1 millisecond."));

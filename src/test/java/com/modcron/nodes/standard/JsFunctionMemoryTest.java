@@ -161,8 +161,12 @@ class JsFunctionMemoryTest {
     };
   }
 
+  /** A limit for big arrays and buffers no test script comes near (MB). */
+  static final int NO_BIG_ARRAYS_LIMIT = 1_000_000;
+
   static TestHost<JsFunction.Config> host(String code, long bytes, long[] inUse) {
-    return new TestHost<>(new JsFunction.Config(code, null, null, JsTestLimits.GENEROUS_MILLIS)) {
+    // the node's limit for big arrays out of the way: these tests are about the working memory
+    return new TestHost<>(new JsFunction.Config(code, null, null, JsTestLimits.GENEROUS_MILLIS, NO_BIG_ARRAYS_LIMIT)) {
       @Override
       public NodeMemory memory() {
         return only(bytes, inUse);

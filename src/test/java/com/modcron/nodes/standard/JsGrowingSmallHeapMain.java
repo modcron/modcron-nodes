@@ -119,15 +119,27 @@ public final class JsGrowingSmallHeapMain {
         : b.smallestServer();
   }
 
+  /**
+   * A node's config with its limit for big arrays and buffers out of the way, so the server's room
+   * decides (what these rows measure); with {@code -Djs.small-heap.big-arrays=default}, the node's
+   * default limit stays.
+   */
+  static Map<String, Object> config(Map<String, Object> c) {
+    if ("default".equals(System.getProperty("js.small-heap.big-arrays"))) return c;
+    Map<String, Object> m = new java.util.HashMap<>(c);
+    m.put("bigArraysMb", JsFunctionMemoryTest.NO_BIG_ARRAYS_LIMIT);
+    return m;
+  }
+
   static void again(String script, int n) throws Exception {
     try (NodeHarness grow =
             NodeHarness.of(JsFunction.class)
-                .config(Map.of("code", SMALL + SCRIPTS.get(script), "timeoutMillis", LIMIT_MILLIS))
+                .config(config(Map.of("code", SMALL + SCRIPTS.get(script), "timeoutMillis", LIMIT_MILLIS)))
                 .smallestServer()
                 .start();
         NodeHarness fair =
             NodeHarness.of(JsFunction.class)
-                .config(Map.of("code", FAIR, "timeoutMillis", LIMIT_MILLIS))
+                .config(config(Map.of("code", FAIR, "timeoutMillis", LIMIT_MILLIS)))
                 .smallestServer()
                 .start()) {
       for (int i = 1; i <= n; i++) {
@@ -161,7 +173,7 @@ public final class JsGrowingSmallHeapMain {
     try (NodeHarness split = NodeHarness.of(Split.class).smallestServer().start();
         NodeHarness fair =
             NodeHarness.of(JsFunction.class)
-                .config(Map.of("code", code, "timeoutMillis", LIMIT_MILLIS))
+                .config(config(Map.of("code", code, "timeoutMillis", LIMIT_MILLIS)))
                 .smallestServer()
                 .start()) {
       var list = Json.MAPPER.createArrayNode();
@@ -241,7 +253,7 @@ public final class JsGrowingSmallHeapMain {
     if (code == null) throw new IllegalArgumentException(args[0]);
     int nodes = Integer.parseInt(args[1]);
     int workers = args.length > 2 ? Integer.parseInt(args[2]) : 1;
-    Map<String, Object> config = Map.of("code", SMALL + code, "timeoutMillis", LIMIT_MILLIS);
+    Map<String, Object> config = config(Map.of("code", SMALL + code, "timeoutMillis", LIMIT_MILLIS));
     List<NodeHarness> hs = new ArrayList<>();
     try {
       for (int i = 0; i < nodes; i++) {
