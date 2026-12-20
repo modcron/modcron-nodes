@@ -11,13 +11,17 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /**
- * What LargeBlocks holds of the node's working memory, step by step: a made block's lease is held
- * until the handler returns, a growing array's old copy is given back once the step is made, and
- * the handler's return gives back every block's lease.
+ * What LargeBlocks holds of the node's working memory, step by step: one lease for the whole
+ * handler call, grown by each block and each growth step (the old copy too), held until the
+ * handler returns, so the server judges what the script holds as one reservation: its own blocks
+ * never make it "not alone".
  */
 class LargeBlocksHeldTest {
   /** The bytes this working memory has given and not had back. */
   long open;
+
+  /** How many leases it has made. */
+  int leases;
 
   final NodeMemory memory =
       new NodeMemory() {
@@ -29,6 +33,7 @@ class LargeBlocksHeldTest {
         @Override
         public MemoryLease reserve(long n, Duration wait) {
           open += n;
+          leases++;
           return new MemoryLease() {
             long bytes = n;
 
@@ -75,15 +80,113 @@ class LargeBlocksHeldTest {
   }
 
   @Test
-  void aGrowthStepHoldsTheNewBlockAndGivesBackTheOldCopy() {
+  void aGrowthStepGrowsTheSameLeaseByTheNewBlockAndTheOldCopyUntilTheHandlerReturns() {
     LargeBlocks.MEMORY.set(memory);
-    // 1 MB of doubles grows to 2 MB: 3 MB asked while it copies, 2 MB held after
+    // 1 MB of doubles grows to 2 MB: 3 MB asked while it copies, and all of it held until return
     Object asked = LargeBlocks.askGrowth(8, 131072, 262144);
     assertThat(open).isEqualTo(3L << 20);
     LargeBlocks.done(asked);
-    assertThat(open).isEqualTo(2L << 20);
-    assertThat(LargeBlocks.held()).isEqualTo(2L << 20);
+    assertThat(open).isEqualTo(3L << 20);
+    assertThat(LargeBlocks.held()).as("the node's limit counts the blocks, not the copies").isEqualTo(2L << 20);
     LargeBlocks.handlerReturned();
     assertThat(open).isZero();
+  }
+
+  @Test
+  void everyBlockOfOneHandlerCallGrowsOneLease() {
+    LargeBlocks.MEMORY.set(memory);
+    for (int i = 0; i < 3; i++) {
+      LargeBlocks.done(LargeBlocks.askBuffer(2 << 20));
+    }
+    LargeBlocks.done(LargeBlocks.askGrowth(8, 131072, 262144));
+    assertThat(leases).isEqualTo(1);
+    assertThat(open).isEqualTo(9L << 20);
+    LargeBlocks.handlerReturned();
+    assertThat(open).isZero();
+    LargeBlocks.MEMORY.set(memory);
+    LargeBlocks.done(LargeBlocks.askBuffer(2 << 20));
+    assertThat(leases).as("the next handler call starts a lease of its own").isEqualTo(2);
+  }
+
+  /**
+   * A server's working memory judged as the engine judges it: past the share a reservation is given
+   * only alone, when no other lease holds anything (and the heap has room, here always).
+   */
+  static final class AloneRule implements NodeMemory {
+    final long share;
+    long held;
+
+    AloneRule(long share) {
+      this.share = share;
+    }
+
+    void take(long[] mine, long more) throws Overloaded {
+      if (held + more > share && held - mine[0] > 64 * 1024) {
+        throw new Overloaded("it is given only alone, when nothing else is held");
+      }
+      held += more;
+      mine[0] += more;
+    }
+
+    @Override
+    public MemoryLease reserve(long n) throws Overloaded {
+      return reserve(n, Duration.ZERO);
+    }
+
+    @Override
+    public MemoryLease reserve(long n, Duration wait) throws Overloaded {
+      long[] mine = {0};
+      take(mine, n);
+      return new MemoryLease() {
+        @Override
+        public long bytes() {
+          return mine[0];
+        }
+
+        @Override
+        public void grow(long more) throws Overloaded {
+          take(mine, more);
+        }
+
+        @Override
+        public com.modcron.node.Attachment attachment(String name, String type, byte[] content) {
+          throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void close() {
+          held -= mine[0];
+          mine[0] = 0;
+        }
+      };
+    }
+
+    @Override
+    public long share() {
+      return share;
+    }
+  }
+
+  @Test
+  void aScriptAloneOnTheServerIsNotStoppedByItsOwnBlocks() {
+    AloneRule server = new AloneRule(64L << 20);
+    LargeBlocks.MEMORY.set(server);
+    for (int i = 0; i < 4; i++) {
+      Object asked = LargeBlocks.askBuffer(100 << 20);
+      assertThat(asked).as("block " + (i + 1)).isNotInstanceOf(String.class);
+      LargeBlocks.done(asked);
+    }
+    assertThat(server.held).isEqualTo(400L << 20);
+    LargeBlocks.handlerReturned();
+    assertThat(server.held).isZero();
+  }
+
+  @Test
+  void anotherScriptsBlocksStillStopIt() throws Overloaded {
+    AloneRule server = new AloneRule(64L << 20);
+    MemoryLease other = server.reserve(10L << 20);
+    LargeBlocks.MEMORY.set(server);
+    assertThat(LargeBlocks.askBuffer(100 << 20)).asString().contains("more than the server can give this script now");
+    other.close();
   }
 }

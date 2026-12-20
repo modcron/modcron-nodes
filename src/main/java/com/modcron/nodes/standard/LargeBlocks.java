@@ -18,7 +18,8 @@ import com.modcron.node.Overloaded;
  * the server's memory: no fixed figure. Blocks below {@link #ASKED_FROM} are not asked for. A block
  * stays held in the node's working memory until the handler returns, whether the script keeps it or
  * not: what a script holds at once is what it may make, and a block it keeps is never uncounted. The
- * old copy of a growing array is given back as soon as the step is made.
+ * old copy of a growing array stays counted too, until the handler returns. All of it is one lease
+ * per handler call, so the server judges it as one reservation.
  */
 public final class LargeBlocks {
   private LargeBlocks() {}
@@ -58,12 +59,19 @@ public final class LargeBlocks {
     return ask(length, 0, "The script cannot make a typed array or ArrayBuffer of " + Sizes.words(length) + " at once");
   }
 
-  /** What one ask holds: the block's lease, kept until the handler returns, and the old copy's. */
-  record Held(MemoryLease block, MemoryLease copy) {}
+  /** What one granted ask made: the block's bytes, counted against the node's limit once it is made. */
+  record Held(long block) {}
 
-  /** The leases of the blocks made in this thread's handler, given back when it returns. */
-  static final ThreadLocal<java.util.List<MemoryLease>> HELD =
-      ThreadLocal.withInitial(java.util.ArrayList::new);
+  /**
+   * The one lease of this thread's handler call: grown by every block and growth step (the old copy
+   * too), given back when the handler returns. One lease, so the server judges what the script holds
+   * as one reservation: past the working memory it is given alone when nothing else is held, and
+   * the script's own blocks are never what makes it "not alone".
+   */
+  static final ThreadLocal<MemoryLease> LEASE = new ThreadLocal<>();
+
+  /** The bytes of the blocks made in this thread's handler call (not the copies): the node's limit counts these. */
+  static final ThreadLocal<long[]> BLOCKS = ThreadLocal.withInitial(() -> new long[1]);
 
   /**
    * The most one message's script may hold at once in big blocks (its node's {@code bigArraysMb}),
@@ -73,11 +81,7 @@ public final class LargeBlocks {
 
   /** What the blocks this thread's script holds take, in bytes. */
   static long held() {
-    long n = 0;
-    for (MemoryLease l : HELD.get()) {
-      n += l.bytes();
-    }
-    return n;
+    return BLOCKS.get()[0];
   }
 
   private static Object ask(long block, long copy, String what) {
@@ -93,24 +97,21 @@ public final class LargeBlocks {
             + ". This node's limit for big arrays and buffers is "
             + Sizes.words(limit)
             + (held > 0 ? ", and " + Sizes.words(held) + " of it is in use now" : "")
-            + (held > 0 && pastWorkingMemory(memory, held + block)
-                ? ". Raising '"
-                    + JsFunction.BIG_ARRAYS_LABEL
-                    + "' does not help here: the server's working memory ("
-                    + Sizes.words(memory.share())
-                    + ") is the limit now. "
-                    + WHAT_TO_DO
-                : ": raise '" + JsFunction.BIG_ARRAYS_LABEL + "' in the node if the script needs more.");
+            + ": raise '"
+            + JsFunction.BIG_ARRAYS_LABEL
+            + "' in the node if the script needs more.";
       }
     }
     try {
-      return reserve(memory, block, copy);
+      take(memory, block + copy);
+      return new Held(block);
     } catch (Overloaded first) {
       // one collection first: what the script let go of may make the room
       System.gc();
     }
     try {
-      return reserve(memory, block, copy);
+      take(memory, block + copy);
+      return new Held(block);
     } catch (Overloaded e) {
       String words = e.getMessage();
       return what
@@ -121,53 +122,38 @@ public final class LargeBlocks {
     }
   }
 
-  /**
-   * What the script's user can do once the server's working memory, not the node's limit, is what
-   * refuses: blocks are held until the script returns, so raising the limit does not help past it.
-   */
+  /** Grows this handler call's lease by {@code bytes}, making it on the first ask. */
+  private static void take(NodeMemory memory, long bytes) throws Overloaded {
+    MemoryLease lease = LEASE.get();
+    if (lease == null) {
+      LEASE.set(memory.reserve(bytes));
+    } else {
+      lease.grow(bytes);
+    }
+  }
+
+  /** What the script's user can do when the server refuses: its blocks are held until it returns. */
   static final String WHAT_TO_DO =
       "Big arrays and buffers are held until the script returns: make fewer or smaller ones in one"
           + " message, or give the server more memory.";
 
   /**
-   * Whether holding this much at once would pass the server's working memory (0: not counted). With
-   * something already held the server cannot give it (a block past the working memory alone is given
-   * only when nothing else is held).
-   */
-  static boolean pastWorkingMemory(NodeMemory memory, long bytes) {
-    long share = memory.share();
-    return share > 0 && bytes > share;
-  }
-
-  private static Held reserve(NodeMemory memory, long block, long copy) throws Overloaded {
-    MemoryLease b = memory.reserve(block);
-    try {
-      return new Held(b, copy > 0 ? memory.reserve(copy) : null);
-    } catch (Overloaded e) {
-      b.close();
-      throw e;
-    }
-  }
-
-  /**
-   * Once the block is made: the old copy's lease is given back, the block's is held until the
-   * handler returns ({@link #handlerReturned}).
+   * Once the block is made: its bytes count against the node's limit; what it took stays in the
+   * handler call's lease until the handler returns ({@link #handlerReturned}).
    */
   public static void done(Object asked) {
     if (asked instanceof Held h) {
-      if (h.copy() != null) {
-        h.copy().close();
-      }
-      HELD.get().add(h.block());
+      BLOCKS.get()[0] += h.block();
     }
   }
 
-  /** When the handler returns: gives back every block's lease it held. */
+  /** When the handler returns: gives back its lease, every block and copy at once. */
   static void handlerReturned() {
-    java.util.List<MemoryLease> held = HELD.get();
-    for (MemoryLease l : held) {
-      l.close();
+    MemoryLease lease = LEASE.get();
+    if (lease != null) {
+      lease.close();
+      LEASE.remove();
     }
-    held.clear();
+    BLOCKS.get()[0] = 0;
   }
 }
