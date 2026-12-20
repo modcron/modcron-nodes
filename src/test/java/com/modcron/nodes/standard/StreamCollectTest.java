@@ -284,7 +284,9 @@ class StreamCollectTest {
     f.fire(Map.of("d", "y", "t", "y1"));
     Message refused = StreamFlows.await("error", Duration.ofSeconds(20));
     assertThat(refused.payload().get("t").asString()).isEqualTo("y1");
-    assertThat(refused.error().what()).contains("Nothing of this result was delivered");
+    assertThat(refused.error().details()).as("the refusal carries details").isNotNull();
+    assertThat(refused.error().details().path("kind").asString("")).isEqualTo("result-refused");
+    assertThat(refused.error().details().path("why").asString("")).isEqualTo("stream");
     f.fire(Map.of("d", "y", "t", "y2")); // its group could not open: refused too, never a file missing a part
     Message second = StreamFlows.await("error", Duration.ofSeconds(20));
     assertThat(second.error().what()).contains("belongs to a stream that could not be opened");
