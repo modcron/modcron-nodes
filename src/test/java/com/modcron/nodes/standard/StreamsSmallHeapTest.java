@@ -53,6 +53,21 @@ class StreamsSmallHeapTest {
     }
   }
 
+  /**
+   * Two files of pieces of the largest size Stream Buffer allows (16 MB), each piece sent on as an
+   * attachment, at once at 128 MB: every piece arrives or the stream ends in words, never an exit.
+   */
+  @Test
+  void twoFilesOfTheLargestPiecesAsAttachmentsAt128MbArriveOrEndInWords() throws Exception {
+    List<String> out = run("pieces");
+    long lines = BYTES / (StreamBuffer.MAX_LARGEST_PIECE + 1);
+    boolean words = out.stream().anyMatch(l -> l.startsWith("error: "));
+    boolean all =
+        out.contains("lines a: " + lines + " of " + lines)
+            && out.contains("lines b: " + lines + " of " + lines);
+    assertThat(words || all).as(String.join("\n", out)).isTrue();
+  }
+
   static long liveMib(List<String> lines, String which) {
     String l = lines.stream().filter(x -> x.startsWith("live heap MB:")).findFirst().orElseThrow();
     var m = java.util.regex.Pattern.compile(which + " (\\d+)").matcher(l);

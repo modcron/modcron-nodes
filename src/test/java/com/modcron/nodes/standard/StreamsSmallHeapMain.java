@@ -36,11 +36,25 @@ public final class StreamsSmallHeapMain {
     long bytes = Long.parseLong(args[1]);
     long heapMib = Long.parseLong(args[2]);
     Path area = Path.of(args[3]);
-    long lines = bytes / LINE;
-    bytes = lines * LINE;
+    boolean pieces = kind.equals("pieces"); // lines of the largest piece, sent on as attachments
+    int line = pieces ? StreamBuffer.MAX_LARGEST_PIECE + 1 : LINE;
+    long lines = bytes / line;
+    bytes = lines * line;
     for (String n : new String[] {"a.txt", "b.txt"}) {
       Path p = area.resolve(n);
       if (Files.exists(p) && Files.size(p) == bytes) continue;
+      if (pieces) {
+        byte[] block = new byte[1 << 20];
+        Arrays.fill(block, (byte) 'x');
+        try (OutputStream out = Files.newOutputStream(p)) {
+          for (long i = 0; i < lines; i++) {
+            for (long left = line - 1; left > 0; left -= block.length)
+              out.write(block, 0, (int) Math.min(block.length, left));
+            out.write('\n');
+          }
+        }
+        continue;
+      }
       byte[] block = new byte[LINE * 10_000];
       for (int i = 0; i < block.length; i += LINE) {
         Arrays.fill(block, i, i + LINE - 1, (byte) 'x');
@@ -77,7 +91,18 @@ public final class StreamsSmallHeapMain {
           .wire("start", "out", "read-" + x)
           .wire("read-" + x, "error", "error")
           .wire("read-" + x, "ended", "ended");
-      if (kind.startsWith("split")) {
+      if (pieces) {
+        f.node(
+                "buffer-" + x,
+                "stream-buffer",
+                Map.of("sendAs", "attachment", "largestPiece", StreamBuffer.MAX_LARGEST_PIECE))
+            .node("count-" + x, "streams-test-sink", Map.of("key", "count-" + x, "countOnly", true, "sleepMs", 0))
+            .pipe("read-" + x, "stream", "buffer-" + x, "in")
+            .wire("buffer-" + x, "out", "count-" + x)
+            .wire("buffer-" + x, "error", "error")
+            .wire("buffer-" + x, "ended", "ended")
+            .wire("count-" + x, "error", "error");
+      } else if (kind.startsWith("split")) {
         f.node("buffer-" + x, "stream-buffer", Map.of())
             .node("count-" + x, "streams-test-sink", Map.of("key", "count-" + x, "countOnly", true, "sleepMs", 0))
             .pipe("read-" + x, "stream", "buffer-" + x, "in")
@@ -122,7 +147,7 @@ public final class StreamsSmallHeapMain {
             .wire("write-" + x, "ended", "ended");
       }
     }
-    if (!kind.startsWith("split")) f.sink("out");
+    if (!kind.startsWith("split") && !pieces) f.sink("out");
     f.deploy();
     long startLive = live();
     // a full collection every two seconds while the streams run, to see what is live (a young
@@ -148,7 +173,7 @@ public final class StreamsSmallHeapMain {
     int expectedEnded = kind.equals("collect") ? 8 : 4;
     while (System.nanoTime() < until) {
       boolean done =
-          kind.startsWith("split")
+          kind.startsWith("split") || pieces
               ? StreamFlows.Sink.count("count-a").get() >= lines
                   && StreamFlows.Sink.count("count-b").get() >= lines
               : StreamFlows.Sink.count("out").get() >= 2;
@@ -163,7 +188,7 @@ public final class StreamsSmallHeapMain {
     if (System.getenv("STREAMS_DUMP") != null)
       ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class)
           .dumpHeap(System.getenv("STREAMS_DUMP"), true);
-    if (kind.startsWith("split")) {
+    if (kind.startsWith("split") || pieces) {
       System.out.println("lines a: " + StreamFlows.Sink.count("count-a").get() + " of " + lines);
       System.out.println("lines b: " + StreamFlows.Sink.count("count-b").get() + " of " + lines);
     } else {
