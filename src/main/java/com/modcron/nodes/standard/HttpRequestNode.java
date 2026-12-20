@@ -123,7 +123,8 @@ import tools.jackson.databind.node.ObjectNode;
         - The memory a value takes is\040"""
             + Json.SIZES_HELP
             + """
-        . On a 128 MB server that is about 1 to 1.5 MB of small records.
+        . On the smallest server (128 MB), once it has run a while, that is about 0.75 MB of small \
+        records, also two at once; an answer of 1 MB is kept as text, even alone.
 
         ## Errors
 

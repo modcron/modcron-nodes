@@ -26,9 +26,10 @@ class HttpRequestSmallHeapTest {
   }
 
   @Test
-  void aJsonAnswerOfAMbGivesAValueEvenTwiceAtOnceByDefault() throws Exception {
-    // 1 MB twice at once, with the default: a value each, as before the setting came
-    TransformSmallHeapTest.allResults(TransformSmallHeapTest.run("http-json", "1", "2"));
+  void aJsonAnswerOfThreeQuartersOfAMbGivesAValueEvenTwiceAtOnceByDefault() throws Exception {
+    // 0.75 MB twice at once, with the default: a value each, as the help states for the smallest
+    // server once it has run a while
+    TransformSmallHeapTest.allResults(TransformSmallHeapTest.run("http-json", "0.75", "2"));
     assertThat(received()).isEqualTo(2);
   }
 
@@ -47,7 +48,11 @@ class HttpRequestSmallHeapTest {
     // an answer over what a value can have here is text on the error output, never refused
     // the default too: there the server's room alone decides
     for (String[] c :
-        new String[][] {{"3", "1", "10"}, {"9.9", "1"}, {"5", "2"}, {"3", "2", "3"}}) {
+        new String[][] {
+          // 1 MB alone and twice at once: values before the help followed a server that has run
+          // a while; kept as text there
+          {"1", "1"}, {"1", "2"}, {"3", "1", "10"}, {"9.9", "1"}, {"5", "2"}, {"3", "2", "3"}
+        }) {
       String[] args = new String[c.length + 1];
       args[0] = "http-json";
       System.arraycopy(c, 0, args, 1, c.length);
