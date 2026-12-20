@@ -1,6 +1,6 @@
-# Six Eclipse Paho classes, modified
+# Seven Eclipse Paho classes, modified
 
-The standard plugin carries six classes of the Eclipse Paho MQTT client **1.2.5** in a modified
+The standard plugin carries seven classes of the Eclipse Paho MQTT client **1.2.5** in a modified
 form. They replace the originals in the plugin's jar. Everything else of Paho is used as released.
 
 - Upstream: https://github.com/eclipse-paho/paho.mqtt.java, tag
@@ -19,13 +19,16 @@ form. They replace the originals in the plugin's jar. Everything else of Paho is
 | `internal/wire/MqttInputStream.java` | A PUBLISH is read in parts: its topic and message id into a small array, then its payload straight into an array of its own. No packet array is kept once a packet is decoded. |
 | `internal/wire/MqttPublish.java` | A constructor from those parts, which takes the payload array without a copy. |
 | `MqttMessage.java` | `setPayloadAsReceived` takes a received payload array without the copy `setPayload` makes. |
+| `internal/websocket/WebSocketReceiver.java` | Over `ws://` and `wss://`, a WebSocket frame's payload is passed on to the MQTT reader in pieces as it arrives, instead of being read whole into one array first, so the read gate decides before a large message's body is read. |
 
 ## Why
 
 Paho read a received message whole into one packet array, copied its body out, copied the payload
 out of that, and copied the payload once more when the message took it: four times the message
 held at once, before the node saw it. On a small server one large message could end the server.
-With these classes a received message is held once.
+Over a WebSocket, Paho first read each frame whole, which is a whole MQTT message, before the MQTT
+reader saw its header, so the read gate could not decide in time. With these classes a received message is
+held once, and over a WebSocket it is not read whole before the gate has decided.
 
 ## The diff
 
@@ -38,7 +41,7 @@ cd paho.mqtt.java && git apply --check /path/to/paho-v1.2.5.diff
 
 ## How it is built
 
-The six classes are compiled with the plugin. When the shaded jar is made, the pom's filter leaves
+The seven classes are compiled with the plugin. When the shaded jar is made, the pom's filter leaves
 Paho's own copies of these classes out, so these are the only ones in the jar.
 
 ## On a Paho upgrade

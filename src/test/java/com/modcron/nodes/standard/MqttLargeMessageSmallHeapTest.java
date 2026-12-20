@@ -225,6 +225,32 @@ class MqttLargeMessageSmallHeapTest {
     assertThat(Double.parseDouble(m.group(2))).as("the handing-over thread:\n" + out).isLessThan(handOverMost);
   }
 
+  /**
+   * Over ws:// a broker sends a whole MQTT message in one WebSocket frame. A QoS 1 message of 90
+   * MB, past what this server can hold: the frame is not read whole before the MQTT reader sees
+   * the message's header, so it is not read, in words, and the server keeps running (Paho read the
+   * whole frame into one array first, and that alone ended the 128 MB JVM).
+   */
+  @Test
+  void limitTestANinetyMegabyteMessageOverWebSocketIsNotReadAndTheNodeSaysSo() throws Exception {
+    String out = run(1, 90, 1, "ws");
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "taken")).as(out).isZero();
+    assertThat(figure(out, "pubacks")).as(out).isZero();
+    assertThat(out.lines().filter(l -> l.startsWith("ALARM in1: ") && l.contains("90 MB on plant/large was not read")).count())
+        .as("the node's alarm in words:\n" + out)
+        .isEqualTo(1);
+  }
+
+  /** A small message over ws:// still arrives whole. */
+  @Test
+  void limitTestASmallMessageOverWebSocketIsTaken() throws Exception {
+    String out = run(1, 2, 1, "ws");
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "taken")).as(out).isEqualTo(1);
+    assertThat(figure(out, "pubacks")).as(out).isEqualTo(1);
+  }
+
   /** Messages well within the bound, two at once: read, taken and acknowledged, no needless refusal. */
   @Test
   void limitTestTwoNodesEachSentATwoMegabyteMessageAtOnceTakeThemBoth() throws Exception {

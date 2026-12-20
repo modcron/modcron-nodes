@@ -109,8 +109,13 @@ public final class MqttLargeMessageSmallHeapMain {
 
     private void serve(Socket s) {
       try (s) {
-        DataInputStream in = new DataInputStream(s.getInputStream());
+        InputStream raw = s.getInputStream();
         OutputStream out = s.getOutputStream();
+        if (ws) {
+          handshake(raw, out);
+          raw = new WsIn(raw);
+        }
+        DataInputStream in = new DataInputStream(raw);
         while (true) {
           int first = in.readUnsignedByte();
           int length = 0;
@@ -168,10 +173,102 @@ public final class MqttLargeMessageSmallHeapMain {
       }
     }
 
-    private static void write(OutputStream out, byte[] b) throws IOException {
+    private void write(OutputStream out, byte[] b) throws IOException {
       synchronized (out) {
+        if (ws) {
+          frameHeader(out, b.length);
+        }
         out.write(b);
         out.flush();
+      }
+    }
+
+    /** ws://: MQTT over WebSocket, each MQTT packet in one binary frame (as brokers send it). */
+    volatile boolean ws;
+
+    /** The server's side of the WebSocket opening handshake, with the mqtt subprotocol. */
+    private static void handshake(InputStream in, OutputStream out) throws IOException {
+      StringBuilder request = new StringBuilder();
+      while (!request.toString().endsWith("\r\n\r\n")) {
+        int c = in.read();
+        if (c < 0) throw new IOException("the client went away during the handshake");
+        request.append((char) c);
+      }
+      String key = null;
+      for (String line : request.toString().split("\r\n")) {
+        if (line.toLowerCase(java.util.Locale.ROOT).startsWith("sec-websocket-key:")) {
+          key = line.substring(line.indexOf(':') + 1).strip();
+        }
+      }
+      String accept;
+      try {
+        accept =
+            java.util.Base64.getEncoder()
+                .encodeToString(
+                    java.security.MessageDigest.getInstance("SHA-1")
+                        .digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes(StandardCharsets.US_ASCII)));
+      } catch (java.security.NoSuchAlgorithmException e) {
+        throw new IOException(e);
+      }
+      out.write(
+          ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  + "Sec-WebSocket-Accept: " + accept + "\r\nSec-WebSocket-Protocol: mqtt\r\n\r\n")
+              .getBytes(StandardCharsets.US_ASCII));
+      out.flush();
+    }
+
+    /** A binary frame's header, unmasked (server to client), for a payload of this length. */
+    private static void frameHeader(OutputStream out, long length) throws IOException {
+      out.write(0x82);
+      if (length < 126) {
+        out.write((int) length);
+      } else if (length < 65536) {
+        out.write(126);
+        out.write((int) (length >> 8));
+        out.write((int) (length & 255));
+      } else {
+        out.write(127);
+        for (int i = 7; i >= 0; i--) out.write((int) ((length >> (8 * i)) & 255));
+      }
+    }
+
+    /** The client's frames as one stream of MQTT bytes, unmasked. */
+    private static final class WsIn extends InputStream {
+      private final InputStream in;
+      private long left;
+      private final byte[] mask = new byte[4];
+      private long at;
+
+      WsIn(InputStream in) {
+        this.in = in;
+      }
+
+      @Override
+      public int read() throws IOException {
+        while (left == 0) {
+          int first = in.read();
+          if (first < 0) return -1;
+          int second = in.read();
+          long n = second & 127;
+          if (n == 126) n = ((long) in.read() << 8) | in.read();
+          else if (n == 127) {
+            n = 0;
+            for (int i = 0; i < 8; i++) n = (n << 8) | in.read();
+          }
+          if ((second & 128) != 0) {
+            for (int i = 0; i < 4; i++) mask[i] = (byte) in.read();
+          } else {
+            java.util.Arrays.fill(mask, (byte) 0);
+          }
+          if ((first & 15) == 8) return -1; // close
+          left = n;
+          at = 0;
+        }
+        int b = in.read();
+        if (b < 0) return -1;
+        b = (b ^ mask[(int) (at++ & 3)]) & 255;
+        left--;
+        return b;
       }
     }
 
@@ -200,20 +297,25 @@ public final class MqttLargeMessageSmallHeapMain {
       try {
         OutputStream out = s.getOutputStream();
         synchronized (out) {
-          out.write(0x30 | (qos << 1));
+          java.io.ByteArrayOutputStream head = new java.io.ByteArrayOutputStream();
+          head.write(0x30 | (qos << 1));
           long r = remaining;
           do {
             int d = (int) (r % 128);
             r /= 128;
-            out.write(r > 0 ? d | 128 : d);
+            head.write(r > 0 ? d | 128 : d);
           } while (r > 0);
-          out.write(t.length >> 8);
-          out.write(t.length & 255);
-          out.write(t);
+          head.write(t.length >> 8);
+          head.write(t.length & 255);
+          head.write(t);
           if (qos > 0) {
-            out.write(0);
-            out.write(1);
+            head.write(0);
+            head.write(1);
           }
+          if (ws) {
+            frameHeader(out, head.size() + size); // the whole packet in one frame
+          }
+          out.write(head.toByteArray());
           byte[] open = "{\"d\":\"".getBytes(StandardCharsets.US_ASCII);
           byte[] close = "\"}".getBytes(StandardCharsets.US_ASCII);
           boolean json = "json".equals(kind);
@@ -259,6 +361,7 @@ public final class MqttLargeMessageSmallHeapMain {
     com.modcron.testing.ServerJvm.requireImageCollector(); // what is proven holds on the image
     try (StandInBroker broker = new StandInBroker()) {
       broker.early = args.length > 3 && args[3].equals("kept-early");
+      broker.ws = args.length > 3 && args[3].equals("ws"); // MQTT over WebSocket
       long heap = Runtime.getRuntime().maxMemory();
       Engine engine =
           HeapShares.of(heap, nodes * 2, 0, Map.of())
@@ -281,7 +384,7 @@ public final class MqttLargeMessageSmallHeapMain {
                   "b" + i,
                   "mqtt-broker",
                   JSON.readTree(
-                      "{\"url\":\"tcp://127.0.0.1:" + broker.port() + "\",\"clientId\":\"large-" + i + "\"" + (kept ? ",\"keepWhileAway\":true" : "") + "}"));
+                      "{\"url\":\"" + (broker.ws ? "ws" : "tcp") + "://127.0.0.1:" + broker.port() + (broker.ws ? "/mqtt" : "") + "\",\"clientId\":\"large-" + i + "\"" + (kept ? ",\"keepWhileAway\":true" : "") + "}"));
           flowNodes.add(
               new Node(
                   "in" + i,

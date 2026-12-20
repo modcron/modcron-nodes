@@ -44,7 +44,8 @@ class PahoStartFixTest {
           "CommsCallback$State", "6c9752f4e8e66d931631369d9c3fee8fbf662f0e4791b60c307bde6aca04bcb4",
           "wire/MqttInputStream", "f2b3046908e0e94f675bd18c230bf0ffd2db851ca1e22f363d1abbcdc0ed620e",
           "wire/MqttPublish", "09a5e27b26dc58b6286974cb3d4824428243ff532d57d134ada022dd8ca36ae6",
-          "../MqttMessage", "26f16d0c5b47dbf99cc9d2d975613f7fc17a9e19c06effb5b44a805d9e288743");
+          "../MqttMessage", "26f16d0c5b47dbf99cc9d2d975613f7fc17a9e19c06effb5b44a805d9e288743",
+          "websocket/WebSocketReceiver", "c5e885c64bc9ae8c2a3e636e606a9da73aa789400c73b577c98a462966218f79");
 
   /** A broker that accepts every connection and closes it at once. */
   static final class Dropping implements AutoCloseable {
@@ -110,7 +111,7 @@ class PahoStartFixTest {
     Path paho = Path.of(MqttAsyncClient.class.getProtectionDomain().getCodeSource().getLocation().toURI());
     String why =
         "Paho changed under our patched copies of CommsReceiver, CommsSender, CommsCallback,"
-            + " wire/MqttInputStream, wire/MqttPublish and MqttMessage"
+            + " wire/MqttInputStream, wire/MqttPublish, MqttMessage and websocket/WebSocketReceiver"
             + " (src/main/java/org/eclipse/paho/client/mqttv3). Take the files again from the new"
             + " release's sources and apply their changes again (each file's header says what"
             + " changed), or delete those the release makes needless; then update PAHO_VERSION and"

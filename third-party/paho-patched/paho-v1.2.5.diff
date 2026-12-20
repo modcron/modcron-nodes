@@ -399,3 +399,113 @@
  	 * Returns whether or not this message should be/was retained by the server.
  	 * For messages received from the server, this method returns whether or not
  	 * the message was from a current publisher, or was "retained" by the server as
+--- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/websocket/WebSocketReceiver.java
++++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/websocket/WebSocketReceiver.java
+@@ -12,6 +12,13 @@
+  *
+  * Contributors:
+  *    James Sutton - Bug 459142 - WebSocket support for the Java client.
++ *
++ * Modified by Modcron (still under EPL-2.0 / EDL-1.0 as above). Original:
++ * https://github.com/eclipse-paho/paho.mqtt.java/blob/v1.2.5/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/websocket/WebSocketReceiver.java
++ * Change: a binary frame's payload is passed on to the MQTT reader in pieces as it arrives, instead
++ * of being read whole into one array first (WebSocketFrame(InputStream)); the frame header is read
++ * here, with the 64-bit length read as one. Opcodes are handled as before: binary passed on, close
++ * ends the connection, any other refused.
+  */
+ package org.eclipse.paho.client.mqttv3.internal.websocket;
+ 
+@@ -101,14 +108,9 @@
+ 				//@TRACE 852=network read message
+ 				log.fine(CLASS_NAME, methodName, "852");
+ 				receiving = input.available() > 0;
+-				WebSocketFrame incomingFrame = new WebSocketFrame(input);
+-				if(!incomingFrame.isCloseFlag()){
+-					for(int i = 0; i < incomingFrame.getPayload().length; i++){
+-						pipedOutputStream.write(incomingFrame.getPayload()[i]);
+-					}
+-
+-					pipedOutputStream.flush();
+-				} else {
++				// Modcron: the frame's payload is passed on in pieces, never held whole: the MQTT
++				// reader decides on each packet from its own header
++				if (!passFrameOn()) {
+ 					if(!stopping){
+ 						throw new IOException("Server sent a WebSocket Frame with the Stop OpCode");
+ 					}
+@@ -124,6 +126,75 @@
+ 		}
+ 	}
+ 
++	// Modcron: the most bytes of a payload passed on at once
++	private static final int PIECE = 8 * 1024;
++
++	/**
++	 * Modcron: reads one frame from the socket and passes a binary frame's payload on to the pipe in
++	 * pieces, unmasked; as WebSocketFrame(InputStream) did for opcodes 2 (binary) and 8 (close), and
++	 * any other opcode refused.
++	 *
++	 * @return false for a close frame
++	 */
++	private boolean passFrameOn() throws IOException {
++		int first = input.read();
++		if (first < 0) {
++			throw new java.io.EOFException("The WebSocket connection ended");
++		}
++		int opcode = first & 0x0F;
++		if (opcode == 8) {
++			return false;
++		}
++		if (opcode != 2) {
++			throw new IOException("Invalid Frame: Opcode: " + opcode);
++		}
++		int second = readByte();
++		boolean masked = (second & 0x80) != 0;
++		long length = second & 0x7F;
++		int extra = length == 0x7F ? 8 : length == 0x7E ? 2 : 0;
++		if (extra > 0) {
++			length = 0;
++			for (int i = 0; i < extra; i++) {
++				length = (length << 8) | readByte();
++			}
++			if (length < 0) {
++				throw new IOException("Invalid Frame: a payload length past 2^63 bytes");
++			}
++		}
++		byte[] mask = null;
++		if (masked) {
++			mask = new byte[4];
++			for (int i = 0; i < 4; i++) {
++				mask[i] = (byte) readByte();
++			}
++		}
++		byte[] piece = new byte[(int) Math.min(PIECE, Math.max(1, length))];
++		long done = 0;
++		while (done < length) {
++			int n = input.read(piece, 0, (int) Math.min(piece.length, length - done));
++			if (n < 0) {
++				throw new java.io.EOFException("The WebSocket connection ended within a frame");
++			}
++			if (mask != null) {
++				for (int i = 0; i < n; i++) {
++					piece[i] ^= mask[(int) ((done + i) & 3)];
++				}
++			}
++			pipedOutputStream.write(piece, 0, n);
++			done += n;
++		}
++		pipedOutputStream.flush();
++		return true;
++	}
++
++	private int readByte() throws IOException {
++		int b = input.read();
++		if (b < 0) {
++			throw new java.io.EOFException("The WebSocket connection ended within a frame header");
++		}
++		return b;
++	}
++
+ 	private void closeOutputStream(){
+ 		try {
+ 			pipedOutputStream.close();
