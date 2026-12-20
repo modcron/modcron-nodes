@@ -2807,6 +2807,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
       } finally {
         LargeBlocks.MEMORY.remove();
+        LargeBlocks.handlerReturned();
       }
       keep = true;
     } catch (TooLarge e) {

@@ -15,9 +15,10 @@ import com.modcron.node.Overloaded;
  * words instead.
  *
  * <p>The bound is the node's working memory as the server gives it at that moment, so it follows
- * the server's memory: no fixed figure. Blocks below {@link #ASKED_FROM} are not asked for. What is
- * asked is given back as soon as the block is made: a script that keeps many blocks is left to the
- * memory check.
+ * the server's memory: no fixed figure. Blocks below {@link #ASKED_FROM} are not asked for. A block
+ * stays held in the node's working memory until the handler returns, whether the script keeps it or
+ * not: what a script holds at once is what it may make, and a block it keeps is never uncounted. The
+ * old copy of a growing array is given back as soon as the step is made.
  */
 public final class LargeBlocks {
   private LargeBlocks() {}
@@ -40,7 +41,8 @@ public final class LargeBlocks {
     }
     long need = newBytes + (long) capacity * itemBytes;
     return ask(
-        need,
+        newBytes,
+        (long) capacity * itemBytes,
         "The array cannot grow to "
             + Sizes.count(newCapacity)
             + " items: that step needs "
@@ -53,31 +55,63 @@ public final class LargeBlocks {
     if (length < ASKED_FROM) {
       return null;
     }
-    return ask(length, "The script cannot make a typed array or ArrayBuffer of " + Sizes.words(length) + " at once");
+    return ask(length, 0, "The script cannot make a typed array or ArrayBuffer of " + Sizes.words(length) + " at once");
   }
 
-  private static Object ask(long need, String what) {
+  /** What one ask holds: the block's lease, kept until the handler returns, and the old copy's. */
+  record Held(MemoryLease block, MemoryLease copy) {}
+
+  /** The leases of the blocks made in this thread's handler, given back when it returns. */
+  static final ThreadLocal<java.util.List<MemoryLease>> HELD =
+      ThreadLocal.withInitial(java.util.ArrayList::new);
+
+  private static Object ask(long block, long copy, String what) {
     NodeMemory memory = MEMORY.get();
     if (memory == null) {
       return null;
     }
     try {
-      return memory.reserve(need);
+      return reserve(memory, block, copy);
     } catch (Overloaded first) {
       // one collection first: what the script let go of may make the room
       System.gc();
     }
     try {
-      return memory.reserve(need);
+      return reserve(memory, block, copy);
     } catch (Overloaded e) {
       return what + ", more than the server can give this script now. " + e.getMessage();
     }
   }
 
-  /** Gives back what {@link #askGrowth} or {@link #askBuffer} asked for. */
-  public static void done(Object asked) {
-    if (asked instanceof MemoryLease lease) {
-      lease.close();
+  private static Held reserve(NodeMemory memory, long block, long copy) throws Overloaded {
+    MemoryLease b = memory.reserve(block);
+    try {
+      return new Held(b, copy > 0 ? memory.reserve(copy) : null);
+    } catch (Overloaded e) {
+      b.close();
+      throw e;
     }
+  }
+
+  /**
+   * Once the block is made: the old copy's lease is given back, the block's is held until the
+   * handler returns ({@link #handlerReturned}).
+   */
+  public static void done(Object asked) {
+    if (asked instanceof Held h) {
+      if (h.copy() != null) {
+        h.copy().close();
+      }
+      HELD.get().add(h.block());
+    }
+  }
+
+  /** When the handler returns: gives back every block's lease it held. */
+  static void handlerReturned() {
+    java.util.List<MemoryLease> held = HELD.get();
+    for (MemoryLease l : held) {
+      l.close();
+    }
+    held.clear();
   }
 }
