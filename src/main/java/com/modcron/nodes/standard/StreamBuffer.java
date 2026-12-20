@@ -330,7 +330,7 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
         } else {
           p.put("index", index);
           p.put("size", n);
-          m = piece(origin.withPayload(p), host, sp.bytes(), n, held != null, name, type);
+          m = piece(origin.withPayload(p), host.memory(), sp.bytes(), n, held != null, name, type);
         }
         if (hold) {
           if (held != null) host.send("out", held);
@@ -388,7 +388,7 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
    */
   static Message piece(
       Message m,
-      StreamHost<?> host,
+      com.modcron.node.NodeMemory memory,
       byte[] buffer,
       int n,
       boolean holding,
@@ -397,8 +397,8 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
     String hint = "A lower Largest piece asks for less.";
     MemoryLease lease =
         holding
-            ? reserveNow(host, MemoryEstimate.bytes(n), hint)
-            : WorkWait.reserve(host.memory(), MemoryEstimate.bytes(n), hint);
+            ? reserveNow(memory, MemoryEstimate.bytes(n), hint)
+            : WorkWait.reserve(memory, MemoryEstimate.bytes(n), hint);
     try (lease) {
       byte[] copy = Arrays.copyOf(buffer, n);
       try {
@@ -409,9 +409,10 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
     }
   }
 
-  private static MemoryLease reserveNow(StreamHost<?> host, long bytes, String hint) {
+  private static MemoryLease reserveNow(
+      com.modcron.node.NodeMemory memory, long bytes, String hint) {
     try {
-      return host.memory().reserve(bytes);
+      return memory.reserve(bytes);
     } catch (com.modcron.node.Overloaded refused) {
       throw WorkWait.hinted(refused, hint);
     }
