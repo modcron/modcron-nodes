@@ -330,7 +330,7 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
         } else {
           p.put("index", index);
           p.put("size", n);
-          m = origin.withPayload(p).withAttachment(name, type, Arrays.copyOf(sp.bytes(), n));
+          m = piece(origin.withPayload(p), host, sp.bytes(), n, held != null, name, type);
         }
         if (hold) {
           if (held != null) host.send("out", held);
@@ -377,6 +377,43 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
         }
       }
       throw e;
+    }
+  }
+
+  /**
+   * The message with a piece as an attachment: its copy out of the buffer is counted in working memory before it is
+   * made, and becomes the attachment without another copy. It waits for room only while no piece
+   * is held back (a node that holds memory never waits for more); otherwise it gets it at once or
+   * is refused in words.
+   */
+  static Message piece(
+      Message m,
+      StreamHost<?> host,
+      byte[] buffer,
+      int n,
+      boolean holding,
+      String name,
+      String type) {
+    String hint = "A lower Largest piece asks for less.";
+    MemoryLease lease =
+        holding
+            ? reserveNow(host, MemoryEstimate.bytes(n), hint)
+            : WorkWait.reserve(host.memory(), MemoryEstimate.bytes(n), hint);
+    try (lease) {
+      byte[] copy = Arrays.copyOf(buffer, n);
+      try {
+        return m.withAttachment(lease.attachment(name, type, copy));
+      } catch (UnsupportedOperationException noServer) {
+        return m.withAttachment(name, type, copy); // a host without a server: a plain copy
+      }
+    }
+  }
+
+  private static MemoryLease reserveNow(StreamHost<?> host, long bytes, String hint) {
+    try {
+      return host.memory().reserve(bytes);
+    } catch (com.modcron.node.Overloaded refused) {
+      throw WorkWait.hinted(refused, hint);
     }
   }
 
