@@ -277,7 +277,29 @@ public class TcpRequest implements ProcessNode<TcpRequest.Config> {
     if (c.bytes()) {
       String name =
           c.attachmentName() == null || c.attachmentName().isBlank() ? "answer" : c.attachmentName();
-      return Outputs.to("out", in.withAttachment(name, "application/octet-stream", answer));
+      // the answer is counted from here and becomes the attachment without a copy
+      com.modcron.node.MemoryLease lease;
+      try {
+        lease =
+            host.memory().reserve(com.modcron.node.MemoryEstimate.bytes(answer.length));
+      } catch (com.modcron.node.Overloaded noRoom) {
+        throw new NodeError(
+            "The device answered "
+                + Sizes.words(answer.length)
+                + ", and there is no working memory to keep it now: "
+                + noRoom.getMessage()
+                + " The request was sent and may have been carried out: check before sending it"
+                + " again.");
+      }
+      try (lease) {
+        Message out;
+        try {
+          out = in.withAttachment(lease.attachment(name, "application/octet-stream", answer));
+        } catch (UnsupportedOperationException noServer) {
+          out = in.withAttachment(name, "application/octet-stream", answer);
+        }
+        return Outputs.to("out", out);
+      }
     }
     int[] replaced = new int[1];
     String text = NetworkNodes.decode(answer, c.encoding(), replaced);
