@@ -17,11 +17,11 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * MQTT In tells "never" (more than the server can ever give one node) from "not now" by the
+ * MQTT In, HTTP In, HTTP Stream In and WebSocket In tell "never" (more than the server can ever give one node) from "not now" by the
  * engine's own words, until the Node API says it apart: this pins those words to the real engine,
  * so a change of them is seen here and not as a QoS 1/2 message holding its line for ever.
  */
-class MqttNeverPhraseTest {
+class RefusalPhraseTest {
 
   /** Asks for four times the heap, and ends in the server's words. */
   @NodeType(id = "mqtt-never-phrase-test", name = "Asks too much")
@@ -37,13 +37,13 @@ class MqttNeverPhraseTest {
   }
 
   @Test
-  void theEngineSaysNeverInTheWordsMqttInReads() {
+  void theEngineSaysNeverInTheWordsTheNodesRead() {
     try (NodeHarness h = NodeHarness.of(AsksTooMuch.class).serverMemory().start()) {
       h.send(JsonMapper.builder().build().createObjectNode(), Set.of(), null);
       String words = h.nextError().error().what();
-      assertThat(words).contains(MqttIn.EVER);
-      assertThat(MqttIn.never(new Overloaded(words), 1)).isTrue();
+      assertThat(words).contains(Refusal.EVER);
+      assertThat(Refusal.never(new Overloaded(words), 1)).isTrue();
     }
-    assertThat(MqttIn.never(new Overloaded("other nodes hold the working memory now"), 1)).isFalse();
+    assertThat(Refusal.never(new Overloaded("other nodes hold the working memory now"), 1)).isFalse();
   }
 }

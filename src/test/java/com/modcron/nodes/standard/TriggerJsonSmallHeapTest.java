@@ -13,8 +13,9 @@ import org.junit.jupiter.api.Test;
  * A JSON text of the largest size a listener for flows takes at 512 MB (16 MB) made of small
  * records, sent to HTTP In, HTTP Stream In (a whole body) or WebSocket In, on a server of 512 MB
  * (G1, the JVM exiting on running out of memory, the engine on the server's own shares). Its value
- * with the server's copies is more than the heap: it is refused in words (HTTP 503, WebSocket close
- * 1013), never an exit. Before the value was counted from the text, HTTP In asked for 12 times the
+ * with the server's copies is more than the heap, so it can never fit: it is refused in words (HTTP
+ * 413, the close reason, in the unit test, says it: not "try again later", which a retry of the same body would meet for
+ * ever), never an exit. Before the value was counted from the text, HTTP In asked for 12 times the
  * text (192 MB, given alone) and the server ended; WebSocket In and HTTP Stream In asked for
  * nothing. Texts the server could read before are still read: small records up to 4 MB and one
  * long text value of 16 MB. Inputs: {@link TriggerJsonSmallHeapMain}.
@@ -59,18 +60,18 @@ class TriggerJsonSmallHeapTest {
   static final long SIXTEEN_MB = 16 << 10;
 
   @Test
-  void httpInRefuses16MbOfSmallRecordsWith503InWordsAndTheServerStaysUp() throws Exception {
+  void httpInRefuses16MbOfSmallRecordsWith413InWordsAndTheServerStaysUp() throws Exception {
     List<String> said = run("http-in", "records", SIXTEEN_MB);
     assertThat(said).hasSize(2);
-    assertThat(said.get(0)).startsWith("answered 503 ").contains("try again later");
+    assertThat(said.get(0)).startsWith("answered 413 ").contains("can never fit").doesNotContain("try again");
     assertThat(said.get(1)).isEqualTo("out 0");
   }
 
   @Test
-  void httpStreamInRefuses16MbOfSmallRecordsWith503InWordsAndTheServerStaysUp() throws Exception {
+  void httpStreamInRefuses16MbOfSmallRecordsWith413InWordsAndTheServerStaysUp() throws Exception {
     List<String> said = run("http-stream-in", "records", SIXTEEN_MB);
     assertThat(said).hasSize(2);
-    assertThat(said.get(0)).startsWith("answered 503 ").contains("try again later");
+    assertThat(said.get(0)).startsWith("answered 413 ").contains("can never fit").doesNotContain("try again");
     assertThat(said.get(1)).isEqualTo("out 0");
   }
 

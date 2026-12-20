@@ -361,7 +361,8 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       reply.send(HttpReply.text(400, "The body is " + Json.TOO_DEEP_TEXT + "."));
       return;
     } catch (com.modcron.node.Overloaded e) {
-      reply.send(busy.answer(host.log(), e)); // no room to read the body now: try again later
+      // no room to read the body: later (503), or never (413)
+      reply.send(Refusal.forBody(busy, host.log(), e, text));
       return;
     }
     try {

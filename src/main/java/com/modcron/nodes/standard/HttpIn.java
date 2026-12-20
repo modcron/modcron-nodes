@@ -82,7 +82,9 @@ import tools.jackson.databind.node.ObjectNode;
         A JSON body of 64 KB or more also needs working memory for its value, counted from the \
         text before the value is built (about 20 times the text for a list of texts, 37 for a \
         list of small records, the server's copies included). It waits for room up to 30 \
-        seconds, then is answered 503 with `Retry-After`.
+        seconds, then is answered 503 with `Retry-After`. A body whose value needs more working \
+        memory than this server can ever give one node is answered 413 at once, with no \
+        `Retry-After`: it will not fit later either, so the sender must send less.
 
         ## Errors
 
@@ -95,6 +97,9 @@ import tools.jackson.databind.node.ObjectNode;
         - 404 for a path the new config drops, once the changed node is running;
         - 503 with `Retry-After` and the code `flow-busy` while the flow is backed up (its inbox \
         is closed for want of memory); the node log says which node is backed up;
+        - 413 with the code `can-never-fit` and no `Retry-After` for a JSON body that needs \
+        more working memory than this server can ever give one node (503 is only for "no \
+        room now");
         - with Callers need a key on: 401 for a caller without a known key (with \
         `WWW-Authenticate: Bearer` for Bearer), and 503 with `Retry-After` while the store of \
         caller keys cannot be read (the node raises its alarm).""")
@@ -327,7 +332,8 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
       reply.send(HttpReply.text(400, "The body is " + Json.TOO_DEEP_TEXT + "."));
       return;
     } catch (Overloaded e) {
-      reply.send(busy.answer(host.log(), e)); // no room to read the body now: try again later
+      // no room to read the body: later (503), or never (413)
+      reply.send(Refusal.forBody(busy, host.log(), e, text));
       return;
     }
     try {

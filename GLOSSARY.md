@@ -14,6 +14,9 @@ _Avoid_: merge, join (Join is the node that puts messages together)
 **Compare Lists** — A processing node that matches two lists of one message on a key field and sends each set on its own output: in-both, only-in-a, only-in-b and different (`{a, b}` pairs). An empty set sends nothing.
 _Avoid_: diff, merge
 
+**Can never fit** (JSON body) — A JSON body that needs more working memory than the server can ever give one node (more than its limit, not only more than is free now). HTTP In and HTTP Stream In answer 413 with no `Retry-After`; WebSocket In closes with 1013 and a reason that says it can never fit (read the reason: the code alone means "try again later"). A 503 means "try again later"; this does not.
+_Avoid_: too big, too large (except in the status names), rejected
+
 **Element** — One value of a list in a message. A **field** of an element is a path inside it, such as `customer.id` or `tags[0]`; an empty field is the element itself.
 _Avoid_: item, entry
 

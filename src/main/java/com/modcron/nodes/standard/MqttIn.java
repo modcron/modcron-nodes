@@ -918,18 +918,6 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     return false;
   }
 
-  /**
-   * Whether the server can never give this much to one node: it says so in its words (the engine's
-   * own split between "not now" and "never"), or the value is larger than the whole heap.
-   */
-  static boolean never(Overloaded e, long needs) {
-    String said = e.getMessage();
-    return (said != null && said.contains(EVER)) || needs > Runtime.getRuntime().maxMemory();
-  }
-
-  /** The engine's words for an ask larger than it can ever give one node. */
-  static final String EVER = "can ever give one node";
-
   /** The first part of the words: the message, and what became of it. */
   private static String what(MqttShared.Incoming in, String became) {
     return "A message of " + Sizes.words(in.payload().length) + " on " + in.topic() + " " + became;
@@ -952,7 +940,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   /** The words for a JSON body not made into a value for want of working memory (not "never" at QoS 1/2). */
   static String noRoomWords(MqttShared.Incoming in, long chars, long needs, Overloaded e) {
-    boolean never = never(e, needs);
+    boolean never = Refusal.never(e, needs);
     return what(in, in.qos() == 0 ? "was dropped" : "was not taken")
         + ": "
         + why(chars, needs, e, never)
@@ -978,7 +966,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     NoRoomForValue(MqttShared.Incoming in, long chars, long needs, Overloaded cause) {
       super(noRoomWords(in, chars, needs, cause), cause);
       this.overloaded = cause;
-      this.never = never(cause, needs);
+      this.never = Refusal.never(cause, needs);
       String why = why(chars, needs, cause, true) + AS_TEXT;
       this.closing = MqttReadGate.neverTaken(what(in, "was not taken"), why);
       this.dropping =

@@ -40,7 +40,7 @@ class MqttValueNeverTest {
         if (never) {
           throw new Overloaded(
               "'q' asked for " + bytes + " bytes of working memory: more than this server "
-                  + MqttIn.EVER + " (heap 512 MB, at most about 422 MB alone).");
+                  + Refusal.EVER + " (heap 512 MB, at most about 422 MB alone).");
         }
         if (notNowLeft > 0) {
           notNowLeft--;
@@ -151,7 +151,7 @@ class MqttValueNeverTest {
     String log = String.join("\n", host.logLines);
     assertThat(log)
         .contains("on plant/a was not taken: its JSON")
-        .contains(MqttIn.EVER)
+        .contains(Refusal.EVER)
         .contains("The connection to the broker was closed before the message was acknowledged")
         .contains("'Keep messages while away'")
         .contains("With 'Payload as' set to 'text' it is passed on as text.");

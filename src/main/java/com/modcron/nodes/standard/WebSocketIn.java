@@ -72,7 +72,10 @@ import tools.jackson.databind.node.ObjectNode;
         frame is dropped and the sender is told. A message read as JSON, 64 KB or more, is \
         dropped the same way when the server has no working memory for its value now: the \
         value is counted from the text before it is built (about 20 times the text for a list \
-        of texts, 37 for a list of small records, the server's copies included).
+        of texts, 37 for a list of small records, the server's copies included). A message \
+        that needs more than this server can ever give one node is closed with 1013 too: the \
+        code alone says "try again later", the reason says it can never fit and sending it \
+        again will not help.
 
         - In listen mode the setting 'When the flow is busy' decides: 'close' (the default) \
         closes that client's connection with code 1013, 'reply' keeps it and sends the client \
@@ -761,7 +764,12 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
           host.log().warn("A WebSocket message was dropped: it is " + Json.TOO_DEEP_TEXT);
           return;
         } catch (Overloaded e) {
-          turnedAway(host, "out", client, e);
+          if (client != null && Refusal.neverFor(e, text)) {
+            busy.note(host.log(), e);
+            client.close(TRY_AGAIN_LATER, Refusal.CLOSE_REASON); // 1013 until the API allows 1009; the words say never
+          } else {
+            turnedAway(host, "out", client, e);
+          }
           return;
         }
         emit(host, "out", m, client);
