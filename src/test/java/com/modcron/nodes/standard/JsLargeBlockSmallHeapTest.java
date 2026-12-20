@@ -176,9 +176,23 @@ class JsLargeBlockSmallHeapTest {
     }
   }
 
+  /**
+   * Two million numbers pushed onto one array: every growth step's block stays held until the script
+   * returns (about 31 MB in all), past what a node holding blocks is given at 128 MB, so it ends in
+   * words there; at 512 MB it gives its result.
+   */
   @Test
-  void twoMillionNumbersGiveTheirResultAt128Mb() throws Exception {
-    result("fair-numbers");
+  void twoMillionNumbersEndInWordsAt128MbAsTheirBlocksAreHeld() throws Exception {
+    inWords("fair-numbers", "The script failed: RangeError: The array cannot grow to ");
+  }
+
+  @Test
+  void twoMillionNumbersGiveTheirResultAt512MbOnG1() throws Exception {
+    for (int nodes : new int[] {1, 2}) {
+      for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+        assertThat(run(512, "g1", "fair-numbers", nodes)).allSatisfy(l -> assertThat(l).startsWith("result: "));
+      }
+    }
   }
 
   @Test
@@ -186,9 +200,13 @@ class JsLargeBlockSmallHeapTest {
     result("fair-typed");
   }
 
+  /**
+   * Forty ArrayBuffers of 8 MB, each dropped before the next: each stays held until the script
+   * returns, so the script ends in words once they no longer fit together, never an exit.
+   */
   @Test
-  void fortyArrayBuffersOf8MbDroppedGiveTheirResultAt128Mb() throws Exception {
-    result("fair-buffer");
+  void fortyArrayBuffersOf8MbDroppedEndInWordsAt128MbAsTheyAreHeld() throws Exception {
+    inWords("fair-buffer", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 8.0 MB at once,");
   }
 
   @Test

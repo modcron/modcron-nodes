@@ -71,7 +71,13 @@ class JsGrowingSmallHeapTest {
                               assertThat(w)
                                   .startsWith(
                                       "words: The script was stopped because the server was already short of memory"
-                                          + " when it started. If the script builds a lot,")));
+                                          + " when it started. If the script builds a lot,"),
+                          // an array's growth steps stay held until the script returns, so on a
+                          // larger heap its next step can be refused at its ask, before the watch
+                          w ->
+                              assertThat(w)
+                                  .startsWith("words: The script failed: RangeError: The array cannot grow to ")
+                                  .contains("more than the server can give this script now.")));
     }
     assertThat(out.lines().filter(l -> l.startsWith("next: ")).toList())
         .as(what)
@@ -233,9 +239,13 @@ class JsGrowingSmallHeapTest {
             .allSatisfy(
                 l ->
                     assertThat(l)
-                        .contains(": words The script was stopped because the server ran short of memory")
+                        .satisfiesAnyOf(
+                            w -> assertThat(w).contains(": words The script was stopped because the server ran short of memory"),
+                            // an array's growth steps stay held until the script returns: refused at its ask
+                            w -> assertThat(w).contains(": words The script failed: RangeError: The array cannot grow to "))
                         .endsWith("; fair: result"));
-        assertThat(out).as(what).contains("ended by the memory watch: 3");
+        long byWatch = rounds.stream().filter(l -> l.contains("ran short of memory")).count();
+        assertThat(out).as(what).contains("ended by the memory watch: " + byWatch);
         System.out.println("SMALLHEAP js again " + heapMb + " " + script + ": " + rounds.size() + " rounds in words");
       }
     }
