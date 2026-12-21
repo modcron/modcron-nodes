@@ -192,12 +192,47 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     held.add(new Held(output, request, deadline, caller));
   }
 
+  /** A held request that opens a stream: refused as {@code emitRefusal} says, else not kept here. */
+  @Override
+  public void emitHeld(
+      String output,
+      Message request,
+      Duration deadline,
+      com.modcron.node.HeldCaller caller,
+      com.modcron.node.Outputs.Opening opening) {
+    if (emitRefusal != null) {
+      throw emitRefusal;
+    }
+    if (disabled) {
+      throw new com.modcron.node.TriggerDisabled("disabled");
+    }
+    held.add(new Held(output, request, deadline, caller));
+  }
+
+  /** The handler of a listener that takes its body as a stream ({@code listenStreamingBody}). */
+  volatile com.modcron.node.StreamingHttpHandler streamingHandler;
+
   public HttpSource http() {
-    return (method, path, handler) -> {
-      listenMethod = method;
-      listenPath = path;
-      httpHandler = handler;
-      return () -> registrationClosed = true;
+    return new HttpSource() {
+      @Override
+      public Registration listen(String method, String path, com.modcron.node.HttpHandler handler) {
+        listenMethod = method;
+        listenPath = path;
+        httpHandler = handler;
+        return () -> registrationClosed = true;
+      }
+
+      @Override
+      public Registration listenStreamingBody(
+          String method,
+          String path,
+          com.modcron.node.StreamingHttpHandler handler,
+          com.modcron.node.HeadCheck check) {
+        listenMethod = method;
+        listenPath = path;
+        streamingHandler = handler;
+        return () -> registrationClosed = true;
+      }
     };
   }
 

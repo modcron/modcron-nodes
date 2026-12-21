@@ -118,4 +118,29 @@ class RefusalNeverTest {
     String body = new String(answer.body(), StandardCharsets.UTF_8);
     assertThat(body).contains("\"code\":\"can-never-fit\"").doesNotContain("inbox", "smaller one");
   }
+
+  /** HTTP Stream In with 'Body as' set to 'stream': the opening emit is refused. */
+  private static TestHost.Reply streamedBody(RuntimeException refusal) {
+    var host =
+        new TestHost<>(new HttpStreamIn.Config("/in", "POST", null, 30, null, null, "stream", null));
+    host.emitRefusal = refusal;
+    var node = new HttpStreamIn();
+    node.start(host);
+    var reply = new TestHost.Reply();
+    host.streamingHandler.handle(
+        new HttpRequest("POST", "/in", Map.of(), Map.of(), "text/plain", new byte[0]),
+        new java.io.ByteArrayInputStream("x".getBytes()),
+        reply);
+    node.stop(host);
+    assertThat(host.held).isEmpty();
+    return reply;
+  }
+
+  @Test
+  void httpStreamInWithAStreamedBodyAnswers413ForANeverAnd503ForAnOrdinaryRefusal() {
+    assertNever(streamedBody(new TooLargeForAnyInbox()).answer);
+    var busy = streamedBody(new Overloaded(PLAIN)).answer;
+    assertThat(busy.status()).isEqualTo(503);
+    assertThat(busy.headers()).containsEntry("Retry-After", "5");
+  }
 }
