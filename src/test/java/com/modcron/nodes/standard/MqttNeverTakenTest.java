@@ -77,4 +77,96 @@ class MqttNeverTakenTest {
         .endsWith(" UTC (see the node log)")
         .doesNotContain("backed up");
   }
+
+  // The alarm and the counts, without a broker: the node is handed the messages as the connection
+  // hands them (QoS 1 and 2 are "waits" when the node asks for them).
+
+  private static MqttShared.Incoming message(int qos) {
+    return new MqttShared.Incoming("plant/a", "{\"t\":1}".getBytes(StandardCharsets.UTF_8), qos, false, false);
+  }
+
+  private static TestHost<MqttIn.Config> flow(int qos) {
+    var h = new TestHost<>(new MqttIn.Config("b", "plant/#", qos, "auto", 0));
+    h.clock =
+        java.time.Clock.fixed(
+            java.time.Instant.parse("2026-12-05T12:34:56Z"), java.time.ZoneOffset.UTC);
+    h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
+    return h;
+  }
+
+  @org.junit.jupiter.api.Test
+  void theAlarmStandsWhenALaterMessageIsTaken() {
+    var h = flow(1);
+    var node = new MqttIn();
+    assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.DROPPED);
+    String alarm = h.alarm;
+    assertThat(alarm).startsWith("1 message on plant/# can never be taken and was dropped since ");
+    h.emitRefusal = null;
+    assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.TAKEN);
+    assertThat(h.alarm).as("a message taken after it does not end it").isEqualTo(alarm);
+    assertThat(h.alarmsCleared.get()).isZero();
+  }
+
+  @org.junit.jupiter.api.Test
+  void severalDropsInTenSecondsRaiseTheAlarmOnceAndTheNextOneSaysTheCount() {
+    var h = flow(2);
+    var node = new MqttIn();
+    for (int i = 0; i < 5; i++) {
+      assertThat(node.receive(h, null, message(2))).isEqualTo(MqttShared.Delivery.DROPPED);
+    }
+    assertThat(h.alarms).hasSize(1);
+    assertThat(h.alarm).startsWith("1 message on plant/#");
+    assertThat(h.logLines.stream().filter(l -> l.startsWith("error: "))).as("one per message").hasSize(5);
+    h.advance(java.time.Duration.ofSeconds(11));
+    node.receive(h, null, message(2));
+    assertThat(h.alarms).hasSize(2);
+    assertThat(h.alarm).startsWith("6 messages on plant/# can never be taken and were dropped since ");
+  }
+
+  @org.junit.jupiter.api.Test
+  void aDropIsCounted() {
+    var h = flow(1);
+    var node = new MqttIn();
+    node.receive(h, null, message(1));
+    node.receive(h, null, message(1));
+    assertThat(node.refusedTotal.get()).isEqualTo(2);
+  }
+
+  @org.junit.jupiter.api.Test
+  void theBrokerConnectionsAlarmIsNotCoveredByIt() throws Exception {
+    var h = flow(1);
+    var node = new MqttIn();
+    var down = MqttIn.class.getDeclaredField("linkAlarmUp");
+    down.setAccessible(true);
+    down.set(node, true);
+    h.alarm = "not connected to the broker";
+    assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.DROPPED);
+    assertThat(h.alarm).isEqualTo("not connected to the broker");
+    assertThat(h.alarms).isEmpty();
+  }
+
+  @org.junit.jupiter.api.Test
+  void atQos0TheDropIsTheBusyKindOfDropAndAMessageTakenLaterEndsItsAlarm() {
+    var h = flow(0);
+    var node = new MqttIn();
+    assertThat(node.receive(h, null, message(0))).isEqualTo(MqttShared.Delivery.DROPPED);
+    assertThat(h.alarm).startsWith("1 message on plant/# can never be taken and was dropped since ");
+    assertThat(h.logLines.stream().filter(l -> l.startsWith("error: "))).isEmpty();
+    h.emitRefusal = null;
+    assertThat(node.receive(h, null, message(0))).isEqualTo(MqttShared.Delivery.TAKEN);
+    assertThat(h.alarm).as("ended: a QoS 0 drop alarm is the busy one").isNull();
+  }
+
+  /** Even when a busy drop was said between (it ends with the next taken message as ever). */
+  @org.junit.jupiter.api.Test
+  void theAlarmStandsAlthoughABusyDropWasSaidAfterIt() {
+    var h = flow(1);
+    var node = new MqttIn();
+    node.receive(h, null, message(1)); // can never be taken
+    h.emitRefusal = new com.modcron.node.Overloaded("the inbox of gate is closed for now");
+    node.receive(h, null, message(0)); // a QoS 0 message dropped as busy
+    h.emitRefusal = null;
+    assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.TAKEN);
+    assertThat(h.alarmsCleared.get()).as("the never alarm stands until dismissed").isZero();
+  }
 }
