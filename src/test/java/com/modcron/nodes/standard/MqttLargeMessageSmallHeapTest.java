@@ -279,4 +279,40 @@ class MqttLargeMessageSmallHeapTest {
     long said = out.lines().filter(l -> l.startsWith("LOG WARN in1") && l.contains("was dropped: its JSON")).count();
     assertThat(figure(out, "taken") + said).as("taken or dropped in words:\n" + out).isEqualTo(1);
   }
+
+  /**
+   * On the proven floor (512 MB), the other shapes that found faults at the doors: many tiny
+   * records (about 30 MB: the value is many times the text), and a body the JSON scan does not
+   * take as sent but may parse once stripped or read from bytes. Each is taken or refused in
+   * words and the server keeps running, two nodes at once.
+   */
+  @Test
+  void limitTestManyTinyRecordsAt512MegabytesTwoAtOnceAreTakenOrRefusedInWords() throws Exception {
+    assertTakenOrDroppedInWords(runAt(512, 2, 30, 0, "alloc:auto:records"), 2);
+  }
+
+  /** An ideographic space before one long text: 'auto' strips it, then counts and parses the rest. */
+  @Test
+  void limitTestALongTextAfterAStrippedCharacterAt512MegabytesIsTakenOrRefusedInWords() throws Exception {
+    assertTakenOrDroppedInWords(runAt(512, 1, 80, 0, "alloc:auto:u3000-json"), 1);
+  }
+
+  /**
+   * A byte-order mark before many tiny records read as 'json': the parser would skip it in the
+   * bytes but refuses it in a text, so it is not JSON and is passed on as text, as before; never
+   * counted as a value or parsed from the bytes.
+   */
+  @Test
+  void limitTestRecordsAfterAByteOrderMarkAt512MegabytesArePassedAsText() throws Exception {
+    String out = runAt(512, 1, 30, 0, "alloc:json:bom-records");
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "taken")).as(out).isEqualTo(1);
+    assertThat(out).as(out).contains("is not JSON; passed as text").doesNotContain("was dropped: its JSON");
+  }
+
+  static void assertTakenOrDroppedInWords(String out, int nodes) {
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    long said = out.lines().filter(l -> l.startsWith("LOG WARN in") && l.contains("was dropped: its JSON")).count();
+    assertThat(figure(out, "taken") + said).as("taken or dropped in words:\n" + out).isEqualTo(nodes);
+  }
 }

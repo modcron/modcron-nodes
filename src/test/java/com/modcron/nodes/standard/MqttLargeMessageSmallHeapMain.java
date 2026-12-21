@@ -79,7 +79,12 @@ public final class MqttLargeMessageSmallHeapMain {
     final java.util.Map<Socket, String> clientIds = new java.util.concurrent.ConcurrentHashMap<>();
     volatile String pendingTopic;
 
-    /** What the message's body is: text (printable ASCII), binary (not UTF-8), or json (one object, one long string). */
+    /**
+     * What the message's body is: text (printable ASCII), binary (not UTF-8), json (one object, one
+     * long string) or records (a list of many tiny records); json and records may have a prefix
+     * the JSON scan does not take: "u3000-" (an ideographic space, which 'auto' strips) or "bom-"
+     * (a byte-order mark, which the parser skips in bytes and refuses in a text).
+     */
     volatile String kind = "text";
 
     /** A kept message is sent again before the CONNACK, while the client is still connecting. */
@@ -288,8 +293,16 @@ public final class MqttLargeMessageSmallHeapMain {
       byte[] t = topic.getBytes(StandardCharsets.UTF_8);
       long variable = 2 + t.length + (qos > 0 ? 2 : 0);
       long remaining = variable + size;
-      byte[] piece = new byte[64 * 1024];
-      byte[] pattern = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
+      String k = kind;
+      byte[] prefix =
+          k.startsWith("u3000-")
+              ? new byte[] {(byte) 0xE3, (byte) 0x80, (byte) 0x80, ' '}
+              : k.startsWith("bom-") ? new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF} : new byte[0];
+      String base = k.substring(k.indexOf('-') + 1);
+      boolean records = "records".equals(base);
+      byte[] record = "{\"i\":1,\"v\":\"ab\"},".getBytes(StandardCharsets.US_ASCII);
+      byte[] piece = new byte[records ? record.length * 3855 : 64 * 1024];
+      byte[] pattern = records ? record : "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
       for (int i = 0; i < piece.length; i++) {
         piece[i] = "binary".equals(kind) ? (byte) (i & 255) : pattern[i % pattern.length];
       }
@@ -316,18 +329,25 @@ public final class MqttLargeMessageSmallHeapMain {
             frameHeader(out, head.size() + size); // the whole packet in one frame
           }
           out.write(head.toByteArray());
-          byte[] open = "{\"d\":\"".getBytes(StandardCharsets.US_ASCII);
-          byte[] close = "\"}".getBytes(StandardCharsets.US_ASCII);
-          boolean json = "json".equals(kind);
+          byte[] open = records ? "[".getBytes(StandardCharsets.US_ASCII) : "{\"d\":\"".getBytes(StandardCharsets.US_ASCII);
+          byte[] close = records ? "{\"i\":0}]".getBytes(StandardCharsets.US_ASCII) : "\"}".getBytes(StandardCharsets.US_ASCII);
+          boolean json = "json".equals(base) || records;
           if (json) {
+            out.write(prefix);
             out.write(open);
-            written += open.length;
+            written += prefix.length + open.length;
           }
           long body = json ? size - close.length : size;
-          while (written < body) {
-            int n = (int) Math.min(piece.length, body - written);
+          // records: whole records only, then spaces up to the end (white space between items)
+          long whole = records ? written + (body - written) / record.length * record.length : body;
+          while (written < whole) {
+            int n = (int) Math.min(piece.length, whole - written);
             out.write(piece, 0, n);
             written += n;
+          }
+          while (written < body) {
+            out.write(' ');
+            written++;
           }
           if (json) {
             out.write(close);
