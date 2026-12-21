@@ -198,7 +198,8 @@ class MqttJsonValueRoomTest {
     var work = new ReadLease();
     var h = host("auto", 0, memory);
     assertThat(new MqttIn().receive(h, "auto", incoming(text, work))).isEqualTo(MqttShared.Delivery.TAKEN);
-    assertThat(work.grown).containsExactly(Json.treeEstimate(text));
+    // the read's reservation held room for the text, never made beside the value (parsed from the bytes)
+    assertThat(work.grown).containsExactly(Json.treeEstimate(text) - text.length());
     assertThat(work.waits).containsExactly(java.time.Duration.ZERO);
     assertThat(memory.asked).as("no second lease").isEmpty();
   }
@@ -259,5 +260,28 @@ class MqttJsonValueRoomTest {
     Json.Estimate e = Json.estimate(text);
     assertThat(e.longestText()).isGreaterThanOrEqualTo(300_000);
     assertThat(memory.asked).containsExactly(e.tree() + 3L * e.longestText());
+  }
+
+  /**
+   * With the read's reservation (QoS 0, one node), the value and the parser's hold grow it, less
+   * the room it held for the text: a large body read as JSON is parsed from its bytes and its text
+   * is never made beside the value. A body that is not JSON after all is still passed as text.
+   */
+  @Test
+  void aLongTextGrowsTheReadsReservationLessTheTextItNeverMakes() {
+    String text = "{\"d\":\"" + "\u00e9x".repeat(150_000) + "\"}";
+    var work = new ReadLease();
+    var h = host("json", 0, new Memory());
+    assertThat(new MqttIn().receive(h, "json", incoming(text, work))).isEqualTo(MqttShared.Delivery.TAKEN);
+    Json.Estimate e = Json.estimate(text);
+    long bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+    assertThat(work.grown).containsExactly(e.tree() + 3L * e.longestText() - bytes);
+    assertThat(((com.modcron.node.Message) h.emitted.get(0)[1]).payload().get("payload").get("d").asString()).isEqualTo("\u00e9x".repeat(150_000));
+
+    String broken = "{\"d\":\"" + "x".repeat(300_000) + "\" oops";
+    var asText = host("json", 0, new Memory());
+    assertThat(new MqttIn().receive(asText, "json", incoming(broken, new ReadLease()))).isEqualTo(MqttShared.Delivery.TAKEN);
+    assertThat(((com.modcron.node.Message) asText.emitted.get(0)[1]).payload().get("payload").asString()).isEqualTo(broken);
+    assertThat(String.join("\n", asText.logLines)).contains("is not JSON; passed as text");
   }
 }

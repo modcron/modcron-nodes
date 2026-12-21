@@ -884,13 +884,21 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     payload.put("qos", in.qos());
     payload.put("retain", in.retained());
     payload.put("duplicate", in.duplicate());
-    String text = mode.equals("binary") ? null : utf8(in.payload());
-    JsonNode body = null;
-    if (text != null) {
+    // a large body read as JSON is parsed from its bytes, the text made only if it stays text
+    Parsed fromBytes = mode.equals("json") || mode.equals("auto") ? parseBytes(host, in, mode, tree) : null;
+    String text =
+        mode.equals("binary") || (fromBytes != null && fromBytes.value() != null)
+            ? null
+            : utf8(in.payload());
+    JsonNode body = fromBytes == null ? null : fromBytes.value();
+    if (body != null) {
+      payload.set("payload", body);
+    } else if (text != null) {
       switch (mode) {
         case "text" -> body = JSON.getNodeFactory().stringNode(text);
         case "json" -> {
           try {
+            if (fromBytes != null) throw fromBytes.failed();
             body = parseCounted(host, in, text, tree);
           } catch (NoRoomForValue e) {
             throw e;
@@ -905,7 +913,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         default -> {
           String t = text.strip();
           body = JSON.getNodeFactory().stringNode(text);
-          if (t.startsWith("{") || t.startsWith("[")) {
+          if (fromBytes != null) {
+            // parsed from the bytes already and not JSON after all: stays text
+          } else if (t.startsWith("{") || t.startsWith("[")) {
             try {
               body = parseCounted(host, in, t, tree);
             } catch (NoRoomForValue e) {
@@ -922,7 +932,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       payload.set("payload", body);
     }
     Message m = host.newMessage(payload);
-    if (text == null) {
+    if (text == null && body == null) {
       payload.put("size", in.payload().length);
       com.modcron.node.MemoryLease work = in.work();
       m =
@@ -968,6 +978,103 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       }
       throw e;
     }
+  }
+
+  /**
+   * A large body's parse from its bytes: the value, or the failure of a parse tried (the body then
+   * stays text as it would have); null when not tried, and the body goes the text's way. Tried for
+   * a body read as JSON whose text ({@code text.strip()} in auto) is {@link Json#RESERVE_FROM}
+   * characters or more and starts as JSON: the same text the text's way parses and counts, read
+   * from the bytes so that the text is never made beside the value (MEASURED, flight recording at
+   * 512 MB: the payload, the text, the parser's pieces of the longest text value (two bytes a
+   * character) and its builder, and the value, all held at once). The read's reservation held the
+   * text's room: the value grows it by its own need less that.
+   */
+  private static Parsed parseBytes(
+      TriggerHost<Config> host,
+      MqttShared.Incoming in,
+      String mode,
+      com.modcron.node.MemoryLease[] tree) {
+    byte[] b = in.payload();
+    if (b.length < Json.RESERVE_FROM || !validUtf8(b)) {
+      return null;
+    }
+    int from = 0;
+    int to = b.length;
+    if (mode.equals("auto")) { // as String.strip(): white space by Character.isWhitespace
+      while (from < to) {
+        int n = codePointLength(b, from);
+        if (!Character.isWhitespace(codePointAt(b, from, n))) break;
+        from += n;
+      }
+      while (to > from) {
+        int start = to - 1;
+        while ((b[start] & 0xC0) == 0x80) start--;
+        if (!Character.isWhitespace(codePointAt(b, start, to - start))) break;
+        to = start;
+      }
+      if (from == to || (b[from] != '{' && b[from] != '[')) {
+        return null; // stays text, as its text would
+      }
+    } else if (to >= 3 && (b[0] & 0xFF) == 0xEF && (b[1] & 0xFF) == 0xBB && (b[2] & 0xFF) == 0xBF) {
+      return null; // a byte-order mark: the mapper skips it in bytes, refuses it in a text
+    }
+    for (int i = from; i < Math.min(to, from + 4); i++) {
+      if (b[i] == 0) return null; // the mapper would take the bytes for UTF-16 or UTF-32
+    }
+    long chars = Json.estimateChars(b, from, to);
+    if (chars < Json.RESERVE_FROM || !startsAsJson(b, from, to)) {
+      return null;
+    }
+    com.modcron.node.MemoryLease held = in.work();
+    long needs = Json.treeNeedUtf8(b, from, to - from, chars);
+    com.modcron.node.MemoryLease lease;
+    try {
+      // the read's reservation counted the text (PEAK_JSON, PEAK_AUTO): not made here
+      lease = Json.reserve(host.memory(), held, held != null ? needs - b.length : needs, false, null);
+    } catch (Overloaded e) {
+      throw new NoRoomForValue(in, chars, Math.max(0, held != null ? needs - b.length : needs), e);
+    }
+    try {
+      JsonNode value = JSON.readTree(b, from, to - from);
+      tree[0] = lease;
+      return new Parsed(value, null);
+    } catch (RuntimeException e) {
+      if (lease != null) {
+        lease.close();
+      }
+      if (Json.isTooDeep(e)) {
+        throw new Json.TooDeepException(e);
+      }
+      return new Parsed(null, e);
+    }
+  }
+
+  /** {@link #parseBytes}'s outcome: the value, or why the parse failed. */
+  private record Parsed(JsonNode value, RuntimeException failed) {}
+
+  /** The length of the UTF-8 sequence that starts at {@code i} (valid UTF-8). */
+  private static int codePointLength(byte[] b, int i) {
+    int c = b[i] & 0xFF;
+    return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+  }
+
+  /** The code point of the {@code n}-byte UTF-8 sequence at {@code i} (valid UTF-8). */
+  private static int codePointAt(byte[] b, int i, int n) {
+    int cp = n == 1 ? b[i] : b[i] & (0x3F >> (n - 1));
+    for (int k = 1; k < n; k++) cp = (cp << 6) | (b[i + k] & 0x3F);
+    return cp;
+  }
+
+  /** {@link #startsAsJson(String)} of the text these bytes are. */
+  static boolean startsAsJson(byte[] b, int from, int to) {
+    for (int i = from; i < to; i++) {
+      int c = b[i];
+      if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
+      return c == '{' || c == '[' || c == '"' || c == '-' || (c >= '0' && c <= '9')
+          || c == 't' || c == 'f' || c == 'n';
+    }
+    return false;
   }
 
   /** Whether the text's first character other than white space can start a JSON value. */

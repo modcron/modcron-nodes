@@ -74,18 +74,24 @@ class JsonEstimateOdditiesTest {
     /** What this door asks for before it parses {@code read}, as its code asks. */
     long asks(String read) {
       if (this == MQTT_IN_AUTO || this == MQTT_IN_JSON) {
-        // MqttIn.parseCounted: counted when large and it starts as JSON; else parsed uncounted
-        return read.length() < HttpIn.PARSE_RESERVE_FROM || !MqttIn.startsAsJson(read)
-            ? 0
-            : Json.treeEstimate(read);
+        // counted when large and it starts as JSON, else parsed uncounted: MqttIn.parseBytes from
+        // the bytes (the whole need, as at QoS 1 and 2 with no read's reservation to grow), the
+        // text's way (MqttIn.parseCounted) for a zero byte in the first four
+        if (read.length() < Json.RESERVE_FROM || !MqttIn.startsAsJson(read)) return 0;
+        if (read.substring(0, 4).indexOf('\u0000') >= 0) return Json.treeNeed(read);
+        byte[] b = read.getBytes(StandardCharsets.UTF_8);
+        return Json.treeNeedUtf8(b, 0, b.length, read.length());
       }
       return Json.treeNeed(read);
     }
 
     /** What 0.17.3 asked for the same text (WebSocket In counted the text as it came). */
     long askedBefore(String sent) {
-      if (this == MQTT_IN_AUTO) return asks(read(sent) == null ? "" : read(sent)); // stripped already
-      return this == MQTT_IN_JSON ? asks(sent) : read(sent) == null ? 0 : Json.treeNeed(sent);
+      if (this == MQTT_IN_AUTO || this == MQTT_IN_JSON) { // the value alone, from the text it parsed
+        String read = read(sent);
+        return read == null || read.length() < Json.RESERVE_FROM || !MqttIn.startsAsJson(read) ? 0 : Json.treeEstimate(read);
+      }
+      return read(sent) == null ? 0 : Json.treeNeed(sent);
     }
   }
 

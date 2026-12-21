@@ -48,9 +48,16 @@ final class Json {
 
   /**
    * What {@link #treeEstimate} counts, with the longest text value met: its characters, and
-   * whether any of them is past Latin-1 (the string then takes two bytes a character).
+   * whether any of them is past Latin-1 (the string then takes two bytes a character); and whether
+   * the parse stops at a text longer than the mapper reads ({@link #MAX_TEXT}): the count is then
+   * what is built before it, and the text is not made.
    */
-  record Estimate(long tree, long longestText, boolean wide) {}
+  record Estimate(long tree, long longestText, boolean wide, boolean stops) {
+    Estimate(long tree, long longestText, boolean wide) {
+      this(tree, longestText, wide, false);
+    }
+  }
+
 
   /**
    * What the parser holds beyond the value while it reads the longest text value, at most: the
@@ -58,9 +65,12 @@ final class Json {
    * character for Latin-1, else two); the string it makes is the value's own, counted in {@link
    * Estimate#tree}. MEASURED with a heap dump at the end of an 80 MB text: the pieces 160 MB, the
    * builder 80 MB, the string 80 MB. Below {@link #TRANSIENT_FROM} characters it is not counted.
+   * A text past {@link #MAX_TEXT}: the pieces up to the limit, where the parser fails (it checks the
+   * length as its pieces grow).
    */
   static long parseTransient(Estimate e) {
     if (e.longestText() < TRANSIENT_FROM) return 0;
+    if (e.stops()) return 2 * e.longestText(); // its pieces, up to the limit: no builder, no string
     return 2 * e.longestText() + (e.wide() ? 2 : 1) * e.longestText();
   }
 
@@ -69,6 +79,127 @@ final class Json {
 
   /** {@link #treeEstimate}'s count, with the longest text value. */
   static Estimate estimate(String text) {
+    return estimate(text, MAX_TEXT);
+  }
+
+  /** {@link #estimate(String)} with the longest text the parse reads (tests: a small one). */
+  static Estimate estimate(String text, long maxText) {
+    return estimate(MAPPER.createParser(text), text.length(), maxText, new Span() {
+      @Override
+      public long chars(long from, long to) {
+        return to - from;
+      }
+
+      @Override
+      public boolean wide(long from, long to) {
+        SCANNED.add(to - from); // at most: one add a call, not one a character
+        for (int i = (int) from; i < to; i++) if (text.charAt(i) > 0xFF) return true;
+        return false;
+      }
+
+      @Override
+      public int unit(long i) {
+        return text.charAt((int) i);
+      }
+
+      @Override
+      public boolean escapes(long from, long to) {
+        // within the span only: a search to the end of the text for each text value would make
+        // the count of many small texts take time by the square of the body
+        SCANNED.add(to - from);
+        for (int i = (int) from; i < to; i++) if (text.charAt(i) == '\\') return true;
+        return false;
+      }
+    }, false);
+  }
+
+  /**
+   * {@link #estimate(String)} of the text these UTF-8 bytes are ({@code length} bytes from {@code
+   * offset}), read from the bytes without making the text: the same count, character for
+   * character. The caller has checked that they are UTF-8, do not start with a byte-order mark
+   * (the mapper skips one in bytes and refuses it in a text) and have no zero byte in their first
+   * four (from which the mapper would read them as UTF-16 or UTF-32).
+   */
+  static Estimate estimateUtf8(byte[] bytes, int offset, int length) {
+    return estimateUtf8(bytes, offset, length, MAX_TEXT);
+  }
+
+  /** {@link #estimateUtf8(byte[], int, int)} with the longest text the parse reads (tests). */
+  static Estimate estimateUtf8(byte[] bytes, int offset, int length, long maxText) {
+    return estimate(MAPPER.createParser(bytes, offset, length), length, maxText, new Span() {
+      @Override
+      public long chars(long from, long to) {
+        long n = 0;
+        SCANNED.add(to - from);
+        for (long i = offset + from; i < offset + to; i++) {
+          int b = bytes[(int) i] & 0xFF;
+          if ((b & 0xC0) != 0x80) n += b >= 0xF0 ? 2 : 1; // a pair past the BMP
+        }
+        return n;
+      }
+
+      @Override
+      public boolean wide(long from, long to) {
+        SCANNED.add(to - from);
+        for (long i = offset + from; i < offset + to; i++) {
+          if ((bytes[(int) i] & 0xFF) >= 0xC4) return true; // U+0100 and on
+        }
+        return false;
+      }
+
+      @Override
+      public int unit(long i) {
+        return bytes[(int) (offset + i)] & 0xFF;
+      }
+
+      @Override
+      public boolean escapes(long from, long to) {
+        SCANNED.add(to - from);
+        for (long i = offset + from; i < offset + to; i++) if (bytes[(int) i] == '\\') return true;
+        return false;
+      }
+    }, true);
+  }
+
+  /** {@link #treeNeed(String)} of the text these UTF-8 bytes are; see {@link #estimateUtf8}. */
+  static long treeNeedUtf8(byte[] bytes, int offset, int length, long chars) {
+    if (chars < RESERVE_FROM) return 0;
+    Estimate e = estimateUtf8(bytes, offset, length);
+    return e.tree() + parseTransient(e);
+  }
+
+  /** The characters (UTF-16, as a text's length) of {@code to - from} UTF-8 bytes. */
+  static long estimateChars(byte[] bytes, int from, int to) {
+    long n = 0;
+    for (int i = from; i < to; i++) {
+      int b = bytes[i] & 0xFF;
+      if ((b & 0xC0) != 0x80) n += b >= 0xF0 ? 2 : 1;
+    }
+    return n;
+  }
+
+  /**
+   * Tests: the characters (or bytes) the count looked at between the places the parser gave it, in
+   * all: each text value is looked at within its own span, so it grows with the body, never with
+   * its square.
+   */
+  static final java.util.concurrent.atomic.LongAdder SCANNED = new java.util.concurrent.atomic.LongAdder();
+
+  /** The characters and their width between two places of the source, as the parser counts them. */
+  private interface Span {
+    long chars(long from, long to);
+
+    boolean wide(long from, long to);
+
+    /** The character (of a text) or byte (of bytes) at {@code i}. */
+    int unit(long i);
+
+    /** Whether there is an escape: then the text may be shorter than written. */
+    boolean escapes(long from, long to);
+  }
+
+  private static Estimate estimate(
+      tools.jackson.core.JsonParser parser, long length, long maxText, Span span, boolean bytes) {
     Containers c = new Containers();
     long[] longest = {0};
     boolean[] longestWide = {false};
@@ -76,10 +207,14 @@ final class Json {
     java.util.Set<String> names = new java.util.HashSet<>();
     long nameChars = 0;
     long stringAt = -1; // a text value's opening quote, its end not yet known
-    try (tools.jackson.core.JsonParser p = MAPPER.createParser(text)) {
+    try (tools.jackson.core.JsonParser p = parser) {
       for (tools.jackson.core.JsonToken t; (t = p.nextToken()) != null; ) {
         if (stringAt >= 0) {
-          values += textBetween(text, stringAt, p.currentTokenLocation().getCharOffset(), longest, longestWide);
+          long to = at(p, bytes);
+          if (pastLimit(span, length, maxText, stringAt, to)) {
+            return stopsAt(c, values, maxText);
+          }
+          values += textBetween(span, length, stringAt, to, longest, longestWide);
           stringAt = -1;
         }
         switch (t) {
@@ -103,7 +238,7 @@ final class Json {
             // (its escapes count as written, at least what they become)
             c.item();
             values += 16;
-            stringAt = p.currentTokenLocation().getCharOffset();
+            stringAt = at(p, bytes);
           }
           case VALUE_NUMBER_INT -> {
             c.item();
@@ -122,12 +257,88 @@ final class Json {
         }
       }
       if (stringAt >= 0) {
-        values += textBetween(text, stringAt, text.length(), longest, longestWide);
+        if (pastLimit(span, length, maxText, stringAt, length)) {
+          return stopsAt(c, values, maxText);
+        }
+        values += textBetween(span, length, stringAt, length, longest, longestWide);
       }
     } catch (RuntimeException notJson) {
       // counted so far; the parse that follows fails in its own words
+      if (stringAt >= 0) {
+        // it failed after a text value began: within the text (it does not end, or has what a text
+        // may not), the parse fails there too, holding the pieces read so far and building no
+        // string; after its closing quote, the text is read in full first
+        long a = stringAt + 1;
+        long fail = failedAt(notJson, bytes, length);
+        long q = closingQuote(span, a, fail);
+        if (q < 0) {
+          return new Estimate(
+              COPIES * c.bytes + values, Math.min(read(span, a, fail), maxText), false, true);
+        }
+        if (pastLimit(span, length, maxText, stringAt, q + 1)) {
+          return stopsAt(c, values, maxText);
+        }
+        values += textBetween(span, length, stringAt, q + 1, longest, longestWide);
+      }
     }
     return new Estimate(COPIES * c.bytes + values, longest[0], longestWide[0]);
+  }
+
+  /** Where the scan failed in its source (characters of a text, bytes of bytes); else its end. */
+  private static long failedAt(RuntimeException e, boolean bytes, long length) {
+    if (e instanceof tools.jackson.core.JacksonException je && je.getLocation() != null) {
+      long at = bytes ? je.getLocation().getByteOffset() : je.getLocation().getCharOffset();
+      if (at >= 0) return Math.min(at, length);
+    }
+    return length;
+  }
+
+  /** The first quote from {@code a} not escaped, before {@code end}; -1 if none. */
+  private static long closingQuote(Span span, long a, long end) {
+    for (long i = a; i < end; i++) {
+      int u = span.unit(i);
+      if (u == '\\') i++;
+      else if (u == '"') return i;
+    }
+    return -1;
+  }
+
+  /**
+   * The characters the text written from {@code a} to {@code b} reads as: an escape is one
+   * character ({@code \\uXXXX} too: a pair past the BMP is written as two), all else as written.
+   */
+  private static long read(Span span, long a, long b) {
+    long n = span.chars(a, b);
+    if (!span.escapes(a, b)) return n;
+    for (long i = a; i < b; i++) {
+      if (span.unit(i) != '\\') continue;
+      boolean u = i + 1 < b && span.unit(i + 1) == 'u';
+      long written = Math.min(u ? 6 : 2, b - i);
+      n -= written - 1;
+      i += written - 1;
+    }
+    return n;
+  }
+
+  /**
+   * Whether the text value from {@code from} (its opening quote) to {@code to} is longer than the
+   * mapper reads: more than {@code maxText} ({@link #MAX_TEXT}) characters once read (an escape is
+   * one), up to its closing quote.
+   */
+  private static boolean pastLimit(Span span, long length, long maxText, long from, long to) {
+    long a = Math.max(0, from + 1);
+    long b = Math.min(length, Math.max(a, to));
+    if (b - a <= maxText) return false;
+    // its closing quote: before the white space, commas and colons up to the next token
+    long q = b - 1;
+    while (q >= a && " \t\r\n,:".indexOf(span.unit(q)) >= 0) q--;
+    if (q < a || span.unit(q) != '"') return false; // not where it ends: counted as written
+    return read(span, a, q) > maxText;
+  }
+
+  /** The count when the parse stops at a text past the limit: what is built before it, and the pieces. */
+  private static Estimate stopsAt(Containers c, long values, long maxText) {
+    return new Estimate(COPIES * c.bytes + values, maxText, false, true);
   }
 
   /**
@@ -164,8 +375,17 @@ final class Json {
   static MemoryLease reserveTree(
       NodeMemory memory, MemoryLease held, String text, boolean mayWait, String hint)
       throws Overloaded {
-    long needs = treeNeed(text);
-    if (needs == 0) {
+    return reserve(memory, held, treeNeed(text), mayWait, hint);
+  }
+
+  /**
+   * {@link #reserveTree(NodeMemory, MemoryLease, String, boolean, String)} for a need the caller
+   * counted itself ({@link #treeNeedUtf8}, less what its own reservation already holds for it).
+   */
+  static MemoryLease reserve(
+      NodeMemory memory, MemoryLease held, long needs, boolean mayWait, String hint)
+      throws Overloaded {
+    if (needs <= 0) {
       return null; // the commonest path pays nothing for the rule
     }
     if (held != null) {
@@ -221,17 +441,25 @@ final class Json {
    * token ({@code to}): at most the characters there, two bytes each if any is past Latin-1.
    */
   private static long textBetween(
-      String source, long from, long to, long[] longest, boolean[] longestWide) {
-    int a = (int) Math.max(0, from + 1);
-    int b = (int) Math.min(source.length(), Math.max(a, to));
-    boolean wide = false;
-    for (int i = a; i < b && !wide; i++) wide = source.charAt(i) > 0xFF;
-    if (b - a > longest[0]) {
-      longest[0] = b - a;
+      Span span, long length, long from, long to, long[] longest, boolean[] longestWide) {
+    long a = Math.max(0, from + 1);
+    long b = Math.min(length, Math.max(a, to));
+    long chars = span.chars(a, b);
+    boolean wide = span.wide(a, b);
+    // the parser's pieces hold the text as read (an escape is one character), not as written
+    long read = read(span, a, b);
+    if (read > longest[0]) {
+      longest[0] = read;
       longestWide[0] = wide;
     }
-    long bytes = wide ? 2L * (b - a) : (b - a);
+    long bytes = wide ? 2L * chars : chars;
     return 24 + 16 + (bytes + 7) / 8 * 8;
+  }
+
+  /** Where the parser's current token starts in its source: characters of a text, bytes of bytes. */
+  private static long at(tools.jackson.core.JsonParser p, boolean bytes) {
+    tools.jackson.core.TokenStreamLocation l = p.currentTokenLocation();
+    return bytes ? l.getByteOffset() : l.getCharOffset();
   }
 
   /** A text node's string: the string and its bytes, one a character for Latin-1, else two. */
@@ -290,6 +518,13 @@ final class Json {
                       StreamReadConstraints.builder().maxNestingDepth(MAX_NESTING_DEPTH).build())
                   .build())
           .build();
+
+  /**
+   * The longest text value the mapper reads, in characters (its read constraints): a longer one
+   * fails the parse once the parser holds this many characters of it, and the body stays text.
+   */
+  static final long MAX_TEXT =
+      MAPPER.tokenStreamFactory().streamReadConstraints().getMaxStringLength();
 
   /** Whether the failure of a parse is the nesting limit (and not, say, a syntax error). */
   static boolean isTooDeep(Throwable e) {
