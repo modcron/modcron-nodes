@@ -34,6 +34,16 @@ class JsLargeBlockSmallHeapTest {
    */
   static List<String> run(long heapMb, String gc, String script, int nodes, boolean noWatch)
       throws Exception {
+    return run(heapMb, gc, script, nodes, 1, noWatch);
+  }
+
+  /**
+   * As above, with {@code workers} on each node: one node's workers share one server's working
+   * memory, where each node of {@code nodes} is a server of its own (its own working memory) in this
+   * one heap.
+   */
+  static List<String> run(long heapMb, String gc, String script, int nodes, int workers, boolean noWatch)
+      throws Exception {
     long heap = heapMb << 20;
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + heapMb + "m"));
@@ -51,10 +61,11 @@ class JsLargeBlockSmallHeapTest {
             System.getProperty("java.class.path"),
             JsGrowingSmallHeapMain.class.getName(),
             script,
-            String.valueOf(nodes)));
+            String.valueOf(nodes),
+            String.valueOf(workers)));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
     String out = Fork.output(p);
-    String what = heapMb + " MB " + (gc == null ? "image collector" : gc) + ", " + script + " × " + nodes + ", exit " + p.exitValue() + ":\n" + out;
+    String what = heapMb + " MB " + (gc == null ? "image collector" : gc) + ", " + script + " × " + nodes + (workers > 1 ? " × " + workers + " workers" : "") + ", exit " + p.exitValue() + ":\n" + out;
     assertThat(p.exitValue()).as(what).isZero();
     assertThat(out).as(what).doesNotContain("out of memory").doesNotContain("nothing came out");
     assertThat(out.lines().filter(l -> l.startsWith("next: ")).toList())
@@ -62,7 +73,7 @@ class JsLargeBlockSmallHeapTest {
         .hasSize(nodes)
         .allSatisfy(l -> assertThat(l).isEqualTo("next: 5 of 5 results"));
     List<String> said = out.lines().filter(l -> l.startsWith("words: ") || l.startsWith("result: ")).toList();
-    assertThat(said).as(what).hasSize(nodes);
+    assertThat(said).as(what).hasSize(nodes * workers);
     System.out.println("SMALLHEAP js large block " + heapMb + " " + script + " × " + nodes + ": " + said);
     return said;
   }
@@ -137,15 +148,17 @@ class JsLargeBlockSmallHeapTest {
   }
 
   /**
-   * The same at the proven floor, 512 MB on G1: six Uint8Arrays of 100 MB, each kept, one node and two
-   * at once. Each one alone fits the heap, all of them do not: a later one is refused in words, never
-   * an exit.
+   * The same at the proven floor, 512 MB on G1: six Uint8Arrays of 100 MB, each kept, one script and
+   * two at once on one server (one node with two workers: one working memory). Each one alone fits the
+   * heap, all of them do not: a later one is refused in words, never an exit. (Two nodes here would be
+   * two servers in one heap, each with its own working memory, each script alone in its own: a setup
+   * no server has.)
    */
   @Test
   void sixKeptBuffersOf100MbEndInWordsAt512MbOnG1() throws Exception {
-    for (int nodes : new int[] {1, 2}) {
+    for (int workers : new int[] {1, 2}) {
       for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
-        assertThat(run(512, "g1", "kept-100", nodes))
+        assertThat(run(512, "g1", "kept-100", 1, workers, false))
             .allSatisfy(
                 l ->
                     assertThat(l)
@@ -156,7 +169,8 @@ class JsLargeBlockSmallHeapTest {
   }
 
   /**
-   * Twenty Uint8Arrays of 30 MB, each kept, at 512 MB on G1, one node and two at once. Each one fits
+   * Twenty Uint8Arrays of 30 MB, each kept, at 512 MB on G1, one script and two at once on one server
+   * (one node with two workers). Each one fits
    * the node's working memory (64 MB at this heap), so it is given without a look at the heap unless
    * the blocks kept before it are counted there too: a later one is refused at its ask, in words, never
    * an exit. The memory watch is kept out of this script, so that the ask alone decides (with the watch,
@@ -164,9 +178,9 @@ class JsLargeBlockSmallHeapTest {
    */
   @Test
   void twentyKeptBuffersOf30MbEndInWordsAt512MbOnG1() throws Exception {
-    for (int nodes : new int[] {1, 2}) {
+    for (int workers : new int[] {1, 2}) {
       for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
-        assertThat(run(512, "g1", "kept-30", nodes, true))
+        assertThat(run(512, "g1", "kept-30", 1, workers, true))
             .allSatisfy(
                 l ->
                     assertThat(l)
