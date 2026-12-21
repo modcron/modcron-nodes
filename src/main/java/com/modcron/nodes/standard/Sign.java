@@ -57,8 +57,7 @@ import tools.jackson.databind.node.ObjectNode;
         ## Limits
 
         Ed25519 in format raw holds the data twice while it signs or checks (the JDK's own \
-        copy): on a 128 MB server, use Format ssh (which signs a hash) for data over about 14 \
-        MB.
+        copy): on a small server, use Format ssh (which signs a hash) for large data.
 
         """
             + WorkWait.PARAGRAPH

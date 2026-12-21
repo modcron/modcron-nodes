@@ -121,6 +121,29 @@ class CatalogueTest {
         .isEqualTo("JS Function");
   }
 
+  /** The help of a node and of its fields states no figure for a server of 128 MB (the floor is 512 MB). */
+  @Test
+  void noHelpStatesAFigureForAServerOf128Mb() {
+    Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();
+    engine.start();
+    List<NodeTypeInfo> types;
+    try {
+      types = engine.monitor().nodeTypes();
+    } finally {
+      engine.shutdown(java.time.Duration.ZERO);
+    }
+    var found = new java.util.ArrayList<String>();
+    for (NodeTypeInfo t : types) {
+      if (mentions(t.description())) found.add(t.id());
+      for (var f : t.fields()) if (mentions(f.help())) found.add(t.id() + "." + f.name());
+    }
+    assertThat(found).as("help that names a 128 MB server").isEmpty();
+  }
+
+  private static boolean mentions(String text) {
+    return text != null && text.matches("(?s).*\\b128 ?(MB|MiB)\\b.*");
+  }
+
   @Test
   void aNodesTimeLimitLabelNamesWhatItBounds() {
     Engine engine = Engine.builder().classPathNodeTypes(false).nodeTypes(TYPES).build();

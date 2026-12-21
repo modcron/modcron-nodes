@@ -209,9 +209,5 @@ class CompareListsTest {
     assertThat(new CompareLists().facts(null).has(Fact.mayDrop())).isTrue();
     NodeType t = CompareLists.class.getAnnotation(NodeType.class);
     assertThat(t.outputs()).containsExactly("in-both", "only-in-a", "only-in-b", "different");
-    assertThat(CompareLists.SMALLEST_RECORDS_TEXT)
-        .isEqualTo(Sizes.count(CompareLists.SMALLEST_RECORDS));
-    assertThat(t.description())
-        .contains("about " + Sizes.count(CompareLists.SMALLEST_RECORDS) + " small records");
   }
 }

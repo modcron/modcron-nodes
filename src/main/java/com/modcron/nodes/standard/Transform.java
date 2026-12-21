@@ -78,8 +78,8 @@ import tools.jackson.databind.node.JsonNodeFactory;
         """
             + Json.SIZES_HELP
             + """
-         (on the smallest server, 128 MB, once it has run a while: about 0.75 MB of small \
-        records, also two at once; 1 MB is refused in words, even alone).
+         (how much a server can read depends on its memory; a text too large for it is \
+        refused in words).
 
         """
             + WorkWait.PARAGRAPH

@@ -287,7 +287,7 @@ public class Regex implements ProcessNode<Regex.Config> {
               defaultValue = "1024",
               help =
                   "The longest text matched, in KB of UTF-8, 1 to 16,384 (1,024 by "
-                  + "default, which a server with 128 MB can match). Longer text is "
+                  + "default). Longer text is "
                   + "refused in words.\n\n"
                   + "A replaced text may not be longer than this many characters "
                   + "either. The server reserves working memory for the result in "

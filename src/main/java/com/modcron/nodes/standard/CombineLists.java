@@ -61,12 +61,9 @@ import tools.jackson.databind.node.ObjectNode;
         A result over 1,000,000 elements is refused, counted before anything is built (by key \
         the words name the Key field and the value with the most matches).
 
-        The server reserves working memory for the result before it is built; on the smallest \
-        server (128 MB), once it has run a while, lists of about\s"""
-            + CombineLists.SMALLEST_RECORDS_TEXT
-            + """
-        \040small records each are combined, also two arriving together (one may wait for the \
-        other's working memory).
+        The server reserves working memory for the result before it is built, so how long the \
+        lists may be depends on the server's memory and on what else it holds. Two arriving \
+        together may be combined too (one may wait for the other's working memory).
 
         """
             + WorkWait.PARAGRAPH
@@ -104,9 +101,6 @@ public class CombineLists implements ProcessNode<CombineLists.Config> {
    * measured on a real server and by ListSmallHeapTest.
    */
   static final int SMALLEST_RECORDS = 5_000;
-
-  /** {@link #SMALLEST_RECORDS} as the help writes it (a test keeps the two in step). */
-  static final String SMALLEST_RECORDS_TEXT = "5,000";
 
   static final String HINT = "Shorter lists ask for less.";
 

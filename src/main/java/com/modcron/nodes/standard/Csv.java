@@ -62,9 +62,8 @@ import tools.jackson.databind.node.ObjectNode;
         `split:<depth>:<index>:<count>:<kind>:<group>`, count being the rows sent), so Join or \
         Batch put them back together.
         - 'all-rows' sends one message with every row in an array. Every row is held at once, \
-        so it needs many times the file's size in working memory: on the smallest server \
-        (128 MB), once it has run a while, a file of about 0.5 MB gives its rows; 1 MB is \
-        refused in words. Read larger files a page of rows at a time (one-message-per-row) or \
+        so it needs many times the file's size in working memory: a file too large for the \
+        server's memory is refused in words. Read larger files a page of rows at a time (one-message-per-row) or \
         with line-in-row-out.
         - 'line-in-row-out' reads a CSV file of any size a line at a time: File Read (Read as: \
         stream) → Stream Buffer (split) → CSV, each message one line (`{text, index}` at Text \

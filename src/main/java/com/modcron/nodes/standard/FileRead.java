@@ -65,7 +65,7 @@ import tools.jackson.databind.node.ObjectNode;
 
         - 'attachment' and 'text' refuse a file larger than the size limit.
         - Text with characters beyond Latin-1 is held at two bytes a character, twice over while \
-        it is made: on a 128 MB server, read such text over about 10 MB as lines."""
+        it is made: on a small server, read large text of that kind as lines."""
             + WorkWait.HELP
             + """
 

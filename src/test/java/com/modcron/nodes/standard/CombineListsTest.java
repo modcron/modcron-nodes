@@ -184,10 +184,6 @@ class CombineListsTest {
         .extracting(Problem::field)
         .containsExactlyInAnyOrder("mode", "listA", "resultPath");
     NodeType t = CombineLists.class.getAnnotation(NodeType.class);
-    assertThat(CombineLists.SMALLEST_RECORDS_TEXT)
-        .isEqualTo(Sizes.count(CombineLists.SMALLEST_RECORDS));
-    assertThat(t.description())
-        .contains("about " + Sizes.count(CombineLists.SMALLEST_RECORDS) + " small records")
-        .contains("B's value wins");
+    assertThat(t.description()).contains("B's value wins");
   }
 }

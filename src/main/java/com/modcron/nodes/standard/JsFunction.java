@@ -154,9 +154,9 @@ import tools.jackson.databind.node.ObjectNode;
         array or ArrayBuffer of 1 MB or more, the node's working memory is asked first. When the \
         server cannot give that now, even after freeing what it can, the script ends with a \
         RangeError, its message goes to the error output in words, and the node takes the next \
-        message as usual. On the smallest server (128 MB) a node is given about 45 MB when its \
-        script runs alone, less while other scripts run at the same time, so there a Float64Array of 120 MB, or more than about 5 million numbers pushed onto one \
-        array, are refused in words; a server with more memory makes them.
+        message as usual. What a node is given depends on the server's memory, and is less while other scripts \
+        run at the same time: a typed array or an array too large for it is refused in words, \
+        and a server with more memory allows it.
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \
@@ -175,11 +175,9 @@ import tools.jackson.databind.node.ObjectNode;
 
         The copies the node makes of the message are counted before the script runs (about 4 \
         bytes a character of its JSON, 8 when a text in it has a character outside Latin-1): a \
-        message too big for the server's working memory goes to the error output in words. On \
-        the smallest server (128 MB), once it has run a while, a script is given about 3 MB of \
-        text with characters outside Latin-1 (about 2 MB each to two scripts at once), or about \
-        6 MB of plain text, depending on what else the server holds; above that it is refused \
-        in words.
+        message too big for the server's working memory goes to the error output in words. How \
+        large a message a script is given depends on the server's memory and on what else it \
+        holds; above that it is refused in words.
 
         What `find` and `get` (and `record` and `update`) return is charged to the node's \
         working memory like message data; a result too large for it is refused in words, never \

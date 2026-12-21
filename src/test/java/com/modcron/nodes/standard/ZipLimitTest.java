@@ -92,7 +92,7 @@ class ZipLimitTest {
                 + " was unpacked. (attachment in.zip)");
   }
 
-  /** The default is 32 MiB, and the help tells what a 128 MB server does with a result that large. */
+  /** The help tells what a server does with a result too large for its memory. */
   @Test
   void theMaxUnpackedSizeHelpSaysWhatASmallServerRefuses() {
     var field =
@@ -102,8 +102,8 @@ class ZipLimitTest {
             .orElseThrow()
             .getAnnotation(com.modcron.node.Field.class);
     assertThat(field.help())
-        .contains("128 MB server a result over about 28 MB is refused")
-        .contains("grows with the server's memory");
+        .contains("a result too large for the server's memory is refused")
+        .contains("the limit grows with it");
   }
 
   @Test

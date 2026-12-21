@@ -251,8 +251,8 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "2",
               help =
-                  "The most HTML read, 1 to 64 MB (2 by default, which a server "
-                  + "with 128 MB can read; a larger server may set it higher). Needs "
+                  "The most HTML read, 1 to 64 MB (2 by default; a larger server may "
+                  + "set it higher). Needs "
                   + "about 15 times the page's size in working memory.\n\n"
                   + "While it is processing, the server's working memory is reserved "
                   + "for the page's tree, 2 to 15 times its size by how many tags it "

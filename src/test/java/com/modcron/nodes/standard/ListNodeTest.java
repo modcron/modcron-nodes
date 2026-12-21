@@ -386,11 +386,9 @@ class ListNodeTest {
   }
 
   @Test
-  void theHelpStatesTheMeasuredSizeAndTheLimits() {
-    assertThat(ListNode.SMALLEST_RECORDS_TEXT).isEqualTo(Sizes.count(ListNode.SMALLEST_RECORDS));
+  void theHelpStatesTheLimits() {
     String help = ListNode.class.getAnnotation(com.modcron.node.NodeType.class).description();
     assertThat(help)
-        .contains("about " + Sizes.count(ListNode.SMALLEST_RECORDS) + " small records")
         .contains(Sizes.count(Lists.MAX_ELEMENTS) + " elements")
         .contains("\"B\" sorts before \"a\"")
         .contains("Batch or Join");

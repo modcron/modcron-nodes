@@ -73,13 +73,10 @@ import tools.jackson.databind.node.ObjectNode;
         by asks for the result's memory once the groups are counted, and is refused in words \
         if there is none then.
 
-        On the smallest server (128 MB), once it has run a while, a list of about\s"""
-            + ListNode.SMALLEST_RECORDS_TEXT
-            + """
-        \040small records (about 0.25 MB as JSON) is worked on. Of two arriving \
-        together, one may wait for the other's working memory or be refused it (summarize with \
+        How long a list may be depends on the server's memory and on what else it holds. Of two \
+        arriving together, one may wait for the other's working memory or be refused it (summarize with \
         a group for nearly every record does that: one gives its result, the other is refused). \
-        A longer list may wait for working memory or be refused it.
+        A list too long for what the server can give may wait for working memory or be refused it.
 
         """
             + WorkWait.PARAGRAPH
@@ -130,9 +127,6 @@ public class ListNode implements ProcessNode<ListNode.Config> {
    * ListSmallHeapTest, stated in the help.
    */
   static final int SMALLEST_RECORDS = 10_000;
-
-  /** {@link #SMALLEST_RECORDS} as the help writes it (a test keeps the two in step). */
-  static final String SMALLEST_RECORDS_TEXT = "10,000";
 
   /** After the server's words, when a wait for working memory ran out. */
   static final String HINT = "A shorter list asks for less.";
