@@ -154,7 +154,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   + "At 1 and 2 a message is acknowledged only once the flow has "
                   + "taken it, so none is lost when the flow is busy, and one may "
                   + "arrive twice after a stop (at least once into the flow, also at "
-                  + "2). 0: a message the busy flow cannot take is dropped.")
+                  + "2). 0: a message the busy flow cannot take is dropped. A message "
+                  + "this server can never take is dropped with an alarm.")
           Integer qos,
       @Field(
               label = "Payload as",
@@ -260,6 +261,63 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         + " waiting here. Give this node its own MQTT broker service with its own client id.";
   }
 
+  // Messages at QoS 1/2 that can never be taken: acknowledged and dropped. Their alarm counts them
+  // and stands (a message taken after them does not end it); under busyLock.
+  private int neverDropped;
+  private java.time.Instant neverSince;
+  private java.time.Instant neverAlarmAt;
+
+  /**
+   * A QoS 1/2 message that can never be taken (more than all the inboxes may hold) is acknowledged
+   * and dropped: offered again it would be refused for ever, and the messages that follow it would wait
+   * for ever. One node error line (topic and size, never the payload), and the alarm counts the
+   * drops and stands.
+   */
+  private void droppedNever(TriggerHost<Config> host, MqttShared.Incoming in, Overloaded e) {
+    refusedTotal.incrementAndGet();
+    host.log()
+        .error(
+            what(in, "can never be taken and was dropped")
+                + ": it is more than all the inboxes may hold in memory, so it was acknowledged and not sent"
+                + " again. "
+                + (e.getMessage() == null ? "" : e.getMessage().strip()));
+    String text;
+    synchronized (busyLock) {
+      java.time.Instant now = host.now();
+      neverDropped++;
+      if (neverSince == null) neverSince = now;
+      if (linkAlarmUp) {
+        return; // the broker connection's alarm wins while the link is down
+      }
+      if (neverAlarmAt != null
+          && java.time.Duration.between(neverAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0) {
+        return;
+      }
+      neverAlarmAt = now;
+      holdAlarm = null;
+      text = neverAlarm(neverDropped, host.config().topic(), neverSince);
+    }
+    try {
+      host.alarm(text);
+    } catch (TriggerDisabled ex) {
+      // A stale host refuses alarms; the node was replaced.
+    }
+  }
+
+  /** The alarm for messages that can never be taken and were dropped. */
+  static String neverAlarm(int dropped, String topic, java.time.Instant since) {
+    return dropped
+        + (dropped == 1 ? " message on " : " messages on ")
+        + topic
+        + " can never be taken and "
+        + (dropped == 1 ? "was" : "were")
+        + " dropped since "
+        + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+            .withZone(java.time.ZoneOffset.UTC)
+            .format(since)
+        + " UTC (see the node log)";
+  }
+
   /** Messages refused and dropped, and lost when a clean connection dropped. */
   final java.util.concurrent.atomic.AtomicInteger refusedTotal =
       new java.util.concurrent.atomic.AtomicInteger();
@@ -321,15 +379,17 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       busyAlarmAt = now;
       holdAlarm = null; // a drop is said over the waiting alarm; that one comes back after it
       text =
-          (never ? "a message can never be taken: " : "the flow is backed up: ")
-              + busyDropped
-              + (busyDropped == 1 ? " message on " : " messages on ")
-              + host.config().topic()
-              + " dropped since "
-              + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-                  .withZone(java.time.ZoneOffset.UTC)
-                  .format(busySince)
-              + " UTC";
+          never
+              ? neverAlarm(busyDropped, host.config().topic(), busySince)
+              : "the flow is backed up: "
+                  + busyDropped
+                  + (busyDropped == 1 ? " message on " : " messages on ")
+                  + host.config().topic()
+                  + " dropped since "
+                  + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                      .withZone(java.time.ZoneOffset.UTC)
+                      .format(busySince)
+                  + " UTC";
     }
     try {
       host.alarm(text.length() > 200 ? text.substring(0, 199) + "\u2026" : text);
@@ -341,6 +401,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** A message was taken again: ends the busy alarm (never the connection's). */
   private void recovered(TriggerHost<Config> host) {
     synchronized (busyLock) {
+      if (neverDropped > 0) {
+        return; // the alarm for messages that can never be taken stands until it is dismissed
+      }
       if (overflowStandsUntil != null) {
         return; // a drop alarm stands its time, taken messages or not (the timer ends it)
       }
@@ -577,6 +640,10 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       }
       return MqttShared.Delivery.TAKEN;
     } catch (Overloaded e) {
+      if (waits && Refusal.never(e, 0)) {
+        droppedNever(host, incoming, e); // offered again it is refused for ever
+        return MqttShared.Delivery.DROPPED;
+      }
       if (waits) {
         busy.note(host.log(), e); // the alarm is the connection's: it knows how many wait
         return MqttShared.Delivery.REFUSED;

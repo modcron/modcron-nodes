@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Message;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.eclipse.paho.client.mqttv3.MqttClient;
+import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/**
+ * MQTT In at QoS 1 and 2 when the engine says a message can never be taken (it is more than all
+ * the inboxes may hold): offered again it would be refused for ever and the messages that follow it
+ * would wait for ever, so it is acknowledged once and dropped, with a node error line (topic and
+ * size) and an alarm that counts the drops and stands. A message that follows it is taken. A real
+ * broker; the flow is a fake.
+ */
+class MqttNeverTakenTest {
+  EmbeddedBroker broker;
+  MqttClient publisher;
+  MqttIn in;
+  TestHost<MqttIn.Config> host;
+  final AtomicInteger acknowledged = new AtomicInteger();
+
+  @BeforeEach
+  void start() throws Exception {
+    broker = new EmbeddedBroker();
+    publisher = new MqttClient(broker.url(), "publisher", new MemoryPersistence());
+    publisher.connect();
+    MqttShared.afterAck = acknowledged::incrementAndGet;
+  }
+
+  @AfterEach
+  void stop() throws Exception {
+    MqttShared.afterAck = null;
+    if (in != null) in.stop(host);
+    publisher.disconnect();
+    publisher.close();
+    MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
+    broker.close();
+  }
+
+  @ParameterizedTest(name = "QoS {0}")
+  @ValueSource(ints = {1, 2})
+  void aMessageThatCanNeverBeTakenIsAcknowledgedOnceAndDroppedAndTheNextOneIsTaken(int qos)
+      throws Exception {
+    host = new TestHost<>(new MqttIn.Config("b", "plant/#", qos, "text", 0));
+    host.services.put("b", new MqttBroker(broker.url(), "never-" + qos, null, null, false, false));
+    in = new MqttIn();
+    in.start(host);
+    MqttNodesTest.awaitTrue(
+        "subscribed", () -> broker.subscriptions().contains("never-" + qos + ": plant/#"));
+    host.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
+
+    publisher.publish("plant/a", "x".repeat(3000).getBytes(StandardCharsets.UTF_8), qos, false);
+    MqttNodesTest.awaitTrue("acknowledged", () -> acknowledged.get() == 1);
+    MqttNodesTest.awaitTrue("the alarm", () -> host.alarm != null);
+
+    host.emitRefusal = null; // the flow takes what fits
+    publisher.publish("plant/a", "small".getBytes(StandardCharsets.UTF_8), qos, false);
+    MqttNodesTest.awaitTrue("the next one taken", () -> host.emitted.size() == 1);
+    Thread.sleep(500); // the dropped one is not offered again
+    assertThat(host.emitted.stream().map(e -> ((Message) e[1]).payload().path("payload").asString()))
+        .containsExactly("small");
+    assertThat(acknowledged.get()).as("each acknowledged once").isEqualTo(2);
+
+    List<String> errors = host.logLines.stream().filter(l -> l.startsWith("error: ")).toList();
+    assertThat(errors).singleElement().asString().contains("plant/a").contains("3 KB").doesNotContain("xxxx");
+    assertThat(host.alarm)
+        .startsWith("1 message on plant/# can never be taken and was dropped since ")
+        .endsWith(" UTC (see the node log)")
+        .doesNotContain("backed up");
+  }
+}

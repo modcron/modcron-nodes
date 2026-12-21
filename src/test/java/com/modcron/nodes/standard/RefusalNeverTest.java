@@ -109,7 +109,7 @@ class RefusalNeverTest {
     h.emitRefusal = new TooLargeForAnyInbox();
     new MqttIn().receive(h, null, MqttBusyTest.msg());
     assertThat(h.alarm)
-        .isEqualTo("a message can never be taken: 1 message on plant/# dropped since 12:34 UTC");
+        .isEqualTo("1 message on plant/# can never be taken and was dropped since 12:34 UTC (see the node log)");
   }
 
   static void assertNever(com.modcron.node.HttpReply answer) {
