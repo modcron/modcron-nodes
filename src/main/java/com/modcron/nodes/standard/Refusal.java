@@ -4,18 +4,21 @@ package com.modcron.nodes.standard;
 import com.modcron.node.HttpReply;
 import com.modcron.node.Logger;
 import com.modcron.node.Overloaded;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * Tells a refusal that is "never" (more than this server can ever give one node: asking again
  * with the same value is refused for ever) from one that is "not now" (other nodes hold the
  * working memory), and says "never" to the sender of a JSON body: HTTP 413.
  *
- * <p>The Node API this module is built on does not tell them apart, so it is told by the engine's
- * own words ({@link #EVER}), pinned to the real engine by {@code RefusalPhraseTest}. When the
- * module moves to a Node API that does ({@code Overloaded.never()}), {@link #never} is the one
- * place to change.
+ * <p>A server whose Node API has {@code Overloaded.never()} (0.21 and later) says it itself: it is
+ * read through a call that is looked up once and is absent on an older server. Where it is absent,
+ * the engine's own words ({@link #EVER}) and the size of the heap tell it; those words are pinned to
+ * the real engine by {@code RefusalPhraseTest}. This module is built on Node API 0.19, which has
+ * no {@code never()}, so it is not called directly.
  */
 final class Refusal {
 
@@ -25,7 +28,44 @@ final class Refusal {
   /** The code of the error body a sender of a body that can never fit is answered with. */
   static final String CODE = "can-never-fit";
 
+  /** The reader for each class of refusal, looked up once per class. */
+  private static final ClassValue<Predicate<Overloaded>> READERS =
+      new ClassValue<>() {
+        @Override
+        protected Predicate<Overloaded> computeValue(Class<?> type) {
+          return reader(type);
+        }
+      };
+
+  /** Reads {@code Overloaded.never()} where this server has it; says "not known" where it has not. */
+  private static final Predicate<Overloaded> ENGINE = e -> READERS.get(e.getClass()).test(e);
+
   private Refusal() {}
+
+  /**
+   * A reader of the {@code never()} of {@code api}, looked up once. Where {@code api} has no such
+   * public method, or it fails, the reader says false (not known). A parameter so that a test can
+   * stand in for a server with and without the method.
+   */
+  static Predicate<Overloaded> reader(Class<?> api) {
+    final Method method;
+    try {
+      Method found = api.getMethod("never");
+      method = found.getReturnType() == boolean.class ? found : null;
+    } catch (NoSuchMethodException | SecurityException e) {
+      return refusal -> false;
+    }
+    if (method == null) {
+      return refusal -> false;
+    }
+    return refusal -> {
+      try {
+        return api.isInstance(refusal) && Boolean.TRUE.equals(method.invoke(refusal));
+      } catch (ReflectiveOperationException | RuntimeException e) {
+        return false;
+      }
+    };
+  }
 
   /**
    * Whether the server can never give this much to one node: it says so in its words (the engine's
@@ -34,6 +74,14 @@ final class Refusal {
    * @param needs what the value asked for, in bytes
    */
   static boolean never(Overloaded e, long needs) {
+    return never(e, needs, ENGINE);
+  }
+
+  /** {@link #never(Overloaded, long)} with the engine's own word read by {@code engine}. */
+  static boolean never(Overloaded e, long needs, Predicate<Overloaded> engine) {
+    if (engine.test(e)) {
+      return true;
+    }
     String said = e.getMessage();
     return (said != null && said.contains(EVER)) || needs > Runtime.getRuntime().maxMemory();
   }
@@ -63,6 +111,16 @@ final class Refusal {
         413,
         Map.of("Content-Type", "application/json"),
         body.getBytes(StandardCharsets.UTF_8));
+  }
+
+  /**
+   * The answer to a message the flow refused at the emit: 413 when the message alone is more than
+   * the server's inboxes can ever hold (the engine says so), else the busy answer. The node log
+   * gets the engine's words either way.
+   */
+  static HttpReply forEmit(FlowBusy busy, Logger log, Overloaded e) {
+    HttpReply answer = busy.answer(log, e);
+    return never(e, 0) ? neverFits() : answer;
   }
 
   /**

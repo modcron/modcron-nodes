@@ -24,7 +24,7 @@ class TriggerJsonSmallHeapTest {
   static final long HEAP_MB = 512;
 
   /** What the forked JVM printed (lines that say what happened); fails if it exited. */
-  static List<String> run(String node, String shape, long kb) throws Exception {
+  static List<String> run(String node, String shape, long kb, String... more) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + HEAP_MB + "m"));
     cmd.addAll(ServerJvm.collectorFor(HEAP_MB << 20, "g1"));
@@ -37,6 +37,7 @@ class TriggerJsonSmallHeapTest {
             node,
             shape,
             String.valueOf(kb)));
+    cmd.addAll(List.of(more));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
     String out = Fork.output(p);
     String what = node + " " + shape + " " + kb + " KB at " + HEAP_MB + " MB, exit " + p.exitValue() + ":\n" + out;
@@ -48,6 +49,7 @@ class TriggerJsonSmallHeapTest {
                         || l.startsWith("closed ")
                         || l.startsWith("replied ")
                         || l.startsWith("out ")
+                        || l.startsWith("log never ")
                         || l.startsWith("failed")
                         || l.startsWith("out of memory"))
             .toList();

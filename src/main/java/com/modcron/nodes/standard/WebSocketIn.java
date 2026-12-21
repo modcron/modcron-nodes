@@ -876,7 +876,9 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
       return; // an event, not a client's message: nobody to tell
     }
     if (client != null) {
-      if (host.config().replies()) {
+      if (Refusal.never(e, 0)) {
+        client.close(TRY_AGAIN_LATER, Refusal.CLOSE_REASON); // can never be taken: not "try later"
+      } else if (host.config().replies()) {
         client.send(FlowBusy.text());
       } else {
         closeBusy(client);

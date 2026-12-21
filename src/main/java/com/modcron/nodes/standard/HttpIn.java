@@ -350,7 +350,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
         reply.send(HttpReply.json(202, JSON.createObjectNode().put("accepted", true)));
       }
     } catch (Overloaded e) {
-      reply.send(busy.answer(host.log(), e)); // the flow is backed up: try again later
+      reply.send(Refusal.forEmit(busy, host.log(), e)); // backed up: try again later; too large for any inbox: 413
     } catch (TriggerDisabled e) {
       reply.send(HttpReply.text(503, "Unavailable."));
     }

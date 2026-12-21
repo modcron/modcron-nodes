@@ -304,6 +304,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private void refused(TriggerHost<Config> host, Overloaded e) {
     refusedTotal.incrementAndGet();
     busy.note(host.log(), e);
+    boolean never = Refusal.never(e, 0); // too large for any inbox: said so, not "backed up"
     String text;
     synchronized (busyLock) {
       java.time.Instant now = host.now();
@@ -320,7 +321,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       busyAlarmAt = now;
       holdAlarm = null; // a drop is said over the waiting alarm; that one comes back after it
       text =
-          "the flow is backed up: "
+          (never ? "a message can never be taken: " : "the flow is backed up: ")
               + busyDropped
               + (busyDropped == 1 ? " message on " : " messages on ")
               + host.config().topic()

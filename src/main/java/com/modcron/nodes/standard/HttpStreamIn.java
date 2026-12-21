@@ -370,7 +370,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       host.emitHeld(
           "out", message, Duration.ofSeconds(waitOf(config)), new Caller(reply, host.log(), config));
     } catch (Overloaded e) {
-      reply.send(busy.answer(host.log(), e));
+      reply.send(Refusal.forEmit(busy, host.log(), e));
     } catch (TriggerDisabled e) {
       reply.send(HttpReply.text(503, "Unavailable."));
     }
@@ -410,7 +410,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
       host.log().info("A request was answered 503: " + why); // the server's words stay in the log
       reply.send(notNow());
     } catch (Overloaded e) {
-      reply.send(busy.answer(host.log(), e));
+      reply.send(Refusal.forEmit(busy, host.log(), e));
     } catch (TriggerDisabled e) {
       reply.send(HttpReply.text(503, "Unavailable."));
     }

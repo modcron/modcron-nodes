@@ -7,6 +7,7 @@ import com.modcron.testing.NodeHarness;
 import com.modcron.testing.TestWebSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -24,15 +25,28 @@ import java.util.Map;
 public final class TriggerJsonSmallHeapMain {
   private TriggerJsonSmallHeapMain() {}
 
+  /** What the inboxes may hold in all; 0: the server's share for the heap. */
+  private static long inboxBytes;
+
+  private static NodeHarness.Builder serverOf(Class<?> type) {
+    NodeHarness.Builder b = NodeHarness.of(type).serverMemory();
+    return inboxBytes > 0 ? b.inboxBytes(inboxBytes) : b;
+  }
+
   public static void main(String[] args) throws Exception {
     String node = args[0];
-    String text = json(args[1], Long.parseLong(args[2]) << 10);
+    boolean plain = args[1].startsWith("plain-"); // sent and read as plain text, not as JSON
+    String text = json(plain ? args[1].substring(6) : args[1], Long.parseLong(args[2]) << 10);
     System.out.println("sending " + text.length() + " characters of " + args[1]);
+    boolean log = List.of(args).contains("log"); // say what the node log holds
+    for (String a : args) {
+      if (a.startsWith("inboxes:")) inboxBytes = Long.parseLong(a.substring(8)); // the inboxes' share, as a setting
+    }
     try {
       switch (node) {
-        case "http-in" -> http(text, HttpIn.class, new HttpIn.Config("/in", "POST", "accepted", null));
-        case "http-stream-in" -> http(text, HttpStreamIn.class, new HttpStreamIn.Config("/in", "POST", 1));
-        case "ws-in" -> webSocket(text);
+        case "http-in" -> http(text, plain, log, HttpIn.class, new HttpIn.Config("/in", "POST", "accepted", null));
+        case "http-stream-in" -> http(text, plain, log, HttpStreamIn.class, new HttpStreamIn.Config("/in", "POST", 1));
+        case "ws-in" -> webSocket(text, plain, log);
         default -> throw new IllegalArgumentException(node);
       }
     } catch (OutOfMemoryError e) {
@@ -59,30 +73,31 @@ public final class TriggerJsonSmallHeapMain {
     return b.append(']').toString();
   }
 
-  static void http(String text, Class<?> type, Record config) throws Exception {
+  static void http(String text, boolean plain, boolean log, Class<?> type, Record config) throws Exception {
     byte[] body = text.getBytes(StandardCharsets.UTF_8);
     text = null;
-    try (NodeHarness h = NodeHarness.of(type).config(config).serverMemory().start()) {
+    try (NodeHarness h = serverOf(type).config(config).start()) {
       HttpReply r =
           h.http(
               "POST",
               "/in",
-              Map.of("Content-Type", "application/json", "Content-Length", String.valueOf(body.length)),
+              Map.of("Content-Type", plain ? "text/plain" : "application/json", "Content-Length", String.valueOf(body.length)),
               body,
               Duration.ofSeconds(120));
       body = null;
       String words = r.body() == null ? "" : new String(r.body(), StandardCharsets.UTF_8);
       System.out.println("answered " + r.status() + " " + words.replace('\n', ' '));
       out(h);
+      logged(h, log);
     } catch (Exception e) {
       System.out.println("failed " + e);
     }
   }
 
-  static void webSocket(String text) throws Exception {
+  static void webSocket(String text, boolean plain, boolean log) throws Exception {
     var config =
-        new WebSocketIn.Config("listen", "chat", null, null, null, "json", null, null, null, null);
-    try (NodeHarness h = NodeHarness.of(WebSocketIn.class).config(config).serverMemory().start()) {
+        new WebSocketIn.Config("listen", "chat", null, null, null, plain ? "text" : "json", null, null, null, null);
+    try (NodeHarness h = serverOf(WebSocketIn.class).config(config).start()) {
       TestWebSocket ws = h.webSocket("/chat");
       ws.sendFromClient(text);
       text = null;
@@ -91,8 +106,16 @@ public final class TriggerJsonSmallHeapMain {
       for (String t : ws.receivedTexts()) System.out.println("replied " + t);
       System.out.println("out " + (m == null ? 0 : 1));
       if (m == null) h.log().forEach(l -> System.out.println("log: " + l));
+      logged(h, log);
     } catch (Exception e) {
       System.out.println("failed " + e);
+    }
+  }
+
+  /** One line with the count of node log lines that say a message can never be taken. */
+  static void logged(NodeHarness h, boolean log) {
+    if (log) {
+      System.out.println("log never " + h.log().stream().filter(l -> l.contains("can never be taken")).count());
     }
   }
 
