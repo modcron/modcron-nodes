@@ -51,7 +51,8 @@ class JsonEstimateOdditiesTest {
     HTTP_IN,
     WEBSOCKET_IN_AUTO,
     WEBSOCKET_IN_JSON,
-    MQTT_IN;
+    MQTT_IN_AUTO,
+    MQTT_IN_JSON;
 
     /** The text this door parses, or null when it does not read this text as JSON. */
     String read(String sent) {
@@ -62,13 +63,17 @@ class JsonEstimateOdditiesTest {
           String read = WebSocketIn.readText(sent, mode);
           yield WebSocketIn.readsAsJson(read, mode) ? read : null;
         }
-        case MQTT_IN -> sent;
+        case MQTT_IN_AUTO -> { // MqttIn.describe: stripped, read as JSON when it looks like it
+          String read = sent.strip();
+          yield read.startsWith("{") || read.startsWith("[") ? read : null;
+        }
+        case MQTT_IN_JSON -> sent;
       };
     }
 
     /** What this door asks for before it parses {@code read}, as its code asks. */
     long asks(String read) {
-      if (this == MQTT_IN) {
+      if (this == MQTT_IN_AUTO || this == MQTT_IN_JSON) {
         // MqttIn.parseCounted: counted when large and it starts as JSON; else parsed uncounted
         return read.length() < HttpIn.PARSE_RESERVE_FROM || !MqttIn.startsAsJson(read)
             ? 0
@@ -79,7 +84,8 @@ class JsonEstimateOdditiesTest {
 
     /** What 0.17.3 asked for the same text (WebSocket In counted the text as it came). */
     long askedBefore(String sent) {
-      return this == MQTT_IN ? asks(sent) : read(sent) == null ? 0 : Json.treeNeed(sent);
+      if (this == MQTT_IN_AUTO) return asks(read(sent) == null ? "" : read(sent)); // stripped already
+      return this == MQTT_IN_JSON ? asks(sent) : read(sent) == null ? 0 : Json.treeNeed(sent);
     }
   }
 
