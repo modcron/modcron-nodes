@@ -38,7 +38,9 @@ final class Json {
    * once for the node and in each of the engine's copies as the message moves on, {@link #COPIES}
    * in all, and the texts and numbers once (the copies share them). Sizes as a class histogram
    * gives them (JDK 27, compressed pointers). A text that is not JSON is counted up to where it
-   * stops being JSON; the parse then fails as it would have.
+   * stops being JSON; the parse then fails as it would have. A caller counts the very text it
+   * parses, with this mapper: a text changed between the two (stripped, say) could stop the count
+   * at once and still be read into a large value.
    */
   static long treeEstimate(String text) {
     Containers c = new Containers();

@@ -14,7 +14,9 @@ import java.util.Map;
  * for that heap: one JSON text of a given size sent to HTTP In, HTTP Stream In (a whole body) or
  * WebSocket In (listen mode). Arguments: the node ({@code http-in}, {@code http-stream-in}, {@code
  * ws-in}), the shape ({@code records}: a list of small records, {@code text}: one long text value)
- * and the size in KB. Says what happened on lines: {@code answered <status> <words>} for HTTP,
+ * and the size in KB; a shape may start with a character that comes before the JSON ({@code
+ * vt-records}: U+000B, which {@link String#strip} takes and JSON does not; {@code bom-records}:
+ * U+FEFF). Says what happened on lines: {@code answered <status> <words>} for HTTP,
  * {@code closed <code> <reason>} or {@code replied <text>} for WebSocket, {@code out <n>} for the
  * messages that went into the flow, {@code failed <why>} or {@code out of memory}; the JVM exits
  * with 3 when it runs out of memory, as a server does.
@@ -41,6 +43,8 @@ public final class TriggerJsonSmallHeapMain {
 
   /** A JSON text of about {@code chars} characters: small records, or one long text value. */
   static String json(String shape, long chars) {
+    if (shape.startsWith("vt-")) return "\u000B" + json(shape.substring(3), chars);
+    if (shape.startsWith("bom-")) return "\uFEFF" + json(shape.substring(4), chars);
     StringBuilder b = new StringBuilder((int) chars + 64);
     if (shape.equals("text")) {
       b.append("{\"t\":\"");

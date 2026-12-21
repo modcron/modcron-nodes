@@ -80,6 +80,29 @@ class TriggerJsonSmallHeapTest {
     assertThat(run("ws-in", "records", SIXTEEN_MB)).containsExactly("closed 1013", "out 0");
   }
 
+  /**
+   * The same records preceded by one character that {@link String#strip} takes and JSON does not
+   * (U+000B): WebSocket In reads the stripped text as JSON, so its value is counted from that text
+   * too. Counted from the text as it came, the scan stopped at the first character and asked for
+   * 64 bytes, the parse built the whole value and the server ended.
+   */
+  @Test
+  void webSocketInCloses16MbOfSmallRecordsAfterAStrippedCharacterAndTheServerStaysUp()
+      throws Exception {
+    assertThat(run("ws-in", "vt-records", SIXTEEN_MB)).containsExactly("closed 1013", "out 0");
+  }
+
+  /**
+   * Preceded by a byte-order mark (U+FEFF), which the mapper does not read as JSON from a text, the
+   * same records are not a value: passed on as text, as before, and not refused for a value never
+   * built.
+   */
+  @Test
+  void sixteenMbAfterAByteOrderMarkStaysTextAndIsNotRefused() throws Exception {
+    check(run("http-in", "bom-records", SIXTEEN_MB - 1), "answered 202 ");
+    check(run("ws-in", "bom-records", SIXTEEN_MB - 1), null);
+  }
+
   /** What the server read before is still read: no new refusal for these sizes. */
   @Test
   void textsReadBeforeAreStillRead() throws Exception {

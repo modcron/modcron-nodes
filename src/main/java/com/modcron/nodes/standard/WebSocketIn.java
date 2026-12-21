@@ -752,19 +752,21 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
         // a message read as JSON becomes a value many times its size: counted as working memory
         // while it is read (Json.treeEstimate), without waiting (the frames that follow it on the
         // connection are not read until it is handled); with no room it is refused as a busy flow
-        // refuses it
+        // refuses it. Counted from the very text the parse reads (stripped once, here), so no
+        // text can be counted as small and still be read into a large value
+        String read = readText(text, as);
         try (MemoryLease tree =
-            readsAsJson(text, as)
-                ? Json.reserveTree(host.memory(), text, false, TREE_HINT)
+            readsAsJson(read, as)
+                ? Json.reserveTree(host.memory(), read, false, TREE_HINT)
                 : null) {
           ObjectNode p = envelope(connection);
-          p.set("payload", parse(host, text, as));
+          p.set("payload", parse(host, text, read, as));
           m = host.newMessage(p);
         } catch (Json.TooDeepException e) {
           host.log().warn("A WebSocket message was dropped: it is " + Json.TOO_DEEP_TEXT);
           return;
         } catch (Overloaded e) {
-          if (client != null && Refusal.neverFor(e, text)) {
+          if (client != null && Refusal.neverFor(e, read)) {
             busy.note(host.log(), e);
             client.close(TRY_AGAIN_LATER, Refusal.CLOSE_REASON); // 1013 until the API allows 1009; the words say never
           } else {
@@ -940,20 +942,37 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
   /** What a sender of a message refused for want of working memory can do about it. */
   static final String TREE_HINT = "A smaller message asks for less.";
 
-  /** Whether {@link #parse} reads a text message as JSON in this mode ('Text as'). */
-  static boolean readsAsJson(String text, String mode) {
+  /**
+   * The text {@link #parse} reads as JSON in this mode ('Text as'): the message stripped of
+   * whitespace at both ends ({@link String#strip}, which takes more than JSON's own whitespace,
+   * e.g. U+000B or U+3000), or the message itself in text mode. Its working memory is counted from
+   * this text, never from the message as it came: the two can differ in what the scan accepts.
+   */
+  static String readText(String text, String mode) {
+    String as = mode == null || mode.isBlank() ? "auto" : mode;
+    return as.equals("text") ? text : text.strip();
+  }
+
+  /**
+   * Whether {@link #parse} reads a text message as JSON in this mode ('Text as'), given the text it
+   * reads ({@link #readText}).
+   */
+  static boolean readsAsJson(String read, String mode) {
     String as = mode == null || mode.isBlank() ? "auto" : mode;
     if (as.equals("text")) return false;
-    String t = text.strip();
-    return as.equals("json") ? !t.isEmpty() : t.startsWith("{") || t.startsWith("[");
+    return as.equals("json") ? !read.isEmpty() : read.startsWith("{") || read.startsWith("[");
   }
 
   static JsonNode parse(TriggerHost<?> host, String text, String mode) {
+    return parse(host, text, readText(text, mode), mode);
+  }
+
+  /** The payload for a text message, read from {@code t} ({@link #readText} of {@code text}). */
+  static JsonNode parse(TriggerHost<?> host, String text, String t, String mode) {
     String as = mode == null || mode.isBlank() ? "auto" : mode;
     if (as.equals("text")) {
       return JSON.getNodeFactory().stringNode(text);
     }
-    String t = text.strip();
     if (as.equals("json")) {
       try {
         return JSON.readTree(t);

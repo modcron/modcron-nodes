@@ -278,6 +278,26 @@ class TriggerJsonValueReserveTest {
     }
   }
 
+  /**
+   * A message with whitespace before or after it that {@link String#strip} takes and JSON does not
+   * is read as JSON once stripped, so it is counted as the value too: not as the 64 bytes the count
+   * of the text as it came gave up at.
+   */
+  @Test
+  void webSocketInCountsAMessageReadOnceStrippedAsItsValue() {
+    for (String textAs : new String[] {null, "json"}) {
+      for (String around : JsonEstimateOdditiesTest.STRIPPED_ONLY) {
+        var memory = new Recording();
+        var host = webSocketIn(listen(textAs, null), memory);
+        host.wsHandler.text(new WebSocketBusyTest.Client(), around + RECORDS + around);
+        assertThat(memory.asked)
+            .as("Text as " + textAs + ", U+%04X around it", (int) around.charAt(0))
+            .containsExactly(new Recording.Ask(Json.treeEstimate(RECORDS), false));
+        assertThat(host.emitted).hasSize(1);
+      }
+    }
+  }
+
   @Test
   void webSocketInAsksNothingForAMessageNotReadAsJsonOrSmall() {
     var memory = new Recording();
