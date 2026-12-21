@@ -151,13 +151,17 @@ class HttpStreamInFlowTest {
   }
 
   @Test
-  void noRoomForAnotherStreamIs503InWords() throws Exception {
+  void noRoomForAnotherStreamIs503InOurOwnWordsAndTheCallerSeesNoEngineSentence() throws Exception {
     // a connections share whose half (the pipes' part) is under one stream's charge
     rig = new StreamInRig(new Connections(200L * 1024, Connections.DEFAULT_THREADS), null);
     rig.proxy(Map.of()).deploy();
     HttpResponse<InputStream> r = rig.get("/sized");
     assertThat(r.statusCode()).isEqualTo(503);
-    assertThat(text(r)).contains("no room for another stream", Connections.SETTING);
+    assertThat(r.headers().firstValue("Retry-After")).contains("5");
+    // the engine's sentence names sizes and a setting: those stay in the node log
+    assertThat(text(r))
+        .isEqualTo("The server has no room for this request now; try again later.")
+        .doesNotContain(Connections.SETTING, "stream", "MiB", "KiB");
   }
 
   @Test

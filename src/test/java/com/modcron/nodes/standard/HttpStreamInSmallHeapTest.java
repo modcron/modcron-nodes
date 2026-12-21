@@ -69,7 +69,9 @@ class HttpStreamInSmallHeapTest {
         .allMatch(
             l ->
                 l.equals("answered 200 30720 same")
-                    || l.startsWith("refused 503 ") && l.contains("modcron.connections.memory"));
+                    || l.startsWith("refused 503 ")
+                        && l.contains("The server has no room for this request now; try again later.")
+                        && !l.contains("modcron.connections"));
     // the smallest server holds about 25 such answers at once
     assertThat(lines.stream().filter(l -> l.startsWith("answered")).count()).isGreaterThanOrEqualTo(20);
   }

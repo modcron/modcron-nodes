@@ -127,12 +127,12 @@ class HttpStreamInBodyFlowTest {
   }
 
   @Test
-  void noRoomForTheBodyStreamIs503InWordsAndNothingGoesIn() throws Exception {
+  void noRoomForTheBodyStreamIs503InOurOwnWordsAndNothingGoesIn() throws Exception {
     rig(new Connections(200L * 1024, Connections.DEFAULT_THREADS)).upload(Map.of()).deploy();
     awaitRoute("/up");
     String[] r = rig.post(1L << 20);
     assertThat(r[0]).isEqualTo("503");
-    assertThat(r[1]).contains("no room", Connections.SETTING);
+    assertThat(r[1]).isEqualTo("The server has no room for this request now; try again later.").doesNotContain(Connections.SETTING, "MiB", "KiB");
     assertThat(FilePagesFlowTest.Sink.of("got").poll(500, TimeUnit.MILLISECONDS)).isNull();
   }
 

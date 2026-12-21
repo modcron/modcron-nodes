@@ -90,8 +90,8 @@ import java.util.List;
 
         - 504 when no byte comes within the wait for the first byte;
         - 502 when the stream fails before its first byte;
-        - 503 when the server has no room for another streamed answer (the words say how many it \
-        holds);
+        - 503 with `Retry-After` when the server has no room for another stream (the node log says \
+        how many it holds);
         - 500 when the status is not a number from 200 to 599 or the headers are not an object, as\
          HTTP In answers (the node log says why).
 
@@ -406,9 +406,9 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
           caller,
           new Outputs.Opening("body", message, info, out -> copyBody(body, out, limit, declared, caller)));
     } catch (ConnectionsFull e) {
-      String why = e.getMessage() == null ? "no room for another stream" : e.getMessage();
-      host.log().info("A request was answered 503: " + why);
-      reply.send(HttpReply.text(503, why));
+      String why = e.getMessage() == null ? NO_ROOM : e.getMessage();
+      host.log().info("A request was answered 503: " + why); // the server's words stay in the log
+      reply.send(notNow());
     } catch (Overloaded e) {
       reply.send(busy.answer(host.log(), e));
     } catch (TriggerDisabled e) {
@@ -478,6 +478,18 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
   static final String NO_FIRST_BYTE = "No answer from the flow in time: nothing came to stream.";
   static final String FAILED_BEFORE = "The flow's answer failed before it started.";
   static final String BODY_FAILED = "The flow could not take the request's body.";
+
+  /** What a caller is told when the server cannot take the request now: no sizes, no settings. */
+  static final String NOT_NOW = "The server has no room for this request now; try again later.";
+
+  /** The answer to a request the server cannot take now: 503 with {@code Retry-After}, our own words. */
+  static HttpReply notNow() {
+    return new HttpReply(
+        503,
+        java.util.Map.of(
+            "Content-Type", "text/plain; charset=utf-8", "Retry-After", FlowBusy.RETRY_AFTER_SECONDS),
+        NOT_NOW.getBytes(StandardCharsets.UTF_8));
+  }
 
   /** How the engine's words start when there is no room for another stream. */
   static final String NO_ROOM = "no room for another stream";
@@ -604,14 +616,20 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
         return words(413, large);
       }
       if (!config.streamsBody() || why != null && why.startsWith(NO_ROOM)) {
-        log.info("A request was answered 503: " + why);
-        return words(503, why); // the server's own words: how many fit, and the setting
+        log.info("A request was answered 503: " + why); // the server's words stay in the log
+        return answered(notNow());
       }
       // with Body as: stream, the body's stream failed in the flow (a node refused it): its words
       // may hold values from the flow or an upstream, so the sender is told only that it failed;
       // the log says why
       log.info("A request was answered 502: " + why);
       return words(502, BODY_FAILED);
+    }
+
+    private Answered answered(HttpReply answer) {
+      return reply.send(answer)
+          ? new Answered(answer.status(), answer.body().length)
+          : Answered.earlier();
     }
 
     private Answered words(int status, String text) {

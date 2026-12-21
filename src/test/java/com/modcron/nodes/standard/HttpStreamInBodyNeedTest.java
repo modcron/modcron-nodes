@@ -154,4 +154,30 @@ class HttpStreamInBodyNeedTest {
     assertThat(host.emitted).isEmpty();
     node.stop(host);
   }
+
+  /**
+   * With 'Body as' a whole body, a request the flow can no longer answer is told 503 with
+   * Retry-After and our own words, whatever the reason: the reason may hold sizes, a setting or
+   * text of a sender, and stays in the node log.
+   */
+  @Test
+  void aWholeBodyRequestRefusedForAnyReasonIsAnswered503InOurOwnWordsWithNoneOfTheReason() {
+    var host =
+        new TestHost<>(new HttpStreamIn.Config("/in", "POST", null, 30, null, null, null, null));
+    var node = new HttpStreamIn();
+    node.start(host);
+    var reply = new TestHost.Reply();
+    host.httpHandler.handle(request("{\"k\":1}", true), reply);
+    String why =
+        "the flow's stream could not be made: 12.0 MiB of the 16.0 MiB the connections may hold"
+            + " (setting modcron.connections.memory), file /srv/data/up.bin";
+    var answered = host.held.getFirst().caller().gone(why);
+    assertThat(answered.status()).isEqualTo(503);
+    assertThat(reply.answer.status()).isEqualTo(503);
+    assertThat(reply.answer.headers()).containsEntry("Retry-After", "5");
+    String text = new String(reply.answer.body(), java.nio.charset.StandardCharsets.UTF_8);
+    assertThat(text).isEqualTo("The server has no room for this request now; try again later.");
+    assertThat(host.logLines).anyMatch(l -> l.contains("modcron.connections.memory"));
+    node.stop(host);
+  }
 }
