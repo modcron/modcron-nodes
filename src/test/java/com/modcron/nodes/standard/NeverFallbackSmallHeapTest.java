@@ -17,12 +17,20 @@ import org.junit.jupiter.api.Test;
 class NeverFallbackSmallHeapTest {
 
   static String run(String node) throws Exception {
+    return run(node, "records");
+  }
+
+  static String run(String node, String shape) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx512m"));
     cmd.addAll(ServerJvm.collectorFor(512L << 20, "g1"));
     cmd.addAll(
         List.of(
-            "-cp", System.getProperty("java.class.path"), NeverFallbackMain.class.getName(), node));
+            "-cp",
+            System.getProperty("java.class.path"),
+            NeverFallbackMain.class.getName(),
+            node,
+            shape));
     Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
     String out = Fork.output(p);
     assertThat(p.exitValue()).as(out).isZero();
@@ -42,5 +50,16 @@ class NeverFallbackSmallHeapTest {
   @Test
   void webSocketInSaysItCanNeverFitForAValueLargerThanTheHeapWhateverTheWords() throws Exception {
     assertThat(run("ws-in")).isEqualTo("closed 1013 " + Refusal.CLOSE_REASON);
+  }
+
+  /**
+   * The same records preceded by a character that {@link String#strip} takes and JSON does not:
+   * WebSocket In reads the stripped text, so it tells the sender by that text's count that the
+   * message can never fit, not "try again later".
+   */
+  @Test
+  void webSocketInSaysItCanNeverFitForAValueLargerThanTheHeapAfterAStrippedCharacter()
+      throws Exception {
+    assertThat(run("ws-in", "vt-records")).isEqualTo("closed 1013 " + Refusal.CLOSE_REASON);
   }
 }
