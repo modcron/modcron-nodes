@@ -323,6 +323,7 @@ public final class MqttReadGate {
       } catch (Overloaded e) {
         long waited = Duration.ofNanos(System.nanoTime() - began).toSeconds();
         return new Refusal(
+            com.modcron.nodes.standard.Refusal.never(e, bytes) ? Room0.NEVER : Room0.NOW_QOS0,
             "this server has no working memory for it now ("
                 + Sizes.words(bytes)
                 + " while it is read and the node builds its message): "
@@ -344,8 +345,10 @@ public final class MqttReadGate {
     }
     long bytes = remaining + HELD_EXTRA_BYTES;
     try {
+      ownWaited = false;
       if (!place.take(bytes) && !takeOwnRoom(place, bytes)) {
         return new Refusal(
+            ownWaited ? Room0.NOW_HELD : Room0.UNKNOWN,
             "this server's connections have no room to hold it until the flow takes it ("
                 + Sizes.words(bytes)
                 + "; the setting modcron.connections.memory)");
@@ -357,7 +360,22 @@ public final class MqttReadGate {
     return null;
   }
 
-  private record Refusal(String why) {}
+  /** Why there was no room, as far as it is known: what the words advise. */
+  enum Room0 {
+    /** More than this server can ever give: the message must be removed at the broker. */
+    NEVER,
+    /** QoS 0: no working memory now (not sent again). */
+    NOW_QOS0,
+    /** QoS 1/2: the room is held by this connection's own messages until the flow takes them. */
+    NOW_HELD,
+    /** QoS 1/2: the connections share has no room, held elsewhere or never enough: not known. */
+    UNKNOWN
+  }
+
+  private record Refusal(Room0 room, String why) {}
+
+  /** Whether the last refused QoS 1/2 message waited for room its own connection held. */
+  private boolean ownWaited;
 
   /**
    * The most a QoS 1/2 message waits, before its body is read, for room that this connection's
@@ -403,6 +421,7 @@ public final class MqttReadGate {
     if (own.getAsLong() <= 0) {
       return false; // other connections hold the room: not read, as before
     }
+    ownWaited = true;
     long most = Math.min(ownRoomWaitMillis, MqttShared.keepAliveSeconds * 1000L / 2);
     var told = waitsForOwnRoom;
     if (told != null) {
@@ -455,24 +474,64 @@ public final class MqttReadGate {
     return new NotRead(what + " (too large for this server: see the node log)", words);
   }
 
-  /** The words for a message that was not read. */
+  /**
+   * The advice when the message can never be read here: read by MqttReadGateTest; pinned by
+   * MqttNotReadLossTest.theWordsOthersReadArePinned.
+   */
+  static final String NOT_READ_NEVER_WORDS = "remove this client's session at the broker";
+
+  /**
+   * The advice when its own connection's messages hold the room: read by MqttNotReadLossTest;
+   * pinned there.
+   */
+  static final String NOT_READ_HELD_WORDS =
+      "it is read once the flow has taken the messages before it";
+
+  /** The words for a message that was not read (as {@code room} says why, as far as known). */
   static NotRead notRead(long remaining, String topic, String why) {
+    return notRead(remaining, topic, why, Room0.NEVER);
+  }
+
+  static NotRead notRead(long remaining, String topic, String why, Room0 room) {
     String what =
         "A message of "
             + Sizes.words(remaining)
             + (topic == null ? "" : " on " + topic)
             + " was not read";
-    String words =
-        what
-            + ": "
-            + why
-            + ". The connection to the broker was closed before the message's body arrived, and"
-            + " the message was not acknowledged; the connection is made again. With a clean"
-            + " session the broker does not send it again; with 'Keep messages while away' at QoS"
-            + " 1 or 2 it does at every connection, and the messages that follow it on this"
-            + " connection wait until it is removed: remove this client's session at the broker (or"
-            + " connect once with its client id and a clean session).";
-    return new NotRead(what + " (too large for this server: see the node log)", words);
+    String closed =
+        ". The connection to the broker was closed before the message's body arrived, and"
+            + " the message was not acknowledged; the connection is made again.";
+    String removeSession =
+        NOT_READ_NEVER_WORDS + " (or connect once with its client id and a clean session).";
+    String advice =
+        switch (room) {
+          case NEVER ->
+              " With a clean session the broker does not send it again; with 'Keep messages while"
+                  + " away' at QoS 1 or 2 it does at every connection, and the messages that follow"
+                  + " it on this connection wait until it is removed: "
+                  + removeSession;
+          case NOW_QOS0 -> " At QoS 0 the broker does not send it again.";
+          case NOW_HELD ->
+              " With 'Keep messages while away' at QoS 1 or 2 the broker sends it again at the next"
+                  + " connection, and "
+                  + NOT_READ_HELD_WORDS
+                  + "; with a clean session it is not sent again. If this lasts, give the server's"
+                  + " connections more memory (the setting modcron.connections.memory).";
+          case UNKNOWN ->
+              " With 'Keep messages while away' at QoS 1 or 2 the broker sends it again at the next"
+                  + " connection, and it is read once there is room; with a clean session it is not"
+                  + " sent again. If it stays, the message may be larger than this server's"
+                  + " connections memory can ever hold: give it more memory (the setting"
+                  + " modcron.connections.memory), or "
+                  + removeSession;
+        };
+    String shortWhy =
+        switch (room) {
+          case NEVER -> " (too large for this server: see the node log)";
+          case NOW_QOS0, NOW_HELD -> " (no room on this server now: see the node log)";
+          case UNKNOWN -> " (no room on this server: see the node log)";
+        };
+    return new NotRead(what + shortWhy, what + ": " + why + closed + advice);
   }
 
   /** The socket stream, read header by header; a body only once it has room. */
@@ -604,7 +663,7 @@ public final class MqttReadGate {
           // the acknowledgements may not all be sent: the broker sends those messages again
         }
       }
-      NotRead n = notRead(length, topic, r.why());
+      NotRead n = notRead(length, topic, r.why(), r.room());
       lastRefusal = n;
       refusals.incrementAndGet();
       throw n;

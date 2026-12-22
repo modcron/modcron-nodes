@@ -1870,12 +1870,14 @@ final class MqttShared {
         return;
       }
       ownRoomSaid = generation;
+      long seconds = Math.max(1, Math.round(waitMillis / 1000.0));
       String line =
           "A message of "
               + Sizes.words(bytes)
               + " waits up to "
-              + Math.max(1, Math.round(waitMillis / 1000.0))
-              + " s for room in this server's connections memory: the messages before it on this"
+              + seconds
+              + (seconds == 1 ? " second" : " seconds")
+              + " for room in this server's connections memory: the messages before it on this"
               + " broker connection hold that room until the flow takes them.";
       for (Link l : links) {
         if (!l.closed) {

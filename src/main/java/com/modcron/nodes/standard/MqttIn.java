@@ -341,6 +341,12 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
    * the log, its first sentence to the alarm, which stands as a drop alarm does (until a message is
    * taken again).
    */
+  // The alarm of a message not read is raised at the first connection ended for it and ends with
+  // the next message taken (endBusy via recovered). A take counts as progress: the node cannot
+  // tell a message the broker sends again from a new one (after a reconnect every message sent
+  // again is marked as a duplicate, the first delivery included, and packet ids are reused once
+  // acknowledged), and the acknowledgements of the messages taken now go out before a connection
+  // ends for a message not read (MqttShared.awaitAcksSent), so a message is not taken twice by it.
   private void notTaken(TriggerHost<Config> host, String words) {
     notReadTotal.incrementAndGet();
     host.log().warn(words);

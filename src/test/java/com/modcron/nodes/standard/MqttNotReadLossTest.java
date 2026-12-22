@@ -204,6 +204,33 @@ class MqttNotReadLossTest {
   }
 
   /**
+   * The advice of a message not read follows why there was no room, as far as it is known; the
+   * words other code reads are an interface (test-rules 9.3).
+   */
+  @Test
+  void theAdviceFollowsWhyThereWasNoRoomAndItsWordsArePinned() {
+    assertThat(MqttReadGate.NOT_READ_NEVER_WORDS).isEqualTo("remove this client's session at the broker");
+    assertThat(MqttReadGate.NOT_READ_HELD_WORDS)
+        .isEqualTo("it is read once the flow has taken the messages before it");
+    var never = MqttReadGate.notRead(20_000, "t", "why", MqttReadGate.Room0.NEVER);
+    assertThat(never.words).contains(MqttReadGate.NOT_READ_NEVER_WORDS).doesNotContain("more memory");
+    assertThat(never.getMessage()).endsWith("(too large for this server: see the node log)");
+    var held = MqttReadGate.notRead(20_000, "t", "why", MqttReadGate.Room0.NOW_HELD);
+    assertThat(held.words)
+        .contains(MqttReadGate.NOT_READ_HELD_WORDS)
+        .contains("modcron.connections.memory")
+        .doesNotContain(MqttReadGate.NOT_READ_NEVER_WORDS);
+    assertThat(held.getMessage()).endsWith("(no room on this server now: see the node log)");
+    var qos0 = MqttReadGate.notRead(20_000, "t", "why", MqttReadGate.Room0.NOW_QOS0);
+    assertThat(qos0.words).contains("At QoS 0 the broker does not send it again.").doesNotContain("session");
+    var unknown = MqttReadGate.notRead(20_000, "t", "why", MqttReadGate.Room0.UNKNOWN);
+    assertThat(unknown.words)
+        .contains("it is read once there is room")
+        .contains(MqttReadGate.NOT_READ_NEVER_WORDS);
+    assertThat(unknown.getMessage()).endsWith("(no room on this server: see the node log)");
+  }
+
+  /**
    * The alarm of a message not read is up from the first connection ended for it (while the flow
    * is busy) until real progress: once the flow takes again it ends and does not come back for the
    * same messages taken over and over (as it did when the connection kept ending for them).
