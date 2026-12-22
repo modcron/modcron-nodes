@@ -1251,6 +1251,8 @@ final class MqttShared {
                 MqttShared::qos0Wait);
         MqttAsyncClient made = client;
         gate.beforeNotRead = () -> awaitAcksSent(made);
+        gate.ownHeld = this::ownHeldBytes;
+        gate.waitsForOwnRoom = this::waitsForOwnRoom;
         MqttReadGate.register(client, gate);
         checkPahoInbound(client);
         deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverAll);
@@ -1844,6 +1846,43 @@ final class MqttShared {
       a.bytes = bytes;
       a.charged = share;
       return true;
+    }
+
+    /** What this connection's held arrivals hold in the share now (their room until taken). */
+    private long ownHeldBytes() {
+      long n = 0;
+      synchronized (arrivals) {
+        for (Arrival a : arrivals) {
+          if (a.charged != null) {
+            n += a.bytes;
+          }
+        }
+      }
+      return n;
+    }
+
+    /** The generation the 'waits for its own room' line was last written for. */
+    private volatile long ownRoomSaid = -1;
+
+    /** One info line per connection: a message waits for the room its connection's own hold. */
+    private void waitsForOwnRoom(long bytes, long waitMillis) {
+      if (ownRoomSaid == generation) {
+        return;
+      }
+      ownRoomSaid = generation;
+      String line =
+          "A message of "
+              + Sizes.words(bytes)
+              + " waits up to "
+              + Math.max(1, Math.round(waitMillis / 1000.0))
+              + " s for room in this server's connections memory: the messages before it on this"
+              + " broker connection hold that room until the flow takes them.";
+      for (Link l : links) {
+        if (!l.closed) {
+          safely(() -> l.events.note(line));
+          break;
+        }
+      }
     }
 
     /** Gives back what a held arrival took from the share. Under the arrivals' lock. */

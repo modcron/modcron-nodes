@@ -344,7 +344,7 @@ public final class MqttReadGate {
     }
     long bytes = remaining + HELD_EXTRA_BYTES;
     try {
-      if (!place.take(bytes)) {
+      if (!place.take(bytes) && !takeOwnRoom(place, bytes)) {
         return new Refusal(
             "this server's connections have no room to hold it until the flow takes it ("
                 + Sizes.words(bytes)
@@ -358,6 +358,77 @@ public final class MqttReadGate {
   }
 
   private record Refusal(String why) {}
+
+  /**
+   * The most a QoS 1/2 message waits, before its body is read, for room that this connection's
+   * own messages hold (and give back as the flow takes them); and never more than half the
+   * keepalive: the reading thread waits, and the broker's answer to a ping is not read meanwhile.
+   */
+  static volatile long ownRoomWaitMillis = 10_000;
+
+  /** What messages read and not yet handed to the nodes hold in the share. */
+  private long readHeldBytes() {
+    long n = 0;
+    synchronized (held) {
+      for (Room r : held.values()) {
+        if (r.share() != null) {
+          n += r.shareBytes();
+        }
+      }
+    }
+    return n;
+  }
+
+  /** The bytes this connection's held arrivals hold in the share now (null: not known). */
+  volatile java.util.function.LongSupplier ownHeld;
+
+  /** Told once when a message starts to wait for its connection's own room: its size, the wait. */
+  volatile java.util.function.BiConsumer<Long, Long> waitsForOwnRoom;
+
+  /**
+   * When the share has no room for a message and this connection's own messages hold room (the
+   * flow will take them and give it back), waits for room instead of not reading the message at
+   * once: not reading it ends the connection, and the next connection would meet the same messages
+   * holding the same room, again and again. Stops waiting, with no room, once its own messages
+   * hold none, or after {@link #ownRoomWaitMillis} (at most half the keepalive).
+   */
+  private boolean takeOwnRoom(ConnectionLease place, long bytes)
+      throws java.io.InterruptedIOException {
+    java.util.function.LongSupplier arrivals = ownHeld;
+    if (arrivals == null) {
+      return false;
+    }
+    // this connection's own: its arrivals' room, and what messages read and not yet handed over hold
+    java.util.function.LongSupplier own = () -> arrivals.getAsLong() + readHeldBytes();
+    if (own.getAsLong() <= 0) {
+      return false; // other connections hold the room: not read, as before
+    }
+    long most = Math.min(ownRoomWaitMillis, MqttShared.keepAliveSeconds * 1000L / 2);
+    var told = waitsForOwnRoom;
+    if (told != null) {
+      try {
+        told.accept(bytes, most);
+      } catch (RuntimeException e) {
+        // only words
+      }
+    }
+    long end = System.nanoTime() + most * 1_000_000;
+    while (System.nanoTime() < end) {
+      try {
+        Thread.sleep(10);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new java.io.InterruptedIOException("closed while a message waited for room");
+      }
+      if (place.take(bytes)) {
+        return true;
+      }
+      if (own.getAsLong() <= 0) {
+        return false;
+      }
+    }
+    return false;
+  }
 
   /**
    * Run on the reading thread just before a packet is not read and the connection is closed under
