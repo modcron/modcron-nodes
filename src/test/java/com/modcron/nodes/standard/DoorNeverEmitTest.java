@@ -2,6 +2,7 @@
 package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -16,6 +17,23 @@ import org.junit.jupiter.params.provider.CsvSource;
  * the answer. A message that is taken is taken. Inputs: {@link TriggerJsonSmallHeapMain}.
  */
 class DoorNeverEmitTest {
+  /**
+   * Whether this server's Node API has {@code Overloaded.never()}: a server without it (a Node API
+   * before 0.21) cannot tell a refusal that is never from one that is not now, so the doors
+   * cannot answer "never" there and these cases do not apply. The capability, not a version.
+   */
+  static final boolean ENGINE_SAYS_NEVER = engineSaysNever();
+
+  private static boolean engineSaysNever() {
+    try {
+      return com.modcron.node.Overloaded.class.getMethod("never").getReturnType() == boolean.class;
+    } catch (NoSuchMethodException | SecurityException e) {
+      return false;
+    }
+  }
+
+  private static final String NO_NEVER = "this server's Node API has no Overloaded.never()";
+
   /** More than all the inboxes may hold at 512 MB, less than the parse reserve refuses. */
   static final long THREE_MB = 3 << 10;
 
@@ -33,6 +51,7 @@ class DoorNeverEmitTest {
   })
   void anHttpDoorAnswers413ForAMessageThatCanNeverBeTaken(String node, String shape)
       throws Exception {
+    assumeTrue(ENGINE_SAYS_NEVER, NO_NEVER);
     List<String> said = TriggerJsonSmallHeapTest.run(node, shape, THREE_MB, "log", INBOXES);
     assertThat(said).hasSize(3);
     assertThat(said.get(0))
@@ -46,6 +65,7 @@ class DoorNeverEmitTest {
   @ParameterizedTest(name = "ws-in {0}")
   @CsvSource({"records", "text", "plain-text"})
   void webSocketInClosesForAMessageThatCanNeverBeTaken(String shape) throws Exception {
+    assumeTrue(ENGINE_SAYS_NEVER, NO_NEVER);
     List<String> said = TriggerJsonSmallHeapTest.run("ws-in", shape, THREE_MB, "log", INBOXES);
     assertThat(said).containsExactly("closed 1013", "out 0", "log never 1");
   }
