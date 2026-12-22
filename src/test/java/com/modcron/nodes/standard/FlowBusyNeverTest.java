@@ -52,4 +52,27 @@ class FlowBusyNeverTest {
     busy.note(host.log(), new Overloaded("the inbox of a node is full for now"));
     assertThat(host.logLines).hasSize(2);
   }
+
+  /**
+   * The call TCP In, UDP In, File Watch, WebSocket In and MQTT In make on a refusal: a never is
+   * written as the never line, a refusal that is "not now" as the busy line.
+   */
+  @Test
+  void theSharedNoteWritesTheNeverLineForANeverAndTheBusyLineOtherwise() {
+    var busy = new FlowBusy(() -> 0L);
+    var host = new TestHost<>(new HttpIn.Config("/r", "POST", "accepted", 30));
+    Refusal.note(busy, host.log(), new Overloaded(ENGINE), 0);
+    assertThat(host.logLines).containsExactly("warn: " + FlowBusy.NEVER_LINE + ENGINE);
+    var other = new FlowBusy(() -> 0L);
+    var host2 = new TestHost<>(new HttpIn.Config("/r", "POST", "accepted", 30));
+    Refusal.note(other, host2.log(), new Overloaded("the inbox of a node is full for now"), 0);
+    assertThat(host2.logLines)
+        .containsExactly(
+            "warn: A message was refused, the flow is backed up: the inbox of a node is full for now");
+    // a value larger than the whole heap is a never whatever the words say
+    var third = new FlowBusy(() -> 0L);
+    var host3 = new TestHost<>(new HttpIn.Config("/r", "POST", "accepted", 30));
+    Refusal.note(third, host3.log(), new Overloaded("no room now"), Long.MAX_VALUE);
+    assertThat(host3.logLines).singleElement().asString().contains(FlowBusy.NEVER_LINE);
+  }
 }
