@@ -360,6 +360,13 @@ public final class MqttReadGate {
   private record Refusal(String why) {}
 
   /**
+   * Run on the reading thread just before a packet is not read and the connection is closed under
+   * it: lets the acknowledgements already queued reach the broker first (null: none). Paho's own
+   * disconnect cannot be used from here: it waits for this very thread to stop reading.
+   */
+  volatile Runnable beforeNotRead;
+
+  /**
    * The words for a message already read that this server can never take: as {@link #notRead}'s,
    * the connection closed after its body arrived.
    */
@@ -518,6 +525,14 @@ public final class MqttReadGate {
         return;
       }
       String topic = type == PUBLISH ? readTopic() : null;
+      Runnable flush = beforeNotRead;
+      if (flush != null) {
+        try {
+          flush.run();
+        } catch (RuntimeException e) {
+          // the acknowledgements may not all be sent: the broker sends those messages again
+        }
+      }
       NotRead n = notRead(length, topic, r.why());
       lastRefusal = n;
       refusals.incrementAndGet();

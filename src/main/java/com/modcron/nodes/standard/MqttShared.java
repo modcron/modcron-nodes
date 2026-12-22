@@ -269,6 +269,44 @@ final class MqttShared {
   /** Tests: {@link SubscribeHook}; null in use. */
   static volatile SubscribeHook beforeSubscribe = null;
 
+  /** The longest {@link #awaitAcksSent} waits. */
+  static final long ACKS_SENT_WAIT_MILLIS = 1_000;
+
+  /**
+   * Waits, at most {@link #ACKS_SENT_WAIT_MILLIS}, until the acknowledgements this client has queued
+   * have been handed to its sending thread, and a moment for it to write them: the read gate is
+   * about to close the connection under the reading thread (a message not read), and without this
+   * the messages just taken would not be acknowledged and the broker would send them again. What
+   * Paho's own disconnect does with its quiesce time, which cannot be used from the reading thread.
+   * Reads Paho's queue through reflection (Paho 1.2.5 keeps it private); returns at once if that is
+   * not possible.
+   */
+  static void awaitAcksSent(MqttAsyncClient client) {
+    java.util.Vector<?> flows;
+    try {
+      var comms = MqttAsyncClient.class.getDeclaredField("comms");
+      comms.setAccessible(true);
+      Object c = comms.get(client);
+      var state = c.getClass().getDeclaredField("clientState");
+      state.setAccessible(true);
+      Object st = state.get(c);
+      var pending = st.getClass().getDeclaredField("pendingFlows");
+      pending.setAccessible(true);
+      flows = (java.util.Vector<?>) pending.get(st);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return;
+    }
+    long end = System.nanoTime() + ACKS_SENT_WAIT_MILLIS * 1_000_000;
+    try {
+      while (!flows.isEmpty() && System.nanoTime() < end) {
+        Thread.sleep(5);
+      }
+      Thread.sleep(20); // the sending thread writes what it took
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   /** 1, 2, 4 ... 30 seconds, each 20 % earlier or later at random: when to offer it again. */
   static long refusedBackoffMillis(int attempt) {
     long base = Math.min(MAX_REFUSED_BACKOFF_SECONDS, 1L << Math.min(attempt, 20)) * unitMillis;
@@ -1211,6 +1249,8 @@ final class MqttShared {
                 this::readMemory,
                 this::qos0Need,
                 MqttShared::qos0Wait);
+        MqttAsyncClient made = client;
+        gate.beforeNotRead = () -> awaitAcksSent(made);
         MqttReadGate.register(client, gate);
         checkPahoInbound(client);
         deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverAll);
