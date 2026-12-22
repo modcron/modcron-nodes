@@ -154,7 +154,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   + "At 1 and 2 a message is acknowledged only once the flow has "
                   + "taken it, so none is lost when the flow is busy, and one may "
                   + "arrive twice after a stop (at least once into the flow, also at "
-                  + "2). 0: a message the busy flow cannot take is dropped. A message "
+                  + "2). 0: a message the flow has no room for is dropped. A message "
                   + "this server can never take is dropped with an alarm.")
           Integer qos,
       @Field(

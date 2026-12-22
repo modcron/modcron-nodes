@@ -573,7 +573,7 @@ class JsFunctionTest {
         .contains("A stopped script normally lets go of its memory within a few milliseconds. Until it"
             + " has, the scripts that were already running are not stopped on its account; after 200"
             + " milliseconds they are judged again.")
-        .contains("Four cases are not caught yet. One is `ArrayBuffer.prototype.transfer` making a"
+        .contains("Four cases are not caught. One is `ArrayBuffer.prototype.transfer` making a"
             + " buffer larger, which the server is not asked about (see Big arrays and buffers)")
         .contains("The block stays held until the script returns, whether the script keeps it or not.")
         .contains("script may hold at most `Big arrays and buffers (MB)` (8 MB unless set) in such blocks at once, per worker")

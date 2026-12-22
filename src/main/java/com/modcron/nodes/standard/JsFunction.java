@@ -138,7 +138,7 @@ import tools.jackson.databind.node.ObjectNode;
         memory is not stopped. One that runs beside a script that keeps growing can be stopped \
         with it. A stopped script normally lets go of its memory within a few milliseconds. Until \
         it has, the scripts that were already running are not stopped on its account; after 200 \
-        milliseconds they are judged again. Four cases are not caught yet. One is \
+        milliseconds they are judged again. Four cases are not caught. One is \
         `ArrayBuffer.prototype.transfer` making a buffer larger, which the server is not asked \
         about (see Big arrays and buffers): it can run a small server out of memory, and it then \
         exits. The second is one very large text made in one step (`'x'.repeat(n)`, `join` of a \
