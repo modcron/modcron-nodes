@@ -4,6 +4,7 @@ package com.modcron.nodes.standard;
 import com.modcron.node.MemoryLease;
 import com.modcron.node.NodeMemory;
 import com.modcron.node.Overloaded;
+import java.lang.reflect.Constructor;
 import java.time.Duration;
 
 /**
@@ -36,7 +37,37 @@ final class WorkWait {
   /** What is asked for now; a test shortens it. */
   static volatile Duration asked = WAIT;
 
+  /**
+   * The refusal's constructor that takes the "never" flag (Node API 0.21 and later), looked up
+   * once; null where this server has none, and a copy then says only what it can.
+   */
+  private static final Constructor<Overloaded> WITH_FLAG = withFlag();
+
+  private static Constructor<Overloaded> withFlag() {
+    try {
+      return Overloaded.class.getConstructor(
+          String.class, String.class, String.class, boolean.class);
+    } catch (NoSuchMethodException | SecurityException e) {
+      return null;
+    }
+  }
+
   private WorkWait() {}
+
+  /**
+   * A refusal with {@code words} that is "never" when {@code e} is, so a door that is told of it
+   * still answers that the message can never be taken.
+   */
+  private static Overloaded copy(Overloaded e, String words) {
+    if (WITH_FLAG != null) {
+      try {
+        return WITH_FLAG.newInstance(words, words, "", Refusal.says(e));
+      } catch (ReflectiveOperationException | RuntimeException failed) {
+        // as on a server without the flag
+      }
+    }
+    return new Overloaded(words);
+  }
 
   /**
    * Reserves, waiting for room.
@@ -68,11 +99,12 @@ final class WorkWait {
   static Overloaded hinted(Overloaded e, String hint) {
     if (hint == null || hint.isBlank()) return e;
     String words = e.getMessage() == null ? "" : e.getMessage();
-    return new Overloaded(words + ' ' + hint);
+    return copy(e, words + ' ' + hint);
   }
 
   private static Overloaded said(Overloaded e, long began, String hint) {
     long seconds = Duration.ofNanos(System.nanoTime() - began).toSeconds();
+    if (seconds < 1 && (hint == null || hint.isBlank())) return e; // nothing to add
     StringBuilder words = new StringBuilder(e.getMessage() == null ? "" : e.getMessage());
     if (seconds >= 1) {
       words
@@ -82,6 +114,6 @@ final class WorkWait {
           .append(" for room.");
     }
     if (hint != null && !hint.isBlank()) words.append(' ').append(hint);
-    return new Overloaded(words.toString());
+    return copy(e, words.toString());
   }
 }

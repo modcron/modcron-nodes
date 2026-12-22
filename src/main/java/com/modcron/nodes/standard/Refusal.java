@@ -77,6 +77,11 @@ final class Refusal {
     return never(e, needs, ENGINE);
   }
 
+  /** Whether the server itself says this refusal is never (false where it has no way to say). */
+  static boolean says(Overloaded e) {
+    return ENGINE.test(e);
+  }
+
   /** {@link #never(Overloaded, long)} with the engine's own word read by {@code engine}. */
   static boolean never(Overloaded e, long needs, Predicate<Overloaded> engine) {
     if (engine.test(e)) {
