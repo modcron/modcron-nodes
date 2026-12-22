@@ -232,7 +232,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   /** Raises the waiting alarm with this text, unless the connection's is up or it says that. */
   private void hold(TriggerHost<Config> host, String text) {
-    if (linkAlarmUp || busyUp) {
+    if (linkAlarmUp || busyUp || notReadUp) {
       return; // the broker connection's alarm wins, and so does one saying messages were dropped
     }
     String t = text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
@@ -330,6 +330,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       new java.util.concurrent.atomic.AtomicInteger();
 
   /** The alarm for a message not read: its first sentence (size, topic, why), at most 200 characters. */
+  /** Whether the alarm of a message not read is up (until the next message is taken). */
+  private volatile boolean notReadUp;
+
   static String notReadAlarm(String words) {
     int end = words.indexOf(". The connection to the broker was closed");
     String text = (end > 0 ? words.substring(0, end) : words) + " (see the node log)";
@@ -342,7 +345,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
    * taken again).
    */
   // The alarm of a message not read is raised at the first connection ended for it and ends with
-  // the next message taken (endBusy via recovered). A take counts as progress: the node cannot
+  // the next message taken (notReadUp, its own: not the busy alarm's, and neither the waiting
+  // alarm nor a connection that stays up ends it). A take counts as progress: the node cannot
   // tell a message the broker sends again from a new one (after a reconnect every message sent
   // again is marked as a duplicate, the first delivery included, and packet ids are reused once
   // acknowledged), and the acknowledgements of the messages taken now go out before a connection
@@ -350,12 +354,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private void notTaken(TriggerHost<Config> host, String words) {
     notReadTotal.incrementAndGet();
     host.log().warn(words);
-    synchronized (busyLock) {
-      busyActive = true;
-      busyUp = true;
-      busyAlarmAt = host.now();
-      if (busySince == null) busySince = busyAlarmAt;
-    }
+    notReadUp = true; // until the next message is taken
     holdAlarm = null;
     try {
       host.alarm(notReadAlarm(words));
@@ -500,7 +499,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               @Override
               public void stayedUp() {
                 linkAlarmUp = false;
-                if (!busyUp && holdAlarm == null) { // a busy alarm is not the connection's
+                if (!busyUp && !notReadUp && holdAlarm == null) { // not the connection's
                   host.clearAlarm();
                 }
               }
@@ -643,6 +642,16 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       host.emit("out", m);
       if (busyActive) {
         recovered(host);
+      }
+      if (notReadUp) {
+        notReadUp = false;
+        if (!linkAlarmUp && !busyUp) {
+          try {
+            host.clearAlarm();
+          } catch (TriggerDisabled ex) {
+            // A stale host refuses alarms; the node was replaced.
+          }
+        }
       }
       return MqttShared.Delivery.TAKEN;
     } catch (Overloaded e) {
