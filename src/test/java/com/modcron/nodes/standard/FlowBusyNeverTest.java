@@ -36,7 +36,7 @@ class FlowBusyNeverTest {
     now[0] = FlowBusy.LOG_EVERY_NANOS + 1;
     busy.noteNever(host.log(), new Overloaded(ENGINE));
     assertThat(host.logLines).hasSize(2);
-    assertThat(host.logLines.get(1)).endsWith(ENGINE + FlowBusy.NEVER_MORE.formatted(19));
+    assertThat(host.logLines.get(1)).endsWith(ENGINE + " (19 more like it since the last line)");
   }
 
   @Test
