@@ -466,7 +466,7 @@ public final class MqttReadGate {
             + ": "
             + why
             + " The connection to the broker was closed before the message was acknowledged; the"
-            + " connection is made again. With a clean session the broker does not send it again;"
+            + " node connects again. With a clean session the broker does not send it again;"
             + " with 'Keep messages while away' at QoS 1 or 2 it does at every connection, and the"
             + " messages that follow it on this connection wait until it is removed: remove this"
             + " client's session at the broker (or connect once with its client id and a clean"
@@ -500,7 +500,7 @@ public final class MqttReadGate {
             + " was not read";
     String closed =
         ". The connection to the broker was closed before the message's body arrived, and"
-            + " the message was not acknowledged; the connection is made again.";
+            + " the message was not acknowledged; the node connects again.";
     String removeSession =
         NOT_READ_NEVER_WORDS + " (or connect once with its client id and a clean session).";
     String advice =
