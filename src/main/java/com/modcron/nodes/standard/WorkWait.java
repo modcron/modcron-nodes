@@ -74,7 +74,13 @@ final class WorkWait {
   private static Overloaded said(Overloaded e, long began, String hint) {
     long seconds = Duration.ofNanos(System.nanoTime() - began).toSeconds();
     StringBuilder words = new StringBuilder(e.getMessage() == null ? "" : e.getMessage());
-    if (seconds >= 1) words.append(" It waited ").append(seconds).append(" s for room.");
+    if (seconds >= 1) {
+      words
+          .append(" It waited ")
+          .append(seconds)
+          .append(seconds == 1 ? " second" : " seconds")
+          .append(" for room.");
+    }
     if (hint != null && !hint.isBlank()) words.append(' ').append(hint);
     return new Overloaded(words.toString());
   }

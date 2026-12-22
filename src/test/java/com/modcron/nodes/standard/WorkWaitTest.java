@@ -220,12 +220,25 @@ class WorkWaitTest {
         .contains("is held by")
         .contains("holder")
         .contains("flow")
-        .contains("It waited 1 s for room.")
+        .contains("It waited 1 second for room.")
         .endsWith("A lower Largest HTML (MB) asks for less.");
     assertThat(next("out", Duration.ofMillis(100))).isNull();
   }
 
   /** A reset ends the wait at once: nothing is read, nothing refused, and the page holds nothing. */
+  /** More than one second waited is said in whole seconds, in full: "2 seconds", not "2 s". */
+  @Test
+  void aWaitOfSeveralSecondsIsSaidInSecondsInFull() throws Exception {
+    WorkWait.asked = Duration.ofMillis(2300);
+    start(null);
+    sendPage();
+    Message refused = next("error", Duration.ofSeconds(20));
+    assertThat(refused).as("refused when the wait ran out").isNotNull();
+    assertThat(refused.error().what())
+        .containsPattern("It waited [2-9] seconds for room\\.")
+        .doesNotContain(" s for room");
+  }
+
   @Test
   void aResetDuringTheWaitEndsItAtOnce() throws Exception {
     start(null);
