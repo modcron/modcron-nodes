@@ -369,8 +369,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** One more message was refused: the full reason to the log, the count to the alarm. */
   private void refused(TriggerHost<Config> host, Overloaded e) {
     refusedTotal.incrementAndGet();
-    busy.note(host.log(), e);
     boolean never = Refusal.never(e, 0); // too large for any inbox: said so, not "backed up"
+    Refusal.note(busy, host.log(), e, 0);
     String text;
     synchronized (busyLock) {
       java.time.Instant now = host.now();

@@ -796,7 +796,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
       host.emit("out", host.newMessage(p).withTags(Set.of(u.kind())));
       return Sent.TAKEN;
     } catch (Overloaded e) {
-      busy.note(host.log(), e);
+      Refusal.note(busy, host.log(), e, 0);
       return Sent.REFUSED;
     } catch (TriggerDisabled e) {
       return Sent.DISABLED;

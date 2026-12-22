@@ -767,7 +767,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
           return;
         } catch (Overloaded e) {
           if (client != null && Refusal.neverFor(e, read)) {
-            busy.note(host.log(), e);
+            busy.noteNever(host.log(), e);
             client.close(TRY_AGAIN_LATER, Refusal.CLOSE_REASON); // 1013 until the API allows 1009; the words say never
           } else {
             turnedAway(host, "out", client, e);
@@ -871,7 +871,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
    */
   private void turnedAway(
       TriggerHost<Config> host, String output, WebSocketConnection client, Overloaded e) {
-    busy.note(host.log(), e);
+    Refusal.note(busy, host.log(), e, 0); // the never line for a message that can never fit
     if (!"out".equals(output)) {
       return; // an event, not a client's message: nobody to tell
     }

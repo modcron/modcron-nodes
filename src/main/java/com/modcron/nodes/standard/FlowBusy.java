@@ -26,10 +26,29 @@ final class FlowBusy {
           + "\",\"message\":\"The flow is not taking messages now; try again later.\"}}";
   static final long LOG_EVERY_NANOS = TimeUnit.SECONDS.toNanos(10);
 
+  /**
+   * The start of the node log's line for a message that can never fit this server; the engine's
+   * words follow it unchanged (they carry {@link Refusal#EVER}). Readers: none in released code;
+   * tests only ({@code FlowBusyNeverTest} pins it). The wording is agreed with the glossary: a
+   * change needs the same care as the busy line's.
+   */
+  static final String NEVER_LINE = "A message can never fit this server and was not taken: ";
+
+  /** The end of a never line that stands for others since the last one ({@code %d}: how many). */
+  static final String NEVER_MORE = " (%d more like it since the last line)";
+
+  private static final String BUSY_LINE = "A message was refused, the flow is backed up: ";
+
   private final LongSupplier nanos;
-  private long lastLogged;
-  private boolean logged;
-  private int unlogged;
+  private final Limit busy = new Limit();
+  private final Limit never = new Limit();
+
+  /** One line in ten seconds, and a count of those left out in between. */
+  private static final class Limit {
+    long lastLogged;
+    boolean logged;
+    int unlogged;
+  }
 
   FlowBusy() {
     this(System::nanoTime);
@@ -52,22 +71,38 @@ final class FlowBusy {
         BODY.getBytes(StandardCharsets.UTF_8));
   }
 
-  /** Writes the full reason as one warn line, unless one was written in the last ten seconds. */
+  /**
+   * Writes the full reason of a refusal that is "not now" as one warn line, unless one was written
+   * in the last ten seconds. A message that can never fit is {@link #noteNever}: the caller decides
+   * which (see {@link Refusal#note}).
+   */
   void note(Logger log, Overloaded e) {
+    line(log, busy, BUSY_LINE, " (%d more refused since the last line)", e);
+  }
+
+  /**
+   * Writes the full reason of a message that can never fit as one warn line, on its own limit of
+   * one in ten seconds (a busy line does not hide it, nor it a busy line).
+   */
+  void noteNever(Logger log, Overloaded e) {
+    line(log, never, NEVER_LINE, NEVER_MORE, e);
+  }
+
+  private void line(Logger log, Limit limit, String start, String more, Overloaded e) {
     String line;
     synchronized (this) {
       long now = nanos.getAsLong();
-      if (logged && now - lastLogged < LOG_EVERY_NANOS) {
-        unlogged++;
+      if (limit.logged && now - limit.lastLogged < LOG_EVERY_NANOS) {
+        limit.unlogged++;
         return;
       }
       line =
-          "A message was refused, the flow is backed up: "
+          start
               + e.getMessage()
-              + (unlogged == 0 ? "" : " (" + unlogged + " more refused since the last line)");
-      logged = true;
-      lastLogged = now;
-      unlogged = 0;
+              + (limit.unlogged == 0 ? "" : more.formatted(limit.unlogged));
+      limit.logged = true;
+      limit.lastLogged = now;
+      limit.unlogged = 0;
     }
     log.warn(line);
   }

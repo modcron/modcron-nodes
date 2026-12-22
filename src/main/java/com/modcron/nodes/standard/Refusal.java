@@ -121,21 +121,41 @@ final class Refusal {
   /**
    * The answer to a message the flow refused at the emit: 413 when the message alone is more than
    * the server's inboxes can ever hold (the engine says so), else the busy answer. The node log
-   * gets the engine's words either way.
+   * gets the engine's words either way, in the never line or the busy line.
    */
   static HttpReply forEmit(FlowBusy busy, Logger log, Overloaded e) {
-    HttpReply answer = busy.answer(log, e);
-    return never(e, 0) ? neverFits() : answer;
+    if (never(e, 0)) {
+      busy.noteNever(log, e);
+      return neverFits();
+    }
+    return busy.answer(log, e);
   }
 
   /**
    * The answer to a JSON body the server has no room to read: 413 when it can never fit, else the
-   * busy answer (503 with {@code Retry-After}). The node log gets the full reason either way.
+   * busy answer (503 with {@code Retry-After}). The node log gets the full reason either way, in
+   * the never line or the busy line.
    *
    * @param text the body, whose need is counted again only here, on a refusal
    */
   static HttpReply forBody(FlowBusy busy, Logger log, Overloaded e, String text) {
-    HttpReply answer = busy.answer(log, e);
-    return neverFor(e, text) ? neverFits() : answer;
+    if (neverFor(e, text)) {
+      busy.noteNever(log, e);
+      return neverFits();
+    }
+    return busy.answer(log, e);
+  }
+
+  /**
+   * Writes the node log line of a refusal whose answer is the caller's own to give: the never line
+   * when the message can never fit (the server says so, or {@code needs} is more than the heap),
+   * else the busy line. Decided here, before anything is written.
+   */
+  static void note(FlowBusy busy, Logger log, Overloaded e, long needs) {
+    if (never(e, needs)) {
+      busy.noteNever(log, e);
+    } else {
+      busy.note(log, e);
+    }
   }
 }

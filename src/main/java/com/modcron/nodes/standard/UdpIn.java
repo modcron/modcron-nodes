@@ -108,7 +108,7 @@ public class UdpIn implements TriggerNode<UdpIn.Config> {
                           SocketIn.message(
                               host, from, datagram, c.encoding(), c.bytes(), null, TAG, warner));
                     } catch (Overloaded e) {
-                      busy.note(host.log(), e);
+                      Refusal.note(busy, host.log(), e, 0);
                       throw e; // the engine drops the datagram, counts it and raises the alarm
                     }
                   }

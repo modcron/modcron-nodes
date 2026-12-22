@@ -317,7 +317,7 @@ public class TcpIn implements TriggerNode<TcpIn.Config> {
                 SocketIn.message(
                     host, from, frame, c.encoding(), c.bytes(), sequence, TAG, warner));
           } catch (Overloaded e) {
-            busy.note(host.log(), e);
+            Refusal.note(busy, host.log(), e, 0);
             throw e; // the engine offers the same frame again after a pause, and reads no more
           }
         }
