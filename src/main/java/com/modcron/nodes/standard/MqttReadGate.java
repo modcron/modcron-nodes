@@ -521,7 +521,7 @@ public final class MqttReadGate {
               " With 'Keep messages while away' at QoS 1 or 2 the broker sends it again at the next"
                   + " connection, and it is read once there is room; with a clean session it is not"
                   + " sent again. If it stays, the message may be larger than this server's"
-                  + " connections memory can ever hold: give it more memory (the setting"
+                  + " connections memory can ever hold: give the server more memory (the setting"
                   + " modcron.connections.memory), or "
                   + removeSession;
         };
