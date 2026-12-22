@@ -170,6 +170,40 @@ class MqttNotReadLossTest {
   }
 
   /**
+   * The alarm of a message not read is up from the first connection ended for it, stays while the
+   * connection keeps ending for it, and ends when a message is taken.
+   */
+  @Test
+  void theNotReadAlarmIsUpFromTheFirstEndAndEndsWithATake() throws Exception {
+    var share = new CountedShare(64 * 1024);
+    share.used.set(64 * 1024); // other connections hold it all
+    host =
+        new TestHost<>(new MqttIn.Config("b", "plant/#", 1, "text", 0)) {
+          @Override
+          public com.modcron.node.NodeConnections connections() {
+            return share;
+          }
+        };
+    host.services.put("b", new MqttBroker(broker.url(), "notread-alarm", null, null, null, null, true));
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue(
+        "subscribed", () -> broker.subscriptions().contains("notread-alarm: plant/#"));
+    publisher.publish(
+        "plant/a", ("big" + "x".repeat(20 * 1024)).getBytes(StandardCharsets.UTF_8), 1, false);
+    MqttNodesTest.awaitTrue(
+        "up after the first end", () -> host.alarm != null && host.alarm.contains("was not read"));
+    assertThat(node.notReadTotal.get()).as("the first end").isEqualTo(1);
+    String alarm = host.alarm;
+    MqttNodesTest.awaitTrue("ended again", () -> broker.connects("notread-alarm") >= 3);
+    assertThat(host.alarm).as("it stays while the connection keeps ending for it").isEqualTo(alarm);
+
+    share.used.set(0); // room again
+    MqttNodesTest.awaitTrue("taken", () -> host.emitted.size() == 1);
+    MqttNodesTest.awaitTrue("the alarm ends with the take", () -> host.alarm == null);
+  }
+
+  /**
    * The alarm of a message not read is up from the first connection ended for it (while the flow
    * is busy) until real progress: once the flow takes again it ends and does not come back for the
    * same messages taken over and over (as it did when the connection kept ending for them).
