@@ -250,4 +250,66 @@ class MqttNotReadLossTest {
         .isEmpty();
     MqttNodesTest.awaitTrue("ended", () -> host.alarm == null);
   }
+
+  /**
+   * The acknowledgements-first part on its own (no wait for its own room): the messages just
+   * taken are not handed over again when the connection ends for the next one.
+   */
+  @Test
+  void withoutTheOwnRoomWaitNothingIsHandedOverTwice() throws Exception {
+    long saved = MqttReadGate.ownRoomWaitMillis;
+    MqttReadGate.ownRoomWaitMillis = 0;
+    try {
+      List<String> taken = runShape("notread-acks-only");
+      assertThat(taken).as("each taken once: " + what(taken, "notread-acks-only")).doesNotHaveDuplicates();
+    } finally {
+      MqttReadGate.ownRoomWaitMillis = saved;
+    }
+  }
+
+  /** The line saying a message waits for its own connection's room: through the real wiring, once per connection. */
+  @Test
+  void theOwnRoomLineIsSaidOncePerConnection() throws Exception {
+    List<String> taken = runShape("notread-line");
+    long lines = host.logLines.stream().filter(l -> l.contains("for room in this server's connections memory")).count();
+    int connects = broker.connects("notread-line");
+    assertThat(lines).as("said at least once: " + host.logLines).isPositive();
+    assertThat(lines).as("at most once per connection (" + connects + "): " + host.logLines).isLessThanOrEqualTo(connects);
+  }
+
+  /** The node's link, to tell it what the connection tells it. */
+  MqttShared.Events events() throws Exception {
+    var f = MqttIn.class.getDeclaredField("link");
+    f.setAccessible(true);
+    return ((MqttShared.Link) f.get(node)).events;
+  }
+
+  /** Neither the waiting alarm nor a connection that stays up replaces or ends the not-read alarm. */
+  @Test
+  void theNotReadAlarmIsNotReplacedByTheWaitingAlarmNorEndedByAStayUp() throws Exception {
+    var share = new CountedShare(64 * 1024);
+    share.used.set(64 * 1024);
+    host =
+        new TestHost<>(new MqttIn.Config("b", "plant/#", 1, "text", 0)) {
+          @Override
+          public com.modcron.node.NodeConnections connections() {
+            return share;
+          }
+        };
+    host.services.put("b", new MqttBroker(broker.url(), "notread-kept-up", null, null, null, null, true));
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue(
+        "subscribed", () -> broker.subscriptions().contains("notread-kept-up: plant/#"));
+    publisher.publish(
+        "plant/a", ("u" + "x".repeat(20 * 1024)).getBytes(StandardCharsets.UTF_8), 1, false);
+    MqttNodesTest.awaitTrue(
+        "the not-read alarm", () -> host.alarm != null && host.alarm.contains("was not read"));
+    String alarm = host.alarm;
+    MqttShared.Events e = events();
+    e.waiting(1);
+    assertThat(host.alarm).as("not replaced by the waiting alarm").isEqualTo(alarm);
+    e.stayedUp();
+    assertThat(host.alarm).as("not ended by a connection that stays up").isEqualTo(alarm);
+  }
 }
