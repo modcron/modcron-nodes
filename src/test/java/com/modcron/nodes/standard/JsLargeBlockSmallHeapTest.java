@@ -231,6 +231,18 @@ class JsLargeBlockSmallHeapTest {
     }
   }
 
+  /**
+   * Two scripts at once on one server (one node with two workers), each making a Float64Array of
+   * 20 MB: at the proven floor the node's working memory (64 MB) holds both, so both give their
+   * result, none is refused.
+   */
+  @Test
+  void twoScriptsEachMakingAFloat64ArrayOf20MbBothGiveTheirResultAt512MbOnG1() throws Exception {
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      assertThat(run(512, "g1", "fair-typed", 1, 2, false)).hasSize(2).allSatisfy(l -> assertThat(l).startsWith("result: "));
+    }
+  }
+
   @Test
   @Tag("below-floor")
   void aFloat64ArrayOf20MbGivesItsResultAt128Mb() throws Exception {
