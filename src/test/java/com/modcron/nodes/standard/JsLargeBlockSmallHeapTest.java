@@ -140,13 +140,14 @@ class JsLargeBlockSmallHeapTest {
 
   /**
    * Two scripts at once on one server (one node with two workers), each keeping two Uint8Arrays of 30
-   * MB: one script alone holds its two, both together do not fit the heap. The other script's kept
-   * blocks stay counted, so a block that would not fit is refused in words, never an exit; at least
-   * one script is refused.
+   * MB: each script ends in its result or in words, never an exit, and at least one is refused. At
+   * 128 MB the node's working memory is 16 MB, so a block of 30 MB is refused for one script alone
+   * as well: this row does not tell one script from two. Two at once are asked at 512 MB, in the row
+   * for two Float64Arrays of 20 MB.
    */
   @Test
   @Tag("below-floor")
-  void twoScriptsEachKeepingTwoBuffersOf30MbAreRefusedInWordsAt128Mb() throws Exception {
+  void twoScriptsEachKeepingTwoBuffersOf30MbEndInWordsOrResultNeverAnExitAt128Mb() throws Exception {
     for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
       List<String> said = run(128, null, "two-kept-buffers", 1, 2, false);
       assertThat(said)
