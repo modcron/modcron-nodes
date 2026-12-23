@@ -4,15 +4,20 @@ package com.modcron.nodes.standard;
 import com.modcron.node.MemoryLease;
 import com.modcron.node.NodeMemory;
 import com.modcron.node.Overloaded;
+import com.modcron.node.WaitCancelled;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A large block a script makes is asked of the node's working memory before it is made: one step of
  * an array's growth (the new block and the old one, both held while the copy runs) and the bytes of
  * an ArrayBuffer (and so of a typed array). Called by the two GraalJS classes this plugin carries
  * modified (see third-party/graaljs-patched): a single allocation the server cannot give would end
- * it with an OutOfMemoryError, which no check from outside the script can stop. A block the node's
- * working memory cannot give, even after one collection, ends the script with a RangeError in
- * words instead.
+ * it with an OutOfMemoryError, which no check from outside the script can stop. The ask waits a
+ * little for room ({@link #waitFor}): the server then reads the heap after a collection of its own
+ * before it says no, so what another script has just let go of counts as free. A block the node's
+ * working memory cannot give within that wait ends the script with a RangeError in words instead;
+ * one the server can never give is refused at once, in words that say so.
  *
  * <p>The bound is the node's working memory as the server gives it at that moment, so it follows
  * the server's memory: no fixed figure. Blocks below {@link #ASKED_FROM} are not asked for. A block
@@ -88,6 +93,39 @@ public final class LargeBlocks {
   record Held(long block) {}
 
   /**
+   * An ask's wait ends this long before the script's time limit. The time limit is ended on the
+   * script engine's one watchdog thread, which every running script's time limit and the memory
+   * watch share; ending a script that is inside a wait of the server's (a call out of the script)
+   * blocks that thread until the wait returns, so every other script's time limit would be late.
+   * Ending the wait first leaves the time limit a script that is running its own code again.
+   */
+  static final long WAIT_MARGIN_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
+
+  /** When the running script's time limit ends (System.nanoTime); unset outside a script's run. */
+  static final ThreadLocal<Long> DEADLINE = new ThreadLocal<>();
+
+  /** The wait's cancel by the server (a stop, reset or deploy) during this thread's ask, else null. */
+  static final ThreadLocal<WaitCancelled> CANCELLED = new ThreadLocal<>();
+
+  /**
+   * How long an ask made now may wait: as long as a node's ask for the working memory of a message
+   * ({@link WorkWait#asked}), and never past {@link #WAIT_MARGIN_NANOS} before the script's time
+   * limit; zero: it does not wait.
+   */
+  static Duration waitFor(long now) {
+    Duration most = WorkWait.asked;
+    Long deadline = DEADLINE.get();
+    if (deadline == null) {
+      return most;
+    }
+    long left = deadline - WAIT_MARGIN_NANOS - now;
+    if (left <= 0) {
+      return Duration.ZERO;
+    }
+    return left < most.toNanos() ? Duration.ofNanos(left) : most;
+  }
+
+  /**
    * The one lease of this thread's handler call: grown by every block and growth step (the old copy
    * too), given back when the handler returns. One lease, so the server judges what the script holds
    * as one reservation: past the working memory it is given alone when nothing else is held, and
@@ -127,31 +165,37 @@ public final class LargeBlocks {
             + "' in the node if the script needs more.";
       }
     }
+    long bytes = G1Footprint.of(block) + G1Footprint.of(copy);
     try {
-      take(memory, G1Footprint.of(block) + G1Footprint.of(copy));
+      take(memory, bytes, waitFor(System.nanoTime()));
       return new Held(block);
-    } catch (Overloaded first) {
-      // one collection first: what the script let go of may make the room
-      System.gc();
-    }
-    try {
-      take(memory, G1Footprint.of(block) + G1Footprint.of(copy));
-      return new Held(block);
+    } catch (WaitCancelled e) {
+      // the node is being stopped or reset: not the script's to catch (JsFunction passes it on)
+      CANCELLED.set(e);
+      throw e;
     } catch (Overloaded e) {
       String words = e.getMessage();
       return what
-          + ", more than the server can give this script now. "
+          + (Refusal.never(e, bytes)
+              ? ", more than the server can ever give this script. "
+              : ", more than the server can give this script now. ")
           + words
           + (words.endsWith(".") ? " " : ". ")
           + WHAT_TO_DO;
     }
   }
 
-  /** Grows this handler call's lease by {@code bytes}, making it on the first ask. */
-  private static void take(NodeMemory memory, long bytes) throws Overloaded {
+  /**
+   * Grows this handler call's lease by {@code bytes}, making it on the first ask; waits for room up
+   * to {@code wait} (zero: not at all).
+   */
+  private static void take(NodeMemory memory, long bytes, Duration wait) throws Overloaded {
     MemoryLease lease = LEASE.get();
+    boolean waits = !wait.isZero();
     if (lease == null) {
-      LEASE.set(memory.reserve(bytes));
+      LEASE.set(waits ? memory.reserve(bytes, wait) : memory.reserve(bytes));
+    } else if (waits) {
+      lease.grow(bytes, wait);
     } else {
       lease.grow(bytes);
     }
@@ -184,5 +228,6 @@ public final class LargeBlocks {
       LEASE.remove();
     }
     BLOCKS.get()[0] = 0;
+    CANCELLED.remove();
   }
 }

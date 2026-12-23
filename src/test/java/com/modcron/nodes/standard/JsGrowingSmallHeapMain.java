@@ -85,7 +85,9 @@ public final class JsGrowingSmallHeapMain {
    * 0.9 MB, all kept, then a throw: under G1 at 512 MB each of the 0.9 MB ones is humongous, a
    * whole region outside the young generation; two at once fill the heap), {@code small-blocks-return}
    * (the same, returning the message instead of throwing) and {@code small-strings}
-   * (the same with 240 texts of 0.9 MB in place of the 0.9 MB arrays: texts are not asked for).
+   * (the same with 240 texts of 0.9 MB in place of the 0.9 MB arrays: texts are not asked for), {@code
+   * block-216} (one Uint8Array of 216 MB: at 512 MB, two of them do not fit at once, one does once
+   * the other is let go of).
    */
   static final Map<String, String> MORE_SCRIPTS =
       Map.of(
@@ -112,7 +114,9 @@ public final class JsGrowingSmallHeapMain {
               + " throw new Error('fails holding ' + a.length + ' blocks and ' + s.length + ' texts');",
           "two-kept-buffers",
           "const a = []; for (let i = 0; i < 2; i++) { a.push(new Uint8Array(30 * 1048576)); a[i][0] = 1; }"
-              + " const t0 = Date.now(); while (Date.now() - t0 < 3000) {} message.payload = {n: a.length}; return message;");
+              + " const t0 = Date.now(); while (Date.now() - t0 < 3000) {} message.payload = {n: a.length}; return message;",
+          "block-216",
+          "const a = new Uint8Array(216 * 1048576); a[0] = 1; message.payload = {n: a.length}; return message;");
 
   /** A message without {@code payload.grow} is answered at once, with {@code payload.ok}. */
   static final String SMALL = "if (!message.payload.grow) { message.payload.ok = true; return message; } ";
@@ -162,6 +166,26 @@ public final class JsGrowingSmallHeapMain {
         String g = answer(grow, Json.MAPPER.createObjectNode().put("grow", true));
         String f = answer(fair, Json.MAPPER.createObjectNode());
         System.out.println("round " + i + ": " + g + "; fair: " + f);
+      }
+      System.out.println("ended by the memory watch: " + JsFunction.memoryEnded());
+    } catch (OutOfMemoryError e) {
+      System.out.println("out of memory");
+    }
+  }
+
+  /**
+   * One node, one worker: {@code n} messages of {@code script}, each sent the moment the one before
+   * it has come out, so each script's blocks are asked for right after the one before let go of its
+   * own. Prints "after i: result" or "after i: words ...".
+   */
+  static void after(String script, int n) throws Exception {
+    String code = MORE_SCRIPTS.getOrDefault(script, SCRIPTS.get(script));
+    try (NodeHarness h =
+        server(NodeHarness.of(JsFunction.class))
+            .config(config(Map.of("code", SMALL + code, "timeoutMillis", LIMIT_MILLIS)))
+            .start()) {
+      for (int i = 1; i <= n; i++) {
+        System.out.println("after " + i + ": " + answer(h, Json.MAPPER.createObjectNode().put("grow", true)));
       }
       System.out.println("ended by the memory watch: " + JsFunction.memoryEnded());
     } catch (OutOfMemoryError e) {
@@ -259,6 +283,10 @@ public final class JsGrowingSmallHeapMain {
       } catch (OutOfMemoryError e) {
         System.out.println("out of memory");
       }
+      return;
+    }
+    if (args[0].equals("after")) {
+      after(args[1], Integer.parseInt(args[2]));
       return;
     }
     if (args[0].equals("again")) {

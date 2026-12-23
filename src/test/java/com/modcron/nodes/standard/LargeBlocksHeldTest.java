@@ -260,6 +260,29 @@ class LargeBlocksHeldTest {
     assertThat(LargeBlocks.held()).as("the node's limit counts the bytes the script asked for").isEqualTo(block);
   }
 
+  /**
+   * Past the margin before the time limit an ask does not wait; otherwise as long as a node's ask
+   * for a message's working memory, and never past the margin.
+   */
+  @Test
+  void theWaitEndsTheMarginBeforeTheTimeLimitAndIsAtMostTheWorkingMemorysWait() {
+    long now = System.nanoTime();
+    try {
+      LargeBlocks.DEADLINE.set(now + LargeBlocks.WAIT_MARGIN_NANOS - 1);
+      assertThat(LargeBlocks.waitFor(now)).isZero();
+      LargeBlocks.DEADLINE.set(now + LargeBlocks.WAIT_MARGIN_NANOS + 1_000_000);
+      assertThat(LargeBlocks.waitFor(now)).isEqualTo(Duration.ofMillis(1));
+      LargeBlocks.DEADLINE.set(now + Duration.ofSeconds(10).toNanos());
+      assertThat(LargeBlocks.waitFor(now)).isEqualTo(Duration.ofSeconds(10).minusNanos(LargeBlocks.WAIT_MARGIN_NANOS));
+      LargeBlocks.DEADLINE.set(now + Duration.ofSeconds(60).toNanos());
+      assertThat(LargeBlocks.waitFor(now)).isEqualTo(WorkWait.asked).isEqualTo(Duration.ofSeconds(30));
+      LargeBlocks.DEADLINE.remove();
+      assertThat(LargeBlocks.waitFor(now)).as("outside a script's run").isEqualTo(WorkWait.asked);
+    } finally {
+      LargeBlocks.DEADLINE.remove();
+    }
+  }
+
   @Test
   void anotherScriptsBlocksStillStopIt() throws Overloaded {
     AloneRule server = new AloneRule(64L << 20);

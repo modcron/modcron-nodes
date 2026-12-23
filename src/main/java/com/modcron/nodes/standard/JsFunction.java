@@ -2847,18 +2847,29 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         throw new NodeError(startWords(startBound));
       }
       // The time limit: the script's own run, from here.
+      long runFrom = System.nanoTime();
       cut = scripting.watchdog().schedule(() -> r.end(token), limit, TimeUnit.MILLISECONDS);
       unwatch = scripting.memory().watch(r, token);
       started = true;
-      // a large block the script makes is asked of the node's working memory first (LargeBlocks)
+      // a large block the script makes is asked of the node's working memory first (LargeBlocks),
+      // waiting for room no longer than the time limit leaves
       LargeBlocks.MEMORY.set(host.memory());
+      LargeBlocks.DEADLINE.set(runFrom + TimeUnit.MILLISECONDS.toNanos(limit));
       long bigArrays = bigArraysBytes(host.config());
       if (bigArrays > 0) LargeBlocks.LIMIT.set(bigArrays);
       try {
         back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
+      } catch (PolyglotException e) {
+        // a stop or reset ended the wait for room of a big block: the server's to handle
+        com.modcron.node.WaitCancelled cancelled = LargeBlocks.CANCELLED.get();
+        if (cancelled != null) {
+          throw cancelled;
+        }
+        throw e;
       } finally {
         LargeBlocks.MEMORY.remove();
         LargeBlocks.LIMIT.remove();
+        LargeBlocks.DEADLINE.remove();
         // the big blocks' lease is given back in the last finally below, once the script's
         // failure is let go of (blocksKept)
       }

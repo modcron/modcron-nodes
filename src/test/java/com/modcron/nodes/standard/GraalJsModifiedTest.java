@@ -132,31 +132,34 @@ class GraalJsModifiedTest {
   }
 
   /**
-   * A block the working memory gives only once a collection has run: the first ask is refused, and
-   * the ask after the collection is given, so the script gets its block and gives its result. (A
-   * working memory that refuses a block of 1 MB or more until a collection has been made since its
-   * first refusal: what the server's does when the room is held by what the script let go of.)
+   * A block the working memory gives only after a collection of its own: refused when asked without
+   * a wait (its reading still counts what was let go of), given when asked with one (the server
+   * asks for the collection and reads it while the ask waits). The script asks with a wait, so it
+   * gets its block and gives its result; it makes no collection itself.
    */
   @Test
-  void aBlockRefusedAtFirstIsMadeAfterOneCollection() throws Exception {
+  void aBlockTheServerGivesAfterItsOwnCollectionIsAskedWithAWait() throws Exception {
     long[] inUse = {0};
-    long[] refusedAt = {-1};
     int[] refusals = {0};
+    int[] waited = {0};
     var room = JsFunctionMemoryTest.only(64L << 20, inUse);
     var memory =
         new com.modcron.node.NodeMemory() {
           @Override
           public com.modcron.node.MemoryLease reserve(long n) throws com.modcron.node.Overloaded {
-            return reserve(n, java.time.Duration.ZERO);
+            if (n >= LargeBlocks.ASKED_FROM) {
+              refusals[0]++;
+              throw new com.modcron.node.Overloaded("No room until what was let go of is collected.");
+            }
+            return room.reserve(n);
           }
 
           @Override
           public com.modcron.node.MemoryLease reserve(long n, java.time.Duration wait)
               throws com.modcron.node.Overloaded {
-            if (n >= LargeBlocks.ASKED_FROM && (refusedAt[0] < 0 || collections() == refusedAt[0])) {
-              if (refusedAt[0] < 0) refusedAt[0] = collections();
-              refusals[0]++;
-              throw new com.modcron.node.Overloaded("No room until what was let go of is collected.");
+            if (n >= LargeBlocks.ASKED_FROM) {
+              waited[0]++;
+              System.gc(); // the server's own collection, read before it answers
             }
             return room.reserve(n, wait);
           }
@@ -181,7 +184,8 @@ class GraalJsModifiedTest {
         };
     var out = new JsFunction().onMessage((Message) TestMessage.of("{}"), host);
     assertThat(out.emissions().getFirst().message().payload().path("n").asInt()).isEqualTo(2000000);
-    assertThat(refusals[0]).as("refused once, then given after the collection").isEqualTo(1);
+    assertThat(waited[0]).as("asked with a wait").isEqualTo(1);
+    assertThat(refusals[0]).as("never asked without one").isZero();
   }
 
   /**
