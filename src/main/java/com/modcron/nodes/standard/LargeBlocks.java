@@ -172,7 +172,11 @@ public final class LargeBlocks {
     }
   }
 
-  /** When the handler returns: gives back its lease, every block and copy at once. */
+  /**
+   * When the handler returns: gives back its lease, every block and copy at once. Only once nothing
+   * the script did is still reachable (a failure of the script keeps its blocks; JsFunction drops
+   * it first), else the server may give the room again while the blocks still take it.
+   */
   static void handlerReturned() {
     MemoryLease lease = LEASE.get();
     if (lease != null) {

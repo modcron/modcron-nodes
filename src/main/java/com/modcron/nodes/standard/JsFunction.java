@@ -2561,6 +2561,18 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   }
 
   /**
+   * {@code e} as the cause of the node's error, or null when the script made big blocks: a script's
+   * failure keeps its frames, and so its blocks, reachable while it is kept (seen at 512 MB: four
+   * blocks of 100 MB still live after a full collection while the error was on its way out), and
+   * the blocks' lease is given back once the handler is done. A lease given back while its blocks
+   * are still reachable lets the server give the room again at once, to a reservation waiting for
+   * it, and the heap runs out.
+   */
+  private static Throwable blocksKept(Throwable e) {
+    return LargeBlocks.LEASE.get() == null ? e : null;
+  }
+
+  /**
    * This worker's realm, taken for one call ({@code token}): the idle release can no longer close
    * it until the call gives it back. A new one when there is none, when it cannot serve this
    * message (another engine, another time zone) or when the idle release took it first; a new one
@@ -2847,7 +2859,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       } finally {
         LargeBlocks.MEMORY.remove();
         LargeBlocks.LIMIT.remove();
-        LargeBlocks.handlerReturned();
+        // the big blocks' lease is given back in the last finally below, once the script's
+        // failure is let go of (blocksKept)
       }
       keep = true;
     } catch (TooLarge e) {
@@ -2859,7 +2872,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
       if (r.call.get() == Realm.ENDED) {
         if (!started) {
-          throw new NodeError(startWords(startBound), e);
+          throw new NodeError(startWords(startBound), blocksKept(e));
         }
         throw new NodeError("The script ran longer than the time limit of " + limit + " ms");
       }
@@ -2876,16 +2889,17 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       boolean own = e.isGuestException() && !e.isInternalError() && !e.isResourceExhausted();
       keep = own && FREEZE;
       if (e.isSyntaxError()) {
-        throw new NodeError("Syntax error in the script: " + e.getMessage(), e);
+        throw new NodeError("Syntax error in the script: " + e.getMessage(), blocksKept(e));
       }
       if (e.isGuestException()) {
         // the plain name "Error" says nothing: a throw new Error('x') reads "x"; any other name stays
         String why = Why.of(e);
         if (why.startsWith("Error: ")) why = why.substring("Error: ".length());
         // an Error with no message is only its name: nothing follows the colon
-        throw new NodeError(why.equals("Error") ? "The script failed." : "The script failed: " + why, e);
+        throw new NodeError(
+            why.equals("Error") ? "The script failed." : "The script failed: " + why, blocksKept(e));
       }
-      throw new NodeError("The script could not run: " + Why.of(e), e);
+      throw new NodeError("The script could not run: " + Why.of(e), blocksKept(e));
     } catch (IllegalStateException e) {
       // The realm was closed while the script was between steps: by the watchdog (the time
       // limit), or by something else, which must not be called the time limit.
@@ -2900,6 +2914,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
       throw new NodeError(closedWords(), e);
     } finally {
+      // the script's big blocks: no longer reachable from here (blocksKept), so their lease goes
+      LargeBlocks.handlerReturned();
       cut.cancel(false);
       unwatch.run();
       // Ended by the watchdog unless this call is still the realm's own.
