@@ -7,6 +7,7 @@ import com.modcron.testing.ServerJvm;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -78,38 +79,50 @@ class JsLargeBlockSmallHeapTest {
     return said;
   }
 
+  /**
+   * One script and two at once, on one server (one node with one and with two workers share one
+   * working memory). Two nodes would be two servers in one JVM, each blind to the other's lease: a
+   * setup no server has.
+   */
   static void inWords(String script, String words) throws Exception {
-    for (int nodes : new int[] {1, 2}) {
+    for (int workers : new int[] {1, 2}) {
       for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
-        assertThat(run(128, null, script, nodes)).allSatisfy(l -> assertThat(l).startsWith("words: " + words));
+        assertThat(run(128, null, script, 1, workers, false)).allSatisfy(l -> assertThat(l).startsWith("words: " + words));
       }
     }
   }
 
+  /**
+   * One script gives its result. Two at once are not asked for one: they share one working memory
+   * (16 MB at 128 MB), and a second large block may be refused while the first is held (the two
+   * engines of two nodes hid that, each with a working memory of its own).
+   */
   static void result(String script) throws Exception {
-    for (int nodes : new int[] {1, 2}) {
-      for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
-        assertThat(run(128, null, script, nodes)).allSatisfy(l -> assertThat(l).startsWith("result: "));
-      }
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      assertThat(run(128, null, script, 1, 1, false)).allSatisfy(l -> assertThat(l).startsWith("result: "));
     }
   }
 
   @Test
+  @Tag("below-floor")
   void numbersPushedOntoOneArrayEndInWordsAt128Mb() throws Exception {
     inWords("numbers", "The script failed: RangeError: The array cannot grow to ");
   }
 
   @Test
+  @Tag("below-floor")
   void oneFloat64ArrayOf120MbEndsInWordsAt128Mb() throws Exception {
     inWords("typed", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 114 MB at once,");
   }
 
   @Test
+  @Tag("below-floor")
   void oneArrayBufferOf100MbEndsInWordsAt128Mb() throws Exception {
     inWords("buffer", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 95 MB at once,");
   }
 
   @Test
+  @Tag("below-floor")
   void aFloat64ArrayDoubledInALoopEndsInWordsAt128Mb() throws Exception {
     inWords("typed-doubling", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of ");
   }
@@ -120,19 +133,22 @@ class JsLargeBlockSmallHeapTest {
    * in words, never an exit.
    */
   @Test
+  @Tag("below-floor")
   void fourKeptBuffersOf30MbEndInWordsAt128Mb() throws Exception {
     inWords("kept-buffers", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 30 MB at once,");
   }
 
   /**
-   * Two nodes at once, each keeping two Uint8Arrays of 30 MB: one node alone holds its two, both
-   * together do not fit the heap. The other node's kept blocks stay counted, so a block that would
-   * not fit is refused in words, never an exit; at least one node is refused.
+   * Two scripts at once on one server (one node with two workers), each keeping two Uint8Arrays of 30
+   * MB: one script alone holds its two, both together do not fit the heap. The other script's kept
+   * blocks stay counted, so a block that would not fit is refused in words, never an exit; at least
+   * one script is refused.
    */
   @Test
-  void twoNodesEachKeepingTwoBuffersOf30MbAreRefusedInWordsAt128Mb() throws Exception {
+  @Tag("below-floor")
+  void twoScriptsEachKeepingTwoBuffersOf30MbAreRefusedInWordsAt128Mb() throws Exception {
     for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
-      List<String> said = run(128, null, "two-kept-buffers", 2);
+      List<String> said = run(128, null, "two-kept-buffers", 1, 2, false);
       assertThat(said)
           .allSatisfy(
               l ->
@@ -196,20 +212,27 @@ class JsLargeBlockSmallHeapTest {
    * words there; at 512 MB it gives its result.
    */
   @Test
+  @Tag("below-floor")
   void twoMillionNumbersEndInWordsAt128MbAsTheirBlocksAreHeld() throws Exception {
     inWords("fair-numbers", "The script failed: RangeError: The array cannot grow to ");
   }
 
   @Test
   void twoMillionNumbersGiveTheirResultAt512MbOnG1() throws Exception {
-    for (int nodes : new int[] {1, 2}) {
-      for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
-        assertThat(run(512, "g1", "fair-numbers", nodes)).allSatisfy(l -> assertThat(l).startsWith("result: "));
-      }
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      assertThat(run(512, "g1", "fair-numbers", 1, 1, false)).allSatisfy(l -> assertThat(l).startsWith("result: "));
     }
   }
 
   @Test
+  void aFloat64ArrayOf20MbGivesItsResultAt512MbOnG1() throws Exception {
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      assertThat(run(512, "g1", "fair-typed", 1, 1, false)).allSatisfy(l -> assertThat(l).startsWith("result: "));
+    }
+  }
+
+  @Test
+  @Tag("below-floor")
   void aFloat64ArrayOf20MbGivesItsResultAt128Mb() throws Exception {
     result("fair-typed");
   }
@@ -219,6 +242,7 @@ class JsLargeBlockSmallHeapTest {
    * returns, so the script ends in words once they no longer fit together, never an exit.
    */
   @Test
+  @Tag("below-floor")
   void fortyArrayBuffersOf8MbDroppedEndInWordsAt128MbAsTheyAreHeld() throws Exception {
     inWords("fair-buffer", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 8.0 MB at once,");
   }
