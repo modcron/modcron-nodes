@@ -97,7 +97,7 @@ class ScheduleUpgradeTest {
    */
   @Test
   void aSunScheduleSavedWithAnExplicitPlaceKeepsItsLastRun() throws Exception {
-    String saved = "sun sunrise,sunset offset 0 at 51.5074,-0.1278"; // as 4348cc9 wrote it
+    String saved = "sun sunrise,sunset offset 0 at 51.5074,-0.1278"; // as the first sun release wrote it
     String lastRun = "2027-06-21T03:43:12Z";
     var config = Configs.build(Schedule.Config.class, Map.of("mode", "sun", "latitude", 51.5074, "longitude", -0.1278, "runMissed", true));
     assertThat(Schedule.scheduleOf(config, java.util.Optional.of(new com.modcron.node.GeoPoint(51.5074, -0.1278)))).isEqualTo(saved);
@@ -112,7 +112,7 @@ class ScheduleUpgradeTest {
     assertThat(host.lastRun).as("the missed sunset is run, counting from the saved last run").isNotNull();
   }
 
-  /** The Events field became a multi-choice: what 4348cc9 saved (an array of ids) binds unchanged. */
+  /** The Events field became a multi-choice: what the first sun release saved (an array of ids) binds unchanged. */
   @Test
   void eventsSavedAsAnArrayOfIdsBindUnchangedAndTheOptionsAreEveryEvent() throws Exception {
     var c = Configs.build(Schedule.Config.class, Map.of("mode", "sun", "latitude", 1.0, "longitude", 2.0,

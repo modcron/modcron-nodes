@@ -605,7 +605,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
   static final String REFUSAL_REASON_START = "too many outbound WebSocket connections";
 
   /**
-   * Whether this close is the server's own refusal. Since core {@code b89d2d0} a remote's
+   * Whether this close is the server's own refusal. A remote's
    * own 4013 reaches the node as 4000 ("the remote closed with 4013: ..."), so the code means this
    * server; the engine's reason is still checked too, as a second guard.
    */
