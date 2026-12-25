@@ -79,8 +79,6 @@ class HttpStreamInTest {
         origin(json), HttpStreamIn.DEFAULT_STATUS, HttpStreamIn.DEFAULT_HEADERS, info);
   }
 
-  // ---- the draft check
-
   static DraftView draft(Map<String, List<JsonNode>> byType, boolean downstream) {
     return new DraftView() {
       public List<JsonNode> otherConfigs(String t) {

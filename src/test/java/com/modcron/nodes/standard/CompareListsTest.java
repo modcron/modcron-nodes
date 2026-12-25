@@ -160,8 +160,6 @@ class CompareListsTest {
     }
   }
 
-  // ---------------------------------------------------------------- errors
-
   static String error(Map<String, Object> config, String payload) {
     try (NodeHarness h = NodeHarness.of(CompareLists.class).config(config).start()) {
       JsonNode p = JSON.readTree(payload);
@@ -187,7 +185,6 @@ class CompareListsTest {
         .startsWith("Result path: ");
   }
 
-  // ---------------------------------------------------------------- the catalogue and the draft
   // check
 
   @Test

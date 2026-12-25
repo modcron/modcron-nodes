@@ -218,8 +218,6 @@ class HttpResponseRemovedTest {
     }
   }
 
-  // ---- the saved Reply "wait" is not reported as a setting that is not one of the options
-
   @Test
   void aSavedWaitGivesNoWarningAboutTheOptionAfterTheRewire() {
     Engine e = engine();

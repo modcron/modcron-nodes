@@ -152,8 +152,6 @@ class HttpRequestSecretsTest {
     assertThat(SecretSweep.whereShown(host, null, e, KEY)).isEmpty();
   }
 
-  // ------------------------------------------------------------------ through a real engine
-
   /** The engine fills {{secrets.x}} from the secrets the node may use; nothing it shows holds one. */
   @Test
   void throughTheEngineTheServerGetsTheValueAndNothingShowsIt() throws Exception {

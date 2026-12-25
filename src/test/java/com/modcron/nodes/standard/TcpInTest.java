@@ -64,7 +64,7 @@ class TcpInTest {
     return h.next("out", WAIT).payload().get("payload").asString();
   }
 
-  // ------------------------------------------------------------ the message
+  // the message
 
   @Test
   void aFrameIsOneMessageWithItsSenderItsConnectionAndItsNumber() throws Exception {
@@ -129,7 +129,7 @@ class TcpInTest {
     assertThat(h.log()).anyMatch(l -> l.contains("not valid in UTF-8") && l.contains("127.0.0.1"));
   }
 
-  // ---------------------------------------------------------------- framing
+  // framing
 
   @Test
   void linesEndInLfOrCrLf() throws Exception {
@@ -212,7 +212,7 @@ class TcpInTest {
     assertThat(next()).isEqualTo("abcd");
   }
 
-  // ------------------------------------------------------------ connections
+  // connections
 
   @Test
   void connectionsAreReportedOnTheirOwnOutputsOnlyWhenAskedFor() throws Exception {
@@ -255,7 +255,7 @@ class TcpInTest {
     assertThat(next()).isEqualTo("back");
   }
 
-  // ------------------------------------------------------------------ limits
+  // limits
 
   /** Limit test: the node's default of 16 connections; the 17th is closed at once. */
   @Test
@@ -384,7 +384,7 @@ class TcpInTest {
     assertThat(r).isEqualTo(-1);
   }
 
-  // ------------------------------------------------------------- validation
+  // validation
 
   /** The Socket field says tcp: the draft check refuses a UDP socket, in words. */
   @Test

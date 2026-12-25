@@ -53,7 +53,7 @@ class ListNodeTest {
     return JSON.readTree(s).toString();
   }
 
-  // ---------------------------------------------------------------- sort
+  // sort
 
   @Test
   void sortsNumbersAndTextAscendingAndDescending() {
@@ -131,7 +131,7 @@ class ListNodeTest {
         .isEqualTo(json("{\"a\":[1,2]}"));
   }
 
-  // ---------------------------------------------------------------- limit
+  // limit
 
   @Test
   void limitKeepsTheFirstOrLast() {
@@ -150,7 +150,7 @@ class ListNodeTest {
         .containsExactly("Count cannot be negative.");
   }
 
-  // ---------------------------------------------------------------- remove duplicates
+  // remove duplicates
 
   @Test
   void removesWholeDuplicatesKeepingTheFirst() {
@@ -196,7 +196,7 @@ class ListNodeTest {
             "When the result is written at payload, the payload is a list: choose another path.");
   }
 
-  // ---------------------------------------------------------------- aggregate
+  // aggregate
 
   @Test
   void aggregatesOneListPerField() {
@@ -216,7 +216,7 @@ class ListNodeTest {
         .containsExactly("List the fields to make lists of.");
   }
 
-  // ---------------------------------------------------------------- summarize
+  // summarize
 
   static Map<String, Object> row(String field, String op, String name) {
     Map<String, Object> m = new HashMap<>();
@@ -296,7 +296,7 @@ class ListNodeTest {
     }
   }
 
-  // ---------------------------------------------------------------- huge lists
+  // huge lists
 
   @Test
   void aHugeListIsSortedAndDeduplicated() {
@@ -356,7 +356,7 @@ class ListNodeTest {
     }
   }
 
-  // ---------------------------------------------------------------- errors
+  // errors
 
   @Test
   void aListThatIsNotThereOrIsNotAListIsRefusedNamingThePath() {
@@ -394,7 +394,7 @@ class ListNodeTest {
         .contains("Batch or Join");
   }
 
-  // ---------------------------------------------------------------- the draft check
+  // the draft check
 
   static List<Problem> problems(ListNode.Config c) {
     return new ListNode().validate(c, null);

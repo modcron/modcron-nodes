@@ -22,7 +22,7 @@ import tools.jackson.databind.node.ArrayNode;
 class CsvTest {
   static final JsonMapper JSON = JsonMapper.builder().build();
 
-  // ---------------------------------------------------------------- the real-world set
+  // the real-world set
 
   /** Excel (German) "CSV UTF-8": a byte order mark, semicolons, decimal commas, CRLF. */
   static final String EXCEL_UTF8 =
@@ -283,7 +283,7 @@ class CsvTest {
     }
   }
 
-  // ---------------------------------------------------------------- write and round trips
+  // write and round trips
 
   @Test
   void writesQuotesOnlyWhereNeededWithAHeaderFromTheFirstRow() {
@@ -362,7 +362,7 @@ class CsvTest {
     }
   }
 
-  // ---------------------------------------------------------------- with File Read
+  // with File Read
 
   @Test
   void fileReadThenCsvAtTheirDefaults(@TempDir Path area) throws Exception {

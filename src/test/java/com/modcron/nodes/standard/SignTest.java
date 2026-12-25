@@ -154,8 +154,6 @@ class SignTest {
     }
   }
 
-  // ------------------------------------------------------------- wrong content, in words
-
   @Test
   void aSignatureThatCannotBeReadIsAnErrorInWords() {
     try (var h = harness(config("operation", "verify"))) {
@@ -225,8 +223,6 @@ class SignTest {
         .isEqualTo("the signature matches the data and the key (but the key is RSA of only 1024 bits; at least 2048 are considered safe)");
   }
 
-  // ------------------------------------------------------------- actions
-
   @Test
   void twoGenerateKeyClicksAtOnceMakeOneKeyAndLogIt() throws Exception {
     try (var h = harness(config("signingKey", "empty"))) {
@@ -268,8 +264,6 @@ class SignTest {
       assertThatThrownBy(() -> h.action("generate-key")).hasMessageContaining("uses an imported key");
     }
   }
-
-  // ------------------------------------------------------------- settings
 
   static Sign.Config cfg(Object... kv) {
     return StreamFlows.JSON.convertValue(config(kv), Sign.Config.class);

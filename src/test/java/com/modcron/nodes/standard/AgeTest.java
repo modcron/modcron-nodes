@@ -166,8 +166,6 @@ class AgeTest {
         .hasMessage("no room for " + Scrypt.memory(1 << 14, 8));
   }
 
-  // ------------------------------------------------------------- wrong content, in words
-
   @Test
   void aWrongKeyIsEncryptedForAnotherKey() throws Exception {
     byte[][] a = pair(), b = pair();
@@ -281,8 +279,6 @@ class AgeTest {
     assertThatThrownBy(() -> decrypt(new byte[0], List.of(new Age.X25519Identity(pair()[0]))))
         .hasMessage("There is nothing to decrypt: the data is empty.");
   }
-
-  // ------------------------------------------------------------- keys
 
   @Test
   void keysAreBech32AsAgeWritesThem() throws Exception {

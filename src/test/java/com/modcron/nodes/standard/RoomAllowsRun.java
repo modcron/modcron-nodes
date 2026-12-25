@@ -170,8 +170,6 @@ final class RoomAllowsRun implements AutoCloseable {
     Start.HOST.set(null);
   }
 
-  // ---------------------------------------------------------------- the inputs
-
   /** The node types under test: how to configure each, what to send it, and how a part is told. */
   enum Case {
     SPLIT(Split.class, "split", Map.of("mode", "array")) {
@@ -295,8 +293,6 @@ final class RoomAllowsRun implements AutoCloseable {
     for (Message m : got(key)) out.add(c.index(m));
     return out;
   }
-
-  // ---------------------------------------------------------------- the smallest server
 
   /** {@code <split|html> <n> <pad>}: prints {@code arrived <n> in-order <true|false> errors <n>}. */
   public static void main(String[] args) throws Exception {

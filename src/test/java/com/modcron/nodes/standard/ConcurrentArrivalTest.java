@@ -119,8 +119,6 @@ class ConcurrentArrivalTest {
         .isEmpty();
   }
 
-  // ---------------------------------------------------------------- Join
-
   @Test
   void joinInCountModeLosesAndRepeatsNothingAndKeepsArrivalOrder() throws Exception {
     int count = 3;
@@ -206,8 +204,6 @@ class ConcurrentArrivalTest {
       assertThat(idsSeen).hasSize(withIds.size());
     }
   }
-
-  // ---------------------------------------------------------------- Delay
 
   @Test
   void delayFromAPathSendsEveryMessageOnceAndNotBeforeItsDueTime() throws Exception {
@@ -307,8 +303,6 @@ class ConcurrentArrivalTest {
       assertThat(bySeq).as("pairs with one stamp and a clear send order").isGreaterThan(5);
     }
   }
-
-  // ---------------------------------------------------------------- Batch
 
   @Test
   void keyedBatchFillsFromConcurrentSendersEveryMessageInOneBatchOfItsKey() throws Exception {

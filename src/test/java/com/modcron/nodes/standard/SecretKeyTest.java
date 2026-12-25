@@ -183,8 +183,6 @@ class SecretKeyTest {
         .contains("holds an EC key on another curve than P-256");
   }
 
-  // ---- PEM forms
-
   static String signAndCheck(SecretKey signKey, SecretKey checkKey) throws Exception {
     Message signed =
         run(
@@ -283,7 +281,7 @@ class SecretKeyTest {
         .contains("encrypted");
   }
 
-  // ---- in a real engine: nothing of the secret anywhere
+  // in a real engine: nothing of the secret anywhere
 
   @Test
   void inAFlowTheSecretIsNowhereInTheMessageLogOrErrors() throws Exception {

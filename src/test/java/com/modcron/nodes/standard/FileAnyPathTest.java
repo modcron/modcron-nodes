@@ -85,7 +85,7 @@ class FileAnyPathTest {
 
   static final String OFF = " does not name a file area: write it as area:path, such as files:in/a.csv.";
 
-  // ------------------------------------------------------------------ File Read
+  // File Read
 
   @Test
   void fileReadReadsAWholePathWhenOnAndTheMessageHasNoArea() throws Exception {
@@ -213,7 +213,7 @@ class FileAnyPathTest {
     assertThat(r.outputs().getFirst().message().payload().get("size").asLong()).isEqualTo(8);
   }
 
-  // ------------------------------------------------------------------ the draft check and its words
+  // the draft check and its words
 
   static FileRead.Config readConfig(Map<String, Object> m) {
     return JsonMapper.builder().build().convertValue(m, FileRead.Config.class);
@@ -280,7 +280,7 @@ class FileAnyPathTest {
             "folder: 'in' does not name a file area: write it as area:path, such as files:in.");
   }
 
-  // ------------------------------------------------------------------ File Write
+  // File Write
 
   @Test
   void fileWriteReplacesAppendsAndCreatesNewAtAWholePathMakingTheMissingFolders() throws Exception {
@@ -428,7 +428,7 @@ class FileAnyPathTest {
     assertThat(dir.resolve("never")).doesNotExist();
   }
 
-  // ------------------------------------------------------------------ File Watch
+  // File Watch
 
   @Test
   void fileWatchWatchesAWholePathAndReportsFileAsTheWholePath() throws Exception {
@@ -469,7 +469,7 @@ class FileAnyPathTest {
             "The node does not pass the draft check: [folder: '" + whole(own) + "'" + OWN + "]");
   }
 
-  // ------------------------------------------------------------------ File Watch -> File Read, -> CSV
+  // File Watch -> File Read, -> CSV
 
   void watchThenRead(boolean anyPath, Path in, Map<String, Object> readConfig, String next)
       throws Exception {
@@ -554,7 +554,7 @@ class FileAnyPathTest {
     assertThat(FileWatchFlowTest.Sink.of("read")).isEmpty();
   }
 
-  // ------------------------------------------------------------------ CSV
+  // CSV
 
   @Test
   void fileReadOfAWholePathThenCsvAtTheirDefaultsParsesIt() throws Exception {
@@ -572,7 +572,7 @@ class FileAnyPathTest {
     }
   }
 
-  // ------------------------------------------------------------------ helpers
+  // helpers
 
   SimulationResult simulate(Class<?> type, boolean anyPath, String config, String payload) {
     return NodeTester.of(type)

@@ -177,8 +177,6 @@ class HttpInReplyConnectorFlowTest {
     return m;
   }
 
-  // ---- saved flows keep their behaviour
-
   @Test
   void aSavedFlowWithNoReplyModeAnswers202AtOnceAsBefore() throws Exception {
     deploy(
@@ -204,8 +202,6 @@ class HttpInReplyConnectorFlowTest {
     assertThat(text(r)).contains("\"body\":{\"k\":7}");
     assertThat(got("done").payload().path("ended").asString()).isEqualTo("answered");
   }
-
-  // ---- the connector
 
   @Test
   void aReplyFromAnyNodeAnswersTheCallerAndDoneSaysSo() throws Exception {

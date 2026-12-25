@@ -23,8 +23,6 @@ class DelayAndBatchTest {
     return TestMessage.of(json).withHistory(List.of(hop));
   }
 
-  // ---- Delay
-
   @Test
   void ofEqualDueTimesTheOlderMessageLeavesBeforeTheNewerOneThatIsOffered() throws Exception {
     Instant base = Instant.now().minusSeconds(5);
@@ -133,8 +131,6 @@ class DelayAndBatchTest {
     assertThat(r.outputs()).hasSize(1);
   }
 
-  // ---- Batch
-
   Message m(String json) {
     return TestMessage.of(json);
   }
@@ -204,8 +200,6 @@ class DelayAndBatchTest {
     assertThat(r.error()).isNull();
     assertThat(r.toString()).contains("[{");
   }
-
-  // ---- per-message delay and keyed batch hold nothing between calls
 
   static Message at(String id, String json, Duration ago) {
     Hop hop =

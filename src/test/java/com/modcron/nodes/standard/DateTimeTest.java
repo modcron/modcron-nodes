@@ -87,7 +87,7 @@ class DateTimeTest {
     }
   }
 
-  // ------------------------------------------------------------- now
+  // now
 
   @Test
   void nowIsTheClockOfTheNodeInTheServersZoneOrTheOneNamed() throws Exception {
@@ -126,7 +126,7 @@ class DateTimeTest {
     }
   }
 
-  // ------------------------------------------------------------- parse
+  // parse
 
   @Test
   void parseReadsIsoTextInEveryFormKeepingItsOwnOffsetWhenNoZoneIsNamed() throws Exception {
@@ -218,7 +218,7 @@ class DateTimeTest {
     assertThat(error(config("operation", "parse"), "\"a\\nb\\u0001\"")).startsWith("The value 'a\\u000ab\\u0001' is not");
   }
 
-  // ------------------------------------------------------------- format
+  // format
 
   @Test
   void formatWritesAPatternInALocaleAndAZone() {
@@ -250,7 +250,7 @@ class DateTimeTest {
         .isEqualTo("2026-06-15 12:00");
   }
 
-  // ------------------------------------------------------------- add
+  // add
 
   static String add(String zone, String from, long amount, String unit) {
     return ofText(config("operation", "add", "timeZone", zone, "amount", String.valueOf(amount), "unit", unit), from);
@@ -358,7 +358,7 @@ class DateTimeTest {
     assertThat(ofText(pat, "29/03/2026 01:30")).isEqualTo("2026-03-29T02:30:00+01:00");
   }
 
-  // ------------------------------------------------------------- difference
+  // difference
 
   static String difference(String zone, String from, String to, String unit) {
     Map<String, Object> c =
@@ -421,7 +421,7 @@ class DateTimeTest {
     }
   }
 
-  // ------------------------------------------------------------- convert zone
+  // convert zone
 
   @Test
   void convertZoneGivesTheSameMomentInTheZone() throws Exception {
@@ -438,7 +438,7 @@ class DateTimeTest {
     }
   }
 
-  // ------------------------------------------------------------- start of
+  // start of
 
   static String startOf(Map<String, Object> more, String what, String from) {
     Map<String, Object> c = config("operation", "start of", "startOf", what);
@@ -475,7 +475,7 @@ class DateTimeTest {
     assertThat(startOf(config("timeZone", LONDON, "locale", "en-GB"), "week", "2026-03-29T12:00:00+01:00")).isEqualTo("2026-03-23T00:00:00Z");
   }
 
-  // ------------------------------------------------------------- the zone in the result and the test run
+  // the zone in the result and the test run
 
   @Test
   void theResultSaysWhichZoneWasUsedByDefault() throws Exception {
@@ -560,7 +560,7 @@ class DateTimeTest {
     }
   }
 
-  // ------------------------------------------------------------- settings
+  // settings
 
   static List<Problem> problems(Map<String, Object> values) {
     return new DateTime().validate(Configs.build(DateTime.Config.class, values), null);

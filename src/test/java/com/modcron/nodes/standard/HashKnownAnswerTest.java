@@ -139,8 +139,6 @@ class HashKnownAnswerTest {
     assertThat(a.payload().asString()).isNotEqualTo(b.payload().asString());
   }
 
-  // ---- RFC 4231
-
   @Test
   void hmacMatchesRfc4231() throws Exception {
     for (RfcVectors.Hmac v : RfcVectors.RFC_4231) {

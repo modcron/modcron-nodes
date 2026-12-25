@@ -43,8 +43,6 @@ class HttpWildcardPathsTest {
     return p.has("pathRest") ? p.get("pathRest").asString() : null;
   }
 
-  // ---- the rest on the message
-
   @Test
   void theRestHasItsLeadingSlashAndIsEmptyForTheBasePath() {
     try (NodeHarness h = httpIn("/api/*")) {
@@ -111,7 +109,7 @@ class HttpWildcardPathsTest {
     }
   }
 
-  // ---- which node a request reaches (a real engine and a listener on a socket)
+  // which node a request reaches (a real engine and a listener on a socket)
 
   StreamInRig in(String id, String path, String method) {
     return rig.node(id, "http-in", Map.of("path", path, "method", method, "reply", "accepted"))
@@ -192,8 +190,6 @@ class HttpWildcardPathsTest {
     assertThat(r.headers().firstValue("content-length")).hasValue(Integer.toString(1 << 20));
     assertThat(StreamInRig.readAll(r.body())[0]).isEqualTo(Integer.toString(1 << 20));
   }
-
-  // ---- the draft check
 
   static List<Problem> streamIn(String path, String method, Map<String, List<tools.jackson.databind.JsonNode>> others) {
     return new HttpStreamIn()

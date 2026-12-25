@@ -77,7 +77,7 @@ class RegexTest {
     return check(kv).stream().filter(p -> p.severity() == com.modcron.node.Severity.ERROR).map(Problem::message).toList();
   }
 
-  // ---------------------------------------------------------------- test
+  // test
 
   @Test
   void testSendsTheMessageUnchangedToMatchedOrNotMatched() {
@@ -126,7 +126,7 @@ class RegexTest {
         .containsExactly("out");
   }
 
-  // ---------------------------------------------------------------- extract
+  // extract
 
   @Test
   void extractTakesTheFirstMatchOrAllMatches() {
@@ -190,7 +190,7 @@ class RegexTest {
         .isEqualTo("[\"\",\"\",\"\",\"\"]");
   }
 
-  // ---------------------------------------------------------------- replace
+  // replace
 
   @Test
   void replaceTakesTheFirstMatchOrEveryMatch() {
@@ -259,7 +259,7 @@ class RegexTest {
         .startsWith("The replaced text would be longer than 1,024 characters");
   }
 
-  // ---------------------------------------------------------------- split
+  // split
 
   @Test
   void splitCutsTheTextIntoAListAtEachMatch() {
@@ -295,7 +295,7 @@ class RegexTest {
     assertThat(result("a,b,c", "operation", "split", "pattern", ",", "most", 3).size()).isEqualTo(3);
   }
 
-  // ---------------------------------------------------------------- Unicode
+  // Unicode
 
   @Test
   void aSupplementaryCharacterIsOneCharacterToTheDot() {
@@ -322,7 +322,7 @@ class RegexTest {
     assertThat(testOutput("\u00DF", "pattern", "\\p{L}")).isEqualTo("matched");
   }
 
-  // ---------------------------------------------------------------- the draft check
+  // the draft check
 
   @Test
   void aPatternThatIsNotValidIsADraftErrorInWords() {
@@ -394,7 +394,7 @@ class RegexTest {
     assertThat(errors("operation", "test", "pattern", "a", "property", "error.what")).isEmpty();
   }
 
-  // ---------------------------------------------------------------- the size limit
+  // the size limit
 
   @Test
   void textOverTheSizeLimitIsRefusedAndTextAtItIsMatched() {
@@ -416,7 +416,7 @@ class RegexTest {
     assertThat(fields.get("most")).isEqualTo(String.valueOf(Regex.DEFAULT_MOST));
   }
 
-  // ---------------------------------------------------------------- the time limit
+  // the time limit
 
   /**
    * Nested repeats on text that almost matches. The classic (a+)+$ no longer backtracks without end
@@ -472,7 +472,7 @@ class RegexTest {
     assertThat(what).startsWith("The pattern needs more nesting than Java allows for this text of 800,000 characters");
   }
 
-  // ---------------------------------------------------------------- simulate
+  // simulate
 
   @Test
   void simulateRunsNormally() {

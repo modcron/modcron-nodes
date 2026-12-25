@@ -61,7 +61,7 @@ class HtmlExtractTest {
     }
   }
 
-  // ---------------------------------------------------------------- a news article
+  // a news article
 
   @Test
   void aNewsArticleGivesItsHeadlineAuthorDateAndParagraphs() {
@@ -103,7 +103,7 @@ class HtmlExtractTest {
     assertThat(v.get("body").asString()).doesNotContain("from a script").doesNotContain("dataLayer");
   }
 
-  // ---------------------------------------------------------------- a table-heavy page
+  // a table-heavy page
 
   @Test
   void aTableGivesItsRowsAndCells() {
@@ -132,7 +132,7 @@ class HtmlExtractTest {
     assertThat(v.get("highlight").asString()).isEqualTo("/regions/london");
   }
 
-  // ---------------------------------------------------------------- a product list
+  // a product list
 
   @Test
   void aProductListSplitsIntoOneMessageForEachProduct() {
@@ -285,7 +285,7 @@ class HtmlExtractTest {
     }
   }
 
-  // ---------------------------------------------------------------- malformed HTML
+  // malformed HTML
 
   @Test
   void malformedHtmlIsReadTheWayABrowserReadsIt() {
@@ -309,7 +309,7 @@ class HtmlExtractTest {
     assertThat(v.get("divs").asInt()).isEqualTo(2);
   }
 
-  // ---------------------------------------------------------------- every "what"
+  // every "what"
 
   static final String SNIPPET =
       "<div id=\"a\" class=\"box\" data-n=\"7\"><p>Some <b>bold</b>\n   and   text</p><a href=\"/x?y=1\">link</a><a>bare</a></div>";
@@ -368,7 +368,7 @@ class HtmlExtractTest {
     assertThat(v.get("someAttributes").toString()).isEqualTo("[\"/x?y=1\",null]");
   }
 
-  // ---------------------------------------------------------------- absolute URLs
+  // absolute URLs
 
   @Test
   void absHrefUsesTheBaseUrlSetOrTemplatedFromTheMessage() {
@@ -403,7 +403,7 @@ class HtmlExtractTest {
     }
   }
 
-  // ---------------------------------------------------------------- required
+  // required
 
   @Test
   void aRequiredRowThatMatchesNothingGoesToTheErrorOutputNamingTheSelector() {
@@ -424,7 +424,7 @@ class HtmlExtractTest {
     assertThat(extract(SNIPPET, rows(row("t", "#a", "text", false, true))).get("t").asString()).startsWith("Some");
   }
 
-  // ---------------------------------------------------------------- where it is read and written
+  // where it is read and written
 
   @Test
   void theResultIsWrittenAtResultPathAndTheRestOfThePayloadKept() {

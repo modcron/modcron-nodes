@@ -41,7 +41,7 @@ class JsStoresTest {
     return h.next("out", SOON).payload();
   }
 
-  // ------------------------------------------------------------ the README's examples
+  // the README's examples
 
   @Test
   void dedupeLetsEachOrderThroughOnceAndForgetsItLater() throws Exception {
@@ -93,7 +93,7 @@ class JsStoresTest {
     }
   }
 
-  // ------------------------------------------------------------ the other calls
+  // the other calls
 
   @Test
   void everyCallGivesWhatTheHelpSays() throws Exception {
@@ -179,7 +179,7 @@ class JsStoresTest {
     return o;
   }
 
-  // ------------------------------------------------------------ refusals, in words
+  // refusals, in words
 
   /** Runs a call in try/catch and gives {name, message, isError} of what it threw. */
   static String caught(String call) {
@@ -305,7 +305,7 @@ class JsStoresTest {
     }
   }
 
-  // ------------------------------------------------------------ update
+  // update
 
   @Test
   void updateRunsItsFunctionAgainWhenTheRecordChangedMeanwhile() throws Exception {
@@ -375,7 +375,7 @@ class JsStoresTest {
     }
   }
 
-  // ------------------------------------------------------------ memory, simulate
+  // memory, simulate
 
   // Values read count toward the message's working memory, and a read with no room is
   // NotEnoughMemory: shown in a JVM of the smallest server's heap (JsStoresSmallHeapTest), where a
@@ -395,7 +395,7 @@ class JsStoresTest {
     assertThat(r.outputs().getFirst().message().payload().path("back").asInt()).isEqualTo(7);
   }
 
-  // ------------------------------------------------------------ the draft check
+  // the draft check
 
   static List<Problem> check(String code, String... stores) {
     return new JsFunction()

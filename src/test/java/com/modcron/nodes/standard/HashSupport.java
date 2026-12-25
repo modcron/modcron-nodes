@@ -70,8 +70,6 @@ final class HashSupport {
     return thrown.actual().getMessage();
   }
 
-  // ---- keys from the RFC 7515 JWKs
-
   static BigInteger big(String base64url) {
     return new BigInteger(1, Base64.getUrlDecoder().decode(base64url));
   }

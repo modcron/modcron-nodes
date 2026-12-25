@@ -163,8 +163,6 @@ class NetworkNodesSettingsTest {
     }
   }
 
-  // ---------------------------------------------------------------- test run
-
   SimulationResult simulate(Class<?> type, String id, Map<String, Object> config, String payload)
       throws Exception {
     h = NodeHarness.of(type).config(config).start();

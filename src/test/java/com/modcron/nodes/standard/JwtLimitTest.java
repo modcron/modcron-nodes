@@ -68,8 +68,6 @@ class JwtLimitTest {
     assertThat(run(config, json(token), KEY, NOW).payload().isObject()).isTrue();
   }
 
-  // ---- limit tests: the algorithm
-
   @Test
   void limitTestHeaderNamesAnotherAlgorithmThanTheNodes() throws Exception {
     String hs384 = token("{\"alg\":\"HS384\"}", "{\"sub\":\"a\"}", "HmacSHA384");
@@ -122,8 +120,6 @@ class JwtLimitTest {
     assertThat(why(verifier(), t)).contains("crit");
   }
 
-  // ---- limit tests: Max token size
-
   @Test
   void limitTestTokenOneByteOverMaxTokenSize() throws Exception {
     String t = hs256("{\"sub\":\"a\"}");
@@ -152,8 +148,6 @@ class JwtLimitTest {
     assertThat(bigger.length()).isGreaterThan(8192);
     assertThat(why(verifier(), bigger)).contains("larger than Max token size");
   }
-
-  // ---- limit tests: expired and not yet valid
 
   @Test
   void limitTestExpiredOneSecondPastTheLeeway() throws Exception {
@@ -187,8 +181,6 @@ class JwtLimitTest {
         .contains("not a number");
     assertThat(why(verifier(), hs256("{\"nbf\":true}"))).contains("nbf").contains("not a number");
   }
-
-  // ---- limit tests: issuer, audience, signature, shape
 
   @Test
   void limitTestIssuerAndAudienceAreChecked() throws Exception {
@@ -252,8 +244,6 @@ class JwtLimitTest {
     String why = why(verifier(), t);
     assertThat(why).doesNotContain(long1).doesNotContain("\n").hasSizeLessThan(300);
   }
-
-  // ---- limit tests: the key
 
   @Test
   void limitTestSharedSecretOneByteUnderTheHashSize() throws Exception {

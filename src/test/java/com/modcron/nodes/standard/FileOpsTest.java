@@ -42,7 +42,7 @@ class FileOpsTest {
     return name;
   }
 
-  // ---------------------------------------------------------------- move
+  // move
 
   @Test
   void renamesAFileAndSaysWhereItIs() throws Exception {
@@ -129,7 +129,7 @@ class FileOpsTest {
     assertThat(Files.readString(area.resolve("a.txt"))).isEqualTo("1");
   }
 
-  // ---------------------------------------------------------------- existing target
+  // existing target
 
   @Test
   void anExistingTargetFailsByDefaultAndBothStay() throws Exception {
@@ -173,7 +173,7 @@ class FileOpsTest {
     assertThat(area.resolve("a.csv")).doesNotExist();
   }
 
-  // ---------------------------------------------------------------- copy
+  // copy
 
   @Test
   void copyMakesASecondFileAndKeepsTheFirst() throws Exception {
@@ -198,7 +198,7 @@ class FileOpsTest {
     }
   }
 
-  // ---------------------------------------------------------------- delete
+  // delete
 
   @Test
   void deletesAFileAndAnEmptyFolderButNotAFullOne() throws Exception {
@@ -228,7 +228,7 @@ class FileOpsTest {
     assertThat(area.resolve("full/x.txt")).exists();
   }
 
-  // ---------------------------------------------------------------- paths
+  // paths
 
   @Test
   void pathsLeadingOutAreRefusedInWords() throws Exception {
@@ -255,7 +255,7 @@ class FileOpsTest {
     assertThat(other.resolve("x.txt")).doesNotExist();
   }
 
-  // ---------------------------------------------------------------- list
+  // list
 
   @Test
   void listsAFolderInPagesWithNamesSizesAndTimes() throws Exception {
@@ -301,7 +301,7 @@ class FileOpsTest {
         .containsExactly("Most entries is 1 to 1,000.");
   }
 
-  // ---------------------------------------------------------------- two at once
+  // two at once
 
   @Test
   void twoMovesOfTheSameFileAtOnceOneWinsAndTheOtherSaysWhy() throws Exception {
@@ -371,7 +371,7 @@ class FileOpsTest {
     }
   }
 
-  // ---------------------------------------------------------------- the message and the settings
+  // the message and the settings
 
   @Test
   void theSettingsAreChecked() {
@@ -485,7 +485,7 @@ class FileOpsTest {
     assertThat(Files.readString(area.resolve("busy2.log"))).isEqualTo("x");
   }
 
-  // ---------------------------------------------------------------- replace
+  // replace
 
   private static List<String> names(Path dir) throws Exception {
     try (var l = Files.list(dir)) {

@@ -354,7 +354,7 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     sleeps.add(time);
   }
 
-  // ---- Services
+  // Services
 
   final Map<String, Record> services = new LinkedHashMap<>();
 
@@ -379,7 +379,7 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     return token;
   }
 
-  // ---- WebSocket
+  // WebSocket
 
   String wsListenPath;
   java.net.URI wsConnectUrl;

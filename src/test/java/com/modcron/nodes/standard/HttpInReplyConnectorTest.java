@@ -46,7 +46,7 @@ class HttpInReplyConnectorTest {
     return new String(r.body(), StandardCharsets.UTF_8);
   }
 
-  // ---- saved nodes keep their behaviour (a round trip as rc1 saved it)
+  // saved nodes keep their behaviour (a round trip as rc1 saved it)
 
   @Test
   void aSavedNodeWithNoReplyModeBehavesAsBefore() throws Exception {
@@ -91,7 +91,7 @@ class HttpInReplyConnectorTest {
     assertThat(reply.options()).containsExactly("accepted", "connector");
   }
 
-  // ---- the connector
+  // the connector
 
   @Test
   void connectorHoldsTheRequestForTheEngineWithTheWaitTime() {
@@ -213,7 +213,7 @@ class HttpInReplyConnectorTest {
     assertThat(r2.answer.headers()).containsEntry("Retry-After", "5");
   }
 
-  // ---- the answer settings
+  // the answer settings
 
   static HttpIn.Config answering(String status, Map<String, String> headers, String body) {
     return new HttpIn.Config("/orders", "POST", "connector", 30, null, status, headers, body);
@@ -331,7 +331,7 @@ class HttpInReplyConnectorTest {
     assertThat(check("connector", 30, true)).isEmpty();
   }
 
-  // ---- a slow client
+  // a slow client
 
   /**
    * The listener's side of a request: the answer is handed over (a future completes) and its own
@@ -391,7 +391,7 @@ class HttpInReplyConnectorTest {
     }
   }
 
-  // ---- the draft check
+  // the draft check
 
   List<Problem> check(String reply, Integer seconds, boolean connected) {
     return new HttpIn()

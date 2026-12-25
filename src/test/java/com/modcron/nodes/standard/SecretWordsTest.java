@@ -38,8 +38,6 @@ class SecretWordsTest {
     return e;
   }
 
-  // ------------------------------------------------------------------ a secret that is not there
-
   @Test
   void aMissingSecretIsAnErrorInTheSameWordsEverywhere() {
     TestMessage none = TestMessage.of("{\"n\":1,\"d\":\"2026-01-01T00:00:00Z\"}");
@@ -57,8 +55,6 @@ class SecretWordsTest {
     for (NodeError e : errors) assertThat(e.getMessage()).endsWith(words);
     assertThat(errors.getFirst().getMessage()).isEqualTo("The path 'secrets.gone' in a rule: " + words);
   }
-
-  // ------------------------------------------------------------------ words that quote a field's value
 
   @Test
   void dateTimeAmount() {

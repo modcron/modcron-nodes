@@ -283,8 +283,6 @@ class FileWatchTest {
     }
   }
 
-  // ---------------------------------------------------------------- draft check
-
   static FileWatch.Config cfg(
       String folder, Boolean n, Boolean c, Boolean d, String pattern, Double settle, Double poll) {
     return new FileWatch.Config(folder, n, c, d, false, pattern, settle, poll);

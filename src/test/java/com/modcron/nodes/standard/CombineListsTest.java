@@ -131,8 +131,6 @@ class CombineListsTest {
     }
   }
 
-  // ---------------------------------------------------------------- errors
-
   @Test
   void aKeyThatMatchesTooOftenIsRefusedBeforeAnythingIsBuiltNamingTheKey() {
     ObjectNode p = JSON.createObjectNode();
@@ -163,8 +161,6 @@ class CombineListsTest {
     assertThat(error(cfg("listA", "payload.x"), JSON.readTree("{\"x\":\"t\",\"b\":[]}")))
         .isEqualTo("List A is payload.x, which holds text, not a list.");
   }
-
-  // ---------------------------------------------------------------- the draft check
 
   @Test
   void theDraftCheck() {

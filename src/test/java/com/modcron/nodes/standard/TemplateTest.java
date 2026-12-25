@@ -59,8 +59,6 @@ class TemplateTest {
     return out(cfg(template), payload).payload().asString();
   }
 
-  // ---------------------------------------------------------------- rendering
-
   @Test
   void aTextMessageFromANameAndAList() {
     assertThat(
@@ -104,8 +102,6 @@ class TemplateTest {
     assertThat(out(cfg(null), "{\"a\":1}").payload().asString()).isEmpty();
   }
 
-  // ---------------------------------------------------------------- Write to
-
   @Test
   void writeToAnotherPathKeepsTheRestOfThePayload() {
     Message m = out(cfg("Hi {{payload.name}}", "writeTo", "payload.message"), "{\"name\":\"Ada\"}");
@@ -117,8 +113,6 @@ class TemplateTest {
     assertThat(error(cfg("x", "writeTo", "payload.items[5]"), "{\"items\":[]}"))
         .startsWith("Write to: ");
   }
-
-  // ---------------------------------------------------------------- JSON
 
   @Test
   void resultJsonWritesTheValue() {
@@ -181,8 +175,6 @@ class TemplateTest {
     assertThat(Template.excerpt("ab", 1, 3)).isEqualTo("ab[here]");
   }
 
-  // ---------------------------------------------------------------- the size limit
-
   @Test
   void textUpToTheLimitIsMade() {
     int n = (int) Template.MAX_BYTES - 2;
@@ -234,8 +226,6 @@ class TemplateTest {
       assertThat(Template.literal(t)).as(t).isEqualTo(Path.render(t, empty));
   }
 
-  // ---------------------------------------------------------------- the draft check
-
   static List<Problem> problems(Map<String, Object> config) throws Exception {
     Template.Config c = JSON.convertValue(config, Template.Config.class);
     return new Template().validate(c, null);
@@ -279,8 +269,6 @@ class TemplateTest {
         .isInstanceOf(NodeError.class)
         .hasMessage("Text: Unclosed '{{' in text");
   }
-
-  // ---------------------------------------------------------------- simulate and facts
 
   @Test
   void simulateShowsTheRenderedText() {

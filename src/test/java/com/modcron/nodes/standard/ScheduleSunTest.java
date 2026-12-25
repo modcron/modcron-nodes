@@ -292,7 +292,7 @@ class ScheduleSunTest {
     assertThat(host.alarmsCleared.get()).as("the run that started ends the alarm").isPositive();
   }
 
-  // ---------------------------------------------------------------- the draft check
+  // the draft check
 
   static Schedule.Config configOf(Map<String, Object> values) {
     return Configs.build(Schedule.Config.class, values);

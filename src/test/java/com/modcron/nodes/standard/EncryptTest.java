@@ -56,8 +56,6 @@ class EncryptTest {
     return AgeTest.decrypt(file, List.of(new Age.X25519Identity(Age.parseSecretKey(secret, "k"))));
   }
 
-  // ------------------------------------------------------------- key pair
-
   @Test
   void encryptsAnAttachmentToTheKeyPairAndNamesItAge() throws Exception {
     byte[] data = AgeTest.random(200_000, 1);
@@ -127,8 +125,6 @@ class EncryptTest {
     }
   }
 
-  // ------------------------------------------------------------- recipients
-
   @Test
   void recipientsGivenAsTextOrAtAPathCanEachDecrypt() throws Exception {
     String a = Age.newSecretKey(), b = Age.newSecretKey(), c = Age.newSecretKey();
@@ -152,8 +148,6 @@ class EncryptTest {
       assertThat(h.nextError().error().what()).isEqualTo("'ssh-ed25519' is not an age public key: it is not of the form name1data.");
     }
   }
-
-  // ------------------------------------------------------------- passphrase
 
   @Test
   void aPassphraseRoundTripsWithTheWorkFactorSet() throws Exception {
@@ -180,8 +174,6 @@ class EncryptTest {
                   + " refused, as age does (scrypt would need 16 MB of memory) (the attachment a.age).");
     }
   }
-
-  // ------------------------------------------------------------- wrong content, in words
 
   @Test
   void dataForAnotherKeyIsSaidSo() throws Exception {
@@ -245,8 +237,6 @@ class EncryptTest {
     }
   }
 
-  // ------------------------------------------------------------- actions
-
   @Test
   void generateKeyKeepsANewKeyAndLogsItsPublicKeyOnly() throws Exception {
     try (var h = harness(config("keyPair", "empty"))) {
@@ -285,8 +275,6 @@ class EncryptTest {
       assertThatThrownBy(() -> h.action("generate-key")).hasMessageContaining("uses an imported key");
     }
   }
-
-  // ------------------------------------------------------------- settings
 
   static Encrypt.Config cfg(Object... kv) {
     return StreamFlows.JSON.convertValue(config(kv), Encrypt.Config.class);

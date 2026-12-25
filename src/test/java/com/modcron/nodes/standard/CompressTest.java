@@ -56,7 +56,7 @@ class CompressTest {
     return b;
   }
 
-  // ------------------------------------------------------------- compress
+  // compress
 
   @Test
   void compressesTheOnlyAttachmentIntoGzipNamedWithGz() throws Exception {
@@ -133,7 +133,7 @@ class CompressTest {
     assertThat(sizes[1]).isLessThanOrEqualTo(sizes[0]);
   }
 
-  // ------------------------------------------------------------- decompress
+  // decompress
 
   @Test
   void decompressesAGzipAttachmentAndTakesGzOffItsName() throws Exception {
@@ -172,7 +172,7 @@ class CompressTest {
     }
   }
 
-  // ------------------------------------------------------------- wrong content, in words
+  // wrong content, in words
 
   @Test
   void dataThatIsNotGzipIsRefusedInWords() throws Exception {
@@ -355,7 +355,7 @@ class CompressTest {
     }
   }
 
-  // ------------------------------------------------------------- settings
+  // settings
 
   @Test
   void wrongSettingsAreProblemsInWords() {

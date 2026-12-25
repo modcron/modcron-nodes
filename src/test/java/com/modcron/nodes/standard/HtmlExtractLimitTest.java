@@ -20,8 +20,6 @@ class HtmlExtractLimitTest {
     return HtmlExtractTest.refusal(html, config, kv);
   }
 
-  // ---------------------------------------------------------------- size
-
   /** A page of exactly this many bytes: a paragraph, padded with spaces. */
   static String pageOf(long bytes) {
     String p = "<p>x</p>";
@@ -81,8 +79,6 @@ class HtmlExtractLimitTest {
     assertThat(node.validate(over, null)).anySatisfy(p -> assertThat(p.message()).isEqualTo("Choose 1 to 64 MB."));
   }
 
-  // ---------------------------------------------------------------- depth
-
   /** Nested divs: html is level 1, body level 2, so n divs reach level n + 2. */
   static String nested(int divs) {
     return "<div>".repeat(divs) + "deep" + "</div>".repeat(divs);
@@ -101,8 +97,6 @@ class HtmlExtractLimitTest {
     assertThat(refusal(nested(150_000), rows(row("d", "div", "count")))).contains("nested deeper than 500 levels");
   }
 
-  // ---------------------------------------------------------------- matches
-
   @Test
   void limitTestOneMatchPastTheMatchLimitIsRefusedAndTheLimitItselfIsRead() {
     int max = HtmlExtract.MAX_MATCHES;
@@ -115,8 +109,6 @@ class HtmlExtractLimitTest {
               "The selector 'i' of 'n' matches more than 100,000 elements (the match limit) in the text at payload.");
     }
   }
-
-  // ---------------------------------------------------------------- values
 
   /** A text of 1 MiB inside this many nested divs: each div's text is a copy of all of it. */
   static String nestedText(int divs) {
@@ -135,8 +127,6 @@ class HtmlExtractLimitTest {
                 + " before they are built) in the text at payload: nothing was taken. Narrow the selector, take a"
                 + " smaller part (an attribute, or count), or split the page with Split on.");
   }
-
-  // ---------------------------------------------------------------- most messages
 
   static String items(int n) {
     return "<ul>" + "<li>a</li>".repeat(n) + "</ul>";

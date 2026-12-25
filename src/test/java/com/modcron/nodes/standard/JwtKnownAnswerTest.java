@@ -112,8 +112,6 @@ class JwtKnownAnswerTest {
         .isEqualTo("joe");
   }
 
-  // ---- round trips through the node
-
   @Test
   void signThenVerifyForEveryAlgorithm() throws Exception {
     Object[][] algs = {

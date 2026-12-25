@@ -61,7 +61,7 @@ class TcpNodesTest {
     }
   }
 
-  // ------------------------------------------------------------------ TCP Out
+  // TCP Out
 
   @Test
   void outAddsEachFramingsOwnEnd() throws Exception {
@@ -325,7 +325,7 @@ class TcpNodesTest {
     }
   }
 
-  // -------------------------------------------------------------- TCP Request
+  // TCP Request
 
   /** The answer TCP Request writes to payload when the device answers with these bytes. */
   String ask(Map<String, Object> extra, String payloadJson, byte[] answer) throws Exception {

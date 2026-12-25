@@ -64,8 +64,6 @@ class TransformSmallHeapTest {
     assertThat(lines).allSatisfy(l -> assertThat(l).startsWith("result: "));
   }
 
-  // ---------------------------------------------------------------- JSON text to value and back
-
   @Test
   void markdownAtTheLimitTwoAtOnceIsAResultOrWords() throws Exception {
     allResults(run("markdown-marks", "0", "2"));
@@ -110,8 +108,6 @@ class TransformSmallHeapTest {
     run("json-stringify-text", "16");
     run("json-stringify-text", "12", "2");
   }
-
-  // ---------------------------------------------------------------- base64 and attachments
 
   @Test
   void textOutsideLatin1ToBase64OrAnAttachmentIsAResultOrWords() throws Exception {

@@ -45,8 +45,6 @@ class ContextFullTest {
     h.engine().operate().deleteContext("test", Context.Level.NODE, NodeHarness.NODE_ID, "ballast");
   }
 
-  // ------------------------------------------------------------- JS Function
-
   @Test
   void aScriptsRefusedContextSetIsAnOrdinaryJavaScriptErrorItCanCatch() throws Exception {
     String code =
@@ -109,8 +107,6 @@ class ContextFullTest {
     }
   }
 
-  // ---------------------------------------------------------------- Schedule
-
   @Test
   void aScheduleStillRunsWhenItsLastRunIsRefusedAndSaysSo() throws Exception {
     try (NodeHarness h =
@@ -143,8 +139,6 @@ class ContextFullTest {
           .isEqualTo("2026-12-05T00:03:00Z");
     }
   }
-
-  // ------------------------------------------------------------------ Filter
 
   @Test
   void aFilterThatCannotKeepTheLastValueSendsTheMessageToTheErrorOutput() throws Exception {

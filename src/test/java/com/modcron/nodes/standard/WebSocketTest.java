@@ -201,8 +201,6 @@ class WebSocketTest {
         .hasSize(1);
   }
 
-  // ---- Out
-
   static WebSocketOut.Config out(String target, String path, String attachment) {
     return new WebSocketOut.Config(target, null, path, null, attachment);
   }
