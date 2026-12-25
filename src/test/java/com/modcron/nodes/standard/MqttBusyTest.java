@@ -78,7 +78,6 @@ class MqttBusyTest {
     assertThat(h.emitted).isEmpty();
   }
 
-  /** While the broker flaps, that alarm wins; the busy one waits for the link to stay up. */
   /** A refusal while the flapping alarm is up must not keep that alarm up for good. */
   @Test
   void theFlappingAlarmEndsWhenTheLinkStaysUpEvenAfterARefusalMeanwhile() throws Exception {
@@ -95,8 +94,12 @@ class MqttBusyTest {
         MqttFlappingTest.await(
             "the flapping alarm", () -> h.alarm != null && h.alarm.contains("3 times in a row"));
         h.emitRefusal = new Overloaded(REASON);
-        in.receive(h, null, msg()); // counted, no alarm of its own
-        MqttFlappingTest.await("the alarm ends", () -> h.alarm == null);
+        in.receive(h, null, msg()); // said with the flapping alarm, not hidden behind it
+        // the link stays up: its part ends, the drop's stands until a message is taken
+        MqttFlappingTest.await(
+            "the link's part ends",
+            () -> h.alarm != null && !h.alarm.contains(FLAPPING) && !h.alarm.contains("times in a row"));
+        assertThat(h.alarm).startsWith("the flow is backed up: 1 message on plant/# dropped since ");
         h.emitRefusal = null;
         in.receive(h, null, msg());
         assertThat(h.alarm).as("no alarm stands while messages flow").isNull();
@@ -110,8 +113,12 @@ class MqttBusyTest {
     }
   }
 
+  /** The link's part of an alarm that also says a drop (see MqttDropWithLinkAlarmTest). */
+  static final String FLAPPING = "; the broker drops the connection again and again";
+
+  /** While the broker flaps, a drop is said with that alarm, first: never hidden behind it. */
   @Test
-  void theFlappingAlarmWinsOverTheBusyOne() throws Exception {
+  void aBusyDropShowsWithTheFlappingAlarm() throws Exception {
     var savedJitter = MqttShared.jitter;
     MqttShared.unitMillis = 2;
     MqttShared.stableMillis = 600;
@@ -125,14 +132,16 @@ class MqttBusyTest {
         MqttFlappingTest.await(
             "the flapping alarm", () -> h.alarm != null && h.alarm.contains("3 times in a row"));
         h.emitRefusal = new Overloaded(REASON);
-        String flapping = h.alarm;
-        int raised = h.alarms.size();
         in.receive(h, null, msg());
-        assertThat(h.alarm).isEqualTo(flapping);
-        assertThat(h.alarms).as("no busy alarm while the link is down").hasSize(raised);
-        // the connection stays up: its alarm ends, and the next refusal raises the busy one
-        MqttFlappingTest.await("the alarm ends", () -> h.alarm == null);
-        in.receive(h, null, msg());
+        assertThat(h.alarm)
+            .as("the drop first, then the link")
+            .startsWith("the flow is backed up: 1 message on plant/# dropped since 12:34 UTC")
+            .contains(FLAPPING)
+            .endsWith("(see the node log)")
+            .hasSizeLessThanOrEqualTo(200);
+        // the connection stays up: the link's part ends, the drop's stands
+        MqttFlappingTest.await(
+            "the link's part ends", () -> h.alarm != null && !h.alarm.contains(FLAPPING));
         assertThat(h.alarm).startsWith("the flow is backed up: ");
       } finally {
         in.stop(h);

@@ -133,19 +133,6 @@ class MqttNeverTakenTest {
   }
 
   @org.junit.jupiter.api.Test
-  void theBrokerConnectionsAlarmIsNotCoveredByIt() throws Exception {
-    var h = flow(1);
-    var node = new MqttIn();
-    var down = MqttIn.class.getDeclaredField("linkAlarmUp");
-    down.setAccessible(true);
-    down.set(node, true);
-    h.alarm = "not connected to the broker";
-    assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.DROPPED);
-    assertThat(h.alarm).isEqualTo("not connected to the broker");
-    assertThat(h.alarms).isEmpty();
-  }
-
-  @org.junit.jupiter.api.Test
   void atQos0TheDropIsTheBusyKindOfDropAndAMessageTakenLaterEndsItsAlarm() {
     var h = flow(0);
     var node = new MqttIn();
