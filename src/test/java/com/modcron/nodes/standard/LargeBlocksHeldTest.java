@@ -94,6 +94,26 @@ class LargeBlocksHeldTest {
     assertThat(LargeBlocks.held()).isEqualTo(LargeBlocks.ASKED_FROM);
   }
 
+  /**
+   * An array's growth step to a new block of exactly {@link LargeBlocks#ASKED_FROM} bytes is asked
+   * for, the new block counted and the old copy in the lease; one byte less is not asked for, one
+   * byte more is (items of one byte, so the step can sit on each byte).
+   */
+  @Test
+  void aGrowthStepIsAskedForFromTheAskedSizeExactly() {
+    LargeBlocks.MEMORY.set(memory);
+    int at = LargeBlocks.ASKED_FROM;
+    int old = at / 2;
+    assertThat(LargeBlocks.askGrowth(1, old, at - 1)).as("one byte below").isNull();
+    assertThat(leases).isZero();
+    LargeBlocks.done(LargeBlocks.askGrowth(1, old, at));
+    assertThat(leases).as("exactly at the asked size").isEqualTo(1);
+    assertThat(open).isEqualTo(G1Footprint.of(at) + G1Footprint.of(old));
+    assertThat(LargeBlocks.held()).isEqualTo(at);
+    LargeBlocks.done(LargeBlocks.askGrowth(1, at, at + 1));
+    assertThat(LargeBlocks.held()).as("one byte above").isEqualTo(2L * at + 1);
+  }
+
   /** At the node's limit the blocks of half a region count as the larger ones do: past it, refused in words. */
   @Test
   void blocksOfTheAskedSizeCountAgainstTheNodesLimit() {
