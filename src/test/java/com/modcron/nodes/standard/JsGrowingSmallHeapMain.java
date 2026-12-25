@@ -253,8 +253,8 @@ public final class JsGrowingSmallHeapMain {
   }
 
   /**
-   * {@code after-big <workers> <rounds>}: the heap is first grown to three quarters of its largest size by a big
-   * set of 64 KB parts, which is then let go of (a big message that has passed); then one JS Function
+   * {@code after-big <workers> <rounds>}: the heap is first grown to three quarters of its largest size
+   * by a big set of 64 KB parts, which is then let go of (a big message that has passed); then one JS Function
    * with that many workers is given that many fair scripts at once, {@code rounds} times. It prints
    * {@code fair: <result or words>} for each and how many the memory watch ended.
    */
@@ -264,9 +264,10 @@ public final class JsGrowingSmallHeapMain {
 
   /**
    * As above; with {@code holdMb} above 0 (-Djs.small-heap.hold-mb), one more worker of the same node
-   * (one engine, one work share: the harness holds one node) first runs a script that keeps that many MB in blocks of 1000 KB (each asked for, so the server counts them
-   * under the script's lease) for 30 seconds while the fair scripts run: memory held beside them,
-   * counted, by a script that did not grow while they ran. It prints {@code holder: <result or words>}.
+   * (one engine, one work share: the harness holds one node) first runs a script that keeps that many
+   * MB in blocks of 1000 KB (each asked for, so the server counts them under the script's lease) for 30
+   * seconds while the fair scripts run: memory held beside them, counted, by a script that did not
+   * grow while they ran. It prints {@code holder: <result or words>}.
    */
   static void afterBig(int workers, int rounds, int holdMb) throws Exception {
     var heap = ManagementFactory.getMemoryMXBean();

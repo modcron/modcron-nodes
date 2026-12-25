@@ -89,7 +89,10 @@ class JsBlocksWaitTest {
     };
   }
 
-  /** Blocks from this size are a script's big blocks (LargeBlocks asks from 1 MB). */
+  /**
+   * Reserves from this size are the script's big blocks in this stand-in server (the scripts here make
+   * blocks of 4 MB, asked for at any region size); smaller ones are the message's own working memory.
+   */
   static final long BIG = 1 << 20;
 
   /** Room comes 100 ms into the wait: the server's own collection has been read. */
@@ -142,7 +145,7 @@ class JsBlocksWaitTest {
     assertThat(waits).as("each block asked with a wait").hasSize(2);
   }
 
-  /** With a time limit far off, the wait is the working memory's own (30 s). */
+  /** With a time limit far off, the wait is the working memory's own ({@link WorkWait#asked}). */
   @Test
   void theWaitIsTheWorkingMemorysOwnWait() {
     run(TWO_BLOCKS, 120_000, server(JsBlocksWaitTest::roomAfterACollection));
