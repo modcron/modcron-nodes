@@ -40,7 +40,18 @@ class MqttConnectNotReadTest {
        */
       SMALL_CONNACK_KEPT,
       /** The kept message before CONNACK: closed, for the message not read, before CONNACK. */
-      KEPT_THEN_CONNACK
+      KEPT_THEN_CONNACK,
+      /**
+       * CONNACK and a small QoS 1 message (packet id 8) the node takes, then, 100 ms later, the kept
+       * message (id 7), which is not read: at every connect.
+       */
+      SMALL_QOS1_THEN_KEPT,
+      /**
+       * At the first connect as {@link #SMALL_QOS1_THEN_KEPT}; at every later one CONNACK (session
+       * present) and the small message again with dup=1 and the same packet id, as a broker sends
+       * a message it has no PUBACK for, and nothing more.
+       */
+      SMALL_QOS1_THEN_KEPT_THEN_SMALL_AGAIN
     }
 
     final ServerSocket server;
@@ -48,6 +59,11 @@ class MqttConnectNotReadTest {
     final Order order;
     final List<Integer> levels = new CopyOnWriteArrayList<>();
     final List<Long> connectTimes = new CopyOnWriteArrayList<>();
+    /** Sockets that sent no CONNECT within 3 s: a client that connected and never wrote it. */
+    final java.util.concurrent.atomic.AtomicInteger strays =
+        new java.util.concurrent.atomic.AtomicInteger();
+    /** Each PUBACK received, as "connect number:packet id" (connect numbers from 1). */
+    final List<String> pubacks = new CopyOnWriteArrayList<>();
 
     AtOnceBroker(int bodyBytes) throws IOException {
       this(bodyBytes, Order.CONNACK_THEN_KEPT);
@@ -94,14 +110,22 @@ class MqttConnectNotReadTest {
       try (s) {
         InputStream in = s.getInputStream();
         OutputStream out = s.getOutputStream();
-        if (in.read() < 0) {
-          return; // CONNECT
+        s.setSoTimeout(3_000);
+        try {
+          if (in.read() < 0) {
+            return; // CONNECT
+          }
+        } catch (java.net.SocketTimeoutException e) {
+          strays.incrementAndGet();
+          return;
         }
+        s.setSoTimeout(0);
         byte[] connect = body(in);
         // variable header: protocol name (2 + n bytes), then the protocol level
         int nameLength = (connect[0] & 0xff) << 8 | connect[1] & 0xff;
         levels.add(connect[2 + nameLength] & 0xff);
         connectTimes.add(System.nanoTime());
+        int number = levels.size();
         byte[] connack = {0x20, 0x02, 0x01, 0x00}; // session present, accepted
         byte[] kept = MqttReadGateTest.publish("plant/a", 1, bodyBytes);
         var all = new java.io.ByteArrayOutputStream();
@@ -119,9 +143,28 @@ class MqttConnectNotReadTest {
             all.writeBytes(kept);
             all.writeBytes(connack);
           }
+          case SMALL_QOS1_THEN_KEPT, SMALL_QOS1_THEN_KEPT_THEN_SMALL_AGAIN -> {
+            all.writeBytes(connack);
+            byte[] small = MqttReadGateTest.publish("plant/s", 1, 8);
+            small[small.length - 8 - 1] = 8; // packet id 8 (the kept message has 7)
+            if (number > 1 && order == Order.SMALL_QOS1_THEN_KEPT_THEN_SMALL_AGAIN) {
+              small[0] |= 0x08; // dup
+            }
+            all.writeBytes(small);
+          }
         }
         out.write(all.toByteArray()); // at once, in one write
         out.flush();
+        if (order == Order.SMALL_QOS1_THEN_KEPT
+            || order == Order.SMALL_QOS1_THEN_KEPT_THEN_SMALL_AGAIN && number == 1) {
+          try {
+            Thread.sleep(100); // the node takes the small one first
+          } catch (InterruptedException e) {
+            return;
+          }
+          out.write(kept);
+          out.flush();
+        }
         while (true) {
           int first = in.read();
           if (first < 0) {
@@ -135,6 +178,8 @@ class MqttConnectNotReadTest {
           } else if (type == 12) { // PINGREQ
             out.write(new byte[] {(byte) 0xd0, 0x00});
             out.flush();
+          } else if (type == 4) { // PUBACK
+            pubacks.add(number + ":" + ((b[0] & 0xff) << 8 | b[1] & 0xff));
           }
         }
       } catch (IOException e) {
@@ -149,6 +194,7 @@ class MqttConnectNotReadTest {
   }
 
   DoubleSupplier savedJitter;
+  long savedOwnRoomWait;
   AtOnceBroker broker;
   MqttIn node;
   TestHost<MqttIn.Config> host;
@@ -156,6 +202,7 @@ class MqttConnectNotReadTest {
   @BeforeEach
   void start() throws Exception {
     savedJitter = MqttShared.jitter;
+    savedOwnRoomWait = MqttReadGate.ownRoomWaitMillis;
     MqttShared.unitMillis = 50;
     MqttShared.jitter = () -> 1.0;
   }
@@ -167,6 +214,8 @@ class MqttConnectNotReadTest {
     }
     MqttShared.unitMillis = 1000;
     MqttShared.jitter = savedJitter;
+    MqttShared.beforeAck = null;
+    MqttReadGate.ownRoomWaitMillis = savedOwnRoomWait;
     MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
     if (broker != null) {
       broker.close();
@@ -261,6 +310,95 @@ class MqttConnectNotReadTest {
     MqttNodesTest.awaitTrue("three tries", () -> host.alarms.stream().anyMatch(a -> a.contains("(3 tries)")));
     ms = (System.nanoTime() - began) / 1_000_000;
     assertThat(ms).as("three tries within 5 s").isLessThan(5_000);
+  }
+
+  /**
+   * The flow takes a message and the node acknowledges it only after the connection it came on
+   * was closed for the next message, not read (before the node connects again). The next connect
+   * still writes its CONNECT (in Paho 1.2.5 a PUBACK queued while not connected makes the next
+   * connect's sender stop at once, so the CONNECT is never written and the broker drops the socket
+   * after its own timeout), at MQTT 3.1.1, and every connect after it too.
+   */
+  @Test
+  void anAcknowledgementAfterTheCloseLeavesTheNextConnectWritten() throws Exception {
+    broker = new AtOnceBroker(20 * 1024, AtOnceBroker.Order.SMALL_QOS1_THEN_KEPT);
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    share.used.set(63 * 1024); // room for the small message only
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200; // the next connect 200 ms after the close
+    MqttReadGate.ownRoomWaitMillis = 300;
+    acknowledgeFirstAfterTheClose();
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 30_000;
+    while (broker.levels.size() < 4 && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    Thread.sleep(3_500); // a socket that sends nothing is counted after 3 s
+    String what =
+        "levels " + broker.levels + ", strays " + broker.strays + ", pubacks " + broker.pubacks
+            + ", log " + host.logLines;
+    assertThat(broker.strays.get()).as("every connect writes its CONNECT: " + what).isZero();
+    assertThat(broker.levels).as("connected again: " + what).hasSizeGreaterThanOrEqualTo(4);
+    assertThat(broker.levels).as("MQTT 3.1.1 at every connect: " + what).containsOnly(4);
+  }
+
+  /**
+   * A message taken whose acknowledgement could not go (its connection had closed) comes again on
+   * the next connection of the same session with dup=1 and the same packet id: it is the same
+   * message (MQTT 3.1.1 4.3.2: an id is not used again before its PUBACK). It is acknowledged and
+   * not handed over again.
+   */
+  @Test
+  void aMessageTakenAndSentAgainWithDupIsHandedOverOnceAndAcknowledged() throws Exception {
+    broker =
+        new AtOnceBroker(20 * 1024, AtOnceBroker.Order.SMALL_QOS1_THEN_KEPT_THEN_SMALL_AGAIN);
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    share.used.set(63 * 1024); // room for the small message only
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    MqttReadGate.ownRoomWaitMillis = 300;
+    acknowledgeFirstAfterTheClose();
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 30_000;
+    while (broker.pubacks.stream().noneMatch(p -> !p.startsWith("1:") && p.endsWith(":8"))
+        && host.emitted.size() < 2
+        && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    Thread.sleep(1_000); // a second hand-over would come now
+    String what =
+        "taken " + host.emitted.size() + ", pubacks " + broker.pubacks + ", levels "
+            + broker.levels + ", strays " + broker.strays + ", log " + host.logLines;
+    assertThat(host.emitted).as("handed over once: " + what).hasSize(1);
+    assertThat(broker.pubacks)
+        .as("acknowledged on a later connection: " + what)
+        .anyMatch(p -> !p.startsWith("1:") && p.endsWith(":8"));
+  }
+
+  /**
+   * The first acknowledgement waits until the node said a message not read (its connection is
+   * closed) and 50 ms more; the next connect comes 200 ms after the close (unitMillis 200).
+   */
+  private void acknowledgeFirstAfterTheClose() {
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.beforeAck =
+        () -> {
+          if (!first.compareAndSet(false, true)) {
+            return;
+          }
+          long until = System.currentTimeMillis() + 10_000;
+          try {
+            while (host.logLines.stream().noneMatch(l -> l.contains("was not read"))
+                && System.currentTimeMillis() < until) {
+              Thread.sleep(10);
+            }
+            Thread.sleep(50);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
   }
 
   /** The one connection open now (MqttShared keeps them by key, privately). */
