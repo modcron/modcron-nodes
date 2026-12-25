@@ -11,9 +11,10 @@ import java.util.concurrent.TimeUnit;
 /**
  * A large block a script makes is asked of the node's working memory before it is made: one step of
  * an array's growth (the new block and the old one, both held while the copy runs) and the bytes of
- * an ArrayBuffer (and so of a typed array, and of one made larger by transfer). Called by the three GraalJS classes this plugin carries
- * modified (see third-party/graaljs-patched): a single allocation the server cannot give would end
- * it with an OutOfMemoryError, which no check from outside the script can stop. The ask waits a
+ * an ArrayBuffer (and so of a typed array, and of one made larger by transfer). Called from the
+ * GraalJS classes this plugin carries modified (see third-party/graaljs-patched): a single
+ * allocation the server cannot give would end it with an OutOfMemoryError, which no check from
+ * outside the script can stop. The ask waits a
  * little for room ({@link #waitFor}): the server then reads the heap after a collection of its own
  * before it says no, so what another script has just let go of counts as free. A block the node's
  * working memory cannot give within that wait ends the script with a RangeError in words instead;
@@ -23,9 +24,9 @@ import java.util.concurrent.TimeUnit;
  * the server's memory: no fixed figure. Blocks below {@link #ASKED_FROM} are not asked for. A block
  * stays held in the node's working memory until the handler returns, whether the script keeps it or
  * not: what a script holds at once is what it may make, and a block it keeps is never uncounted. The
- * old copy of a growing array stays counted too, until the handler returns. All of it is one lease
- * per handler call, so the server judges it as one reservation; each block is asked for at what it
- * takes of the heap ({@link G1Footprint}: whole regions for a large one under G1).
+ * old copy of a growing array stays counted too, until the handler returns ({@link #LEASE}). Each
+ * block is asked for at what it takes of the heap ({@link G1Footprint}: whole regions for a large
+ * one under G1).
  */
 public final class LargeBlocks {
   private LargeBlocks() {}
@@ -42,9 +43,9 @@ public final class LargeBlocks {
   public static final int ASKED_FROM = askedFrom(G1Footprint.REGION);
 
   /**
-   * The size from which blocks are asked for: {@link #ASKED_FROM}. A test seam: tests of the memory
-   * watch set it to 1 MB before any script runs, to show what the watch alone does with blocks of
-   * under 1 MB that G1 makes humongous; production never changes it.
+   * The size from which blocks are asked for: {@link #ASKED_FROM}; production never changes it. A
+   * test seam, for a test that leaves blocks of under 1 MB to the memory watch alone; no test sets
+   * it now.
    */
   static int askedFrom = ASKED_FROM;
 

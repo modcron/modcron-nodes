@@ -541,10 +541,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /** What the person can do when there is no room. */
   static final String MEMORY_HINT = "A smaller message asks for less.";
 
-  /** The working memory a script's handling of a message of this size takes, by the figures above. */
   /** A script that may read the namespace variables: it names {@code vars} somewhere. */
   static final java.util.regex.Pattern READS_VARS = java.util.regex.Pattern.compile("\\bvars\\b");
 
+  /** The working memory a script's handling of a message of this size takes, by the figures above. */
   static long workingMemory(JsonSize size) {
     return TEXT_COPIES * size.bytesPerChar() * size.chars() + VALUE_BYTES * size.values();
   }
@@ -1920,6 +1920,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
     }
 
+    /** Set once the warm-up's script of {@link #endOnce} has begun (for tests). */
+    volatile boolean endOnceRunning;
+
     /**
      * Runs a script that never returns and ends it from another thread, as the memory watch and the
      * time limit end one, and builds the words the node then says; the realm is closed afterwards.
@@ -1929,9 +1932,6 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      * short of CPU, a class loaded then took longer than the heap lasted, and every script being
      * ended waited for it. Once per JVM is enough: a class stays loaded.
      */
-    /** Set once the warm-up's script of {@link #endOnce} has begun (for tests). */
-    volatile boolean endOnceRunning;
-
     void endOnce() {
       // An end that comes while the script is inside a regular expression names the expression
       // in the stack trace, which loads one class of the regular-expression engine. No script can
@@ -2597,6 +2597,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     }
     if (!endPathWarm) {
       // the warm-up was cut short: the end path is warmed here, once, before the script's time
+      // limit starts
       try {
         new Realm(scripting, zone).endOnce();
         endPathWarmedOnClaim.incrementAndGet();

@@ -30,7 +30,7 @@ class JsSmallBlocksSmallHeapTest {
           + JsFunction.BIG_ARRAYS_LABEL
           + "' in the node if the script needs more.";
 
-  /** The image's flags at 512 MB (the analyst's server row): G1, two processors, exit on running out. */
+  /** The server image's flags at 512 MB: G1, two processors, exit on running out. */
   static final List<String> IMAGE_FLAGS =
       List.of(
           "-Xmx512m",

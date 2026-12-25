@@ -86,9 +86,8 @@ class GraalJsModifiedTest {
   }
 
   /**
-   * Blocks below {@link LargeBlocks#ASKED_FROM} (1 MB, or half a G1 region when that is less) are
-   * not asked for: an array whose growth steps stay below it and a Float64Array just below it are
-   * made on a tiny working memory.
+   * Blocks below {@link LargeBlocks#ASKED_FROM} are not asked for: an array whose growth steps stay
+   * below it and a Float64Array just below it are made on a tiny working memory.
    */
   @Test
   void blocksBelowTheAskedSizeAreNotAskedFor() {
