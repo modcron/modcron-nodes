@@ -24,7 +24,8 @@ import org.junit.jupiter.api.Test;
 class MqttConnectNotReadTest {
 
   /**
-   * A broker stand-in: every CONNECT gets an accepted CONNACK with the session present and, at
+   * A broker stand-in: every CONNECT gets an accepted CONNACK with the session present (unless
+   * {@link #sessionPresentAt} says not) and, at
    * once after it, a QoS 1 PUBLISH of {@code bodyBytes} on plant/a (the kept message). SUBSCRIBE
    * is granted, PINGREQ answered. It records each CONNECT's protocol level.
    */
@@ -90,6 +91,12 @@ class MqttConnectNotReadTest {
      * that resends on a timer before the PUBACK came (Moquette).
      */
     volatile boolean againTwice;
+    /** Whether the CONNACK of connect number n (from 1) says the session is present. */
+    volatile java.util.function.IntPredicate sessionPresentAt = n -> true;
+    /** Whether a later connect n sends the small message again (dup), while it has no PUBACK. */
+    volatile java.util.function.IntPredicate smallAgainAt = n -> true;
+    /** How long after a CONNECT its CONNACK is written. */
+    volatile long connackDelayMillis;
     /** The sockets open now. */
     final List<Socket> open = new CopyOnWriteArrayList<>();
 
@@ -167,7 +174,7 @@ class MqttConnectNotReadTest {
         connectTimes.add(System.nanoTime());
         int number = levels.size();
         byte[] sentAgain = null;
-        byte[] connack = {0x20, 0x02, 0x01, 0x00}; // session present, accepted
+        byte[] connack = {0x20, 0x02, (byte) (sessionPresentAt.test(number) ? 1 : 0), 0x00};
         byte[] kept = MqttReadGateTest.publish("plant/a", 1, bodyBytes);
         var all = new java.io.ByteArrayOutputStream();
         switch (order) {
@@ -204,12 +211,20 @@ class MqttConnectNotReadTest {
               small[0] |= 0x08; // dup
             }
             // a broker sends again only what it has no acknowledgement for
-            if (!again || pubacks.stream().noneMatch(p -> p.endsWith(":8"))) {
+            if (!again
+                || smallAgainAt.test(number) && pubacks.stream().noneMatch(p -> p.endsWith(":8"))) {
               all.writeBytes(small);
               if (again) {
                 sentAgain = small;
               }
             }
+          }
+        }
+        if (connackDelayMillis > 0) {
+          try {
+            Thread.sleep(connackDelayMillis); // a broker slow to answer the CONNECT
+          } catch (InterruptedException e) {
+            return;
           }
         }
         out.write(all.toByteArray()); // at once, in one write
@@ -767,6 +782,142 @@ class MqttConnectNotReadTest {
     assertThat(host.emitted).as("the new message with that id is handed over: " + what).hasSize(2);
     assertThat(broker.strays.get()).as("every connect writes its CONNECT: " + what).isZero();
     assertThat(broker.levels).as("MQTT 3.1.1 at every connect: " + what).containsOnly(4);
+  }
+
+  /**
+   * The broker no longer had the session at the connect after the message was taken (the CONNACK
+   * says it is not present), and on the session it starts a message with that packet id comes
+   * later, flagged dup: not the one taken on the session before, so it is handed over. What was taken on the session before is forgotten at that connect.
+   */
+  @Test
+  void aSessionTheBrokerNoLongerHadForgetsWhatWasTakenOnIt() throws Exception {
+    broker = new AtOnceBroker(20 * 1024, AtOnceBroker.Order.SMALL_THEN_SMALL_AGAIN);
+    broker.sessionPresentAt = n -> n != 2; // the broker lost the session once
+    broker.smallAgainAt = n -> n >= 3; // nothing at the connect that had no session
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.betweenAckCheckAndQueue =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            broker.cut(); // its PUBACK left, taken out before the next connect
+            waitFor(this::pahoDisconnected, 5_000);
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> broker.levels.size() >= 2 && !broker.open.isEmpty(), 20_000)).isTrue();
+    Thread.sleep(500); // connected without the session; nothing comes
+    broker.cut();
+    waitFor(() -> host.emitted.size() >= 2, 20_000);
+    Thread.sleep(500);
+    String what =
+        "taken " + host.emitted.size() + ", levels " + broker.levels + ", pubacks "
+            + broker.pubacks + ", log " + host.logLines;
+    assertThat(broker.levels).as("a third connect: " + what).hasSizeGreaterThanOrEqualTo(3);
+    assertThat(host.emitted).as("the message of the new session is handed over: " + what).hasSize(2);
+  }
+
+  /**
+   * A message with the dup flag on a connection whose CONNACK says the session is not present: the
+   * broker has no session, so it is not the one taken before (whatever its flag says), and is
+   * handed over.
+   */
+  @Test
+  void aMessageWithTheDupFlagWithoutTheSessionIsHandedOver() throws Exception {
+    broker = new AtOnceBroker(20 * 1024, AtOnceBroker.Order.SMALL_THEN_SMALL_AGAIN);
+    broker.sessionPresentAt = n -> n == 1;
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    firstTake =
+        () -> {
+          broker.cut();
+          waitFor(() -> broker.levels.size() >= 2, 10_000);
+          try {
+            Thread.sleep(500); // the message with dup has come on the connection without session
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> host.emitted.size() >= 2, 20_000);
+    Thread.sleep(500);
+    String what =
+        "taken " + host.emitted.size() + ", levels " + broker.levels + ", pubacks "
+            + broker.pubacks + ", log " + host.logLines;
+    assertThat(host.emitted).as("handed over, not taken as the one before: " + what).hasSize(2);
+  }
+
+  /**
+   * QoS 2: the message is taken after its connection was lost, so its PUBCOMP could not go; the
+   * broker's PUBREL on the next connection of the session gives it to the node again from the
+   * client's own store, without the dup flag. Only its id says it is the same: it is completed
+   * there and not handed over again.
+   */
+  @Test
+  void aQos2MessageTakenAfterItsConnectionWasLostIsNotHandedOverAgainAtThePubrel() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.QOS2);
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.beforeAck =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            broker.cut(); // before the checks: not connected, nothing queued, the store keeps it
+            waitFor(this::pahoDisconnected, 5_000);
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.pubcomps.stream().anyMatch(p -> p.startsWith("2:")), 30_000);
+    Thread.sleep(1_000);
+    String what =
+        "taken " + host.emitted.size() + ", levels " + broker.levels + ", pubcomps "
+            + broker.pubcomps + ", log " + host.logLines;
+    assertThat(broker.pubcomps).as("completed on the next connection: " + what).contains("2:9");
+    assertThat(host.emitted).as("handed over once: " + what).hasSize(1);
+  }
+
+  /** A broker slower to answer the CONNECT than a second, and well within the bound: connected. */
+  @Test
+  void aConnectAnsweredAfterThreeSecondsIsMade() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.OUT_IN_FLIGHT);
+    broker.connackDelayMillis = 3_000;
+    host = hostWith(new MqttNotReadLossTest.CountedShare(64 * 1024), 0);
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> host.logLines.stream().anyMatch(l -> l.contains("Connected to ")), 12_000);
+    String what = "levels " + broker.levels + ", log " + host.logLines;
+    assertThat(host.logLines).as("connected: " + what).anyMatch(l -> l.contains("Connected to "));
+    assertThat(host.logLines).as("no try failed: " + what).noneMatch(l -> l.contains("No connection to "));
+    assertThat(broker.levels).as("one connect: " + what).hasSize(1);
+  }
+
+  /**
+   * A broker that answers the CONNECT only after the node's bound (15 s): the next connect finds
+   * that one still being made and waits for it (not a broker not reached, no second connect), and
+   * once it got through the node is connected on it.
+   */
+  @Test
+  void aConnectStillBeingMadePastTheBoundIsWaitedForAndThenUsed() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.OUT_IN_FLIGHT);
+    broker.connackDelayMillis = 16_500;
+    host = hostWith(new MqttNotReadLossTest.CountedShare(64 * 1024), 0);
+    MqttShared.unitMillis = 200;
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> host.logLines.stream().anyMatch(l -> l.contains("Connected to ")), 40_000);
+    Thread.sleep(500);
+    String what = "levels " + broker.levels + ", log " + host.logLines;
+    assertThat(host.logLines).as("connected: " + what).anyMatch(l -> l.contains("Connected to "));
+    assertThat(host.logLines)
+        .as("the connect in progress waited for, not said as a failure: " + what)
+        .noneMatch(l -> l.contains("already in progress"));
+    assertThat(broker.levels).as("one connect, the one made: " + what).hasSize(1);
   }
 
   /**
