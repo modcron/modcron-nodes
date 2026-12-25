@@ -945,7 +945,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     return out;
   }
 
-  /** Column names: a blank one becomes column<N>, a repeated one gets _2, _3. */
+  /** Column names: a blank one becomes {@code column<N>}, a repeated one gets _2, _3. */
   static List<String> names(List<String> header) {
     List<String> out = new ArrayList<>(header.size());
     Set<String> seen = new LinkedHashSet<>();

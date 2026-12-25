@@ -355,7 +355,7 @@ final class ScriptStores {
   /**
    * A find's or count's query from the script's {@code {prefix, where, text, sortBy, descending,
    * limit}}. {@code where} maps a field of the value to the value it equals, or to {@code {op:
-   * value}} with op one of =, !=, <, <=, >, >=, contains, exists.
+   * value}} with op one of {@code =, !=, <, <=, >, >=, contains, exists}.
    */
   private static StoreQuery query(JsonNode q, String call, boolean find) {
     if (find) only(q, call, "prefix", "where", "text", "sortBy", "descending", "limit");

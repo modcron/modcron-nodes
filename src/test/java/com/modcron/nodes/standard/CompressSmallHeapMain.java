@@ -195,14 +195,6 @@ public final class CompressSmallHeapMain {
   }
 
   /**
-   * The case of a result still held downstream, made to happen: Start → Compress (decompress, at
-   * its defaults) → Holder, on one server with the smallest server's shares. The first result is
-   * held in Holder's handler, so it stays live; then {@code more} further messages are
-   * decompressed one after another while it is held (their results waiting in Holder's inbox, or
-   * refused there in words). Each says how it ended; Holder then lets go. Each input decompresses
-   * to just under Largest result, the default unless a third argument gives it in MiB.
-   */
-  /**
    * An engine behaviour seen beside this node, made to happen: a message refused in words whose
    * copy for the error output finds no room in the inboxes is dropped, said only in the node log
    * ("Unhandled error: …"). Start → Compress (decompress) with its error output → Holder, on one
@@ -252,6 +244,14 @@ public final class CompressSmallHeapMain {
     return 0;
   }
 
+  /**
+   * The case of a result still held downstream, made to happen: Start → Compress (decompress, at
+   * its defaults) → Holder, on one server with the smallest server's shares. The first result is
+   * held in Holder's handler, so it stays live; then {@code more} further messages are
+   * decompressed one after another while it is held (their results waiting in Holder's inbox, or
+   * refused there in words). Each says how it ended; Holder then lets go. Each input decompresses
+   * to just under Largest result, the default unless a third argument gives it in MiB.
+   */
   static void held(int more, int largestMib) throws Exception {
     byte[] data = gzipOf(largestMib * Sizes.MIB - 1024);
     StreamFlows f =

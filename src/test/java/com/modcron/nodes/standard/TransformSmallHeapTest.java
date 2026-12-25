@@ -20,10 +20,10 @@ import org.junit.jupiter.api.Test;
 class TransformSmallHeapTest {
   static final long HEAP = 128L << 20;
 
-  /** The lines the forked JVM printed for each message; fails when it did not end well. */
   /** What the last {@link #run} printed, whole. */
   static String lastOut;
 
+  /** The lines the forked JVM printed for each message; fails when it did not end well. */
   static List<String> run(String... args) throws Exception {
     String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     List<String> cmd = new ArrayList<>(List.of(java, "-Xmx" + (HEAP >> 20) + "m"));

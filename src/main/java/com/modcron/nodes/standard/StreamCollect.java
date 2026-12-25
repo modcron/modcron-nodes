@@ -289,7 +289,6 @@ final class StreamCollect {
       }
     }
 
-    /** Waits for the writer to start; false if it did not within {@link #writerStartWait}. */
     /** Whether the stream has ended (closed by idle, failed, given up or abandoned): it takes no more pieces. */
     boolean ended() {
       lock.lock();
@@ -300,6 +299,7 @@ final class StreamCollect {
       }
     }
 
+    /** Waits for the writer to start; false if it did not within {@link #writerStartWait}. */
     boolean awaitStarted(NodeHost<?> host) {
       long end = System.nanoTime() + writerStartWait.toNanos();
       while (true) {

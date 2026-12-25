@@ -312,10 +312,10 @@ public final class SmallHeapMain {
     return sb.append("</body></html>").toString();
   }
 
-  /** A valid HTML page of just under this many bytes: its content inside 60 wrapper divs, so that each match of div holds a copy of nearly all of it. */
   /** Wrapper divs: enough that the values of one page come to over the values limit even at a small page. */
   static final int WRAPPERS = 60;
 
+  /** A valid HTML page of just under this many bytes: its content inside 60 wrapper divs, so that each match of div holds a copy of nearly all of it. */
   static String htmlNested(long bytes) {
     return "<div>".repeat(WRAPPERS) + html(bytes - WRAPPERS * 11).replace("<!doctype html><html><head><title>t</title></head><body>", "").replace("</body></html>", "") + "</div>".repeat(WRAPPERS);
   }

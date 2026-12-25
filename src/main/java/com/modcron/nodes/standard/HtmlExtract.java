@@ -140,10 +140,10 @@ public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
 
   /**
    * What jsoup's tree takes, measured on pages of 8 MiB (the tree alone, in the same JVM as the
-   * page's text): the smallest elements (<i>x</i> over and over) 117 MiB (14.7 times the page), a
+   * page's text): the smallest elements ({@code <i>x</i>} over and over) 117 MiB (14.7 times the page), a
    * list of items with links 62 MiB (7.7 times), and prose in paragraphs 17 MiB (2.2 times). It
-   * follows the number of tags (a '<' each) far more than the size, so the estimate is the page
-   * twice, once for the text of its nodes and once for slack, and this much for each '<'.
+   * follows the number of tags (one {@code <} each) far more than the size, so the estimate is the page
+   * twice, once for the text of its nodes and once for slack, and this much for each {@code <}.
    */
   static final long BYTES_PER_TAG = 112;
 

@@ -331,7 +331,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
   private volatile ScheduledThreadPoolExecutor timer;
   private volatile int attempt;
 
-  /** Refusals by this server in a row, since a connection last stayed open {@link #STABLE}. */
+  /** Refusals by this server in a row, since a connection last stayed open {@link #STABLE_SECONDS} seconds. */
   private volatile int refusalsInRow;
 
   /** Failed tries (not refusals by this server) since a connection last stayed open. */
@@ -999,10 +999,6 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
     return JSON.getNodeFactory().stringNode(text);
   }
 
-  /**
-   * In connect mode, the WebSocket it makes out: declared so the deploy counts it; the
-   * engine opens and charges it when the node connects (100 KB, 140 over wss).
-   */
   /** In connect mode to a wss:// URL, with the option on: the server's certificate is not checked. */
   @Override
   public boolean skipsTlsChecks(Config c, com.modcron.node.ServiceView services) {
@@ -1012,6 +1008,10 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
         && Boolean.TRUE.equals(c.skipTlsChecks());
   }
 
+  /**
+   * In connect mode, the WebSocket it makes out: declared so the deploy counts it; the
+   * engine opens and charges it when the node connects (100 KB, 140 over wss).
+   */
   @Override
   public List<com.modcron.node.ConnectionNeed> connections(
       Config c, com.modcron.node.ServiceView services) {

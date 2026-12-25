@@ -50,7 +50,7 @@ final class StreamInRig implements AutoCloseable {
   final CountDownLatch upstreamStopped = new CountDownLatch(1);
   /** Counted down when /late has a request (its answer has not started yet). */
   final CountDownLatch lateAsked = new CountDownLatch(1);
-  /** What /sink and /refuse received: one line per request, "<bytes> <sha>|cut". */
+  /** What /sink and /refuse received: one line per request, {@code <bytes> <sha>|cut}. */
   final List<String> received = java.util.Collections.synchronizedList(new ArrayList<>());
   final List<Node> nodes = new ArrayList<>();
   final List<Connection> wires = new ArrayList<>();
@@ -359,7 +359,7 @@ final class StreamInRig implements AutoCloseable {
 
   /**
    * An upload: HTTP Stream In on POST /up, Body as stream (and these settings) → File Write to
-   * files:<the header x-name> → a Stream node with the file's size → the stream reply, answered 201.
+   * {@code files:<the header x-name>} → a Stream node with the file's size → the stream reply, answered 201.
    */
   StreamInRig upload(Map<String, Object> streamIn) {
     var in =

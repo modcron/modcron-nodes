@@ -94,7 +94,7 @@ class TcpTlsTest {
     return new Keys(ks);
   }
 
-  /** A TLS server on this machine that answers each line with "secure: <line>". */
+  /** A TLS server on this machine that answers each line with {@code secure: <line>}. */
   SSLServerSocket serve(Keys keys) throws Exception {
     var kmf = KeyManagerFactory.getInstance("SunX509");
     kmf.init(keys.store(), "changeit".toCharArray());

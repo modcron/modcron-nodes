@@ -225,7 +225,6 @@ class WorkWaitTest {
     assertThat(next("out", Duration.ofMillis(100))).isNull();
   }
 
-  /** A reset ends the wait at once: nothing is read, nothing refused, and the page holds nothing. */
   /** More than one second waited is said in whole seconds, in full: "2 seconds", not "2 s". */
   @Test
   void aWaitOfSeveralSecondsIsSaidInSecondsInFull() throws Exception {
@@ -239,6 +238,7 @@ class WorkWaitTest {
         .doesNotContain(" s for room");
   }
 
+  /** A reset ends the wait at once: nothing is read, nothing refused, and the page holds nothing. */
   @Test
   void aResetDuringTheWaitEndsItAtOnce() throws Exception {
     start(null);
