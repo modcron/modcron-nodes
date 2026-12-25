@@ -439,6 +439,17 @@ class PluginUnloadTest {
     }
   }
 
+  /** Where each warm-up thread stands (state and its top frames), for the failure message. */
+  static String warmUpStacks() {
+    StringBuilder out = new StringBuilder();
+    Thread.getAllStackTraces().forEach((t, frames) -> {
+      if (!t.getName().equals("modcron-js-warmup")) return;
+      out.append("\n  ").append(t).append(' ').append(t.getState());
+      for (int k = 0; k < Math.min(25, frames.length); k++) out.append("\n      at ").append(frames[k]);
+    });
+    return out.toString();
+  }
+
   static List<Thread> warmUpThreads() {
     return Thread.getAllStackTraces().keySet().stream()
         .filter(t -> t.getName().equals("modcron-js-warmup"))
@@ -457,7 +468,9 @@ class PluginUnloadTest {
     awaitNoWarmUp();
     WeakReference<ClassLoader> ref = loadAndLetGo();
     awaitNoWarmUp();
-    assertThat(warmUpThreads()).as("the warm-up thread has ended").isEmpty();
+    assertThat(warmUpThreads())
+        .as("the warm-up thread has ended; where it stands: %s", warmUpStacks())
+        .isEmpty();
     long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
     while (ref.get() != null && System.nanoTime() < deadline) {
       System.gc();
