@@ -1992,14 +1992,22 @@ final class MqttShared {
             settings.keepWhileAway()
                 && (a.qos == 2 || message.isDuplicate())
                 && sessionPresent();
-        if (again && takenNotAcked.remove(a.id)) {
+        Long matchedOn = ackedAgain.get(a.id);
+        if (matchedOn != null && matchedOn != a.generation) {
+          ackedAgain.remove(a.id);
+          matchedOn = null;
+        }
+        if (again && (matchedOn != null || takenNotAcked.remove(a.id))) {
           // taken already: acknowledged now, not handed over again
+          ackedAgain.put(a.id, a.generation);
           giveBack(pre);
           ackAgain(a);
           return;
         }
         if (a.qos == 1 && !message.isDuplicate()) {
-          takenNotAcked.remove(a.id); // a new message with that id: the broker had the PUBACK
+          // a new message with that id: the broker had the PUBACK
+          takenNotAcked.remove(a.id);
+          ackedAgain.remove(a.id);
         }
         for (Arrival h : arrivals) {
           if (h.id != a.id) {
@@ -2307,6 +2315,15 @@ final class MqttShared {
      */
     private final java.util.Set<Integer> takenNotAcked = new java.util.HashSet<>();
 
+    /**
+     * Packet ids matched in {@link #takenNotAcked} on this connection (generation), acknowledged
+     * again: the broker may send that message once more on the same connection before our PUBACK
+     * reaches it (some resend on a timer, Moquette among them), and that one is acknowledged too,
+     * not handed over. Only for the connection it was matched on: on the next one our PUBACK may
+     * have reached the broker and the id be used for a new message. Under the arrivals' lock.
+     */
+    private final Map<Integer, Long> ackedAgain = new HashMap<>();
+
     /** The generation whose close for a message not read has begun: no acknowledgement for it from then; under the arrivals' lock. */
     private long ending = -1;
 
@@ -2329,6 +2346,7 @@ final class MqttShared {
       if (!sessionPresent()) {
         synchronized (arrivals) {
           takenNotAcked.clear();
+          ackedAgain.clear();
         }
       }
     }
