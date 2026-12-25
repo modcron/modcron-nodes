@@ -67,7 +67,7 @@
  package com.oracle.truffle.js.runtime.builtins;
  
  import java.nio.ByteBuffer;
-@@ -70,8 +76,29 @@
+@@ -70,8 +76,34 @@
      private JSArrayBuffer() {
      }
  
@@ -77,6 +77,11 @@
 +    /** Modcron: a buffer of 1 MB or more is asked of the running script's working memory first. */
 +    private static byte[] modcronBytes(int length) {
 +        return length < com.modcron.nodes.standard.LargeBlocks.ASKED_FROM ? new byte[length] : modcronBytesAsked(length);
++    }
++
++    /** Modcron: the bytes of a buffer made elsewhere in GraalJS (transfer to a larger length), asked as above. */
++    public static byte[] modcronNewBytes(int length) {
++        return modcronBytes(length);
 +    }
 +
 +    @TruffleBoundary
@@ -98,7 +103,7 @@
      }
  
      public static JSArrayBufferObject createArrayBuffer(JSContext context, JSRealm realm, byte[] byteArray) {
-@@ -85,7 +112,7 @@
+@@ -85,7 +117,7 @@
  
      public static JSArrayBufferObject createArrayBuffer(JSContext context, JSRealm realm, JSDynamicObject proto, int byteLength, int maxByteLength) {
          JSObjectFactory factory = context.getArrayBufferFactory();
@@ -107,3 +112,37 @@
      }
  
      private static JSArrayBufferObject createHeapArrayBuffer(JSObjectFactory factory, JSRealm realm, JSDynamicObject proto, byte[] byteArray, int byteLength, int maxByteLength) {
+--- a/graal-js/src/com.oracle.truffle.js/src/com/oracle/truffle/js/builtins/ArrayBufferPrototypeBuiltins.java
++++ b/graal-js/src/com.oracle.truffle.js/src/com/oracle/truffle/js/builtins/ArrayBufferPrototypeBuiltins.java
+@@ -38,6 +38,12 @@
+  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  * SOFTWARE.
+  */
++/*
++ * Modified by Luumo Factory Limited: ArrayBuffer.prototype.transfer to a larger length makes its
++ * new bytes as a new ArrayBuffer of that length does, so a buffer of 1 MB or more is asked of the
++ * working memory of the script that runs first, and one the server cannot give ends the script
++ * with a RangeError in words instead of ending the server with an OutOfMemoryError.
++ */
+ package com.oracle.truffle.js.builtins;
+ 
+ import java.nio.ByteBuffer;
+@@ -83,6 +89,9 @@
+  */
+ public final class ArrayBufferPrototypeBuiltins extends JSBuiltinsContainer.SwitchEnum<ArrayBufferPrototypeBuiltins.ArrayBufferPrototype> {
+ 
++    /** Modcron: present only in the modified copy; a test reads it to tell that the copy is in use. */
++    public static final String MODCRON_PATCH = "transfer asked first, graaljs 25.0.1";
++
+     public static final JSBuiltinsContainer BUILTINS = new ArrayBufferPrototypeBuiltins();
+ 
+     protected ArrayBufferPrototypeBuiltins() {
+@@ -538,7 +547,7 @@
+                     if (newByteLength <= array.length) {
+                         Arrays.fill(array, oldByteLength, newByteLength, (byte) 0);
+                     } else {
+-                        byte[] newArray = new byte[newByteLength];
++                        byte[] newArray = JSArrayBuffer.modcronNewBytes(newByteLength); // Modcron
+                         System.arraycopy(array, 0, newArray, 0, oldByteLength);
+                         array = newArray;
+                     }

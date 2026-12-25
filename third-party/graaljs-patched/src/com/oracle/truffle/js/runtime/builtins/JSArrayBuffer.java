@@ -84,6 +84,11 @@ public final class JSArrayBuffer extends JSAbstractBuffer implements JSConstruct
         return length < com.modcron.nodes.standard.LargeBlocks.ASKED_FROM ? new byte[length] : modcronBytesAsked(length);
     }
 
+    /** Modcron: the bytes of a buffer made elsewhere in GraalJS (transfer to a larger length), asked as above. */
+    public static byte[] modcronNewBytes(int length) {
+        return modcronBytes(length);
+    }
+
     @TruffleBoundary
     private static byte[] modcronBytesAsked(int length) {
         Object asked = com.modcron.nodes.standard.LargeBlocks.askBuffer(length);

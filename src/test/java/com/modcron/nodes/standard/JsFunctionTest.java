@@ -568,26 +568,24 @@ class JsFunctionTest {
         .contains("the scripts running then that took a fifth of the server's memory or more since they"
             + " started are stopped, whatever their time limit")
         .contains("A script that runs while something else fills the memory is not stopped.")
-        .contains("A script that keeps growing ends in words, not in a stopped server, except in the four"
+        .contains("A script that keeps growing ends in words, not in a stopped server, except in the three"
             + " cases below.")
         .contains("A stopped script normally lets go of its memory within a few milliseconds. Until it"
             + " has, the scripts that were already running are not stopped on its account; after 200"
             + " milliseconds they are judged again.")
-        .contains("Four cases are not caught. One is `ArrayBuffer.prototype.transfer` making a"
-            + " buffer larger, which the server is not asked about (see Big arrays and buffers)")
+        .contains("Three cases are not caught. One is one very large text made in one step")
+        .doesNotContain("which the server is not asked about")
         .contains("The block stays held until the script returns, whether the script keeps it or not.")
         .contains("script may hold at most `Big arrays and buffers (MB)` (8 MB unless set) in such blocks at once, per worker")
-        .contains("The second is one very large text made in one step")
-        .contains("The third is a script that keeps growing while other work already holds 60% or more"
+        .contains("The second is a script that keeps growing while other work already holds 60% or more"
             + " of the memory: the server can run out of memory before the script has taken a fifth of"
             + " it, and then exits.")
-        .contains("The fourth is several scripts that keep growing at the same time on a small server, at"
+        .contains("The third is several scripts that keep growing at the same time on a small server, at"
             + " a raised time limit: now and then the server runs out of memory before they are stopped,"
             + " and then exits.")
         .contains("- Big arrays and buffers: when an array grows by a step to a new copy of about 0.5 MB or more")
-        .contains("or a script makes a typed array or ArrayBuffer of about 0.5 MB or more, the node's working"
-            + " memory is asked first (the size is 1 MB on a server started with 4 GB or more of memory).")
-        .contains("(see Big arrays and buffers)")
+        .contains("or a script makes a typed array or ArrayBuffer of about 0.5 MB or more (`transfer` to a"
+            + " larger length too), the node's working memory is asked first (the size is 1 MB on a server started with 4 GB or more of memory).")
         .contains("less while other scripts run at the same time")
         .doesNotContain("keeps pushing plain numbers onto one array")
         .contains(

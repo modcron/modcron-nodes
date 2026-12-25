@@ -11,7 +11,8 @@ Third-party software bundled in the plugin jar (shaded in; each is under its own
     poms (js-language also lists MIT). Texts: LICENSES/UPL-1.0-GraalVM.txt (Graal.js LICENSE at tag vm-25.0.1) and
     LICENSES/GraalJS-third-party-licenses.txt (Graal.js 3rd_party_licenses.txt at tag vm-25.0.1, which names its
     third-party parts and their licences). https://github.com/oracle/graaljs
-    Two classes are modified and replace the originals in this jar:
+    Three classes are modified and replace the originals in this jar:
+    com.oracle.truffle.js.builtins.ArrayBufferPrototypeBuiltins,
     com.oracle.truffle.js.runtime.array.dyn.AbstractWritableArray and
     com.oracle.truffle.js.runtime.builtins.JSArrayBuffer: Oracle and/or its affiliates, UPL-1.0, modified by Luumo
     Factory Limited. Modified sources in third-party/graaljs-patched/ of the source repository (with the diff

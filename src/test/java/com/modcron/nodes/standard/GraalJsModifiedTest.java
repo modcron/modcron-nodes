@@ -5,12 +5,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
+import com.oracle.truffle.js.builtins.ArrayBufferPrototypeBuiltins;
 import com.oracle.truffle.js.runtime.array.dyn.AbstractWritableArray;
 import com.oracle.truffle.js.runtime.builtins.JSArrayBuffer;
 import org.junit.jupiter.api.Test;
 
 /**
- * The two GraalJS classes carried modified (third-party/graaljs-patched): they are the ones in use,
+ * The three GraalJS classes carried modified (third-party/graaljs-patched): they are the ones in use,
  * they were made for the GraalJS version in pom.xml, and a large block a script makes is asked of
  * the node's working memory first, so a node given little ends the script in words.
  */
@@ -48,10 +49,11 @@ class GraalJsModifiedTest {
   void theModifiedClassesAreInUseAndMadeForThisGraalJs() {
     String version = System.getProperty("graalvm.version");
     assertThat(version).as("graalvm.version, set by pom.xml for the tests").isNotBlank();
-    // on a GraalJS upgrade: take the two files from the new tag, apply the change again, then set
+    // on a GraalJS upgrade: take the three files from the new tag, apply the change again, then set
     // the version here (third-party/graaljs-patched/README.md)
     assertThat(marker(AbstractWritableArray.class)).endsWith("graaljs " + version);
     assertThat(marker(JSArrayBuffer.class)).endsWith("graaljs " + version);
+    assertThat(marker(ArrayBufferPrototypeBuiltins.class)).endsWith("graaljs " + version);
   }
 
   /** The class's MODCRON_PATCH as loaded (read at run time: a constant would be compiled into this test). */
@@ -189,17 +191,26 @@ class GraalJsModifiedTest {
   }
 
   /**
-   * Not asked for: transfer of an ArrayBuffer to a larger length makes its new bytes in a GraalJS
-   * class the plugin does not modify (ArrayBufferPrototypeBuiltins), so on a tiny working memory it
-   * is made, not refused. The help names it among the cases not caught; if it is ever asked for,
-   * this test fails and the help must change with it.
+   * Transfer of an ArrayBuffer to a larger length makes its new bytes as a new ArrayBuffer does
+   * (ArrayBufferPrototypeBuiltins, carried modified): asked first, so on a tiny working memory it
+   * ends the script in words, and a transfer the working memory can give is made.
    */
   @Test
-  void aTransferToALargerLengthIsNotAskedFor() {
+  void aTransferToALargerLengthPastATinyWorkingMemoryEndsInWords() {
+    assertThat(words("const b = new ArrayBuffer(1000).transfer(16 << 20); return message;"))
+        .startsWith("The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 16 MB at once,")
+        .contains("more than the server can give this script now.");
+  }
+
+  @Test
+  void aTransferTheWorkingMemoryCanGiveIsMadeAndKeepsTheBytes() {
     var m =
         result(
-            "const b = new ArrayBuffer(1000).transfer(16 << 20);"
-                + " message.payload = {n: b.byteLength}; return message;");
-    assertThat(m.path("n").asInt()).isEqualTo(16 << 20);
+            "const a = new Uint8Array(1000); a[999] = 7; const b = a.buffer.transfer(2 << 20);"
+                + " const v = new Uint8Array(b); message.payload = {n: b.byteLength, last: v[999], old: a.length};"
+                + " return message;");
+    assertThat(m.path("n").asInt()).isEqualTo(2 << 20);
+    assertThat(m.path("last").asInt()).isEqualTo(7);
+    assertThat(m.path("old").asInt()).as("the old buffer is detached").isEqualTo(0);
   }
 }

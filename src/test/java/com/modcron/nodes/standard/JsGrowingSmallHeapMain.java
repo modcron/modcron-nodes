@@ -87,7 +87,8 @@ public final class JsGrowingSmallHeapMain {
    * (the same, returning the message instead of throwing) and {@code small-strings}
    * (the same with 240 texts of 0.9 MB in place of the 0.9 MB arrays: texts are not asked for), {@code
    * block-216} (one Uint8Array of 216 MB: at 512 MB, two of them do not fit at once, one does once
-   * the other is let go of).
+   * the other is let go of) and {@code transfer-kept} (twenty ArrayBuffers of 30 MB made by {@code
+   * transfer} to a larger length, each kept: more than a heap of 512 MB).
    */
   static final Map<String, String> MORE_SCRIPTS =
       Map.of(
@@ -112,6 +113,9 @@ public final class JsGrowingSmallHeapMain {
           "const a = []; for (let i = 0; i < 7; i++) { a.push(new Uint8Array(1048576 + 4096)); a[i][0] = 1; }"
               + " const s = []; for (let i = 0; i < 240; i++) s.push('x'.repeat(900 * 1024 + i));"
               + " throw new Error('fails holding ' + a.length + ' blocks and ' + s.length + ' texts');",
+          "transfer-kept",
+          "const a = []; for (let i = 0; i < 20; i++) { a.push(new ArrayBuffer(16).transfer(30 * 1048576)); }"
+              + " const t0 = Date.now(); while (Date.now() - t0 < 300) {} message.payload = {n: a.length}; return message;",
           "two-kept-buffers",
           "const a = []; for (let i = 0; i < 2; i++) { a.push(new Uint8Array(30 * 1048576)); a[i][0] = 1; }"
               + " const t0 = Date.now(); while (Date.now() - t0 < 3000) {} message.payload = {n: a.length}; return message;",

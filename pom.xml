@@ -60,7 +60,7 @@
       <version>${graalvm.version}</version>
       <type>pom</type>
     </dependency>
-    <!-- At compile time too, for the two GraalJS classes carried modified (third-party/graaljs-patched);
+    <!-- At compile time too, for the three GraalJS classes carried modified (third-party/graaljs-patched);
          js-community brings the same artifacts at run time. -->
     <dependency>
       <groupId>org.graalvm.js</groupId>
@@ -162,7 +162,7 @@
           <execution>
             <id>default-compile</id>
             <configuration>
-              <!-- Two GraalJS classes carried modified, compiled with the plugin so that they replace
+              <!-- Three GraalJS classes carried modified, compiled with the plugin so that they replace
                    the originals in the jar (third-party/graaljs-patched/README.md). -->
               <compileSourceRoots>
                 <compileSourceRoot>${project.basedir}/src/main/java</compileSourceRoot>

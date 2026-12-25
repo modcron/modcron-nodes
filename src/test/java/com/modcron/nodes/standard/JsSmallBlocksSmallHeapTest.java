@@ -90,6 +90,22 @@ class JsSmallBlocksSmallHeapTest {
     }
   }
 
+  /**
+   * Buffers made larger by {@code transfer}, twenty of 30 MB kept, two workers: asked as a new
+   * buffer is, so the first one is refused at the node's default limit, in words that name it.
+   */
+  @Test
+  void buffersMadeLargerByTransferEndInWordsAt512MbOnG1TwoWorkers() throws Exception {
+    for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
+      assertThat(run("transfer-kept", 2, 6))
+          .allSatisfy(
+              l ->
+                  assertThat(l)
+                      .startsWith(
+                          "words: The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 30 MB at once. This node's limit for big arrays and buffers is 8.0 MB:"));
+    }
+  }
+
   @Test
   void manyHumongousTypedArraysAtTheDefaultLimitEndInWordsAt512MbOnG1OneWorker() throws Exception {
     for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {

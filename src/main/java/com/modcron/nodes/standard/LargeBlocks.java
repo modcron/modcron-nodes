@@ -11,7 +11,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * A large block a script makes is asked of the node's working memory before it is made: one step of
  * an array's growth (the new block and the old one, both held while the copy runs) and the bytes of
- * an ArrayBuffer (and so of a typed array). Called by the two GraalJS classes this plugin carries
+ * an ArrayBuffer (and so of a typed array, and of one made larger by transfer). Called by the three GraalJS classes this plugin carries
  * modified (see third-party/graaljs-patched): a single allocation the server cannot give would end
  * it with an OutOfMemoryError, which no check from outside the script can stop. The ask waits a
  * little for room ({@link #waitFor}): the server then reads the heap after a collection of its own
