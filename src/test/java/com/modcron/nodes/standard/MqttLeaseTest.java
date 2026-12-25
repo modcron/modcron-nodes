@@ -226,6 +226,34 @@ class MqttLeaseTest {
     assertThat(broker.accepted.get()).isZero();
   }
 
+  /**
+   * A server that refused the connection's place counts: while no place is held, what the client
+   * may still read is not read past the bound (the place given back), never read as on a server
+   * that cannot count.
+   */
+  @Test
+  void aServerThatRefusedThePlaceIsStillOneThatCounts() throws Exception {
+    var broker = later(new DroppingBroker(i -> -1));
+    var share = new Share();
+    share.full = Integer.MAX_VALUE;
+    var link =
+        later(MqttShared.open(MqttFlappingTest.settings(broker, "c-counts"), 0, new RefusalLog(), share));
+    await("refused", () -> share.refusals.get() >= 1);
+    Object connection = field(link, "connection");
+    Object gate = field(connection, "gate");
+    @SuppressWarnings("unchecked")
+    var place = (java.util.function.Supplier<ConnectionLease>) field(gate, "share");
+    assertThat(place.get())
+        .as("no place held on a server that counts: given back, not uncounted")
+        .isSameAs(MqttReadGate.GIVEN_BACK);
+  }
+
+  static Object field(Object o, String name) throws Exception {
+    var f = o.getClass().getDeclaredField(name);
+    f.setAccessible(true);
+    return f.get(o);
+  }
+
   /** A broker that accepts the connection and then never answers a SUBSCRIBE. */
   static final class SilentOnSubscribe implements AutoCloseable {
     final java.net.ServerSocket server =
