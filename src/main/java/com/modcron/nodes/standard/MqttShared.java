@@ -2293,8 +2293,12 @@ final class MqttShared {
       }
       synchronized (arrivals) {
         MqttAsyncClient c = client;
-        if (closed || c == null || a.generation != generation) {
-          return; // the broker sends it again with the session, or it is gone with a clean one
+        if (closed || c == null || a.generation != generation || !c.isConnected()) {
+          // the broker sends it again with the session, or it is gone with a clean one. Not
+          // while the client is not connected (its connection lost, the next not yet made): Paho
+          // 1.2.5 queues the PUBACK anyway, and a queued flow that is not a CONNECT makes the
+          // next connect's sender stop at once, so that CONNECT is never written
+          return;
         }
         try {
           c.messageArrivedComplete(a.id, a.qos); // queues the PUBACK/PUBREC; does not wait
