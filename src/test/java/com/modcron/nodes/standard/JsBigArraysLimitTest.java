@@ -158,6 +158,18 @@ class JsBigArraysLimitTest {
     assertThat(inUse[0]).as("every block's lease given back").isLessThan(1L << 20);
   }
 
+  /** The setting's own help gives the size from which blocks count, as the node's help does. */
+  @Test
+  void theSettingsHelpSaysBlocksFromAboutHalfAMegabyteCount() {
+    var field =
+        java.util.Arrays.stream(JsFunction.Config.class.getRecordComponents())
+            .filter(c -> c.getName().equals("bigArraysMb"))
+            .findFirst()
+            .orElseThrow()
+            .getAnnotation(com.modcron.node.Field.class);
+    assertThat(field.help()).contains("(about 0.5 MB or more each)").doesNotContain("(1 MB or");
+  }
+
   @Test
   void aNegativeLimitIsAProblemAtDeployAndZeroIsNot() {
     assertThat(new JsFunction().validate(new JsFunction.Config("return message;", null, null, null, -1), null))
