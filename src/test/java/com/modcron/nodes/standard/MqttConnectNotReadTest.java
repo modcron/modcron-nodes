@@ -62,7 +62,13 @@ class MqttConnectNotReadTest {
        * CONNACK only. A PUBLISH from the client: at the first connection not acknowledged, and
        * the connection cut at once (lost in flight); at later ones acknowledged.
        */
-      OUT_IN_FLIGHT
+      OUT_IN_FLIGHT,
+      /**
+       * QoS 2 (packet id 9): at the first connect a PUBLISH on plant/q1, at the second the PUBREL
+       * again (the session: its PUBCOMP did not come), at later ones a new PUBLISH on plant/q2 with
+       * the same id (the broker had the PUBCOMP). Each PUBREC is answered with a PUBREL.
+       */
+      QOS2
     }
 
     final ServerSocket server;
@@ -75,6 +81,8 @@ class MqttConnectNotReadTest {
         new java.util.concurrent.atomic.AtomicInteger();
     /** Each PUBACK received, as "connect number:packet id" (connect numbers from 1). */
     final List<String> pubacks = new CopyOnWriteArrayList<>();
+    /** Each PUBCOMP received, as "connect number:packet id". */
+    final List<String> pubcomps = new CopyOnWriteArrayList<>();
     /** Each PUBLISH received from the client, as "connect number:dup" (dup 0 or 1). */
     final List<String> publishes = new CopyOnWriteArrayList<>();
     /** The sockets open now. */
@@ -171,6 +179,16 @@ class MqttConnectNotReadTest {
             all.writeBytes(connack);
           }
           case OUT_IN_FLIGHT -> all.writeBytes(connack);
+          case QOS2 -> {
+            all.writeBytes(connack);
+            if (number == 2) {
+              all.writeBytes(new byte[] {0x62, 0x02, 0x00, 0x09}); // PUBREL again
+            } else {
+              byte[] q = MqttReadGateTest.publish(number == 1 ? "plant/q1" : "plant/q2", 2, 8);
+              q[q.length - 8 - 1] = 9; // packet id 9
+              all.writeBytes(q);
+            }
+          }
           case SMALL_QOS1_THEN_KEPT, SMALL_QOS1_THEN_KEPT_THEN_SMALL_AGAIN, SMALL_THEN_SMALL_AGAIN -> {
             all.writeBytes(connack);
             byte[] small = MqttReadGateTest.publish("plant/s", 1, 8);
@@ -212,6 +230,11 @@ class MqttConnectNotReadTest {
             out.flush();
           } else if (type == 4) { // PUBACK
             pubacks.add(number + ":" + ((b[0] & 0xff) << 8 | b[1] & 0xff));
+          } else if (type == 5) { // PUBREC: the PUBREL
+            out.write(new byte[] {0x62, 0x02, b[0], b[1]});
+            out.flush();
+          } else if (type == 7) { // PUBCOMP
+            pubcomps.add(number + ":" + ((b[0] & 0xff) << 8 | b[1] & 0xff));
           } else if (type == 3 && order == Order.OUT_IN_FLIGHT) { // PUBLISH from the client
             publishes.add(number + ":" + ((first & 0x08) != 0 ? 1 : 0));
             if (number == 1) {
@@ -654,6 +677,47 @@ class MqttConnectNotReadTest {
     assertThat(broker.pubacks).as("not acknowledged where it was not taken: " + what)
         .noneMatch(p -> p.startsWith("1:") || p.startsWith("2:"));
     assertThat(broker.pubacks).as("acknowledged once taken: " + what).anyMatch(p -> p.endsWith(":8"));
+  }
+
+  /**
+   * QoS 2: the connection is lost (cut) after the acknowledgement's checks, before its PUBCOMP is
+   * queued. The message is handed over once; the broker's PUBREL sent again on the next
+   * connection is answered (Paho itself, it has forgotten the message) and the next CONNECT is
+   * written. A new message the broker then sends with the same packet id is handed over: a PUBCOMP
+   * taken out before a connect is not remembered as a message taken.
+   */
+  @Test
+  void aQos2MessageWhosePubcompWasLostIsHandedOverOnceAndItsIdIsFreeAgain() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.QOS2);
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.betweenAckCheckAndQueue =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            broker.cut();
+            waitFor(this::pahoDisconnected, 5_000);
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.pubcomps.stream().anyMatch(p -> p.startsWith("2:")), 30_000);
+    Thread.sleep(1_000);
+    String what =
+        "taken " + host.emitted.size() + ", levels " + broker.levels + ", strays " + broker.strays
+            + ", pubcomps " + broker.pubcomps + ", log " + host.logLines;
+    assertThat(broker.pubcomps).as("the PUBREL sent again is answered: " + what).contains("2:9");
+    assertThat(host.emitted).as("handed over once: " + what).hasSize(1);
+    broker.cut(); // the broker had the PUBCOMP: it may use id 9 again, for a new message
+    waitFor(() -> host.emitted.size() >= 2, 20_000);
+    Thread.sleep(500);
+    what =
+        "taken " + host.emitted.size() + ", levels " + broker.levels + ", strays " + broker.strays
+            + ", pubcomps " + broker.pubcomps + ", log " + host.logLines;
+    assertThat(host.emitted).as("the new message with that id is handed over: " + what).hasSize(2);
+    assertThat(broker.strays.get()).as("every connect writes its CONNECT: " + what).isZero();
+    assertThat(broker.levels).as("MQTT 3.1.1 at every connect: " + what).containsOnly(4);
   }
 
   /**
