@@ -84,6 +84,30 @@ public final class MqttReadGate {
 
   private final Supplier<ConnectionLease> share;
 
+  /**
+   * What the share supplier gives once the connection's place in the share was given back (the
+   * connection is ending) on a server that counts: nothing is read past the bound then. Null from
+   * the supplier is only for a server that cannot count, decided once when the connection starts.
+   */
+  static final ConnectionLease GIVEN_BACK =
+      new ConnectionLease() {
+        @Override
+        public boolean take(long bytes) {
+          return false;
+        }
+
+        @Override
+        public void give(long bytes) {}
+
+        @Override
+        public void close() {}
+
+        @Override
+        public String toString() {
+          return "given back";
+        }
+      };
+
   /** The held room a packet read and not yet handed to the nodes took. */
   private record Room(ConnectionLease share, long shareBytes, MemoryLease work) {
     Room(ConnectionLease share, long shareBytes) {
@@ -341,7 +365,14 @@ public final class MqttReadGate {
     }
     ConnectionLease place = share == null ? null : share.get();
     if (place == null) {
-      return null;
+      return null; // a server that cannot count: read as before
+    }
+    if (place == GIVEN_BACK) {
+      // a connect of Paho's own still reading after the node let go of the connection
+      return new Refusal(
+          Room0.ENDING,
+          "this connection was ending: its room in this server's connections memory was already"
+              + " given back");
     }
     long bytes = remaining + HELD_EXTRA_BYTES;
     try {
@@ -369,7 +400,9 @@ public final class MqttReadGate {
     /** QoS 1/2: the room is held by this connection's own messages until the flow takes them. */
     NOW_HELD,
     /** QoS 1/2: the connections share has no room, held elsewhere or never enough: not known. */
-    UNKNOWN
+    UNKNOWN,
+    /** QoS 1/2: the connection was ending, its place in the share given back. */
+    ENDING
   }
 
   private record Refusal(Room0 room, String why) {}
@@ -524,12 +557,16 @@ public final class MqttReadGate {
                   + " connections memory can ever hold: give the server more memory (the setting"
                   + " modcron.connections.memory), or "
                   + removeSession;
+          case ENDING ->
+              " With 'Keep messages while away' at QoS 1 or 2 the broker sends it again at the next"
+                  + " connection; with a clean session it is not sent again.";
         };
     String shortWhy =
         switch (room) {
           case NEVER -> " (too large for this server: see the node log)";
           case NOW_QOS0, NOW_HELD -> " (no room on this server now: see the node log)";
           case UNKNOWN -> " (no room on this server: see the node log)";
+          case ENDING -> " (the connection was ending: see the node log)";
         };
     return new NotRead(what + shortWhy, what + ": " + why + closed + advice);
   }

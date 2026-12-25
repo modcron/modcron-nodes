@@ -255,6 +255,24 @@ final class MqttShared {
     return in.payload().length + 2L * in.topic().length() + 16;
   }
 
+  /**
+   * Whether the client is making a connect now (Paho's own second try at MQTT 3.1 included). Read
+   * through reflection (Paho 1.2.5 keeps it in its private ClientComms); true if that is not
+   * possible, so a connect is never taken as ended when it is not known.
+   */
+  static boolean pahoConnecting(MqttAsyncClient client) {
+    try {
+      java.lang.reflect.Field comms = MqttAsyncClient.class.getDeclaredField("comms");
+      comms.setAccessible(true);
+      Object cc = comms.get(client);
+      java.lang.reflect.Method m = cc.getClass().getMethod("isConnecting");
+      m.setAccessible(true);
+      return (Boolean) m.invoke(cc);
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return true;
+    }
+  }
+
   /** Tests: runs after a message was taken and before it is acknowledged to the broker. */
   static volatile Runnable beforeAck = null;
 
@@ -860,6 +878,12 @@ final class MqttShared {
     /** Its places in the server's connections share while connected (client, filters), or null. */
     private volatile List<ConnectionLease> lease;
 
+    /**
+     * Whether this server counts the connections share, decided at the first {@link #takeLease}
+     * and kept: null before it. A lease given back then reads as given back, never as uncounted.
+     */
+    private volatile Boolean shareCounts;
+
     private volatile long downSince = System.nanoTime();
     private volatile String lostWhy;
 
@@ -868,6 +892,12 @@ final class MqttShared {
 
     /** The gate's count of packets not read when the current connect began. */
     private volatile long refusalsBefore;
+
+    /** How long one connect may take, CONNACK and the node's own leftover connect included. */
+    static final long CONNECT_WAIT_MILLIS = 15_000;
+
+    /** How often a connect being made is looked at. */
+    static final long CONNECT_SLICE_MILLIS = 20;
 
     /** The words of the message not read last said to the nodes, until a message gets through. */
     private volatile String notReadSaid;
@@ -1185,11 +1215,20 @@ final class MqttShared {
           }
         }
         lease = taken;
+        if (shareCounts == null) {
+          shareCounts = !taken.isEmpty();
+        }
       } catch (UnsupportedOperationException e) {
         // A server without the connections share (before 0.3): nothing to take.
         closeAll(taken);
+        if (shareCounts == null) {
+          shareCounts = false;
+        }
       } catch (RuntimeException e) {
         closeAll(taken); // all or nothing: a refused filter gives back the client's place too
+        if (shareCounts == null) {
+          shareCounts = true; // it counts: it refused
+        }
         throw e;
       }
     }
@@ -1244,7 +1283,11 @@ final class MqttShared {
             new MqttReadGate(
                 () -> {
                   List<ConnectionLease> l = lease;
-                  return l == null || l.isEmpty() ? null : l.get(0);
+                  if (l != null && !l.isEmpty()) {
+                    return l.get(0);
+                  }
+                  // given back (the connection ending) is not a server that cannot count
+                  return Boolean.TRUE.equals(shareCounts) ? MqttReadGate.GIVEN_BACK : null;
                 },
                 this::readMemory,
                 this::qos0Need,
@@ -1434,7 +1477,76 @@ final class MqttShared {
       if (settings.password() != null && !settings.password().isEmpty()) {
         o.setPassword(settings.password().toCharArray());
       }
-      client.connect(o).waitForCompletion(15_000);
+      long end = System.nanoTime() + CONNECT_WAIT_MILLIS * 1_000_000;
+      IMqttToken token;
+      while (true) {
+        try {
+          token = client.connect(o);
+          break;
+        } catch (MqttException e) {
+          int why = e.getReasonCode();
+          if (why == MqttException.REASON_CODE_CLIENT_CONNECTED) {
+            // a connect this node made before and stopped waiting for got through (Paho's own
+            // second try at MQTT 3.1 after a close for a message not read): connected
+            return;
+          }
+          if (why != MqttException.REASON_CODE_CONNECT_IN_PROGRESS) {
+            throw e;
+          }
+          // that connect is still being made: not a broker that cannot be reached. Let it
+          // resolve (a message not read ends it too), bounded, then connect again.
+          if (!pauseUntil(end)) {
+            throw e;
+          }
+        }
+      }
+      // Not one wait for the whole bound: the read gate may close the connection, for a message
+      // not read, after CONNACK and before Paho completes the connect for us, and then the token
+      // never completes. Paho's token keeps a timeout once thrown, so it is asked only at the end.
+      int idleLooks = 0;
+      // Paho sets a failed connect's exception at once and marks the token complete only later,
+      // on its callback thread (after its own second try at MQTT 3.1): a token with an exception
+      // is done, as its own waitForCompletion takes it. Looking at isComplete() alone, every plain
+      // failure (refused, untrusted certificate, refused sign-in) waited the whole bound.
+      while (!token.isComplete() && token.getException() == null) {
+        // Ended early only once Paho is no longer connecting: closed before CONNACK, it connects
+        // again on its own (at MQTT 3.1) under the same token, and that connect must end with
+        // this one, not read on after the node let go of the connection.
+        // Paho ends a connect and starts its second try from the same thread, a moment apart:
+        // not connecting at two looks in a row
+        if (refusedSinceConnect() && !client.isConnected() && !pahoConnecting(client)) {
+          if (++idleLooks >= 2) {
+            throw new MqttException(MqttException.REASON_CODE_CONNECTION_LOST);
+          }
+        } else {
+          idleLooks = 0;
+        }
+        if (!pauseUntil(end)) {
+          break;
+        }
+      }
+      token.waitForCompletion(1); // the connect's result, or the timeout past the bound
+    }
+
+    /** Sleeps a slice of {@link #CONNECT_SLICE_MILLIS}; false once past end. */
+    private boolean pauseUntil(long end) throws MqttException {
+      long left = (end - System.nanoTime()) / 1_000_000;
+      if (left <= 0) {
+        return false;
+      }
+      try {
+        Thread.sleep(Math.min(CONNECT_SLICE_MILLIS, left));
+      } catch (InterruptedException ie) {
+        Thread.currentThread().interrupt();
+        throw new MqttException(MqttException.REASON_CODE_CLIENT_EXCEPTION, ie);
+      }
+      return true;
+    }
+
+    /** Whether the read gate refused a message since this connect began (no words said). */
+    private boolean refusedSinceConnect() {
+      MqttReadGate g = gate;
+      return g != null && g.refusals() != refusalsBefore;
     }
 
     /** Subscribes to every wanted filter once, at the highest QoS asked for. */
