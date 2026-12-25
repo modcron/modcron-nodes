@@ -279,6 +279,12 @@ final class MqttShared {
   /** Tests: runs after a message was acknowledged and before it leaves the line. */
   static volatile Runnable afterAck = null;
 
+  /**
+   * Tests: runs under the arrivals' lock after the checks that the client is connected and the
+   * message's connection is this one, just before its acknowledgement is queued; null in use.
+   */
+  static volatile Runnable betweenAckCheckAndQueue = null;
+
   /** Tests: runs before each subscribe, and may fail it as the client would. */
   interface SubscribeHook {
     void before(String filter) throws MqttException;
@@ -2299,6 +2305,10 @@ final class MqttShared {
           // 1.2.5 queues the PUBACK anyway, and a queued flow that is not a CONNECT makes the
           // next connect's sender stop at once, so that CONNECT is never written
           return;
+        }
+        Runnable between = betweenAckCheckAndQueue;
+        if (between != null) {
+          between.run();
         }
         try {
           c.messageArrivedComplete(a.id, a.qos); // queues the PUBACK/PUBREC; does not wait
