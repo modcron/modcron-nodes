@@ -222,4 +222,47 @@ class MqttReadGateTest {
     byte[] body = readPacket(gate.watch(new ByteArrayInputStream(publish("plant/h", 1, 3 << 20))));
     assertThat(body.length).isGreaterThan(3 << 20);
   }
+
+  /** The place a connection has once it gave back its room: it holds nothing, and says so. */
+  @Test
+  void thePlaceGivenBackTakesNothing() {
+    assertThat(MqttReadGate.GIVEN_BACK.take(1)).isFalse();
+    assertThat(MqttReadGate.GIVEN_BACK.take(0)).isFalse();
+    MqttReadGate.GIVEN_BACK.give(1);
+    MqttReadGate.GIVEN_BACK.close();
+    assertThat(MqttReadGate.GIVEN_BACK.take(1)).as("still nothing after give and close").isFalse();
+  }
+
+  /**
+   * A read after the connection gave back its room (Paho still reading while the connection ends)
+   * is not read, in the words of a connection that was ending: not the words of a server short of
+   * room, which would send the user to the memory setting.
+   */
+  @Test
+  void aMessageReadAfterTheRoomWasGivenBackIsNotReadInTheWordsOfAnEndingConnection()
+      throws Exception {
+    MqttReadGate gate = new MqttReadGate(() -> MqttReadGate.GIVEN_BACK);
+    Counting raw = new Counting(publish("plant/e", 1, 300_000));
+    assertThatThrownBy(() -> readPacket(gate.watch(raw)))
+        .isInstanceOfSatisfying(
+            MqttReadGate.NotRead.class,
+            e -> {
+              assertThat(e.words)
+                  .startsWith("A message of ")
+                  .contains(
+                      " on plant/e was not read: this connection was ending: its room in this"
+                          + " server's connections memory was already given back. The connection"
+                          + " to the broker was closed before the message's body arrived, and the"
+                          + " message was not acknowledged; the node connects again.")
+                  .endsWith(
+                      " With 'Keep messages while away' at QoS 1 or 2 the broker sends it again"
+                          + " at the next connection; with a clean session it is not sent again.")
+                  .doesNotContain("modcron.connections.memory");
+              assertThat(e.getMessage())
+                  .startsWith("A message of ")
+                  .endsWith(" on plant/e was not read (the connection was ending: see the node log)");
+            });
+    assertThat(raw.consumed()).as("no byte of the body").isEqualTo(4 + 2 + "plant/e".length());
+    assertThat(gate.heldCount()).isZero();
+  }
 }
