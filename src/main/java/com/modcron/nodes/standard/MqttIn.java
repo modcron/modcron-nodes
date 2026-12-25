@@ -219,10 +219,109 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private int overflowSaid; // the count the drop alarm says
 
   /**
-   * Whether the connection alarm (a flapping broker, or one not reached) is up: it wins over the
-   * busy one.
+   * Whether the connection alarm (a flapping broker, or one not reached) is up. A drop is never
+   * hidden behind it: while both stand, the alarm says the drop first, then the connection ({@link
+   * #withLink}).
    */
   private volatile boolean linkAlarmUp;
+
+  /** The connection alarm's text while {@link #linkAlarmUp}. */
+  private volatile String linkAlarm;
+
+  /** Its short form, for an alarm that says a drop first ("not connected to the broker since …"). */
+  private volatile String linkPart;
+
+  /** The drop alarm that stands with {@link #busyUp} (backed up, too many held, lost), or null. */
+  private volatile String busyText;
+
+  /** The alarm of messages that can never be taken, which stands until dismissed, or null. */
+  private volatile String neverText;
+
+  /**
+   * Whether the never alarm goes in front of the connection's: from a never drop until the next
+   * message is taken (real progress, as the not-read alarm ends). The never alarm itself stands
+   * until dismissed.
+   */
+  private volatile boolean neverInFront;
+
+  /** The drop alarm standing now (alone, or in front of the connection's), or null. */
+  private String dropText() {
+    String never = neverText;
+    if (neverDropped > 0 && never != null && (neverInFront || !linkAlarmUp)) {
+      return never;
+    }
+    return busyUp ? busyText : null;
+  }
+
+  /** A drop's alarm and the connection's in one text of at most 200 characters, the drop first. */
+  static String withLink(String drop, String link) {
+    String d =
+        drop.endsWith(" (see the node log)")
+            ? drop.substring(0, drop.length() - " (see the node log)".length())
+            : drop;
+    boolean cutBefore = d.endsWith("\u2026");
+    if (cutBefore) {
+      d = d.substring(0, d.length() - 1); // cut before, maybe mid-word: cut again below, at a word
+    }
+    // the link part and the closing words stay whole; the drop's words are cut, at a word
+    String tail = "; " + link + " (see the node log)";
+    if (cutBefore || d.length() + tail.length() > 200) {
+      int room = Math.min(d.length(), 200 - tail.length() - 1); // one for the ellipsis
+      int cut = d.lastIndexOf(' ', room);
+      d = d.substring(0, cut > 0 ? cut : room).stripTrailing() + "\u2026";
+    }
+    return d + tail;
+  }
+
+  /** The connection alarm's short form, for {@link #withLink}. */
+  static String linkPart(MqttShared.Retry r) {
+    if (r.serverRefused()) {
+      return "this server has no room for the connection";
+    }
+    if (r.notReached() || r.tries() > 0) {
+      return "not connected to the broker"
+          + (r.since() == null
+              ? ""
+              : " since "
+                  + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                      .withZone(java.time.ZoneOffset.UTC)
+                      .format(r.since())
+                  + " UTC");
+    }
+    return "the broker drops the connection again and again";
+  }
+
+  private static void raise(TriggerHost<Config> host, String text) {
+    try {
+      host.alarm(text);
+    } catch (TriggerDisabled ex) {
+      // A stale host refuses alarms; the node was replaced.
+    }
+  }
+
+  /** Raises the drop alarm standing now: with the connection's while that one is up. */
+  private void sayDrop(TriggerHost<Config> host) {
+    String d = dropText();
+    if (d == null) {
+      return;
+    }
+    String link = linkPart;
+    raise(host, linkAlarmUp && link != null ? withLink(d, link) : d);
+  }
+
+  /** A drop alarm ended: the connection's stands alone if it is up, else none. */
+  private void dropEnded(TriggerHost<Config> host) {
+    String link = linkAlarm;
+    if (linkAlarmUp && link != null) {
+      raise(host, link);
+      return;
+    }
+    try {
+      host.clearAlarm();
+    } catch (TriggerDisabled ex) {
+      // A stale host refuses alarms; the node was replaced.
+    }
+  }
 
   /** Whether that alarm is the not-connected one, which a connect ends (a flap's waits). */
   private volatile boolean notConnectedUp;
@@ -284,27 +383,25 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                 + ": it is more than all the inboxes may hold in memory, so it was acknowledged and not sent"
                 + " again. "
                 + (e.getMessage() == null ? "" : e.getMessage().strip()));
-    String text;
     synchronized (busyLock) {
       java.time.Instant now = host.now();
       neverDropped++;
       if (neverSince == null) neverSince = now;
-      if (linkAlarmUp) {
-        return; // the broker connection's alarm wins while the link is down
-      }
+      boolean wasInFront = neverInFront;
+      neverInFront = true; // until the next message is taken
       if (neverAlarmAt != null
           && java.time.Duration.between(neverAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0) {
-        return;
+        if (wasInFront || !linkAlarmUp) {
+          return; // said within the renewal limit
+        }
+        // back in front of the connection's alarm: said now, with the count it last said
+      } else {
+        neverAlarmAt = now;
+        holdAlarm = null;
+        neverText = neverAlarm(neverDropped, host.config().topic(), neverSince);
       }
-      neverAlarmAt = now;
-      holdAlarm = null;
-      text = neverAlarm(neverDropped, host.config().topic(), neverSince);
     }
-    try {
-      host.alarm(text);
-    } catch (TriggerDisabled ex) {
-      // A stale host refuses alarms; the node was replaced.
-    }
+    sayDrop(host); // with the connection's alarm if that one is up: never hidden behind it
   }
 
   /** The alarm for messages that can never be taken and were dropped. */
@@ -377,9 +474,6 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       busyActive = true;
       busyDropped++;
       if (busySince == null) busySince = now;
-      if (linkAlarmUp) {
-        return; // the broker connection's alarm wins while the link is down
-      }
       if (busyUp && java.time.Duration.between(busyAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0) {
         return;
       }
@@ -398,12 +492,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                       .withZone(java.time.ZoneOffset.UTC)
                       .format(busySince)
                   + " UTC";
+      busyText = text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
     }
-    try {
-      host.alarm(text.length() > 200 ? text.substring(0, 199) + "\u2026" : text);
-    } catch (TriggerDisabled ex) {
-      // A stale host refuses alarms; the node was replaced.
-    }
+    sayDrop(host); // with the connection's alarm if that one is up: never hidden behind it
   }
 
   /** A message was taken again: ends the busy alarm (never the connection's). */
@@ -417,11 +508,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       }
     }
     if (endBusy()) {
-      try {
-        host.clearAlarm();
-      } catch (TriggerDisabled ex) {
-        // A stale host refuses alarms; the node was replaced.
-      }
+      dropEnded(host);
     }
   }
 
@@ -431,6 +518,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       boolean was = busyUp;
       busyActive = false;
       busyUp = false;
+      busyText = null;
       busyDropped = 0;
       busySince = null;
       busyAlarmAt = null;
@@ -462,7 +550,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   // a flapping broker's alarm is not this one: it ends once a connection stays
                   notConnectedUp = false;
                   linkAlarmUp = false;
-                  if (!busyUp && holdAlarm == null) {
+                  if (dropText() != null) {
+                    sayDrop(host); // the drop's alarm stands alone again
+                  } else if (holdAlarm == null) {
                     try {
                       host.clearAlarm();
                     } catch (TriggerDisabled ex) {
@@ -484,25 +574,37 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                 if (retry.dropsInARow() > 0 || retry.serverRefused()) {
                   // The broker flaps, or this server has no room for the connection: the
                   // alarm stays up until a connection stays up.
-                  linkAlarmUp = true;
-                  endBusy(); // one alarm: this one takes over
                   holdAlarm = null; // raised again at the next refusal once the link stays up
                   notConnectedUp = false;
-                  host.alarm(MqttShared.retryAlarm(settings.address(), retry));
+                  linkAlarm = MqttShared.retryAlarm(settings.address(), retry);
+                  linkPart = linkPart(retry);
+                  linkAlarmUp = true;
+                  if (dropText() != null) {
+                    sayDrop(host); // a drop standing is said first, never hidden
+                  } else {
+                    host.alarm(linkAlarm);
+                  }
                 } else if (retry.notReached()) {
                   // one alarm while not connected, raised at the first failed try; its text moves
-                  linkAlarmUp = true;
                   notConnectedUp = true;
-                  endBusy();
                   holdAlarm = null;
-                  host.alarm(MqttShared.notConnectedAlarm(retry));
+                  linkAlarm = MqttShared.notConnectedAlarm(retry);
+                  linkPart = linkPart(retry);
+                  linkAlarmUp = true;
+                  if (dropText() != null) {
+                    sayDrop(host); // a drop standing is said first, never hidden
+                  } else {
+                    host.alarm(linkAlarm);
+                  }
                 }
               }
 
               @Override
               public void stayedUp() {
                 linkAlarmUp = false;
-                if (!busyUp && !notReadUp && holdAlarm == null) { // not the connection's
+                if (dropText() != null) {
+                  sayDrop(host); // the drop's alarm stands alone again
+                } else if (!notReadUp && holdAlarm == null) { // not the connection's
                   host.clearAlarm();
                 }
               }
@@ -527,20 +629,15 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                         + " lost when the broker connection dropped: read, not yet taken, and a"
                         + " clean session does not get them again";
                 host.log().warn(text + ". 'Keep messages while away' on the service keeps them.");
-                if (!linkAlarmUp) {
-                  synchronized (busyLock) {
-                    // ends, as the busy one, when a message is taken again
-                    busyActive = true;
-                    busyUp = true;
-                    busyAlarmAt = host.now();
-                    if (busySince == null) busySince = busyAlarmAt;
-                  }
-                  try {
-                    host.alarm(text.length() > 200 ? text.substring(0, 199) + "\u2026" : text);
-                  } catch (TriggerDisabled ex) {
-                    // A stale host refuses alarms; the node was replaced.
-                  }
+                synchronized (busyLock) {
+                  // ends, as the busy one, when a message is taken again
+                  busyActive = true;
+                  busyUp = true;
+                  busyAlarmAt = host.now();
+                  if (busySince == null) busySince = busyAlarmAt;
+                  busyText = text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
                 }
+                sayDrop(host); // with the connection's alarm if that one is up: never hidden
               }
 
               @Override
@@ -643,6 +740,15 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     }
     try (com.modcron.node.MemoryLease held = tree[0]) {
       host.emit("out", m);
+      if (neverInFront) {
+        neverInFront = false; // a message taken: the never drop leaves the connection's alarm
+        if (linkAlarmUp && !busyUp) {
+          String link = linkAlarm;
+          if (link != null) {
+            raise(host, link);
+          }
+        }
+      }
       if (busyActive) {
         recovered(host);
       }
@@ -719,13 +825,13 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       if (busySince == null) busySince = now;
       overflowStandsUntil = now.plus(OVERFLOW_ALARM_STANDS);
       startTimer = overflowTimer == null;
-      if (!linkAlarmUp
-          && !(busyUp
-              && java.time.Duration.between(busyAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0)) {
+      if (!(busyUp
+          && java.time.Duration.between(busyAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0)) {
         busyUp = true;
         busyAlarmAt = now;
         holdAlarm = null; // a drop is said over the waiting alarm
         alarm = overflowAlarm(busyDropped, host.config().topic(), busySince);
+        busyText = alarm;
         overflowSaid = busyDropped;
       }
     }
@@ -746,11 +852,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       }
     }
     if (alarm != null) {
-      try {
-        host.alarm(alarm);
-      } catch (TriggerDisabled ex) {
-        // A stale host refuses alarms; the node was replaced.
-      }
+      sayDrop(host); // with the connection's alarm if that one is up: never hidden behind it
     }
   }
 
@@ -785,10 +887,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
           timer = overflowTimer;
           overflowTimer = null;
         }
-        end = busyUp && !linkAlarmUp;
-      } else if (busyUp && !linkAlarmUp && overflowSaid != busyDropped) {
+        end = busyUp;
+      } else if (busyUp && overflowSaid != busyDropped) {
         // drops within the alarm's renewal limit: the alarm catches up with the count
         alarm = overflowAlarm(busyDropped, host.config().topic(), busySince);
+        busyText = alarm;
         overflowSaid = busyDropped;
         busyAlarmAt = now;
       }
@@ -797,20 +900,16 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       host.log().warn(line);
     }
     if (alarm != null) {
-      try {
-        host.alarm(alarm);
-      } catch (TriggerDisabled ex) {
-        // A stale host refuses alarms; the node was replaced.
-      }
+      sayDrop(host);
     }
     if (timer != null) {
       timer.close();
     }
     if (end && endBusy()) {
-      try {
-        host.clearAlarm();
-      } catch (TriggerDisabled ex) {
-        // A stale host refuses alarms; the node was replaced.
+      if (dropText() != null) {
+        sayDrop(host); // the never alarm still stands
+      } else {
+        dropEnded(host); // the connection's alarm stands alone if it is up
       }
     }
   }
