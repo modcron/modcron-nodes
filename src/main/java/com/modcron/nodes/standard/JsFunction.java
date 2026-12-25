@@ -1113,8 +1113,13 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     return warmUp;
   }
 
-  /** Starts a new warm-up as the plugin's load does (for tests). */
+  /**
+   * Starts a new warm-up as the plugin's load does (for tests). The warm-up it replaces is ended
+   * first. One left running (the class's own, when a test is the first to use the class) would
+   * take the settings the test changes for the new one, and might run for minutes.
+   */
   static void restartWarmUp() {
+    warmUp.end();
     startWarmUp();
   }
 
