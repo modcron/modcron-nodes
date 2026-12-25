@@ -353,6 +353,8 @@ class MqttConnectNotReadTest {
     MqttShared.jitter = savedJitter;
     MqttShared.beforeAck = null;
     MqttShared.betweenAckCheckAndQueue = null;
+    MqttShared.afterAck = null;
+    MqttShared.onArrived = null;
     firstTake = null;
     MqttReadGate.ownRoomWaitMillis = savedOwnRoomWait;
     MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
@@ -1280,6 +1282,330 @@ class MqttConnectNotReadTest {
     Thread.sleep(300);
     assertThat(first.get()).as("dropped first: " + seen()).isTrue();
     assertThat(host.emitted).as("the resend handed over: " + seen()).hasSize(1);
+  }
+
+  /** Whether a PUBACK waits in the one connection's Paho queue of flows now. */
+  private boolean pubackQueued() {
+    try {
+      var flows = MqttShared.pahoPendingFlows(
+          (org.eclipse.paho.client.mqttv3.MqttAsyncClient) field(onlyConnection(), "client"));
+      if (flows == null) {
+        return false;
+      }
+      synchronized (flows) {
+        return flows.stream()
+            .anyMatch(f -> f instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPubAck);
+      }
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  /** Watches the queue of flows for {@code millis} on its own thread; true in the flag if a PUBACK waited. */
+  private void watchForAQueuedPuback(java.util.concurrent.atomic.AtomicBoolean seen, long millis) {
+    Thread.ofVirtual()
+        .start(
+            () -> {
+              long until = System.currentTimeMillis() + millis;
+              while (System.currentTimeMillis() < until) {
+                if (pubackQueued()) {
+                  seen.set(true);
+                }
+                try {
+                  Thread.sleep(2);
+                } catch (InterruptedException e) {
+                  return;
+                }
+              }
+            });
+  }
+
+  /**
+   * The client's acknowledgements fail for {@code millis} (Paho's internal callback taken away, so
+   * the acknowledgement throws), as a client being closed does; then they work again.
+   */
+  private void acknowledgementsFailFor(long millis) {
+    try {
+      Object client = field(onlyConnection(), "client");
+      var commsField = org.eclipse.paho.client.mqttv3.MqttAsyncClient.class.getDeclaredField("comms");
+      commsField.setAccessible(true);
+      Object comms = commsField.get(client);
+      var callback = comms.getClass().getDeclaredField("callback");
+      callback.setAccessible(true);
+      Object kept = callback.get(comms);
+      callback.set(comms, null);
+      Thread.ofVirtual()
+          .start(
+              () -> {
+                try {
+                  Thread.sleep(millis);
+                  callback.set(comms, kept);
+                } catch (Exception e) {
+                  throw new AssertionError(e);
+                }
+              });
+    } catch (Exception e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  /**
+   * As {@link #sentAgainLater}, the message 150 ms after the CONNACK: the node's subscribe on that
+   * connection is done by then (the client's acknowledgements are made to fail only around the
+   * message, not while the connection's own thread uses the client).
+   */
+  private static List<byte[]> sentAgainLaterAfterTheSubscribe(int n) {
+    List<byte[]> p = new java.util.ArrayList<>(List.of(new byte[0], new byte[0], new byte[0]));
+    p.addAll(sentAgainLater(n));
+    return p;
+  }
+
+  /** The packets of a message 8 taken on connect 1 and sent again (dup) at every later connect. */
+  private static List<byte[]> sentAgainLater(int n) {
+    try {
+      return List.of(AtOnceBroker.publish("plant/s", 8, n > 1, 8));
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
+  /**
+   * The client is not connected when a taken message is acknowledged (the connection was lost
+   * just before): nothing is queued in Paho's queue of flows (there it would stop the next
+   * connect's CONNECT), and the message, sent again on the next connection, is acknowledged there
+   * and not handed over again.
+   */
+  @Test
+  void noAcknowledgementIsQueuedWhileTheClientIsNotConnected() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script = MqttConnectNotReadTest::sentAgainLater;
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 1000; // the next connect at least a second after the loss
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    var queued = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.beforeAck =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            broker.cut();
+            waitFor(this::pahoDisconnected, 5_000);
+          }
+        };
+    var after = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.afterAck =
+        () -> {
+          if (after.compareAndSet(false, true) && pubackQueued()) {
+            queued.set(true);
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.pubacks.stream().anyMatch(p -> p.startsWith("2:")), 20_000);
+    Thread.sleep(500);
+    MqttShared.afterAck = null;
+    assertThat(after.get()).as("acknowledged once: " + seen()).isTrue();
+    assertThat(queued.get()).as("no PUBACK queued while not connected: " + seen()).isFalse();
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
+    assertThat(broker.pubacks).as("acknowledged on the next connection: " + seen()).contains("2:8");
+  }
+
+  /**
+   * A message taken on a connection that was lost while it was taken, with the next connection
+   * already up: it is not acknowledged on that connection (it never came there); the broker sends
+   * it again on a later one, where it is acknowledged and not handed over again.
+   */
+  @Test
+  void aMessageOfAConnectionBeforeIsNotAcknowledgedOnTheNextOne() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script = n -> n == 2 ? List.of() : sentAgainLater(n);
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    firstTake =
+        () -> {
+          broker.cut();
+          waitFor(() -> broker.levels.size() >= 2 && !broker.open.isEmpty(), 10_000);
+          try {
+            Thread.sleep(500); // the next connection is up
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> host.emitted.size() >= 1, 15_000)).as(seen()).isTrue();
+    Thread.sleep(500);
+    assertThat(broker.pubacks).as("not acknowledged where it did not come: " + seen()).isEmpty();
+    cutTo(3);
+    waitFor(() -> broker.pubacks.contains("3:8"), 10_000);
+    Thread.sleep(300);
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
+    assertThat(broker.pubacks).as(seen()).containsExactly("3:8");
+  }
+
+  /**
+   * A taken message whose acknowledgement fails (the client throws): remembered, so when the
+   * broker sends it again on the next connection it is acknowledged there and not handed over.
+   */
+  @Test
+  void aTakenMessageWhoseAcknowledgementFailedIsAcknowledgedWhenSentAgain() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script = MqttConnectNotReadTest::sentAgainLaterAfterTheSubscribe;
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.beforeAck =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            acknowledgementsFailFor(30);
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> host.emitted.size() >= 1 && first.get(), 15_000)).as(seen()).isTrue();
+    Thread.sleep(600); // the acknowledgement failed; the client works again
+    assertThat(broker.pubacks).as("the acknowledgement did not go: " + seen()).isEmpty();
+    cutTo(2);
+    waitFor(() -> broker.pubacks.contains("2:8"), 10_000);
+    Thread.sleep(300);
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
+    assertThat(broker.pubacks).as("acknowledged when sent again: " + seen()).contains("2:8");
+  }
+
+  /**
+   * A message sent again, matched as taken, while the client is not connected (the connection
+   * lost as it came): no PUBACK is queued, the id is remembered again, and the next resend is
+   * acknowledged and not handed over.
+   */
+  @Test
+  void aMessageSentAgainAndMatchedWhileNotConnectedIsRememberedNotQueued() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script = MqttConnectNotReadTest::sentAgainLater;
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 1000;
+    loseTheFirstAcknowledgement();
+    var arrivals = new java.util.concurrent.atomic.AtomicInteger();
+    var queued = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.onArrived =
+        m -> {
+          if (arrivals.incrementAndGet() == 2) { // the first resend
+            broker.cut();
+            waitFor(this::pahoDisconnected, 5_000);
+            watchForAQueuedPuback(queued, 800);
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.pubacks.stream().anyMatch(p -> p.endsWith(":8")), 30_000);
+    Thread.sleep(500);
+    MqttShared.onArrived = null;
+    assertThat(arrivals.get()).as("sent again twice: " + seen()).isGreaterThanOrEqualTo(3);
+    assertThat(queued.get()).as("no PUBACK queued while not connected: " + seen()).isFalse();
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
+    assertThat(broker.pubacks).as("acknowledged at the next resend: " + seen()).contains("3:8");
+  }
+
+  /**
+   * A message sent again, matched as taken, but the acknowledgement fails: the id is remembered
+   * again, and the next resend is acknowledged and not handed over.
+   */
+  @Test
+  void aMessageSentAgainWhoseAcknowledgementFailedIsRememberedAgain() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script = MqttConnectNotReadTest::sentAgainLaterAfterTheSubscribe;
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    loseTheFirstAcknowledgement();
+    var arrivals = new java.util.concurrent.atomic.AtomicInteger();
+    MqttShared.onArrived =
+        m -> {
+          if (arrivals.incrementAndGet() == 2) {
+            acknowledgementsFailFor(30);
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> arrivals.get() >= 2, 20_000)).as(seen()).isTrue();
+    Thread.sleep(700);
+    assertThat(broker.pubacks).as("the acknowledgement did not go: " + seen()).isEmpty();
+    cutTo(3);
+    waitFor(() -> broker.pubacks.contains("3:8"), 10_000);
+    Thread.sleep(300);
+    MqttShared.onArrived = null;
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
+    assertThat(broker.pubacks).as("acknowledged at the next resend: " + seen()).contains("3:8");
+  }
+
+  /**
+   * A message sent again, matched as taken, after the close for a message not read has begun on
+   * that connection: no PUBACK goes (it would be queued after Paho ended the connection), and the
+   * next resend is acknowledged and not handed over.
+   */
+  @Test
+  void aMessageSentAgainOnceTheCloseForAMessageNotReadHasBegunIsNotAcknowledgedThere()
+      throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return switch (n) {
+              case 1 -> List.of(AtOnceBroker.publish("plant/s", 8, false, 8));
+              case 2 -> List.of(
+                  AtOnceBroker.publish("plant/s", 8, true, 8),
+                  AtOnceBroker.publish("plant/large", 9, false, 20 * 1024)); // not read
+              default -> List.of(AtOnceBroker.publish("plant/s", 8, true, 8));
+            };
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    share.used.set(63 * 1024); // no room for the large one
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    MqttReadGate.ownRoomWaitMillis = 100;
+    loseTheFirstAcknowledgement();
+    var begun = new java.util.concurrent.CountDownLatch(1);
+    var arrivals = new java.util.concurrent.atomic.AtomicInteger();
+    var queued = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.onArrived =
+        m -> {
+          if (arrivals.incrementAndGet() != 2) {
+            return;
+          }
+          try {
+            var gate = (MqttReadGate) field(onlyConnection(), "gate");
+            Runnable own = gate.beforeNotRead;
+            gate.beforeNotRead =
+                () -> {
+                  if (own != null) {
+                    own.run();
+                  }
+                  begun.countDown();
+                  try {
+                    Thread.sleep(300); // the close waits: the client is still connected
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  }
+                };
+            begun.await(10, java.util.concurrent.TimeUnit.SECONDS); // the resend matched after it
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+          watchForAQueuedPuback(queued, 600);
+        };
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.pubacks.stream().anyMatch(p -> !p.startsWith("1:") && p.endsWith(":8")), 30_000);
+    Thread.sleep(500);
+    MqttShared.onArrived = null;
+    assertThat(begun.getCount()).as("the close began: " + seen()).isZero();
+    assertThat(queued.get()).as("no PUBACK queued once the close began: " + seen()).isFalse();
+    assertThat(broker.pubacks).as("none on the closing connection: " + seen()).doesNotContain("2:8");
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
   }
 
   /**
