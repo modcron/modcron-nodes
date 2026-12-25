@@ -833,7 +833,6 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
   /** What a client is told when a connection is closed because the flow is busy (1013). */
   static final String BUSY_CLOSE_REASON = "the flow is busy: try again shortly";
 
-  /** The close code for "try again later". */
   static final int TRY_AGAIN_LATER = 1013;
 
   /**

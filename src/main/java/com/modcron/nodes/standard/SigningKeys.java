@@ -40,7 +40,6 @@ final class SigningKeys {
   static final String RSA = "rsa";
   static final int RSA_BITS = 3072;
 
-  /** A key pair and what it is. */
   record Pair(String algorithm, PrivateKey privateKey, PublicKey publicKey) {
     @Override
     public String toString() {

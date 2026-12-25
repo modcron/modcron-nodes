@@ -42,7 +42,6 @@ final class Pem {
             0x00
           });
 
-  /** The private key in a PEM text. */
   static PrivateKey privateKey(String pem) {
     String[] block = block(pem);
     byte[] der;
@@ -74,7 +73,6 @@ final class Pem {
         "The private key is not a valid RSA or EC key in PKCS#8 or PKCS#1 form");
   }
 
-  /** The public key in a PEM text. */
   static PublicKey publicKey(String pem) {
     String[] block = block(pem);
     byte[] der;

@@ -186,7 +186,6 @@ public final class ListSmallHeapMain {
     return "refused: nothing came out within 90 s; the node log: " + h.log();
   }
 
-  /** The outputs of a node type, as it declares them. */
   static List<String> outputs(Class<?> type) {
     return List.of(type.getAnnotation(com.modcron.node.NodeType.class).outputs());
   }
