@@ -69,7 +69,26 @@ class MqttConnectNotReadTest {
        * again (the session: its PUBCOMP did not come), at later ones a new PUBLISH on plant/q2 with
        * the same id (the broker had the PUBCOMP). Each PUBREC is answered with a PUBREL.
        */
-      QOS2
+      QOS2,
+      /**
+       * CONNACK and what {@link #script} gives for that connect: the first packet with the CONNACK,
+       * each further one 50 ms after the one before.
+       */
+      SCRIPTED
+    }
+
+    /** For {@link Order#SCRIPTED}: the packets connect number n (from 1) gets, or none. */
+    volatile java.util.function.IntFunction<List<byte[]>> script = n -> List.of();
+
+    /** A QoS 1 PUBLISH of {@code bodyBytes} with packet id {@code id}, the dup flag as given. */
+    static byte[] publish(String topic, int id, boolean dup, int bodyBytes) throws IOException {
+      byte[] p = MqttReadGateTest.publish(topic, 1, bodyBytes);
+      p[p.length - bodyBytes - 2] = (byte) (id >> 8);
+      p[p.length - bodyBytes - 1] = (byte) id;
+      if (dup) {
+        p[0] |= 0x08;
+      }
+      return p;
     }
 
     final ServerSocket server;
@@ -174,6 +193,7 @@ class MqttConnectNotReadTest {
         connectTimes.add(System.nanoTime());
         int number = levels.size();
         byte[] sentAgain = null;
+        List<byte[]> later = new java.util.ArrayList<>();
         byte[] connack = {0x20, 0x02, (byte) (sessionPresentAt.test(number) ? 1 : 0), 0x00};
         byte[] kept = MqttReadGateTest.publish("plant/a", 1, bodyBytes);
         var all = new java.io.ByteArrayOutputStream();
@@ -192,6 +212,16 @@ class MqttConnectNotReadTest {
             all.writeBytes(connack);
           }
           case OUT_IN_FLIGHT -> all.writeBytes(connack);
+          case SCRIPTED -> {
+            all.writeBytes(connack);
+            List<byte[]> packets = script.apply(number);
+            if (!packets.isEmpty()) {
+              all.writeBytes(packets.get(0));
+            }
+            for (int i = 1; i < packets.size(); i++) {
+              later.add(packets.get(i));
+            }
+          }
           case QOS2 -> {
             all.writeBytes(connack);
             if (number == 2) {
@@ -229,6 +259,15 @@ class MqttConnectNotReadTest {
         }
         out.write(all.toByteArray()); // at once, in one write
         out.flush();
+        for (byte[] p : later) {
+          try {
+            Thread.sleep(50);
+          } catch (InterruptedException e) {
+            return;
+          }
+          out.write(p);
+          out.flush();
+        }
         if (sentAgain != null && againTwice) {
           try {
             Thread.sleep(50);
@@ -920,6 +959,329 @@ class MqttConnectNotReadTest {
     assertThat(broker.levels).as("one connect, the one made: " + what).hasSize(1);
   }
 
+  /** Ends the connection open now and waits until connect number n is open, and 300 ms more. */
+  private void cutTo(int n) throws Exception {
+    broker.cut();
+    assertThat(waitFor(() -> broker.levels.size() >= n && !broker.open.isEmpty(), 15_000))
+        .as("connect " + n + ": levels " + broker.levels)
+        .isTrue();
+    Thread.sleep(300);
+  }
+
+  /** The first acknowledgement is lost: the connection is cut after its checks, before it is queued. */
+  private void loseTheFirstAcknowledgement() {
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.betweenAckCheckAndQueue =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            broker.cut();
+            waitFor(this::pahoDisconnected, 5_000);
+          }
+        };
+  }
+
+  private String seen() {
+    return "taken " + host.emitted.size() + ", levels " + broker.levels + ", strays "
+        + broker.strays + ", pubacks " + broker.pubacks + ", used " + share.used + ", log "
+        + host.logLines;
+  }
+
+  MqttNotReadLossTest.CountedShare share;
+
+  /**
+   * An id matched as sent again on one connection, and acknowledged there: the broker had that
+   * PUBACK and uses the id for a new message, whose first send is lost with its connection; sent
+   * again (dup) on a later connection, it is handed over. What matched on a connection does not
+   * carry to the next one.
+   */
+  @Test
+  void anIdMatchedOnOneConnectionAndUsedForANewMessageLaterIsHandedOver() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return switch (n) {
+              case 1 -> List.of(AtOnceBroker.publish("plant/s", 8, false, 8));
+              case 2 -> List.of(AtOnceBroker.publish("plant/s", 8, true, 8)); // matched, acknowledged
+              case 4 -> List.of(AtOnceBroker.publish("plant/n", 8, true, 8)); // the new one, again
+              default -> List.of(); // 3: the new one's first send, lost with the connection
+            };
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    loseTheFirstAcknowledgement();
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> broker.pubacks.contains("2:8"), 15_000)).as(seen()).isTrue();
+    cutTo(3);
+    cutTo(4);
+    waitFor(() -> host.emitted.size() >= 2, 10_000);
+    Thread.sleep(500);
+    assertThat(host.emitted).as("the old one once, the new one once: " + seen()).hasSize(2);
+    assertThat(broker.pubacks).as(seen()).contains("4:8");
+  }
+
+  /**
+   * A new message (no dup flag) with an id left from the connection before is handed over and the
+   * id forgotten: when that new message comes again later (dup), it is handed over, not taken for
+   * the old one.
+   */
+  @Test
+  void aNewMessageWithAnIdLeftFromBeforeIsHandedOverAndTheIdForgotten() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return switch (n) {
+              case 1 -> List.of(AtOnceBroker.publish("plant/s", 8, false, 8));
+              case 2 -> List.of(AtOnceBroker.publish("plant/n", 8, false, 8)); // new, the id again
+              case 4 -> List.of(AtOnceBroker.publish("plant/m", 8, true, 8)); // another, again
+              default -> List.of();
+            };
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    loseTheFirstAcknowledgement();
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> host.emitted.size() >= 2, 15_000)).as(seen()).isTrue();
+    Thread.sleep(300);
+    cutTo(3);
+    cutTo(4);
+    waitFor(() -> host.emitted.size() >= 3, 10_000);
+    Thread.sleep(500);
+    assertThat(host.emitted).as("each of the three once: " + seen()).hasSize(3);
+  }
+
+  /**
+   * A clean session: nothing taken is remembered across connections, so a message with the dup
+   * flag and an id the node is still taking from the connection before is a message of the new
+   * session, handed over (even from a broker that says the session is present).
+   */
+  @Test
+  void withACleanSessionAMessageWithTheDupFlagIsHandedOver() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return List.of(AtOnceBroker.publish("plant/s", 8, n > 1, 8));
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0, false);
+    MqttShared.unitMillis = 200;
+    firstTake =
+        () -> {
+          broker.cut();
+          waitFor(() -> broker.levels.size() >= 2, 10_000);
+          try {
+            Thread.sleep(500); // the message with dup has come
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> host.emitted.size() >= 2, 15_000);
+    Thread.sleep(300);
+    assertThat(host.emitted).as("handed over: " + seen()).hasSizeGreaterThanOrEqualTo(2);
+  }
+
+  /**
+   * A large message (it holds room in the connections share) taken, its acknowledgement lost, and
+   * sent again on the next connection: acknowledged and not handed over, and the room it took
+   * there is given back.
+   */
+  @Test
+  void aLargeMessageSentAgainAfterItWasTakenGivesItsRoomBack() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return List.of(AtOnceBroker.publish("plant/s", 8, n > 1, 20 * 1024));
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(256 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    loseTheFirstAcknowledgement();
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> broker.pubacks.contains("2:8"), 15_000)).as(seen()).isTrue();
+    waitFor(() -> share.used.get() == 0, 3_000);
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
+    assertThat(share.used.get()).as("nothing held once it was acknowledged: " + seen()).isZero();
+  }
+
+  /**
+   * As above, sent again while the node is still taking it from the connection before: the room
+   * the second copy took is given back at once, and none is left once it is taken.
+   */
+  @Test
+  void aLargeMessageSentAgainWhileStillBeingTakenGivesTheSecondCopysRoomBack() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return List.of(AtOnceBroker.publish("plant/s", 8, n > 1, 20 * 1024));
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(256 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    firstTake =
+        () -> {
+          broker.cut();
+          waitFor(() -> broker.levels.size() >= 2, 10_000);
+          try {
+            Thread.sleep(500); // the second copy has come
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> broker.pubacks.contains("2:8"), 15_000)).as(seen()).isTrue();
+    waitFor(() -> share.used.get() == 0, 3_000);
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
+    assertThat(share.used.get()).as("nothing held once it was taken: " + seen()).isZero();
+  }
+
+  /**
+   * Sent again while the node is still taking it from the connection before, then once more on
+   * that connection without the dup flag (a broker resending on a timer): the id is the one
+   * still being taken (MQTT 3.1.1 4.3.2), so it is handed over once and acknowledged once there.
+   */
+  @Test
+  void aMessageSentAgainTwiceWhileStillBeingTakenIsHandedOverOnce() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return n == 1
+                ? List.of(AtOnceBroker.publish("plant/s", 8, false, 8))
+                : List.of(
+                    AtOnceBroker.publish("plant/s", 8, true, 8),
+                    AtOnceBroker.publish("plant/s", 8, false, 8));
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    firstTake =
+        () -> {
+          broker.cut();
+          waitFor(() -> broker.levels.size() >= 2, 10_000);
+          try {
+            Thread.sleep(500); // both copies have come
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> broker.pubacks.contains("2:8"), 15_000)).as(seen()).isTrue();
+    Thread.sleep(1_000);
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
+  }
+
+  /**
+   * Sent again while the node is still being offered it from the connection before, and the flow
+   * refuses it a while: it is still offered (its acknowledgement now belongs to the new
+   * connection), taken once, and acknowledged there.
+   */
+  @Test
+  void aMessageSentAgainWhileRefusedIsStillOfferedAndAcknowledgedOnTheNewConnection()
+      throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return List.of(AtOnceBroker.publish("plant/s", 8, n > 1, 8));
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    firstTake =
+        () -> {
+          broker.cut();
+          waitFor(() -> broker.levels.size() >= 2, 10_000);
+          try {
+            Thread.sleep(500); // sent again: its acknowledgement moves to this connection
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          host.emitRefusal = new com.modcron.node.Overloaded("busy"); // this offer is refused
+        };
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> host.emitRefusal != null, 15_000)).isTrue();
+    Thread.sleep(1_000); // offered again, refused
+    host.emitRefusal = null;
+    waitFor(() -> broker.pubacks.contains("2:8"), 10_000);
+    Thread.sleep(300);
+    assertThat(host.emitted).as("taken once: " + seen()).hasSize(1);
+    assertThat(broker.pubacks).as("acknowledged on the new connection: " + seen()).contains("2:8");
+    assertThat(broker.levels).as("no further connect needed: " + seen()).hasSize(2);
+  }
+
+  /**
+   * A message acknowledged and dropped because the connection could hold no more, whose
+   * acknowledgement could not go (the connection lost): it was not taken, so the broker's resend
+   * on the next connection is handed over, not acknowledged as one taken.
+   */
+  @Test
+  void aMessageDroppedForWantOfRoomWhoseAcknowledgementWasLostIsHandedOverWhenSentAgain()
+      throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n -> {
+          try {
+            return List.of(AtOnceBroker.publish("plant/s", 8, n > 1, 8));
+          } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        };
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    share.used.set(64 * 1024); // no room: the first one is dropped
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.beforeAck =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            broker.cut(); // the drop's acknowledgement cannot go
+            waitFor(this::pahoDisconnected, 5_000);
+            share.used.set(0); // room again
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> host.emitted.size() >= 1, 15_000);
+    Thread.sleep(300);
+    assertThat(first.get()).as("dropped first: " + seen()).isTrue();
+    assertThat(host.emitted).as("the resend handed over: " + seen()).hasSize(1);
+  }
+
   /**
    * MQTT Out's QoS 1 message lost in flight with its connection: Paho sends it again (dup) on the
    * next connection of the session, once (what takes the left acknowledgements out before a
@@ -973,6 +1335,12 @@ class MqttConnectNotReadTest {
   long slowMillis;
 
   private TestHost<MqttIn.Config> hostWith(MqttNotReadLossTest.CountedShare share, long slow) {
+    return hostWith(share, slow, true);
+  }
+
+  /** As above; {@code keep}: the service's 'Keep messages while away' (false: a clean session). */
+  private TestHost<MqttIn.Config> hostWith(
+      MqttNotReadLossTest.CountedShare share, long slow, boolean keep) {
     slowMillis = slow;
     TestHost<MqttIn.Config> h =
         new TestHost<>(new MqttIn.Config("b", "plant/#", 1, "text", 0)) {
@@ -1011,7 +1379,7 @@ class MqttConnectNotReadTest {
             super.clearAlarm();
           }
         };
-    h.services.put("b", new MqttBroker(broker.url(), "at-once", null, null, null, null, true));
+    h.services.put("b", new MqttBroker(broker.url(), "at-once", null, null, null, null, keep));
     return h;
   }
 
