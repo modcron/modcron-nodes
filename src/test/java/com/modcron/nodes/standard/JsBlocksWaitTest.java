@@ -223,4 +223,45 @@ class JsBlocksWaitTest {
         .doesNotContain("give this script now")
         .endsWith(LargeBlocks.WHAT_TO_DO);
   }
+
+  /**
+   * The ask no longer collects of its own: the server's waiting ask reads the heap after a
+   * collection of the server's own when it must. Two blocks given at once, with room and no other
+   * script, make no collection asked for by the program (System.gc()) while the script runs. The
+   * server here is the test's own: no engine, so no waiter and no room given back that could ask
+   * for a collection of their own; the watch asks only past its bound, far off here.
+   */
+  @Test
+  void aBlockGivenWithRoomAsksForNoCollection() throws Exception {
+    List<String> asked = new CopyOnWriteArrayList<>();
+    javax.management.NotificationListener heard =
+        (n, handback) -> {
+          if (com.sun.management.GarbageCollectionNotificationInfo.GARBAGE_COLLECTION_NOTIFICATION
+              .equals(n.getType())) {
+            var info =
+                com.sun.management.GarbageCollectionNotificationInfo.from(
+                    (javax.management.openmbean.CompositeData) n.getUserData());
+            if (info.getGcCause().equals("System.gc()")) {
+              asked.add(info.getGcName() + " " + info.getGcAction());
+            }
+          }
+        };
+    var collectors = java.lang.management.ManagementFactory.getGarbageCollectorMXBeans();
+    for (var c : collectors) {
+      ((javax.management.NotificationEmitter) c).addNotificationListener(heard, null, null);
+    }
+    String said;
+    try {
+      said = run(TWO_BLOCKS, JsTestLimits.GENEROUS_MILLIS, server(wait -> null));
+      // the JVM tells its listeners of a collection on a thread of its own, a little later
+      Thread.sleep(200);
+    } finally {
+      for (var c : collectors) {
+        ((javax.management.NotificationEmitter) c).removeNotificationListener(heard);
+      }
+    }
+    assertThat(said).isEqualTo("result {\"n\":8388608}");
+    assertThat(waits).hasSize(2);
+    assertThat(asked).isEmpty();
+  }
 }
