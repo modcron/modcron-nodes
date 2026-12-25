@@ -423,7 +423,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     return Outputs.to("out", target.write(out, result));
   }
 
-  // ---- stdin
+  // stdin
 
   private static byte[] stdin(Message in, Config c) throws NodeError {
     String from = c.stdinFrom() == null ? "none" : c.stdinFrom();
@@ -445,7 +445,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     }
   }
 
-  // ---- the preview
+  // the preview
 
   private static JsonNode preview(
       NodeHost<Config> host, String folder, String script, List<String> args,
@@ -465,7 +465,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     return o;
   }
 
-  // ---- words
+  // words
 
   private static String notThere(String folder, String script, List<String> names) {
     String choices =
@@ -517,7 +517,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     return s == null || s.isBlank();
   }
 
-  // ---- draft check
+  // draft check
 
   @Override
   public List<Problem> validate(Config c, DraftView draft) {

@@ -429,7 +429,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     }
   }
 
-  // ---------------------------------------------------------------- stream
+  // stream
 
   /**
    * The whole file on the stream output, read by the writer on the stream's own thread once the
@@ -551,7 +551,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
             + " Write leaves no file); read it again once it is no longer being changed.");
   }
 
-  // ---------------------------------------------------------------- pages
+  // pages
 
   /** The size at the page's start, after checking the file is the one the previous page read. */
   private static long pageStart(FileRef f, Paging.Start start, long resumeAt)

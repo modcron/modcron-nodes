@@ -60,7 +60,7 @@ final class Age {
   private static final SecureRandom RANDOM = new SecureRandom();
   private static final Base64.Encoder RAW = Base64.getEncoder().withoutPadding();
 
-  // ------------------------------------------------------------------ failures
+  // failures
 
   /** Why decryption failed; each has its words. */
   enum Kind {
@@ -101,7 +101,7 @@ final class Age {
     return new Failed(Kind.HEADER, "The age header is not valid: " + what + ".");
   }
 
-  // ------------------------------------------------------------------ keys
+  // keys
 
   /** Working memory for scrypt, asked for before it runs and given back after. */
   interface Memory {
@@ -230,7 +230,7 @@ final class Age {
     return r;
   }
 
-  // ------------------------------------------------------------------ primitives
+  // primitives
 
   /** HKDF-SHA256 (RFC 5869), up to 32 bytes. */
   static byte[] hkdf(byte[] ikm, byte[] salt, String info, int length) {
@@ -271,7 +271,7 @@ final class Age {
     }
   }
 
-  // ------------------------------------------------------------------ header
+  // header
 
   /** One recipient stanza: its type, arguments and body. */
   record Stanza(String type, List<String> args, byte[] body) {}
@@ -339,7 +339,7 @@ final class Age {
     return Scrypt.hmac(hkdf(fileKey, null, "header", 32)).doFinal(text);
   }
 
-  // ------------------------------------------------------------------ encrypt
+  // encrypt
 
   /**
    * Starts an encrypted stream on {@code out}: the header is written at once; what is written to
@@ -506,7 +506,7 @@ final class Age {
     }
   }
 
-  // ------------------------------------------------------------------ decrypt
+  // decrypt
 
   /**
    * Reads the header of an age file (binary or armored) from {@code in}, finds the file key with
@@ -755,7 +755,7 @@ final class Age {
     }
   }
 
-  // ------------------------------------------------------------------ armor
+  // armor
 
   /** The ASCII armor: PEM-style, base64 lines of 64 characters, read strictly as age does. */
   static final class Armor {

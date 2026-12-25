@@ -179,7 +179,7 @@ public class Sign implements ProcessNode<Sign.Config> {
                       + " (such as the namespace or the key that did not match).")
           String verdictPath) {}
 
-  // ---------------------------------------------------------------- actions
+  // actions
 
   private volatile NodeHost<Config> host;
 
@@ -299,7 +299,7 @@ public class Sign implements ProcessNode<Sign.Config> {
     throw new IllegalStateException(words);
   }
 
-  // ---------------------------------------------------------------- messages
+  // messages
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {

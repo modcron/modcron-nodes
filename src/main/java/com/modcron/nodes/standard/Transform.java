@@ -452,7 +452,7 @@ public class Transform implements ProcessNode<Transform.Config> {
     }
   }
 
-  // ------------------------------------------------- text, bytes and base64, with their memory
+  // text, bytes and base64, with their memory
 
   /**
    * Text to base64: the text is encoded to UTF-8 a piece at a time ({@link LargeText#write})

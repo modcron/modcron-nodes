@@ -61,8 +61,6 @@ final class Lists {
     return "a value that is not JSON";
   }
 
-  // ------------------------------------------------------------------ fields inside an element
-
   /**
    * A field inside an element, such as {@code customer.id} or {@code tags[0]}; empty: the element.
    */
@@ -123,8 +121,6 @@ final class Lists {
     Documents.checkWritable(name, text.strip(), problems);
   }
 
-  // ------------------------------------------------------------------ order
-
   /** No value: missing or null. */
   static boolean absent(JsonNode v) {
     return v == null || v.isNull() || v.isMissingNode();
@@ -183,8 +179,6 @@ final class Lists {
     }
     return Integer.compare(a.length() - i, b.length() - j);
   }
-
-  // ------------------------------------------------------------------ equal values
 
   /**
    * Whether two values are the same: numbers by value (1 and 1.0), objects whatever the order of
@@ -278,8 +272,6 @@ final class Lists {
       return true;
     }
   }
-
-  // ------------------------------------------------------------------ memory
 
   /** What one entry of a list of references takes (a reference in a growing list). */
   static final long PER_ELEMENT = 8;

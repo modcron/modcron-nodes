@@ -387,7 +387,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     return "none".equals(q) || q.isEmpty() ? -1 : q.charAt(0);
   }
 
-  // ---------------------------------------------------------------- parse
+  // parse
 
   /** Where the CSV comes from: opened afresh for each pass, never copied as a whole. */
   private interface Source {
@@ -763,7 +763,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     return p;
   }
 
-  // ---------------------------------------------------------------- line in, row out
+  // line in, row out
 
   static final String LINE_IN_ROW_OUT = "line-in-row-out";
 
@@ -1007,7 +1007,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     return o;
   }
 
-  // ---------------------------------------------------------------- write
+  // write
 
   private Outputs write(Message in, Config c, NodeHost<Config> host) throws NodeError, IOException {
     JsonNode payload = in.payload();

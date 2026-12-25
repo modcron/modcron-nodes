@@ -301,7 +301,7 @@ public class DateTime implements ProcessNode<DateTime.Config> {
     return result.equals("payload") ? null : result + "Zone";
   }
 
-  // ---------------------------------------------------------------- handler
+  // handler
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -360,7 +360,7 @@ public class DateTime implements ProcessNode<DateTime.Config> {
       return instant.atZone(zone);
     }
 
-    // ---------------------------------------------------------------- reading
+    // reading
 
     /** The moment the value at the path is; the current time if the path is empty. */
     ZonedDateTime read(Message in, String path) throws NodeError {
@@ -448,7 +448,7 @@ public class DateTime implements ProcessNode<DateTime.Config> {
       return later ? z.withLaterOffsetAtOverlap() : z.withEarlierOffsetAtOverlap();
     }
 
-    // ---------------------------------------------------------------- writing
+    // writing
 
     JsonNode moment(ZonedDateTime z) {
       String out = blank(c.output()) ? OUTPUTS.getFirst() : c.output();
@@ -477,7 +477,7 @@ public class DateTime implements ProcessNode<DateTime.Config> {
       }
     }
 
-    // ---------------------------------------------------------------- the operations
+    // the operations
 
     ZonedDateTime add(ZonedDateTime z) throws NodeError {
       long n = amount();
@@ -559,7 +559,7 @@ public class DateTime implements ProcessNode<DateTime.Config> {
     }
   }
 
-  // ---------------------------------------------------------------- shared
+  // shared
 
   private static boolean blank(String s) {
     return s == null || s.isBlank();

@@ -278,7 +278,7 @@ final class ScriptStores {
     return o;
   }
 
-  // ------------------------------------------------------------------ options
+  // options
 
   /** A read the message's working memory has no room for: NotEnoughMemory in the script. */
   static final class NoRoom extends RuntimeException {

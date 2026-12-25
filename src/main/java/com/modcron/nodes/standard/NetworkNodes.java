@@ -151,7 +151,7 @@ final class NetworkNodes {
 
   private NetworkNodes() {}
 
-  // ---------------------------------------------------------------- text
+  // text
 
   static Charset charset(String name) {
     if (name == null || name.isBlank()) return StandardCharsets.UTF_8;
@@ -217,7 +217,7 @@ final class NetworkNodes {
     }
   }
 
-  // ------------------------------------------------------- data to send
+  // data to send
 
   /** What a message sends: the bytes, and whether they began as text. */
   record Outgoing(byte[] bytes, boolean text) {}
@@ -258,7 +258,7 @@ final class NetworkNodes {
     return new Outgoing(encode(value.toString(), encoding), true);
   }
 
-  // ----------------------------------------------------------- the device
+  // the device
 
   /** The host as the config gives it, trimmed. */
   static String hostOf(String host) {
@@ -302,7 +302,7 @@ final class NetworkNodes {
     return hostOf(host) + ":" + port;
   }
 
-  // ------------------------------------------------------------- TCP
+  // TCP
 
   /** The TCP side of a node's settings, as the config gives them (null: the default). */
   record Tcp(
@@ -550,7 +550,7 @@ final class NetworkNodes {
     return Duration.ofNanos(Math.max(1, Math.round(s * 1_000_000_000d)));
   }
 
-  // ------------------------------------------------- the node's connection
+  // the node's connection
 
   /**
    * The one connection of a node: kept between messages, made again after it is lost, closed at
@@ -616,7 +616,7 @@ final class NetworkNodes {
     }
   }
 
-  // --------------------------------------------------------------- preview
+  // preview
 
   /** What a simulated run says it would have sent: first {@link #PREVIEW_BYTES} bytes as text or hex. */
   record Preview(String as, String start, int bytes, boolean cut) {}
@@ -701,7 +701,7 @@ final class NetworkNodes {
         + p.start();
   }
 
-  // ---------------------------------------------------------- small parsers
+  // small parsers
 
   static String unescape(String s) {
     StringBuilder sb = new StringBuilder();

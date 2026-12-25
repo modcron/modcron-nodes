@@ -188,7 +188,7 @@ public class Zip implements ProcessNode<Zip.Config> {
         });
   }
 
-  // ---------------------------------------------------------------- zip
+  // zip
 
   private static Message zip(Message in, Config c, NodeHost<Config> host, MemoryLease lease)
       throws NodeError {
@@ -259,7 +259,7 @@ public class Zip implements ProcessNode<Zip.Config> {
     return out.withAttachment(lease.attachment(name, ZIP_TYPE, packed));
   }
 
-  // ---------------------------------------------------------------- unzip
+  // unzip
 
   private static Message unzip(
       Message in, Config c, NodeHost<Config> host, MemoryLease lease) throws NodeError {
@@ -296,7 +296,7 @@ public class Zip implements ProcessNode<Zip.Config> {
     return out[0].withPayload(payload);
   }
 
-  // ---------------------------------------------------------------- gzip
+  // gzip
 
   private static Message gzip(Message in, Config c, MemoryLease lease) throws NodeError {
     byte[] data;
@@ -375,7 +375,7 @@ public class Zip implements ProcessNode<Zip.Config> {
     return out.withAttachment(lease.attachment(name, FileNodes.contentType(name), data));
   }
 
-  // ---------------------------------------------------------------- shared
+  // shared
 
   /** The most that packing {@code input} bytes in {@code parts} pieces can give (deflate adds a little). */
   static long packedBound(long input, int parts) {

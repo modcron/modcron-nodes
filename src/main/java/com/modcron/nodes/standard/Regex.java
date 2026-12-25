@@ -322,7 +322,7 @@ public class Regex implements ProcessNode<Regex.Config> {
     return c == null || Documents.blank(c.operation()) ? "test" : c.operation().strip();
   }
 
-  // ------------------------------------------------------------------ compiling
+  // compiling
 
   /** The flags of the settings, as Java's. */
   static int flags(Config c) {
@@ -382,7 +382,7 @@ public class Regex implements ProcessNode<Regex.Config> {
     }
   }
 
-  // ------------------------------------------------------------------ the handler
+  // the handler
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -460,7 +460,7 @@ public class Regex implements ProcessNode<Regex.Config> {
     }
   }
 
-  // ------------------------------------------------------------------ the settings
+  // the settings
 
   private static long maxKib(Config c) throws NodeError {
     int kib = c.maxKib() == null ? DEFAULT_MAX_KIB : c.maxKib();
@@ -518,7 +518,7 @@ public class Regex implements ProcessNode<Regex.Config> {
     return text;
   }
 
-  // ------------------------------------------------------------------ the operations
+  // the operations
 
   private static JsonNode extract(
       Pattern p,
@@ -688,7 +688,7 @@ public class Regex implements ProcessNode<Regex.Config> {
     pieces.add(f.stringNode(text.substring(from, to)));
   }
 
-  // ------------------------------------------------------------------ the draft check
+  // the draft check
 
   @Override
   public List<Problem> validate(Config c, DraftView draft) {

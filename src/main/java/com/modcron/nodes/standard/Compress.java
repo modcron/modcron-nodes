@@ -190,7 +190,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
                   + "setting.")
           Integer largestResultMib) {}
 
-  // ---------------------------------------------------------------- messages
+  // messages
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -466,7 +466,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
     return name + ".out";
   }
 
-  // ---------------------------------------------------------------- streams
+  // streams
 
   @Override
   public void onStream(StreamIn in, StreamOuts outs, StreamHost<Config> host) throws Exception {
@@ -538,7 +538,7 @@ public class Compress implements ProcessNode<Compress.Config>, StreamNode<Compre
     }
   }
 
-  // ---------------------------------------------------------------- shared
+  // shared
 
   private static GZIPOutputStream gzip(OutputStream out, int level) throws IOException {
     return new GZIPOutputStream(out, PIECE) {

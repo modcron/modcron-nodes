@@ -73,8 +73,6 @@ final class Signatures {
     }
   }
 
-  // ------------------------------------------------------------------ raw
-
   private static Signature raw(String algorithm) throws GeneralSecurityException {
     if (SigningKeys.RSA.equals(algorithm)) {
       Signature s = Signature.getInstance("RSASSA-PSS");
@@ -126,8 +124,6 @@ final class Signatures {
       throw new NodeError("The key cannot check this signature: " + Why.of(e) + ".");
     }
   }
-
-  // ------------------------------------------------------------------ SSH (sshsig)
 
   /** What the key signs: the sshsig preamble, namespace, hash algorithm and the data's hash. */
   private static byte[] toSign(String namespace, String hash, byte[] digest) {

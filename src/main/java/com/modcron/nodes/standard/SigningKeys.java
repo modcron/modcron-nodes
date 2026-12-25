@@ -156,7 +156,7 @@ final class SigningKeys {
     }
   }
 
-  // ------------------------------------------------------------------ reading
+  // reading
 
   private static final Pattern BLOCK =
       Pattern.compile("-----BEGIN ([A-Z0-9 ]+)-----\\s*([A-Za-z0-9+/=\\s]*?)\\s*-----END \\1-----", Pattern.DOTALL);

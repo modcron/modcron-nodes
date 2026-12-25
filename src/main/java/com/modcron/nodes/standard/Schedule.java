@@ -843,7 +843,7 @@ public class Schedule implements TriggerNode<Schedule.Config>, Triggerable<Sched
     return true;
   }
 
-  // ---------------------------------------------------------------- mode sun
+  // mode sun
 
   /**
    * The sun events are worked out here, as instants; the engine's scheduler only waits for them. It

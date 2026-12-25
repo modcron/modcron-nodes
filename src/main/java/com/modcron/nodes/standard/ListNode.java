@@ -367,7 +367,7 @@ public class ListNode implements ProcessNode<ListNode.Config> {
     }
   }
 
-  // ------------------------------------------------------------------ sort
+  // sort
 
   static Plan sort(Config c, ArrayNode list) throws NodeError {
     ElementField first = Lists.field("Field", c.field());
@@ -409,7 +409,7 @@ public class ListNode implements ProcessNode<ListNode.Config> {
     throw new NodeError(label + " is '" + value + "': use ascending or descending.");
   }
 
-  // ------------------------------------------------------------------ limit
+  // limit
 
   static Plan limit(Config c, ArrayNode list) throws NodeError {
     int count = c.count() == null ? 10 : c.count();
@@ -433,7 +433,7 @@ public class ListNode implements ProcessNode<ListNode.Config> {
         });
   }
 
-  // ------------------------------------------------------------------ remove duplicates
+  // remove duplicates
 
   static Plan removeDuplicates(Config c, ArrayNode list) throws NodeError {
     boolean chosen;
@@ -474,7 +474,7 @@ public class ListNode implements ProcessNode<ListNode.Config> {
         });
   }
 
-  // ------------------------------------------------------------------ aggregate
+  // aggregate
 
   static Plan aggregate(Config c, ArrayNode list) throws NodeError {
     List<ElementField> fields = new ArrayList<>();
@@ -512,7 +512,7 @@ public class ListNode implements ProcessNode<ListNode.Config> {
         });
   }
 
-  // ------------------------------------------------------------------ summarize
+  // summarize
 
   /** One figure to work out, ready. */
   record Figure(ElementField field, String operation, String name) {}
@@ -678,7 +678,7 @@ public class ListNode implements ProcessNode<ListNode.Config> {
     }
   }
 
-  // ------------------------------------------------------------------ the draft check
+  // the draft check
 
   @Override
   public List<Problem> validate(Config c, DraftView draft) {

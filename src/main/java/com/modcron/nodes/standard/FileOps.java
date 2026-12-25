@@ -190,7 +190,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
     };
   }
 
-  // ---------------------------------------------------------------- delete
+  // delete
 
   private Outputs delete(Message in, NodeHost<Config> host, FileRef f) throws NodeError {
     if (f.path().isEmpty()) throw new NodeError("The area " + f.area() + " itself is not deleted.");
@@ -219,7 +219,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
     return Outputs.to("out", withKey(in, "file", result, host));
   }
 
-  // ---------------------------------------------------------------- move and copy
+  // move and copy
 
   private Outputs transfer(Message in, NodeHost<Config> host, Config c, FileRef src, boolean move)
       throws NodeError {
@@ -396,7 +396,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
               + " in, and Make folders is off.");
   }
 
-  // ---------------------------------------------------------------- list
+  // list
 
   private Outputs list(Message in, NodeHost<Config> host, Config c, FileRef folder)
       throws NodeError {

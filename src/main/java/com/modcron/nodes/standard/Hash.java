@@ -285,7 +285,7 @@ public class Hash implements ProcessNode<Hash.Config> {
     }
   }
 
-  // ---- hash and HMAC
+  // hash and HMAC
 
   private static JsonNode digest(Message in, Config c, String property) throws NodeError {
     Signatures.Data input = input(in, c, property);
@@ -416,7 +416,7 @@ public class Hash implements ProcessNode<Hash.Config> {
     }
   }
 
-  // ---- JSON Web Token
+  // JSON Web Token
 
   private static JsonNode jwtSign(
       Message in, Config c, String property, SecretKey key, NodeHost<Config> host)
@@ -473,7 +473,7 @@ public class Hash implements ProcessNode<Hash.Config> {
     return blank(c.jwtAlgorithm()) ? "HS256" : c.jwtAlgorithm();
   }
 
-  // ---- helpers
+  // helpers
 
   private static JsonNode text(String s) {
     return JsonNodeFactory.instance.stringNode(s);

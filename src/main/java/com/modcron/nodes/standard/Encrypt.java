@@ -251,7 +251,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
                   + "better choice for flows.")
           Integer largestWorkFactor) {}
 
-  // ---------------------------------------------------------------- actions
+  // actions
 
   private volatile NodeHost<Config> host;
 
@@ -371,7 +371,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     throw new IllegalStateException(words);
   }
 
-  // ---------------------------------------------------------------- messages
+  // messages
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -606,7 +606,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     return name + ".out";
   }
 
-  // ---------------------------------------------------------------- keys
+  // keys
 
   /** Who to encrypt to: the key pair's public key, the Recipients, or the passphrase. */
   static List<Age.Recipient> recipients(Message in, Config c, NodeHost<?> host) throws NodeError {
@@ -694,7 +694,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     return bytes -> WorkWait.reserve(host.memory(), bytes, hint);
   }
 
-  // ---------------------------------------------------------------- streams
+  // streams
 
   @Override
   public void onStream(StreamIn in, StreamOuts outs, StreamHost<Config> host) throws Exception {
@@ -721,7 +721,7 @@ public class Encrypt implements ProcessNode<Encrypt.Config>, StreamNode<Encrypt.
     }
   }
 
-  // ---------------------------------------------------------------- shared
+  // shared
 
   /** A failure's words with what failed: "... cut short (the attachment a.age)." */
   static String about(Age.Failed e, String what) {

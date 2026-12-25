@@ -185,7 +185,7 @@ public class Template implements ProcessNode<Template.Config> {
     }
   }
 
-  // ------------------------------------------------------------------ the size, before building
+  // the size, before building
 
   /**
    * The size of the rendered text in bytes of UTF-8, found without building it: the text around
@@ -291,7 +291,7 @@ public class Template implements ProcessNode<Template.Config> {
             + " rather than all of it.");
   }
 
-  // ------------------------------------------------------------------ JSON
+  // JSON
 
   private static final ObjectReader READER =
       Json.MAPPER.readerFor(JsonNode.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -359,7 +359,7 @@ public class Template implements ProcessNode<Template.Config> {
         + (to < end ? "…" : "");
   }
 
-  // ------------------------------------------------------------------ the draft check
+  // the draft check
 
   @Override
   public List<Problem> validate(Config c, DraftView draft) {
