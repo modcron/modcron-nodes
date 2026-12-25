@@ -252,6 +252,90 @@ public final class JsGrowingSmallHeapMain {
     }
   }
 
+  /**
+   * {@code after-big <workers> <rounds>}: the heap is first grown to three quarters of its largest size by a big
+   * set of 64 KB parts, which is then let go of (a big message that has passed); then one JS Function
+   * with that many workers is given that many fair scripts at once, {@code rounds} times. It prints
+   * {@code fair: <result or words>} for each and how many the memory watch ended.
+   */
+  static void afterBig(int workers, int rounds) throws Exception {
+    afterBig(workers, rounds, Integer.getInteger("js.small-heap.hold-mb", 0));
+  }
+
+  /**
+   * As above; with {@code holdMb} above 0 (-Djs.small-heap.hold-mb), one more worker of the same node
+   * (one engine, one work share: the harness holds one node) first runs a script that keeps that many MB in blocks of 1000 KB (each asked for, so the server counts them
+   * under the script's lease) for 30 seconds while the fair scripts run: memory held beside them,
+   * counted, by a script that did not grow while they ran. It prints {@code holder: <result or words>}.
+   */
+  static void afterBig(int workers, int rounds, int holdMb) throws Exception {
+    var heap = ManagementFactory.getMemoryMXBean();
+    List<byte[]> big = new ArrayList<>();
+    while (heap.getHeapMemoryUsage().getUsed() < Runtime.getRuntime().maxMemory() * 0.75) big.add(new byte[64 * 1024]);
+    System.gc();
+    System.out.println("big: " + (big.size() >> 4) + " MB, heap committed " + (heap.getHeapMemoryUsage().getCommitted() >> 20) + " MB");
+    big.clear();
+    System.gc();
+    List<String> fair = List.of(FAIR, SCRIPTS.get("fair-numbers"), SCRIPTS.get("fair-typed"), SCRIPTS.get("fair-buffer"));
+    try (NodeHarness h =
+        server(NodeHarness.of(JsFunction.class)
+                .config(config(Map.of("code", HOLD + "if (message.payload.k === 0) {" + FAIR.replace("return message;", "return message; }")
+                    + " if (message.payload.k === 1) {" + fair.get(1).replace("return message;", "return message; }")
+                    + " if (message.payload.k === 2) {" + fair.get(2).replace("return message;", "return message; }")
+                    + fair.get(3), "timeoutMillis", LIMIT_MILLIS)))
+                .workers(holdMb > 0 ? workers + 1 : workers))
+            .start()) {
+      NodeHarness holder = h;
+      String holderSaid = null;
+      if (holdMb > 0) {
+        holder.send(holder.message("{}").withPayload(Json.MAPPER.createObjectNode().put("hold", holdMb).put("ms", 30_000)));
+        Thread.sleep(3000);
+        System.gc();
+        System.out.println("holding: " + holdMb + " MB under a lease, heap " + (heap.getHeapMemoryUsage().getUsed() >> 20) + " MB");
+      }
+      for (int r = 0; r < rounds; r++) {
+        for (int i = 0; i < workers; i++) {
+          h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode().put("k", (r * workers + i) % 4)));
+        }
+        for (int i = 0; i < workers; i++) {
+          Message m = null;
+          Message err = null;
+          for (long end = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+              m == null && err == null && System.nanoTime() < end; ) {
+            m = h.poll("out", Duration.ofMillis(20));
+            if (m != null && m.payload().has("held")) {
+              holderSaid = "holder: result " + m.payload().path("held").asInt(); // early, while the fair ones ran
+              m = null;
+            }
+            if (m == null) err = h.poll("error", Duration.ofMillis(20));
+          }
+          System.out.println("fair: " + (m != null ? "result" : err != null ? "words " + err.error().what() : "nothing"));
+        }
+      }
+      if (holdMb > 0 && holderSaid != null) {
+        System.out.println(holderSaid);
+      } else if (holdMb > 0) {
+        Message m = null;
+        Message err = null;
+        for (long end = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+            m == null && err == null && System.nanoTime() < end; ) {
+          m = holder.poll("out", Duration.ofMillis(20));
+          if (m == null) err = holder.poll("error", Duration.ofMillis(20));
+        }
+        System.out.println("holder: " + (m != null ? "result " + m.payload().path("held").asInt() : err != null ? "words " + err.error().what() : "nothing"));
+      }
+      System.out.println("ended by the memory watch: " + JsFunction.memoryEnded());
+      System.out.println("figures: " + JsFunction.memoryFigures());
+    }
+  }
+
+  /** The holder's script (see {@link #afterBig(int, int, int)}): blocks kept, then a wait. */
+  static final String HOLD =
+      "if (message.payload.hold) { const a = []; for (let i = 0; i < message.payload.hold; i++) {"
+          + " const b = new Uint8Array(1000 * 1024); b[0] = 1; a.push(b); }"
+          + " const t = Date.now(); while (Date.now() - t < message.payload.ms) {}"
+          + " message.payload = {held: a.length}; return message; } ";
+
   /** What {@code held <percent>} keeps alive for the whole run: other work holding the heap. */
   static final List<byte[]> HELD = new ArrayList<>();
 
@@ -287,6 +371,10 @@ public final class JsGrowingSmallHeapMain {
     }
     if (args[0].equals("after")) {
       after(args[1], Integer.parseInt(args[2]));
+      return;
+    }
+    if (args[0].equals("after-big")) {
+      afterBig(Integer.parseInt(args[1]), Integer.parseInt(args[2]));
       return;
     }
     if (args[0].equals("again")) {
