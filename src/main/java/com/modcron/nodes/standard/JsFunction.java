@@ -134,18 +134,20 @@ import tools.jackson.databind.node.ObjectNode;
         of the server's memory or more since they started are stopped, whatever their time \
         limit, and their messages go to the error output in words; the node takes the next \
         message as usual. A script that keeps growing ends in words, not in a stopped server, \
-        except in the three cases below. A script that runs while something else fills the \
+        except in the four cases below. A script that runs while something else fills the \
         memory is not stopped. One that runs beside a script that keeps growing can be stopped \
         with it. A stopped script normally lets go of its memory within a few milliseconds. Until \
         it has, the scripts that were already running are not stopped on its account; after 200 \
-        milliseconds they are judged again. Three cases are not caught. One is one very large \
+        milliseconds they are judged again. Four cases are not caught. One is one very large \
         text made in one step (`'x'.repeat(n)`, `join` of a long list, a long text doubled): \
         the server can run out of memory and exit. The second \
         is a script that keeps growing while other work already holds 60% or more of the \
         memory: the server can run out of memory before the script has taken a fifth of it, and \
         then exits. The third is several scripts that keep growing at the same time on a small \
         server, at a raised time limit: now and then the server runs out of memory before they \
-        are stopped, and then exits.
+        are stopped, and then exits. The fourth is texts and ordinary objects, which are not \
+        asked for before they are made: a script that makes a great many of them very quickly \
+        can stop the server before the node can step in.
         - Big arrays and buffers: when an array grows by a step to a new copy of about 0.5 MB or \
         more (the new copy and the old one are held at once while it is copied), or a script makes \
         a typed array or ArrayBuffer of about 0.5 MB or more (`transfer` to a larger length \

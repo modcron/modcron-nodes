@@ -568,12 +568,15 @@ class JsFunctionTest {
         .contains("the scripts running then that took a fifth of the server's memory or more since they"
             + " started are stopped, whatever their time limit")
         .contains("A script that runs while something else fills the memory is not stopped.")
-        .contains("A script that keeps growing ends in words, not in a stopped server, except in the three"
+        .contains("A script that keeps growing ends in words, not in a stopped server, except in the four"
             + " cases below.")
+        .contains("The fourth is texts and ordinary objects, which are not asked for before they are made:"
+            + " a script that makes a great many of them very quickly can stop the server before the node"
+            + " can step in.")
         .contains("A stopped script normally lets go of its memory within a few milliseconds. Until it"
             + " has, the scripts that were already running are not stopped on its account; after 200"
             + " milliseconds they are judged again.")
-        .contains("Three cases are not caught. One is one very large text made in one step")
+        .contains("Four cases are not caught. One is one very large text made in one step")
         .doesNotContain("which the server is not asked about")
         .contains("The block stays held until the script returns, whether the script keeps it or not.")
         .contains("script may hold at most `Big arrays and buffers (MB)` (8 MB unless set) in such blocks at once, per worker")
