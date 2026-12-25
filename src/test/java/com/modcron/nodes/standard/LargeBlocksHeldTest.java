@@ -68,6 +68,54 @@ class LargeBlocksHeldTest {
     LargeBlocks.MEMORY.remove();
   }
 
+  /**
+   * Every block G1 makes humongous is asked for: from half a region less the header when that is
+   * below 1 MB (regions of 1 MB: a heap below 4 GB), else from 1 MB, and from 1 MB without G1.
+   */
+  @Test
+  void blocksAreAskedForFromHalfARegionUnderG1AndFrom1MibOtherwise() {
+    long mib = 1L << 20;
+    assertThat(LargeBlocks.askedFrom(0)).isEqualTo(mib);
+    assertThat(LargeBlocks.askedFrom(mib)).isEqualTo(mib / 2 - G1Footprint.HEADER);
+    assertThat(LargeBlocks.askedFrom(2 * mib)).isEqualTo(mib - G1Footprint.HEADER);
+    assertThat(LargeBlocks.askedFrom(4 * mib)).isEqualTo(mib);
+    assertThat(LargeBlocks.askedFrom(32 * mib)).isEqualTo(mib);
+    assertThat(LargeBlocks.ASKED_FROM).isEqualTo(LargeBlocks.askedFrom(G1Footprint.REGION));
+  }
+
+  /** A buffer of {@link LargeBlocks#ASKED_FROM} bytes is asked for and counted; one byte less is not. */
+  @Test
+  void aBufferOfTheAskedSizeIsAskedForAndOneByteLessIsNot() {
+    LargeBlocks.MEMORY.set(memory);
+    assertThat(LargeBlocks.askBuffer(LargeBlocks.ASKED_FROM - 1)).isNull();
+    assertThat(leases).isZero();
+    LargeBlocks.done(LargeBlocks.askBuffer(LargeBlocks.ASKED_FROM));
+    assertThat(open).isEqualTo(G1Footprint.of(LargeBlocks.ASKED_FROM));
+    assertThat(LargeBlocks.held()).isEqualTo(LargeBlocks.ASKED_FROM);
+  }
+
+  /** At the node's limit the blocks of half a region count as the larger ones do: past it, refused in words. */
+  @Test
+  void blocksOfTheAskedSizeCountAgainstTheNodesLimit() {
+    LargeBlocks.MEMORY.set(memory);
+    LargeBlocks.LIMIT.set(8L << 20);
+    try {
+      int block = LargeBlocks.ASKED_FROM;
+      int fit = (int) ((8L << 20) / block);
+      for (int i = 0; i < fit; i++) {
+        Object asked = LargeBlocks.askBuffer(block);
+        assertThat(asked).isNotNull().isNotInstanceOf(String.class);
+        LargeBlocks.done(asked);
+      }
+      assertThat(LargeBlocks.askBuffer(block))
+          .asString()
+          .startsWith("The script cannot make a typed array or ArrayBuffer of ")
+          .contains("This node's limit for big arrays and buffers is 8.0 MB");
+    } finally {
+      LargeBlocks.LIMIT.remove();
+    }
+  }
+
   @Test
   void aMadeBlockIsHeldUntilTheHandlerReturns() {
     LargeBlocks.MEMORY.set(memory);

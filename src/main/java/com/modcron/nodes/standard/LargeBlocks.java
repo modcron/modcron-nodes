@@ -25,8 +25,32 @@ import com.modcron.node.Overloaded;
 public final class LargeBlocks {
   private LargeBlocks() {}
 
-  /** Blocks below this many bytes are not asked for. */
-  public static final int ASKED_FROM = 1 << 20;
+  /**
+   * Blocks below this many bytes are not asked for: 1 MB, or less under G1, where a block of half
+   * a region or more (its header included) is humongous. A humongous block goes straight into regions
+   * of its own, outside the young generation, so no young collection comes while a script makes many
+   * of them, and the memory watch, which reads the heap after the latest collection, does not see the
+   * heap fill: each one is asked for and counted against the node's limit. Smaller blocks are
+   * made in the young generation, whose collections the watch sees. The region is read from this
+   * JVM ({@link G1Footprint#REGION}); other collectors keep 1 MB.
+   */
+  public static final int ASKED_FROM = askedFrom(G1Footprint.REGION);
+
+  /**
+   * The size from which blocks are asked for: {@link #ASKED_FROM}. A test seam: tests of the memory
+   * watch set it to 1 MB before any script runs, to show what the watch alone does with blocks of
+   * under 1 MB that G1 makes humongous; production never changes it.
+   */
+  static int askedFrom = ASKED_FROM;
+
+  /** {@link #ASKED_FROM} with G1 regions of {@code region} bytes (0: not G1). */
+  static int askedFrom(long region) {
+    int mib = 1 << 20;
+    if (region <= 0) {
+      return mib;
+    }
+    return (int) Math.max(1, Math.min(mib, G1Footprint.humongousFrom(region)));
+  }
 
   /** The working memory of the script running on this thread; null outside a script's run. */
   static final ThreadLocal<NodeMemory> MEMORY = new ThreadLocal<>();
@@ -38,7 +62,7 @@ public final class LargeBlocks {
    */
   public static Object askGrowth(int itemBytes, int capacity, long newCapacity) {
     long newBytes = newCapacity * itemBytes;
-    if (newBytes < ASKED_FROM) {
+    if (newBytes < askedFrom) {
       return null;
     }
     long need = newBytes + (long) capacity * itemBytes;
@@ -54,7 +78,7 @@ public final class LargeBlocks {
 
   /** The bytes of an ArrayBuffer: a lease to give back once they are made, null, or the words of a refusal. */
   public static Object askBuffer(int length) {
-    if (length < ASKED_FROM) {
+    if (length < askedFrom) {
       return null;
     }
     return ask(length, 0, "The script cannot make a typed array or ArrayBuffer of " + Sizes.words(length) + " at once");

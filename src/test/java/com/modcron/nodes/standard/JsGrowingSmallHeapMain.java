@@ -18,7 +18,7 @@ import java.util.Map;
  * {@code words: <what>} or {@code result: <what>} with the seconds it took, then for each node
  * {@code next: <n> of 5 results} for small messages sent afterwards, one at a time.
  *
- * <p>{@code <script> <nodes> [workers]}: {@code script} is {@code array} (objects pushed onto an
+ * <p>{@code <script> <nodes> [workers [messages]]}: {@code script} is {@code array} (objects pushed onto an
  * array in a loop), {@code numbers} (numbers pushed onto an array), {@code graph} (objects holding
  * objects and arrays), {@code string} (a text doubled in a loop), {@code typed} (one Float64Array
  * of 120 MB), {@code buffer} (one ArrayBuffer of 100 MB), {@code typed-doubling} (a Float64Array
@@ -81,7 +81,11 @@ public final class JsGrowingSmallHeapMain {
    * {@code two-kept-buffers} (two of them: one node holds them, two nodes at once do not) and {@code
    * kept-100} (six Uint8Arrays of 100 MB kept: more than a heap of 512 MB, each alone within it), {@code
    * kept-30} (twenty Uint8Arrays of 30 MB kept: each within the node's working memory at 512 MB, all of
-   * them more than the heap).
+   * them more than the heap), {@code small-blocks} (seven Uint8Arrays just over 1 MB, then 240 of
+   * 0.9 MB, all kept, then a throw: under G1 at 512 MB each of the 0.9 MB ones is humongous, a
+   * whole region outside the young generation; two at once fill the heap), {@code small-blocks-return}
+   * (the same, returning the message instead of throwing) and {@code small-strings}
+   * (the same with 240 texts of 0.9 MB in place of the 0.9 MB arrays: texts are not asked for).
    */
   static final Map<String, String> MORE_SCRIPTS =
       Map.of(
@@ -94,6 +98,18 @@ public final class JsGrowingSmallHeapMain {
           "kept-30",
           "const a = []; for (let i = 0; i < 20; i++) { a.push(new Uint8Array(30 * 1048576)); a[i][0] = 1; }"
               + " const t0 = Date.now(); while (Date.now() - t0 < 300) {} message.payload = {n: a.length}; return message;",
+          "small-blocks",
+          "const a = []; for (let i = 0; i < 7; i++) { a.push(new Uint8Array(1048576 + 4096)); a[i][0] = 1; }"
+              + " const s = []; for (let i = 0; i < 240; i++) { const b = new Uint8Array(900 * 1024); b[0] = i; s.push(b); }"
+              + " throw new Error('fails holding ' + a.length + ' blocks and ' + s.length + ' small ones');",
+          "small-blocks-return",
+          "const a = []; for (let i = 0; i < 7; i++) { a.push(new Uint8Array(1048576 + 4096)); a[i][0] = 1; }"
+              + " const s = []; for (let i = 0; i < 240; i++) { const b = new Uint8Array(900 * 1024); b[0] = i; s.push(b); }"
+              + " message.payload = {n: a.length + s.length}; return message;",
+          "small-strings",
+          "const a = []; for (let i = 0; i < 7; i++) { a.push(new Uint8Array(1048576 + 4096)); a[i][0] = 1; }"
+              + " const s = []; for (let i = 0; i < 240; i++) s.push('x'.repeat(900 * 1024 + i));"
+              + " throw new Error('fails holding ' + a.length + ' blocks and ' + s.length + ' texts');",
           "two-kept-buffers",
           "const a = []; for (let i = 0; i < 2; i++) { a.push(new Uint8Array(30 * 1048576)); a[i][0] = 1; }"
               + " const t0 = Date.now(); while (Date.now() - t0 < 3000) {} message.payload = {n: a.length}; return message;");
@@ -253,6 +269,8 @@ public final class JsGrowingSmallHeapMain {
     if (code == null) throw new IllegalArgumentException(args[0]);
     int nodes = Integer.parseInt(args[1]);
     int workers = args.length > 2 ? Integer.parseInt(args[2]) : 1;
+    // messages per node, sent at once (default: one per worker)
+    int messages = args.length > 3 ? Integer.parseInt(args[3]) : workers;
     Map<String, Object> config = config(Map.of("code", SMALL + code, "timeoutMillis", LIMIT_MILLIS));
     List<NodeHarness> hs = new ArrayList<>();
     try {
@@ -261,11 +279,11 @@ public final class JsGrowingSmallHeapMain {
       }
       long t0 = System.nanoTime();
       for (NodeHarness h : hs) {
-        for (int i = 0; i < workers; i++) {
+        for (int i = 0; i < messages; i++) {
           h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode().put("grow", true)));
         }
       }
-      int want = nodes * workers;
+      int want = nodes * messages;
       List<String> said = new ArrayList<>();
       for (long end = System.nanoTime() + Duration.ofSeconds(150).toNanos();
           said.size() < want && System.nanoTime() < end; ) {

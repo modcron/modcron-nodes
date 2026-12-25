@@ -27,10 +27,18 @@ final class G1Footprint {
 
   /** What a block of {@code bytes} takes with G1 regions of {@code region} bytes (0: not G1). */
   static long of(long bytes, long region) {
-    if (region <= 0 || bytes < region / 2) {
+    if (region <= 0 || bytes < humongousFrom(region)) {
       return bytes;
     }
     return (bytes + HEADER + region - 1) / region * region;
+  }
+
+  /**
+   * The bytes from which a block is humongous with G1 regions of {@code region} bytes: half a region,
+   * its header included (G1 judges the whole object).
+   */
+  static long humongousFrom(long region) {
+    return region / 2 - HEADER;
   }
 
   /** Whether this JVM runs G1. */

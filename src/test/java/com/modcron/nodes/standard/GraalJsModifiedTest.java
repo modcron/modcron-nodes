@@ -83,15 +83,22 @@ class GraalJsModifiedTest {
         .startsWith("The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 16 MB at once,");
   }
 
+  /**
+   * Blocks below {@link LargeBlocks#ASKED_FROM} (1 MB, or half a G1 region when that is less) are
+   * not asked for: an array whose growth steps stay below it and a Float64Array just below it are
+   * made on a tiny working memory.
+   */
   @Test
-  void blocksBelowAMegabyteAreNotAskedFor() {
+  void blocksBelowTheAskedSizeAreNotAskedFor() {
+    int numbers = LargeBlocks.ASKED_FROM / 8 - 1;
+    int pushed = LargeBlocks.ASKED_FROM / 32;
     var m =
         result(
-            "const a = []; for (let i = 0; i < 100000; i++) a.push(i * 0.5);"
-                + " const f = new Float64Array(100000); f[1] = 2;"
+            "const a = []; for (let i = 0; i < " + pushed + "; i++) a.push(i * 0.5);"
+                + " const f = new Float64Array(" + numbers + "); f[1] = 2;"
                 + " message.payload = {n: a.length, f: f.length}; return message;");
-    assertThat(m.path("n").asInt()).isEqualTo(100000);
-    assertThat(m.path("f").asInt()).isEqualTo(100000);
+    assertThat(m.path("n").asInt()).isEqualTo(pushed);
+    assertThat(m.path("f").asInt()).isEqualTo(numbers);
   }
 
   @Test

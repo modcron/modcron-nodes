@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The node's limit for big arrays and buffers ({@code bigArraysMb}, default 8 MB): what one
- * message's script holds at once in blocks of 1 MB or more, until it returns. Past it the script
+ * message's script holds at once in big blocks (from half a G1 region or 1 MB, {@link LargeBlocks#ASKED_FROM}), until it returns. Past it the script
  * fails in words that name the setting, however much room the server has; under it, the server's
  * room decides as before. Each message's script starts from nothing held.
  */

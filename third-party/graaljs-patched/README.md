@@ -10,8 +10,8 @@ replace the originals in the plugin's jar. Everything else of GraalJS is used as
 
 | File | What changes |
 |---|---|
-| `com/oracle/truffle/js/runtime/array/dyn/AbstractWritableArray.java` | Before an array's backing block grows by a step of 1 MB or more, the step is asked of the script's working memory: the new block and the old one, both held while the copy runs. |
-| `com/oracle/truffle/js/runtime/builtins/JSArrayBuffer.java` | Before the bytes of an ArrayBuffer of 1 MB or more are made, they are asked of the script's working memory. Typed arrays make theirs this way too. |
+| `com/oracle/truffle/js/runtime/array/dyn/AbstractWritableArray.java` | Before an array's backing block grows by a step to a new block of `LargeBlocks.ASKED_FROM` bytes or more (half a G1 region less its header when that is under 1 MB, else 1 MB), the step is asked of the script's working memory: the new block and the old one, both held while the copy runs. |
+| `com/oracle/truffle/js/runtime/builtins/JSArrayBuffer.java` | Before the bytes of an ArrayBuffer of `LargeBlocks.ASKED_FROM` bytes or more are made, they are asked of the script's working memory. Typed arrays make theirs this way too. |
 
 ## Why
 
@@ -25,7 +25,9 @@ With these two classes, such a block is first asked of the node's working memory
 (`com.modcron.nodes.standard.LargeBlocks`). That is the share the server can give the node at that
 moment, so there is no fixed figure. When the share cannot give the block, even after one
 collection, the script ends with a `RangeError` in words, and the server goes on. Blocks under
-1 MB are not asked for.
+`LargeBlocks.ASKED_FROM` (half a G1 region less its header when that is under 1 MB, else 1 MB) are not asked
+for: from half a region a block is humongous under G1, outside the young generation, and the memory watch
+would not see many of them fill the heap.
 
 ## The diff
 

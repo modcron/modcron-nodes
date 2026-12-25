@@ -148,9 +148,10 @@ import tools.jackson.databind.node.ObjectNode;
         then exits. The fourth is several scripts that keep growing at the same time on a small \
         server, at a raised time limit: now and then the server runs out of memory before they \
         are stopped, and then exits.
-        - Big arrays and buffers: when an array grows by a step that needs 1 MB or more (the \
-        new copy and the old one are held at once while it is copied), or a script makes a typed \
-        array or ArrayBuffer of 1 MB or more, the node's working memory is asked first. The block \
+        - Big arrays and buffers: when an array grows by a step to a new copy of about 0.5 MB or \
+        more (the new copy and the old one are held at once while it is copied), or a script makes \
+        a typed array or ArrayBuffer of about 0.5 MB or more, the node's working memory is asked \
+        first (the size is 1 MB on a server started with 4 GB or more of memory). The block \
         stays held until the script returns, whether the script keeps it or not. A \
         script may hold at most `Big arrays and buffers (MB)` (8 MB unless set) in such blocks \
         at once, per worker; past it the script ends in words that name the setting. When the \

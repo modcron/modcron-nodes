@@ -21,6 +21,14 @@ class G1FootprintTest {
     assertThat(G1Footprint.of(MB / 2, MB)).isEqualTo(MB);
   }
 
+  /** G1 judges the whole object, its header included: a block is humongous from half a region less the header. */
+  @Test
+  void aBlockIsHumongousFromHalfARegionWithItsHeader() {
+    assertThat(G1Footprint.humongousFrom(MB)).isEqualTo(MB / 2 - G1Footprint.HEADER);
+    assertThat(G1Footprint.of(MB / 2 - G1Footprint.HEADER, MB)).isEqualTo(MB);
+    assertThat(G1Footprint.of(MB / 2 - G1Footprint.HEADER - 1, MB)).isEqualTo(MB / 2 - G1Footprint.HEADER - 1);
+  }
+
   @Test
   void aSmallerBlockAndAnyBlockWithoutG1TakeTheirBytes() {
     assertThat(G1Footprint.of(MB / 2 - 1024, MB)).isEqualTo(MB / 2 - 1024);
