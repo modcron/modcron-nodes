@@ -2860,9 +2860,12 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       try {
         back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
       } catch (PolyglotException e) {
-        // a stop or reset ended the wait for room of a big block: the server's to handle
+        // a stop or reset ended the wait for room of a big block: the server's to handle. Not when
+        // the memory watch or the time limit ended the script during that wait: closing the realm
+        // interrupts the waiting thread, and the server's wait then says it was cancelled, which it
+        // was not; the script gets the watch's or the time limit's words below
         com.modcron.node.WaitCancelled cancelled = LargeBlocks.CANCELLED.get();
-        if (cancelled != null) {
+        if (cancelled != null && !r.outOfRoom() && r.call.get() != Realm.ENDED) {
           throw cancelled;
         }
         throw e;

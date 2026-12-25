@@ -264,4 +264,51 @@ class JsBlocksWaitTest {
     assertThat(waits).hasSize(2);
     assertThat(asked).isEmpty();
   }
+
+  /**
+   * A waiting ask as the server's: it waits until its thread is interrupted, and then says the wait
+   * was cancelled (the server's wait cannot tell an interrupt from its own cancel).
+   */
+  static Overloaded waitsUntilInterrupted(Duration wait) {
+    try {
+      Thread.sleep(Duration.ofSeconds(60));
+    } catch (InterruptedException e) {
+      throw new WaitCancelled("The engine ended the wait: the node is being reset or stopped");
+    }
+    return null;
+  }
+
+  /**
+   * The time limit ends the script while its block waits for room: closing the realm interrupts the
+   * wait, and the server's wait says it was cancelled. The script gets the time limit's words, not
+   * the server's cancel (which the server would take for a cancel of its own that it never made).
+   */
+  @Test
+  void theTimeLimitEndingAWaitingAskGivesTheTimeLimitsWords() {
+    String said =
+        run(
+            "const a = new Uint8Array(4 * 1048576); return message;",
+            2000,
+            server(JsBlocksWaitTest::waitsUntilInterrupted));
+    // (a limit long enough for the realm to start under load, so it ends in the wait)
+    assertThat(said).isEqualTo("words The script ran longer than the time limit of 2000 ms");
+  }
+
+  /** The same when the memory watch ends the script during the wait: the watch's words. */
+  @Test
+  void theMemoryWatchEndingAWaitingAskGivesTheWatchsWords() {
+    Runnable restore = JsFunctionMemoryWatchTest.heapPastTheBound();
+    String said;
+    try {
+      said =
+          run(
+              "const a = new Uint8Array(4 * 1048576); return message;",
+              JsTestLimits.GENEROUS_MILLIS,
+              server(JsBlocksWaitTest::waitsUntilInterrupted));
+    } finally {
+      restore.run();
+    }
+    // with a bound of nothing the heap had no room for it from the start: the watch's words for that
+    assertThat(said).isEqualTo("words " + JsFunction.memoryWords(0));
+  }
 }
