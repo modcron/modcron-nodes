@@ -40,8 +40,6 @@ class YamlTest {
     }
   }
 
-  // ---------------------------------------------------------------- parse
-
   @Test
   void mapsListsAndScalarsOfYaml12() {
     String yaml =
@@ -211,8 +209,6 @@ class YamlTest {
           .isEqualTo("{\"raw\":\"a: 1\",\"keep\":true,\"doc\":{\"a\":1}}");
     }
   }
-
-  // ---------------------------------------------------------------- build
 
   @Test
   void writesBlockStyleWithTheIndent() {

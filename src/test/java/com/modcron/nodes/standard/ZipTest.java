@@ -50,7 +50,7 @@ class ZipTest {
     return out;
   }
 
-  // ------------------------------------------------------------- zip
+  // zip
 
   @Test
   void zipsAllTheAttachmentsIntoOneCalledArchiveZipByDefault() throws Exception {
@@ -157,7 +157,7 @@ class ZipTest {
     }
   }
 
-  // ------------------------------------------------------------- unzip
+  // unzip
 
   @Test
   void unzipMakesOneAttachmentPerEntryAndListsThemInThePayload() {
@@ -300,7 +300,7 @@ class ZipTest {
     }
   }
 
-  // ------------------------------------------------------------- gzip and gunzip
+  // gzip and gunzip
 
   @Test
   void gzipTakesTheOnlyAttachmentAndGunzipGivesItBack() {
@@ -372,7 +372,7 @@ class ZipTest {
     }
   }
 
-  // ------------------------------------------------------------- the settings
+  // the settings
 
   @Test
   void theSettingsAreCheckedBeforeDeploy() {

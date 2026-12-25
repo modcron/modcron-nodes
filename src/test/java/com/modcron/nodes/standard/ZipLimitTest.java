@@ -43,8 +43,6 @@ class ZipLimitTest {
     }
   }
 
-  // ------------------------------------------------------------- entries
-
   static byte[] emptyEntries(int n) {
     Map<String, byte[]> m = new LinkedHashMap<>();
     for (int i = 0; i < n; i++) m.put("e" + i, new byte[0]);
@@ -64,8 +62,6 @@ class ZipLimitTest {
     assertThat(m.payload().get("entries")).isEmpty();
   }
 
-  // ------------------------------------------------------------- one entry
-
   @Test
   void limitTestOneEntryOneByteOver64MiBIsRefused() {
     byte[] zip = ZipArchives.zip("big.bin", ZipArchives.plain(64 * Sizes.MIB + 1));
@@ -75,8 +71,6 @@ class ZipLimitTest {
             "Entry 'big.bin' unpacks to more than 64 MB, which is the limit for one entry;"
                 + " nothing was unpacked. (attachment in.zip)");
   }
-
-  // ------------------------------------------------------------- everything unpacked
 
   @Test
   void limitTestTwoEntriesPast32MiBTogetherNameTheSettingThatRaisesIt() {
@@ -134,8 +128,6 @@ class ZipLimitTest {
     assertThat(refused(config("operation", "unzip", "maxUnpackedMib", 1, "entriesMatching", "*.txt"), ZipArchives.zip(m)))
         .contains("more than 1.0 MB (reached at entry 'skipped.bin')");
   }
-
-  // ------------------------------------------------------------- ratio
 
   /** The smallest run of zeros that packs to under a hundredth of its size. */
   static int firstPastTheRatio() {
@@ -201,8 +193,6 @@ class ZipLimitTest {
                   + " size; nothing was unpacked. (attachment a.gz)");
     }
   }
-
-  // ------------------------------------------------------------- names and encryption
 
   @Test
   void anEntryNameThatLeavesItsFolderIsRefusedWhateverTheWayOfWritingIt() {

@@ -44,8 +44,6 @@ class XmlTest {
     }
   }
 
-  // ---------------------------------------------------------------- parse
-
   @Test
   void elementsAttributesAndRepeatsBecomeKeys() {
     JsonNode v =
@@ -178,8 +176,6 @@ class XmlTest {
     }
   }
 
-  // ---------------------------------------------------------------- errors, in words
-
   @Test
   void notWellFormedNamesTheLineAndColumn() {
     String what = errorFor("<a>\n  <b>1</c>\n</a>");
@@ -197,8 +193,6 @@ class XmlTest {
       assertThat(error(h, h.message("{\"a\":1}"))).isEqualTo("There is no XML text at payload.x.");
     }
   }
-
-  // ---------------------------------------------------------------- build
 
   static String built(String json, Object... kv) {
     try (var h = node(kv)) {
