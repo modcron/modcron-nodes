@@ -142,6 +142,166 @@ class MqttDropWithLinkAlarmTest {
     throw new NoSuchFieldException(name);
   }
 
+  /**
+   * The tries to connect stop for the test (the next wait is an hour): what the alarm says next comes
+   * only from what the test does.
+   */
+  private void quiet() throws Exception {
+    MqttShared.unitMillis = 3_600_000;
+    long tries = tries();
+    MqttNodesTest.awaitTrue("a try that waits an hour after it", () -> tries() > tries);
+    long[] seen = {-1, -1};
+    long[] since = {System.nanoTime()};
+    MqttNodesTest.awaitTrue(
+        "the alarms settled",
+        () -> {
+          long a = h.alarms.size();
+          long t = tries();
+          if (a != seen[0] || t != seen[1]) {
+            seen[0] = a;
+            seen[1] = t;
+            since[0] = System.nanoTime();
+            return false;
+          }
+          return System.nanoTime() - since[0] > 500_000_000L;
+        });
+  }
+
+  private long tries() {
+    return h.logLines.stream().filter(l -> l.startsWith("warn: No connection to ")).count();
+  }
+
+  private MqttShared.Events events() throws Exception {
+    return (MqttShared.Events) field(field(node, "link"), "events");
+  }
+
+  private String linkAlarm() throws Exception {
+    return (String) field(node, "linkAlarm");
+  }
+
+  private void neverDrop() {
+    h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
+    assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.DROPPED);
+    h.emitRefusal = null;
+  }
+
+  private void taken(int qos) {
+    h.emitRefusal = null;
+    assertThat(node.receive(h, null, message(qos))).isEqualTo(MqttShared.Delivery.TAKEN);
+  }
+
+  static final String NEVER = "1 message on plant/# can never be taken and was dropped since 12:34 UTC";
+  static final String BUSY = "the flow is backed up: 1 message on plant/# dropped since 12:34 UTC";
+  static final String OVERFLOW = "1 message on plant/# dropped since 12:34 UTC: more waited for the flow";
+
+  /** The drop alarm ends while the connection's stands: the connection's is said alone again. */
+  @Test
+  void aDropAlarmThatEndsLeavesTheConnectionsAlarmStanding() throws Exception {
+    quiet();
+    h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
+    node.receive(h, null, message(0));
+    assertDropFirstThenNotConnected(BUSY);
+    taken(0);
+    assertThat(h.alarm).as("the connection's alarm alone").isEqualTo(linkAlarm());
+  }
+
+  /**
+   * A never drop again within the alarm's renewal limit, after a message taken moved the first one
+   * off the front: it is said in front of the connection's alarm again.
+   */
+  @Test
+  void aNeverDropWithinTheRenewalLimitIsSaidInFrontAgain() throws Exception {
+    quiet();
+    neverDrop();
+    assertDropFirstThenNotConnected(NEVER);
+    taken(1);
+    assertThat(h.alarm).as("off the front").isEqualTo(linkAlarm());
+    neverDrop(); // same clock: within the renewal limit
+    assertDropFirstThenNotConnected(NEVER);
+  }
+
+  /**
+   * A message taken moves the never drop off the front, but a busy drop still stands: the
+   * connection's alarm is not said alone over it.
+   */
+  @Test
+  void aMessageTakenWhileABusyDropStandsKeepsADropInFront() throws Exception {
+    quiet();
+    neverDrop();
+    h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
+    node.receive(h, null, message(0));
+    h.emitRefusal = null;
+    taken(1);
+    assertThat(h.alarm)
+        .as("a drop still in front of the connection's alarm")
+        .doesNotStartWith("Not connected")
+        .contains(NOT_CONNECTED)
+        .hasSizeLessThanOrEqualTo(200);
+  }
+
+  /** A connection made while a drop alarm stands: the drop is said alone, not cleared. */
+  @Test
+  void aConnectionMadeWhileADropStandsLeavesTheDropAlone() throws Exception {
+    quiet();
+    node.overflowed(h, "plant/a");
+    assertDropFirstThenNotConnected(OVERFLOW);
+    events().connected(true);
+    assertThat(h.alarm)
+        .as("the drop alone")
+        .isEqualTo(MqttIn.overflowAlarm(1, "plant/#", h.now()));
+  }
+
+  /** A broker that keeps dropping the connection does not hide a drop: the drop is said first. */
+  @Test
+  void aBrokerThatKeepsDroppingTheConnectionDoesNotHideADrop() throws Exception {
+    quiet();
+    node.overflowed(h, "plant/a");
+    events().retrying(new MqttShared.Retry(2, 1000, "dropped", 0, null));
+    assertThat(h.alarm)
+        .startsWith(OVERFLOW)
+        .contains("; the broker drops the connection again and again (see the node log)")
+        .hasSizeLessThanOrEqualTo(200);
+    events().retrying(new MqttShared.Retry(0, 1000, "refused", 1, h.now(), true));
+    assertThat(h.alarm)
+        .startsWith(OVERFLOW)
+        .contains("; this server has no room for the connection (see the node log)")
+        .hasSizeLessThanOrEqualTo(200);
+  }
+
+  /** The overflow alarm ends while a never alarm stands: the never alarm stays. */
+  @Test
+  void theOverflowAlarmThatEndsLeavesTheNeverAlarmStanding() throws Exception {
+    quiet();
+    neverDrop();
+    node.overflowed(h, "plant/a");
+    h.advance(MqttIn.OVERFLOW_ALARM_STANDS.plusMinutes(1));
+    node.overflowTick(h);
+    assertDropFirstThenNotConnected(NEVER);
+  }
+
+  /** The overflow alarm ends while the connection's stands: the connection's stands alone. */
+  @Test
+  void theOverflowAlarmThatEndsLeavesTheConnectionsAlarmAlone() throws Exception {
+    quiet();
+    node.overflowed(h, "plant/a");
+    assertDropFirstThenNotConnected(OVERFLOW);
+    h.advance(MqttIn.OVERFLOW_ALARM_STANDS.plusMinutes(1));
+    node.overflowTick(h);
+    assertThat(h.alarm).as("the connection's alarm alone").isEqualTo(linkAlarm());
+  }
+
+  /** Overflow drops within the renewal limit: the alarm catches up with the count, link or not. */
+  @Test
+  void theOverflowAlarmCatchesUpWithItsCountWhileTheConnectionsAlarmStands() throws Exception {
+    quiet();
+    node.overflowed(h, "plant/a");
+    node.overflowed(h, "plant/a"); // same clock: within the renewal limit, not said yet
+    assertDropFirstThenNotConnected(OVERFLOW);
+    h.advance(java.time.Duration.ofMinutes(1));
+    node.overflowTick(h);
+    assertDropFirstThenNotConnected("2 messages on plant/# dropped since 12:34 UTC");
+  }
+
   @Test
   void aQos0MessageTheBackedUpFlowRefusedShowsWithTheNotConnectedAlarm() throws Exception {
     h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
