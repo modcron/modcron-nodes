@@ -285,6 +285,71 @@ final class MqttShared {
    */
   static volatile Runnable betweenAckCheckAndQueue = null;
 
+  /**
+   * Paho's queue of flows to send (acknowledgements, CONNECT, PINGREQ...): Paho 1.2.5's private
+   * {@code MqttAsyncClient.comms -> ClientComms.clientState -> ClientState.pendingFlows}, a
+   * Vector. Null if this Paho does not have it so (a Paho other than 1.2.5): its readers then do
+   * without it. Readers: {@link #awaitAcksSent}, {@link #dropLeftAcks}; {@code
+   * MqttPahoShapeTest} pins that it is found on the bundled Paho (it goes red on a Paho change).
+   */
+  static java.util.Vector<?> pahoPendingFlows(MqttAsyncClient client) {
+    try {
+      var comms = MqttAsyncClient.class.getDeclaredField("comms");
+      comms.setAccessible(true);
+      Object c = comms.get(client);
+      var state = c.getClass().getDeclaredField("clientState");
+      state.setAccessible(true);
+      Object st = state.get(c);
+      var pending = st.getClass().getDeclaredField("pendingFlows");
+      pending.setAccessible(true);
+      return pending.get(st) instanceof java.util.Vector<?> v ? v : null;
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  private static final java.util.concurrent.atomic.AtomicBoolean PAHO_FLOWS_SAID =
+      new java.util.concurrent.atomic.AtomicBoolean();
+
+  /**
+   * Before a connect: takes out of Paho's queue of flows the acknowledgements of messages this
+   * node took that are left from the connection before (an acknowledgement queued as that
+   * connection was lost, after Paho cleared the queue). In Paho 1.2.5 a flow there that is not a
+   * CONNECT makes the new connection's sender stop at once, so the CONNECT would never be written.
+   * Only acknowledgements of received messages go: PUBACK (QoS 1, its packet id returned: the
+   * broker sends that message again), PUBREC and PUBCOMP (QoS 2: the broker sends the PUBLISH or
+   * the PUBREL again, and Paho answers it itself); everything else (an outbound PUBLISH or PUBREL
+   * Paho sends again) stays. Paho's own disconnect clears that queue, so this only keeps what
+   * Paho itself means. If the queue cannot be read (another Paho), says so once in the server log
+   * and takes nothing out. Returns the QoS 1 packet ids taken out.
+   */
+  static List<Integer> dropLeftAcks(MqttAsyncClient client) {
+    java.util.Vector<?> flows = pahoPendingFlows(client);
+    List<Integer> ids = new java.util.ArrayList<>();
+    if (flows == null) {
+      if (PAHO_FLOWS_SAID.compareAndSet(false, true)) {
+        LOG.log(
+            System.Logger.Level.WARNING,
+            "MQTT In cannot read the MQTT client's queue of waiting acknowledgements (a Paho other"
+                + " than 1.2.5?): an acknowledgement left from a lost connection is not taken out before the next"
+                + " connect.");
+      }
+      return ids;
+    }
+    synchronized (flows) {
+      flows.removeIf(
+          f -> {
+            if (f instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPubAck p) {
+              ids.add(p.getMessageId());
+              return true;
+            }
+            return f instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPubRec
+                || f instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPubComp;
+          });
+    }
+    return ids;
+  }
+
   /** Tests: runs before each subscribe, and may fail it as the client would. */
   interface SubscribeHook {
     void before(String filter) throws MqttException;
@@ -306,18 +371,8 @@ final class MqttShared {
    * not possible.
    */
   static void awaitAcksSent(MqttAsyncClient client) {
-    java.util.Vector<?> flows;
-    try {
-      var comms = MqttAsyncClient.class.getDeclaredField("comms");
-      comms.setAccessible(true);
-      Object c = comms.get(client);
-      var state = c.getClass().getDeclaredField("clientState");
-      state.setAccessible(true);
-      Object st = state.get(c);
-      var pending = st.getClass().getDeclaredField("pendingFlows");
-      pending.setAccessible(true);
-      flows = (java.util.Vector<?>) pending.get(st);
-    } catch (ReflectiveOperationException | RuntimeException e) {
+    java.util.Vector<?> flows = pahoPendingFlows(client);
+    if (flows == null) {
       return;
     }
     long end = System.nanoTime() + ACKS_SENT_WAIT_MILLIS * 1_000_000;
@@ -844,6 +899,19 @@ final class MqttShared {
      */
     boolean acknowledged;
 
+    /**
+     * The later connection (generation) whose broker sent it again (dup) while it was still being
+     * handed over: it is acknowledged on that one, once taken; -1: none. Set under the arrivals'
+     * lock.
+     */
+    volatile long ackOn = -1;
+
+    /** The connection it is acknowledged on, and handed over for. */
+    long ackGeneration() {
+      long on = ackOn;
+      return on >= 0 ? on : generation;
+    }
+
     /** The bytes it holds, and the lease they were taken from (null: none). */
     long bytes;
     ConnectionLease charged;
@@ -1299,7 +1367,15 @@ final class MqttShared {
                 this::qos0Need,
                 MqttShared::qos0Wait);
         MqttAsyncClient made = client;
-        gate.beforeNotRead = () -> awaitAcksSent(made);
+        gate.beforeNotRead =
+            () -> {
+              // from here no acknowledgement is queued for this connection (it would be queued
+              // as Paho closes it); those queued before are written first
+              synchronized (arrivals) {
+                ending = generation;
+              }
+              awaitAcksSent(made);
+            };
         gate.ownHeld = this::ownHeldBytes;
         gate.waitsForOwnRoom = this::waitsForOwnRoom;
         MqttReadGate.register(client, gate);
@@ -1341,6 +1417,7 @@ final class MqttShared {
           MqttReadGate g0 = gate;
           refusalsBefore = g0 == null ? 0 : g0.refusals();
           connectOnce();
+          forgetUnlessSessionPresent();
           untrusted = null;
           long upSince = System.nanoTime();
           synchronized (stateLock) {
@@ -1485,9 +1562,18 @@ final class MqttShared {
       }
       long end = System.nanoTime() + CONNECT_WAIT_MILLIS * 1_000_000;
       IMqttToken token;
+      // an acknowledgement left from the connection before would stop this connect's sender
+      List<Integer> left = dropLeftAcks(client);
+      if (!left.isEmpty() && settings.keepWhileAway()) {
+        synchronized (arrivals) {
+          takenNotAcked.addAll(left); // the broker sends them again: acknowledged then
+        }
+      }
+      connectToken = null;
       while (true) {
         try {
           token = client.connect(o);
+          connectToken = token;
           break;
         } catch (MqttException e) {
           int why = e.getReasonCode();
@@ -1892,10 +1978,36 @@ final class MqttShared {
           giveBack(pre);
           return; // not acknowledged: the broker has it (sent again with a kept session)
         }
+        // the same message sent again on a later connection of the session (MQTT 3.1.1 4.3.2:
+        // its id is not used again before its acknowledgement; a QoS 2 one comes again with the
+        // PUBREL, from Paho's own store, so only its id says it)
+        boolean again =
+            settings.keepWhileAway()
+                && (a.qos == 2 || message.isDuplicate())
+                && sessionPresent();
+        if (again && takenNotAcked.remove(a.id)) {
+          // taken already: acknowledged now, not handed over again
+          giveBack(pre);
+          ackAgain(a);
+          return;
+        }
+        if (a.qos == 1 && !message.isDuplicate()) {
+          takenNotAcked.remove(a.id); // a new message with that id: the broker had the PUBACK
+        }
         for (Arrival h : arrivals) {
-          if (h.id == a.id && h.generation == a.generation) {
+          if (h.id != a.id) {
+            continue;
+          }
+          if (h.generation == a.generation || h.ackOn == a.generation) {
             // the broker sent it again while we hold it unacknowledged (some brokers resend on a
             // timer, Moquette among them): the held one is acknowledged when taken
+            giveBack(pre);
+            return;
+          }
+          if (again) {
+            // still being handed over from the connection before: acknowledged on this one once
+            // taken (not if it ends not taken: then the broker sends it again)
+            h.ackOn = a.generation;
             giveBack(pre);
             return;
           }
@@ -1909,7 +2021,7 @@ final class MqttShared {
       if (full) {
         // acknowledged out of the line's order (brokers match acknowledgements by packet id) and
         // dropped, said on each node it was for
-        acknowledge(a);
+        acknowledge(a, false);
         for (Target t : targets) {
           safely(() -> t.link().events.overflow(topic));
         }
@@ -2055,7 +2167,7 @@ final class MqttShared {
           // a message got through: the next one not read is a new episode (one the server can
           // never take, read and refused at every connection, is not)
           notReadSaid = null;
-          acknowledge(a); // while still held: a resend of it meanwhile is recognised, not queued
+          acknowledge(a, true); // while still held: a resend of it meanwhile is recognised, not queued
           Runnable hook = afterAck;
           if (hook != null) {
             hook.run();
@@ -2176,7 +2288,42 @@ final class MqttShared {
 
     /** With a kept session, an arrival from a lost connection: the broker sends it again. */
     private boolean stale(Arrival a) {
-      return settings.keepWhileAway() && a.generation != generation;
+      return settings.keepWhileAway() && a.ackGeneration() != generation;
+    }
+
+    /**
+     * Packet ids of messages every node took whose acknowledgement could not go (the connection
+     * was ending or lost), with a kept session: the broker sends them again on the next connection
+     * of the session (MQTT 3.1.1 4.3.2: an id is not used again before its acknowledgement), and
+     * that one is acknowledged, not handed over again. Forgotten with a session the broker no
+     * longer has. Under the arrivals' lock.
+     */
+    private final java.util.Set<Integer> takenNotAcked = new java.util.HashSet<>();
+
+    /** The generation whose close for a message not read has begun: no acknowledgement for it from then; under the arrivals' lock. */
+    private long ending = -1;
+
+    /** The connect token of the current connection (its CONNACK's session present), or null. */
+    private volatile IMqttToken connectToken;
+
+    /** Whether the broker said the session was present at this connection: false if not known. */
+    private boolean sessionPresent() {
+      IMqttToken t = connectToken;
+      try {
+        // Paho sets it from the CONNACK on its reading thread, before it reads what follows
+        return t != null && t.getSessionPresent();
+      } catch (RuntimeException e) {
+        return false;
+      }
+    }
+
+    /** After a connect: a session the broker no longer has forgets what was taken on it. */
+    private void forgetUnlessSessionPresent() {
+      if (!sessionPresent()) {
+        synchronized (arrivals) {
+          takenNotAcked.clear();
+        }
+      }
     }
 
     private static void tellFlowing(java.util.Set<Link> told) {
@@ -2288,8 +2435,30 @@ final class MqttShared {
       return false;
     }
 
-    /** Tells the broker the message is taken: only on the connection it came on. */
-    private void acknowledge(Arrival a) {
+    /**
+     * Acknowledges, on this connection, a message the broker sent again that every node took
+     * already on the connection before; if it cannot go now, it is remembered again. Under the
+     * arrivals' lock.
+     */
+    private void ackAgain(Arrival a) {
+      MqttAsyncClient c = client;
+      if (closed || c == null || ending == generation || !c.isConnected()) {
+        takenNotAcked.add(a.id);
+        return;
+      }
+      try {
+        c.messageArrivedComplete(a.id, a.qos);
+      } catch (MqttException | RuntimeException e) {
+        takenNotAcked.add(a.id);
+      }
+    }
+
+    /**
+     * Tells the broker the message is taken (or dropped, {@code taken} false): only on the
+     * connection it came on (or was sent again on, {@link Arrival#ackOn}), while connected and
+     * not closing for a message not read.
+     */
+    private void acknowledge(Arrival a, boolean taken) {
       if (a.qos == 0) {
         return;
       }
@@ -2299,11 +2468,16 @@ final class MqttShared {
       }
       synchronized (arrivals) {
         MqttAsyncClient c = client;
-        if (closed || c == null || a.generation != generation || !c.isConnected()) {
+        long on = a.ackGeneration();
+        if (closed || c == null || on != generation || ending == on || !c.isConnected()) {
           // the broker sends it again with the session, or it is gone with a clean one. Not
-          // while the client is not connected (its connection lost, the next not yet made): Paho
-          // 1.2.5 queues the PUBACK anyway, and a queued flow that is not a CONNECT makes the
-          // next connect's sender stop at once, so that CONNECT is never written
+          // while the client is not connected (its connection lost, the next not yet made) or
+          // closing for a message not read: Paho 1.2.5 queues the PUBACK anyway, and a queued
+          // flow that is not a CONNECT makes the next connect's sender stop at once, so that
+          // CONNECT is never written. One taken is not handed over again when it comes again.
+          if (taken && settings.keepWhileAway()) {
+            takenNotAcked.add(a.id);
+          }
           return;
         }
         Runnable between = betweenAckCheckAndQueue;
@@ -2311,9 +2485,12 @@ final class MqttShared {
           between.run();
         }
         try {
-          c.messageArrivedComplete(a.id, a.qos); // queues the PUBACK/PUBREC; does not wait
+          c.messageArrivedComplete(a.id, a.qos); // queues the PUBACK/PUBCOMP; does not wait
         } catch (MqttException | RuntimeException e) {
           // the connection is going: the broker has it unacknowledged, as above
+          if (taken && settings.keepWhileAway()) {
+            takenNotAcked.add(a.id);
+          }
           return;
         }
         // the broker may send the next message before the deliverer takes this one out of line:
