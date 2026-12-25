@@ -85,6 +85,11 @@ class MqttConnectNotReadTest {
     final List<String> pubcomps = new CopyOnWriteArrayList<>();
     /** Each PUBLISH received from the client, as "connect number:dup" (dup 0 or 1). */
     final List<String> publishes = new CopyOnWriteArrayList<>();
+    /**
+     * Whether a message sent again (dup) is sent twice on that connection, 50 ms apart, as a broker
+     * that resends on a timer before the PUBACK came (Moquette).
+     */
+    volatile boolean againTwice;
     /** The sockets open now. */
     final List<Socket> open = new CopyOnWriteArrayList<>();
 
@@ -161,6 +166,7 @@ class MqttConnectNotReadTest {
         levels.add(connect[2 + nameLength] & 0xff);
         connectTimes.add(System.nanoTime());
         int number = levels.size();
+        byte[] sentAgain = null;
         byte[] connack = {0x20, 0x02, 0x01, 0x00}; // session present, accepted
         byte[] kept = MqttReadGateTest.publish("plant/a", 1, bodyBytes);
         var all = new java.io.ByteArrayOutputStream();
@@ -200,11 +206,23 @@ class MqttConnectNotReadTest {
             // a broker sends again only what it has no acknowledgement for
             if (!again || pubacks.stream().noneMatch(p -> p.endsWith(":8"))) {
               all.writeBytes(small);
+              if (again) {
+                sentAgain = small;
+              }
             }
           }
         }
         out.write(all.toByteArray()); // at once, in one write
         out.flush();
+        if (sentAgain != null && againTwice) {
+          try {
+            Thread.sleep(50);
+          } catch (InterruptedException e) {
+            return;
+          }
+          out.write(sentAgain); // the same, again, on this connection
+          out.flush();
+        }
         if (order == Order.SMALL_QOS1_THEN_KEPT
             || order == Order.SMALL_QOS1_THEN_KEPT_THEN_SMALL_AGAIN && number == 1) {
           try {
@@ -442,6 +460,37 @@ class MqttConnectNotReadTest {
     assertThat(broker.pubacks)
         .as("acknowledged on a later connection: " + what)
         .anyMatch(p -> !p.startsWith("1:") && p.endsWith(":8"));
+  }
+
+  /**
+   * As above, and the broker sends it again twice on the next connection (on a timer, before our
+   * PUBACK came): the second is acknowledged too, and still not handed over.
+   */
+  @Test
+  void aMessageSentAgainTwiceOnOneConnectionIsHandedOverOnce() throws Exception {
+    broker =
+        new AtOnceBroker(20 * 1024, AtOnceBroker.Order.SMALL_QOS1_THEN_KEPT_THEN_SMALL_AGAIN);
+    broker.againTwice = true;
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    share.used.set(63 * 1024); // room for the small message only
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    MqttReadGate.ownRoomWaitMillis = 300;
+    acknowledgeFirstAfterTheClose();
+    node = new MqttIn();
+    node.start(host);
+    waitFor(
+        () -> broker.pubacks.stream().filter(p -> !p.startsWith("1:") && p.endsWith(":8")).count() >= 2
+            || host.emitted.size() >= 2,
+        30_000);
+    Thread.sleep(1_000); // a second hand-over would come now
+    String what =
+        "taken " + host.emitted.size() + ", pubacks " + broker.pubacks + ", levels "
+            + broker.levels + ", strays " + broker.strays + ", log " + host.logLines;
+    assertThat(host.emitted).as("handed over once: " + what).hasSize(1);
+    assertThat(broker.pubacks.stream().filter(p -> p.startsWith("2:") && p.endsWith(":8")))
+        .as("both acknowledged on the next connection: " + what)
+        .hasSize(2);
   }
 
   /**

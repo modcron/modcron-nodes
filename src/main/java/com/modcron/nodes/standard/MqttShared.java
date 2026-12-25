@@ -350,6 +350,9 @@ final class MqttShared {
     return ids;
   }
 
+  /** Tests: each message Paho hands to the node, as it arrives; null in use. */
+  static volatile java.util.function.Consumer<MqttMessage> onArrived = null;
+
   /** Tests: runs before each subscribe, and may fail it as the client would. */
   interface SubscribeHook {
     void before(String filter) throws MqttException;
@@ -1925,6 +1928,10 @@ final class MqttShared {
 
     @Override
     public void messageArrived(String topic, MqttMessage message) {
+      var seen = onArrived;
+      if (seen != null) {
+        seen.accept(message);
+      }
       try {
         arrived(topic, message);
       } finally {

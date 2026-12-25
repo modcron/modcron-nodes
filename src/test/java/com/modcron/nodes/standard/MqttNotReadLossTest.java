@@ -252,17 +252,40 @@ class MqttNotReadLossTest {
   }
 
   /**
-   * The acknowledgements-first part on its own (no wait for its own room): the messages just
-   * taken are not handed over again when the connection ends for the next one.
+   * The acknowledgements-first part on its own (no wait for its own room): once the flow takes
+   * again, every message that reaches the node is taken once or dropped and counted, none twice.
+   * (One that reached it while the flow refused is left unacknowledged for the broker to send
+   * again: the kept session's.) What reached the node, not the ten published: Moquette (this
+   * broker) loses a kept session's messages here. At the next connection it uses their packet ids
+   * again for new messages although it never had their PUBACK, and never sends them again (MQTT
+   * 3.1.1 4.4). So "all ten, end to end" is not shown by this test; a live run against Mosquitto
+   * counts that.
    */
   @Test
-  void withoutTheOwnRoomWaitNothingIsHandedOverTwice() throws Exception {
+  void withoutTheOwnRoomWaitEveryMessageThatReachedTheNodeIsTakenOnce() throws Exception {
     long saved = MqttReadGate.ownRoomWaitMillis;
     MqttReadGate.ownRoomWaitMillis = 0;
+    java.util.Set<String> reached = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    MqttShared.onArrived =
+        m -> {
+          if (host != null && host.emitRefusal == null) { // the flow takes again
+            String s = new String(m.getPayload(), StandardCharsets.UTF_8);
+            reached.add(s.indexOf('x') < 0 ? s : s.substring(0, s.indexOf('x')));
+          }
+        };
     try {
       List<String> taken = runShape("notread-acks-only");
-      assertThat(taken).as("each taken once: " + what(taken, "notread-acks-only")).doesNotHaveDuplicates();
+      String what =
+          what(taken, "notread-acks-only") + ", reached the node once the flow took " + reached;
+      assertThat(taken).as("each taken once: " + what).doesNotHaveDuplicates();
+      assertThat(taken.size() + node.refusedTotal.get())
+          .as("every message that reached the node once the flow took is taken or dropped and"
+              + " counted: " + what)
+          .isGreaterThanOrEqualTo(reached.size());
+      assertThat(taken).as("what reached the node then is taken: " + what).containsAll(
+          node.refusedTotal.get() == 0 ? reached : java.util.Set.of());
     } finally {
+      MqttShared.onArrived = null;
       MqttReadGate.ownRoomWaitMillis = saved;
     }
   }
