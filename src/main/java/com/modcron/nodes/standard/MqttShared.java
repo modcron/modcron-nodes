@@ -152,24 +152,6 @@ final class MqttShared {
     REFUSED
   }
 
-  /**
-   * Thrown by a node for a QoS 1/2 message it can never take (more than this server can ever give
-   * it): handled as a message not read. When no node has taken it yet, the connection is closed
-   * before it is acknowledged, with {@code closing}'s words; when another node took it already, it
-   * is acknowledged (not sent again to that node) and dropped for this one, said in {@code
-   * dropping}'s words.
-   */
-  static final class NeverTaken extends RuntimeException {
-    final MqttReadGate.NotRead closing;
-    final String dropping;
-
-    NeverTaken(MqttReadGate.NotRead closing, String dropping) {
-      super(closing.getMessage(), null, false, false);
-      this.closing = closing;
-      this.dropping = dropping;
-    }
-  }
-
   /** A node's handling of the messages of one subscription. */
   @FunctionalInterface
   interface Receiver {
@@ -642,6 +624,13 @@ final class MqttShared {
      * not acknowledged. Told to every link on the connection.
      */
     default void notRead(String words) {}
+
+    /**
+     * A QoS 0 message on a topic this link subscribes to could never be taken here (more working
+     * memory than this server can ever give): read past and dropped, {@code words} for the node
+     * log. The connection stays.
+     */
+    default void neverDropped(String words) {}
   }
 
   /**
@@ -1369,6 +1358,17 @@ final class MqttShared {
                 this::readMemory,
                 this::qos0Need,
                 MqttShared::qos0Wait);
+        gate.onNeverDropped =
+            (topic, words) -> {
+              for (Link l : links) {
+                for (Sub sub : l.subs) {
+                  if (topic == null || matches(sub.filter(), topic)) {
+                    safely(() -> l.events.neverDropped(words));
+                    break;
+                  }
+                }
+              }
+            };
         MqttAsyncClient made = client;
         gate.beforeNotRead =
             () -> {
@@ -2231,20 +2231,6 @@ final class MqttShared {
           Delivery d;
           try {
             d = t.sub().receiver().receive(a.in);
-          } catch (NeverTaken e) {
-            if (i == 0 && a.qos > 0) {
-              // no node has it: as a message not read, the connection ends unacknowledged
-              MqttReadGate g = gate;
-              if (g != null && g.closeFor(e.closing)) {
-                tellFlowing(told);
-                awaitLost(); // nothing that follows it is handed over on this connection
-                return false;
-              }
-            }
-            // another node took it already (or there is no connection to close): acknowledged,
-            // so it is not sent again to them; dropped for this one, in its words
-            safely(() -> t.link().events.notRead(e.dropping));
-            d = Delivery.DROPPED;
           } catch (RuntimeException e) {
             d = Delivery.DROPPED; // a node's own handler failed; it must not stop the others
           }
@@ -2279,27 +2265,6 @@ final class MqttShared {
       a.next = a.targets.size();
       return true;
     }
-
-    /**
-     * Waits, at most {@link #LOST_WAIT_MILLIS}, until the connection closed under the reading thread
-     * is seen as lost (or this connection is closed).
-     */
-    private void awaitLost() {
-      long until = System.nanoTime() + LOST_WAIT_MILLIS * 1_000_000;
-      synchronized (arrivals) {
-        while (!closed && connected && System.nanoTime() < until) {
-          try {
-            arrivals.wait(20);
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return;
-          }
-        }
-      }
-    }
-
-    /** The longest {@link #awaitLost} waits: the reading thread fails at once on a closed socket. */
-    static final long LOST_WAIT_MILLIS = 10_000;
 
     /** With a kept session, an arrival from a lost connection: the broker sends it again. */
     private boolean stale(Arrival a) {

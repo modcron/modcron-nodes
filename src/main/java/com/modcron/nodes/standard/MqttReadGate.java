@@ -204,35 +204,7 @@ public final class MqttReadGate {
    * once there is room for it.
    */
   public InputStream watch(InputStream raw) {
-    Watch w = new Watch(raw);
-    current = w;
-    return w;
-  }
-
-  /** The stream of the connection now, or null before the first. */
-  private volatile Watch current;
-
-  /**
-   * Ends the connection now for a message already read that this server can never take: as a
-   * packet not read ends it, with the same words and the same ways out (not acknowledged; the
-   * connection is made again; a kept session's broker sends it again until its session is
-   * removed). The socket's stream is closed under the reading thread, which fails with these
-   * words; false if there is no connection to close.
-   */
-  boolean closeFor(NotRead why) {
-    Watch w = current;
-    if (w == null) {
-      return false;
-    }
-    lastRefusal = why;
-    refusals.incrementAndGet();
-    w.ended = why;
-    try {
-      w.in().close();
-    } catch (IOException e) {
-      // closed already: the reading thread has failed or is failing
-    }
-    return true;
+    return new Watch(raw);
   }
 
   /**
@@ -346,8 +318,16 @@ public final class MqttReadGate {
         return null;
       } catch (Overloaded e) {
         long waited = Duration.ofNanos(System.nanoTime() - began).toSeconds();
+        if (com.modcron.nodes.standard.Refusal.never(e, bytes)) {
+          return new Refusal(
+              Room0.NEVER,
+              "it needs more working memory than this server can ever give ("
+                  + Sizes.words(bytes)
+                  + " while it is read and the node builds its message): "
+                  + e.fact());
+        }
         return new Refusal(
-            com.modcron.nodes.standard.Refusal.never(e, bytes) ? Room0.NEVER : Room0.NOW_QOS0,
+            Room0.NOW_QOS0,
             "this server has no working memory for it now ("
                 + Sizes.words(bytes)
                 + " while it is read and the node builds its message): "
@@ -489,23 +469,7 @@ public final class MqttReadGate {
    */
   volatile Runnable beforeNotRead;
 
-  /**
-   * The words for a message already read that this server can never take: as {@link #notRead}'s,
-   * the connection closed after its body arrived.
-   */
-  static NotRead neverTaken(String what, String why) {
-    String words =
-        what
-            + ": "
-            + why
-            + " The connection to the broker was closed before the message was acknowledged; the"
-            + " node connects again. With a clean session the broker does not send it again;"
-            + " with 'Keep messages while away' at QoS 1 or 2 it does at every connection, and the"
-            + " messages that follow it on this connection wait until it is removed: remove this"
-            + " client's session at the broker (or connect once with its client id and a clean"
-            + " session).";
-    return new NotRead(what + " (too large for this server: see the node log)", words);
-  }
+
 
   /**
    * The advice when the message can never be read here: read by MqttReadGateTest; pinned by
@@ -571,69 +535,48 @@ public final class MqttReadGate {
     return new NotRead(what + shortWhy, what + ": " + why + closed + advice);
   }
 
-  /** The socket stream, read header by header; a body only once it has room. */
+  /**
+   * Tells the connection of a QoS 0 message this server can never take: its words for the node
+   * log. The message is not handed to the client at all (its body was read past); null: no one.
+   */
+  volatile java.util.function.BiConsumer<String, String> onNeverDropped;
+
+  /** The most of a dropped body read at once: what reading past it holds in memory. */
+  static final int DROP_CHUNK_BYTES = 8 * 1024;
+
+  /**
+   * The socket stream, packet by packet. Each fixed header is read ahead before the client sees a
+   * byte of it, and a body is read only once it has room. A QoS 0 message this server can never
+   * take is read past, a chunk at a time, and the client never sees it.
+   */
   private final class Watch extends FilterInputStream {
-    private static final int FIRST = 0; // the next byte starts a packet
-    private static final int LENGTH = 1; // reading the remaining length
-    private static final int BODY = 2; // reading a body of `left` bytes
+    /** The fixed header read ahead, given to the client before the body. */
+    private final byte[] head = new byte[5];
 
-    private int state = FIRST;
-    private int type;
-    private int qos;
-    private long length;
-    private long multiplier;
+    private int headLength;
+    private int headGiven;
+    private boolean inBody;
     private long left;
-
-    /** Set when the connection is ended for a message already read ({@link #closeFor}). */
-    volatile NotRead ended;
 
     Watch(InputStream in) {
       super(in);
     }
 
-    InputStream in() {
-      return in;
-    }
-
-    /** The words the connection ended with, in place of the closed socket's own. */
-    private IOException why(IOException e) {
-      NotRead n = ended;
-      return n != null ? n : e;
-    }
-
     @Override
     public int read() throws IOException {
-      if (ended != null) {
-        throw ended;
+      if (headGiven == headLength && !inBody && !nextPacket()) {
+        return -1;
       }
-      int b;
-      try {
-        b = in.read();
-      } catch (IOException e) {
-        throw why(e);
-      }
-      if (b < 0) {
-        if (ended != null) {
-          throw ended;
+      if (headGiven < headLength) {
+        int b = head[headGiven++] & 0xff;
+        if (headGiven == headLength) {
+          inBody = left > 0;
         }
         return b;
       }
-      switch (state) {
-        case FIRST -> {
-          type = (b >> 4) & 15;
-          qos = (b >> 1) & 3;
-          length = 0;
-          multiplier = 1;
-          state = LENGTH;
-        }
-        case LENGTH -> {
-          length += (b & 127) * multiplier;
-          multiplier *= 128;
-          if ((b & 128) == 0) {
-            headerDone();
-          }
-        }
-        default -> bodyRead(1);
+      int b = in.read();
+      if (b >= 0) {
+        bodyRead(1);
       }
       return b;
     }
@@ -643,7 +586,7 @@ public final class MqttReadGate {
       if (len == 0) {
         return 0;
       }
-      if (state != BODY) {
+      if (!inBody || headGiven < headLength) {
         int one = read();
         if (one < 0) {
           return -1;
@@ -651,18 +594,7 @@ public final class MqttReadGate {
         b[off] = (byte) one;
         return 1;
       }
-      if (ended != null) {
-        throw ended;
-      }
-      int n;
-      try {
-        n = in.read(b, off, (int) Math.min(len, left));
-      } catch (IOException e) {
-        throw why(e);
-      }
-      if (n < 0 && ended != null) {
-        throw ended;
-      }
+      int n = in.read(b, off, (int) Math.min(len, left));
       if (n > 0) {
         bodyRead(n);
       }
@@ -684,26 +616,83 @@ public final class MqttReadGate {
       return false;
     }
 
-    private void headerDone() throws IOException {
-      left = length;
-      state = left == 0 ? FIRST : BODY;
-      Refusal r = admit(length, type == PUBLISH && qos > 0);
-      if (r == null) {
-        return;
-      }
-      String topic = type == PUBLISH ? readTopic() : null;
-      Runnable flush = beforeNotRead;
-      if (flush != null) {
-        try {
-          flush.run();
-        } catch (RuntimeException e) {
-          // the acknowledgements may not all be sent: the broker sends those messages again
+    /**
+     * Reads the next fixed header ahead and decides on its packet: read past (a QoS 0 message
+     * never to be taken, then the next packet), not read (thrown), or given to the client. False
+     * at the end of the stream before a packet began.
+     */
+    private boolean nextPacket() throws IOException {
+      while (true) {
+        headLength = 0;
+        headGiven = 0;
+        int first = in.read();
+        if (first < 0) {
+          return false;
         }
+        head[headLength++] = (byte) first;
+        long length = 0;
+        long multiplier = 1;
+        while (true) {
+          int b = in.read();
+          if (b < 0) {
+            left = 0;
+            return true; // cut short: the client gets what came, then the end
+          }
+          head[headLength++] = (byte) b;
+          length += (b & 127) * multiplier;
+          multiplier *= 128;
+          if ((b & 128) == 0 || headLength == head.length) {
+            break;
+          }
+        }
+        int type = (first >> 4) & 15;
+        int qos = (first >> 1) & 3;
+        left = length;
+        Refusal r = admit(length, type == PUBLISH && qos > 0);
+        if (r == null) {
+          return true;
+        }
+        String topic = type == PUBLISH ? readTopic() : null;
+        if (type == PUBLISH && qos == 0 && r.room() == Room0.NEVER) {
+          readPast();
+          var told = onNeverDropped;
+          if (told != null) {
+            told.accept(
+                topic,
+                "A message of "
+                    + Sizes.words(length)
+                    + (topic == null ? "" : " on " + topic)
+                    + " can never be taken and was dropped: "
+                    + r.why()
+                    + " At QoS 0 the broker does not send it again.");
+          }
+          continue;
+        }
+        Runnable flush = beforeNotRead;
+        if (flush != null) {
+          try {
+            flush.run();
+          } catch (RuntimeException e) {
+            // the acknowledgements may not all be sent: the broker sends those messages again
+          }
+        }
+        NotRead n = notRead(length, topic, r.why(), r.room());
+        lastRefusal = n;
+        refusals.incrementAndGet();
+        throw n;
       }
-      NotRead n = notRead(length, topic, r.why(), r.room());
-      lastRefusal = n;
-      refusals.incrementAndGet();
-      throw n;
+    }
+
+    /** The rest of the body read and dropped, at most {@link #DROP_CHUNK_BYTES} at a time. */
+    private void readPast() throws IOException {
+      byte[] chunk = new byte[(int) Math.min(DROP_CHUNK_BYTES, Math.max(1, left))];
+      while (left > 0) {
+        int n = in.read(chunk, 0, (int) Math.min(chunk.length, left));
+        if (n < 0) {
+          throw new java.io.EOFException("the connection ended in a message being read past");
+        }
+        left -= n;
+      }
     }
 
     /** The topic at the start of a PUBLISH body (at most 64 KB), for the words; null if unreadable. */
@@ -717,11 +706,13 @@ public final class MqttReadGate {
         if (hi < 0 || lo < 0) {
           return null;
         }
+        left -= 2;
         int n = (hi << 8) | lo;
-        if (n == 0 || n > left - 2) {
+        if (n == 0 || n > left) {
           return null;
         }
         byte[] t = in.readNBytes(n);
+        left -= t.length;
         return t.length == n ? new String(t, StandardCharsets.UTF_8) : null;
       } catch (IOException e) {
         return null;
@@ -731,7 +722,7 @@ public final class MqttReadGate {
     private void bodyRead(int n) {
       left -= n;
       if (left <= 0) {
-        state = FIRST;
+        inBody = false;
       }
     }
   }

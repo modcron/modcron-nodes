@@ -17,8 +17,8 @@ import org.junit.jupiter.api.Test;
 /**
  * A QoS 1 message whose JSON value the server can give later ("not now") waits at the broker and
  * is taken once there is room; one whose value is more than the server can ever give one node
- * ("never") is handled as a message too large to read: the connection ends before it is
- * acknowledged, with the same words and ways out, so it cannot hold the line for ever. A real broker
+ * ("never") is acknowledged and dropped, in a node error line and the never alarm, so it cannot
+ * hold the line for ever and is not sent again. A real broker
  * (Moquette); the flow and the server's working memory are fakes.
  */
 class MqttValueNeverTest {
@@ -142,43 +142,38 @@ class MqttValueNeverTest {
   }
 
   @Test
-  void neverWithACleanSessionTheConnectionEndsUnacknowledgedInTheWordsOfAMessageNotRead()
-      throws Exception {
+  void neverWithACleanSessionItIsAcknowledgedAndDroppedAndTheNextOneTaken() throws Exception {
     start("value-never", false);
     publish("plant/a", records(200_000));
-    MqttNodesTest.awaitTrue("connected again", () -> broker.connects("value-never") >= 2);
-    MqttNodesTest.awaitTrue("said", () -> host.alarm != null);
+    publish("plant/a", "after");
+    MqttNodesTest.awaitTrue("the next one taken", () -> !host.emitted.isEmpty());
     String log = String.join("\n", host.logLines);
     assertThat(log)
-        .contains("on plant/a was not taken: its JSON")
+        .contains("on plant/a can never be taken and was dropped: its JSON")
         .contains(Refusal.EVER)
-        .contains("The connection to the broker was closed before the message was acknowledged")
-        .contains("'Keep messages while away'")
-        .contains("With 'Payload as' set to 'text' it is passed on as text.");
-    assertThat(host.alarm).contains("on plant/a was not taken: its JSON");
-    assertThat(host.emitted).as("never built").isEmpty();
-
-    // published again until taken: with a clean session the subscription is made again after the
-    // connect, and a message published before that is for no one
-    long end = System.nanoTime() + 20_000_000_000L;
-    while (host.emitted.isEmpty() && System.nanoTime() < end) {
-      publish("plant/a", "after");
-      Thread.sleep(300);
-    }
-    assertThat(host.emitted).as("the next message is taken").isNotEmpty();
-    assertThat(bodies(host)).as("never the large one").allMatch("after"::equals);
-    MqttNodesTest.awaitTrue("the alarm ends once a message is taken", () -> host.alarm == null);
+        .contains("It was acknowledged, so the broker does not send it again.")
+        .contains("With 'Payload as' set to 'text' it is passed on as text.")
+        .doesNotContain("The connection to the broker was closed");
+    assertThat(bodies(host)).as("never the large one").containsExactly("after");
+    assertThat(host.alarm)
+        .as("the never alarm stays after a message is taken")
+        .startsWith("1 message on plant/# can never be taken and was dropped");
+    assertThat(broker.connects("value-never")).as("the connection stayed").isEqualTo(1);
   }
 
   @Test
-  void neverWithAKeptSessionItIsSentAgainAtEveryConnectionAndSaidOnce() throws Exception {
+  void neverWithAKeptSessionItIsAcknowledgedOnceAndNotSentAgain() throws Exception {
     start("value-never-kept", true);
     publish("plant/a", records(200_000));
-    MqttNodesTest.awaitTrue("sent again", () -> broker.connects("value-never-kept") >= 3);
+    MqttNodesTest.awaitTrue(
+        "said",
+        () -> host.logLines.stream().anyMatch(l -> l.contains("on plant/a can never be taken and was dropped")));
+    Thread.sleep(1_000); // sent again it would be said again, after a connect again
     assertThat(host.emitted).isEmpty();
     long said =
-        host.logLines.stream().filter(l -> l.contains("on plant/a was not taken: its JSON")).count();
-    assertThat(said).as("said once per episode, not at every connection").isEqualTo(1);
+        host.logLines.stream().filter(l -> l.contains("on plant/a can never be taken and was dropped")).count();
+    assertThat(said).as("said once: acknowledged, not sent again").isEqualTo(1);
+    assertThat(broker.connects("value-never-kept")).as("the connection stayed").isEqualTo(1);
   }
 
   /**
@@ -206,9 +201,9 @@ class MqttValueNeverTest {
       MqttNodesTest.awaitTrue("the first took it", () -> first.emitted.size() == 1);
       MqttNodesTest.awaitTrue(
           "said on the second",
-          () -> host.logLines.stream().anyMatch(l -> l.contains("was dropped for this node: its JSON")));
+          () -> host.logLines.stream().anyMatch(l -> l.contains("on plant/a can never be taken and was dropped: its JSON")));
       assertThat(String.join("\n", host.logLines))
-          .contains("Other nodes on this connection took it, so it was acknowledged.");
+          .contains("It was acknowledged, so the broker does not send it again.");
       assertThat(host.emitted).isEmpty();
       Thread.sleep(500);
       assertThat(broker.connects("value-shared")).as("the connection stayed").isEqualTo(1);

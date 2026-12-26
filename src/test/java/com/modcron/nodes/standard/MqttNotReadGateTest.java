@@ -164,6 +164,29 @@ class MqttNotReadGateTest {
     };
   }
 
+  /** The words of a QoS 0 message read past: once, its topic and size, and that it is not sent again. */
+  @Test
+  void theWordsOfAQos0MessageReadPastSayItWasDroppedOnce() throws Exception {
+    var wire = new java.io.ByteArrayOutputStream();
+    wire.writeBytes(MqttReadGateTest.publish("plant/a", 0, 100_000));
+    wire.writeBytes(MqttReadGateTest.publish("plant/b", 0, 10));
+    NodeMemory never =
+        refusing("'q' asked for 200000 bytes: more than this server " + Refusal.EVER + ".");
+    MqttReadGate g = new MqttReadGate(() -> null, () -> never, length -> 2 * length);
+    var said = new java.util.ArrayList<String>();
+    g.onNeverDropped = (topic, words) -> said.add(topic + "|" + words);
+    MqttReadGateTest.readPacket(g.watch(new ByteArrayInputStream(wire.toByteArray())));
+    assertThat(said).hasSize(1);
+    assertThat(said.get(0))
+        .startsWith("plant/a|A message of ")
+        .contains(
+            " on plant/a can never be taken and was dropped: it needs more working memory than"
+                + " this server can ever give (")
+        .endsWith(" At QoS 0 the broker does not send it again.")
+        .doesNotContain(MqttReadGate.NOT_READ_NEVER_WORDS);
+    assertThat(MqttReadGate.DROP_CHUNK_BYTES).isEqualTo(8 * 1024);
+  }
+
   /**
    * A QoS 0 message: one the server can never take is read past and dropped, said in words (the
    * client never sees it, the connection stays); one it has no room for now is not read, in the

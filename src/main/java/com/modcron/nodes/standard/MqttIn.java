@@ -158,7 +158,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   + "taken it, so none is lost when the flow is busy, and one may "
                   + "arrive twice after a stop (at least once into the flow, also at "
                   + "2). 0: a message the flow has no room for is dropped. A message "
-                  + "this server can never take is dropped with an alarm.")
+                  + "this server can never take is dropped with an alarm; at QoS 1 and "
+                  + "2 it is acknowledged, so the broker does not send it again.")
           Integer qos,
       @Field(
               label = "Payload as",
@@ -244,13 +245,24 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
    */
   private volatile boolean neverInFront;
 
-  /** The drop alarm standing now (alone, or in front of the connection's), or null. */
+  /**
+   * The drop alarm standing now (alone, or in front of the connection's), or null. The never alarm
+   * comes first; a drop alarm standing with it is said after it, never instead of it.
+   */
   private String dropText() {
     String never = neverText;
+    String busy = busyUp ? busyText : null;
     if (neverDropped > 0 && never != null && (neverInFront || !linkAlarmUp)) {
-      return never;
+      return busy == null ? never : withLink(never, withoutClosing(busy));
     }
-    return busyUp ? busyText : null;
+    return busy;
+  }
+
+  /** An alarm's text without its closing words, to be said after another part. */
+  private static String withoutClosing(String text) {
+    return text.endsWith(" (see the node log)")
+        ? text.substring(0, text.length() - " (see the node log)".length())
+        : text;
   }
 
   /** A drop's alarm and the connection's in one text of at most 200 characters, the drop first. */
@@ -376,13 +388,22 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
    * drops and stands.
    */
   private void droppedNever(TriggerHost<Config> host, MqttShared.Incoming in, Overloaded e) {
+    droppedNever(
+        host,
+        what(in, "can never be taken and was dropped")
+            + ": it is more than all the inboxes may hold in memory, so it was acknowledged and not sent"
+            + " again. "
+            + (e.getMessage() == null ? "" : e.getMessage().strip()));
+  }
+
+  /**
+   * A message that can never be taken, for any reason, dropped (at QoS 1/2 acknowledged by its
+   * caller): its node error line ({@code line}: topic and size, never the payload), and the never
+   * alarm, which counts the drops and stands.
+   */
+  private void droppedNever(TriggerHost<Config> host, String line) {
     refusedTotal.incrementAndGet();
-    host.log()
-        .error(
-            what(in, "can never be taken and was dropped")
-                + ": it is more than all the inboxes may hold in memory, so it was acknowledged and not sent"
-                + " again. "
-                + (e.getMessage() == null ? "" : e.getMessage().strip()));
+    host.log().error(line);
     synchronized (busyLock) {
       java.time.Instant now = host.now();
       neverDropped++;
@@ -646,6 +667,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               }
 
               @Override
+              public void neverDropped(String words) {
+                droppedNever(host, words);
+              }
+
+              @Override
               public void droppedOnStop(String topic) {
                 host.log()
                     .warn(
@@ -724,8 +750,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       m = build(host, incoming, payloadAs, tree);
     } catch (NoRoomForValue e) {
       if (waits && e.never) {
-        // as a message too large to read: the connection ends unacknowledged (see NeverTaken)
-        throw new MqttShared.NeverTaken(e.closing, e.dropping);
+        // it can never be made into a value: acknowledged and dropped. Closed unacknowledged, a
+        // kept session's broker would send it again at every connection, and the messages behind
+        // it would wait for ever.
+        droppedNever(host, e.neverLine);
+        return MqttShared.Delivery.DROPPED;
       }
       if (waits) {
         host.log().warn(e.getMessage());
@@ -1244,23 +1273,19 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     /** More than the server can ever give this node. */
     final boolean never;
 
-    /** At QoS 1/2, never: the words when the connection is ended for it. */
-    final MqttReadGate.NotRead closing;
-
-    /** At QoS 1/2, never: the words when another node took it already, and it is dropped here. */
-    final String dropping;
+    /** At QoS 1/2, never: the node error line when it is acknowledged and dropped. */
+    final String neverLine;
 
     NoRoomForValue(MqttShared.Incoming in, long chars, long needs, Overloaded cause) {
       super(noRoomWords(in, chars, needs, cause), cause);
       this.overloaded = cause;
       this.never = Refusal.never(cause, needs);
-      String why = why(chars, needs, cause, true) + AS_TEXT;
-      this.closing = MqttReadGate.neverTaken(what(in, "was not taken"), why);
-      this.dropping =
-          what(in, "was dropped for this node")
+      this.neverLine =
+          what(in, "can never be taken and was dropped")
               + ": "
-              + why
-              + " Other nodes on this connection took it, so it was acknowledged.";
+              + why(chars, needs, cause, true)
+              + " It was acknowledged, so the broker does not send it again."
+              + AS_TEXT;
     }
   }
 
