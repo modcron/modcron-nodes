@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.nodes.standard.MqttConnectNotReadTest.AtOnceBroker;
+import java.util.List;
+import java.util.function.DoubleSupplier;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A subscription whose answer (SUBACK) is not read within the subscribe wait. When this server's
+ * own reading waited (a kept message waiting for its connection's own room), the broker did answer
+ * and the answer is read once the wait is over: no failure. When the broker gives no answer at
+ * all, that is a broker not answering, not a refusal: the connection is made again, the node does
+ * not fail, and so nothing it was handing over is taken twice. A broker stand-in on a socket.
+ */
+class MqttSubscribeNoAnswerTest {
+
+  DoubleSupplier savedJitter;
+  long savedOwnRoomWait;
+  int savedKeepAlive;
+  AtOnceBroker broker;
+  volatile MqttIn node;
+  TestHost<MqttIn.Config> host;
+  /** Runs once, on the deliverer, as the flow takes the first message (then cleared). */
+  volatile Runnable firstTake;
+  /** Whether a failure of the node restarts it, as the engine does after a crash. */
+  volatile boolean restartOnFailure;
+  final List<String> restarts = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+  @BeforeEach
+  void start() {
+    savedJitter = MqttShared.jitter;
+    savedOwnRoomWait = MqttReadGate.ownRoomWaitMillis;
+    savedKeepAlive = MqttShared.keepAliveSeconds;
+    MqttShared.unitMillis = 50;
+    MqttShared.jitter = () -> 1.0;
+  }
+
+  @AfterEach
+  void stop() throws Exception {
+    restartOnFailure = false;
+    if (node != null) {
+      node.stop(host);
+    }
+    MqttShared.unitMillis = 1000;
+    MqttShared.jitter = savedJitter;
+    MqttReadGate.ownRoomWaitMillis = savedOwnRoomWait;
+    MqttShared.keepAliveSeconds = savedKeepAlive;
+    firstTake = null;
+    MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
+    if (broker != null) {
+      broker.close();
+    }
+  }
+
+  private TestHost<MqttIn.Config> hostWith(MqttNotReadLossTest.CountedShare share) {
+    return hostWith(share, 0);
+  }
+
+  /** As above, with 'Give up after' {@code giveUpMinutes}. */
+  private TestHost<MqttIn.Config> hostWith(MqttNotReadLossTest.CountedShare share, int giveUpMinutes) {
+    TestHost<MqttIn.Config> h =
+        new TestHost<>(new MqttIn.Config("b", "plant/#", 1, "text", giveUpMinutes)) {
+          @Override
+          public com.modcron.node.NodeConnections connections() {
+            return share;
+          }
+
+          @Override
+          public void emit(String output, com.modcron.node.Message message) {
+            Runnable once = firstTake;
+            if (once != null) {
+              firstTake = null;
+              once.run();
+            }
+            super.emit(output, message);
+          }
+
+          @Override
+          public void fail(Throwable cause) {
+            super.fail(cause);
+            if (restartOnFailure) {
+              // as the engine after a crash: the listener stopped and started again, at once
+              Thread.ofVirtual()
+                  .start(
+                      () -> {
+                        restarts.add(String.valueOf(cause.getMessage()));
+                        try {
+                          node.stop(this);
+                          MqttIn again = new MqttIn();
+                          again.start(this);
+                          node = again;
+                        } catch (Exception e) {
+                          restarts.add("restart failed: " + e);
+                        }
+                      });
+            }
+          }
+        };
+    h.recordFailures = true;
+    h.services.put("b", new MqttBroker(broker.url(), "no-answer", null, null, null, null, true));
+    return h;
+  }
+
+  private static void sleepQuietly(long millis) {
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private String what() {
+    return "taken " + host.emitted.size() + ", connects " + broker.levels.size() + ", subscribes "
+        + broker.subscribes + ", pubacks " + broker.pubacks + ", failures " + host.failures
+        + ", restarts " + restarts + ", log " + host.logLines;
+  }
+
+  /**
+   * A kept session: right after the CONNACK the broker sends two kept messages, then answers the
+   * SUBSCRIBE. The second waits for its connection's own room (the first holds it while the flow
+   * takes it, 16 s): the reading thread waits past the 15 s subscribe wait before it reaches the
+   * SUBACK. The broker answered: the subscription stands, the node does not fail, both are taken
+   * once, on one connection.
+   */
+  @Test
+  void aSubackReadLateBecauseThisServerWaitedForItsOwnRoomIsNoFailure() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    var two = new java.io.ByteArrayOutputStream();
+    two.writeBytes(AtOnceBroker.publish("plant/one", 8, false, 12 * 1024));
+    two.writeBytes(AtOnceBroker.publish("plant/two", 9, false, 16 * 1024));
+    broker.script = n -> n == 1 ? List.of(two.toByteArray()) : List.of();
+    var share = new MqttNotReadLossTest.CountedShare(24 * 1024); // room for one at a time
+    host = hostWith(share);
+    MqttShared.keepAliveSeconds = 60;
+    MqttReadGate.ownRoomWaitMillis = 20_000;
+    firstTake = () -> sleepQuietly(16_000);
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 40_000;
+    while (host.emitted.size() < 2 && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    Thread.sleep(1_000); // a failure or a second connect would come now
+    assertThat(host.failures).as("no failure: " + what()).isEmpty();
+    assertThat(String.join("\n", host.logLines))
+        .as("not said as refused: " + what())
+        .doesNotContain("refused the subscription");
+    assertThat(host.emitted).as("both taken, once: " + what()).hasSize(2);
+    assertThat(broker.levels).as("one connection: " + what()).hasSize(1);
+    assertThat(broker.pubacks).as("both acknowledged there: " + what()).containsExactly("1:8", "1:9");
+  }
+
+  /**
+   * The broker never answers the SUBSCRIBE. That is no answer, not a refusal: said as such, the
+   * connection is made again and the subscription asked again there, and the node does not fail.
+   */
+  @Test
+  void aSubscriptionTheBrokerNeverAnswersIsNoAnswerAndTheConnectionIsMadeAgain() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.subackAt = n -> false;
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20));
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 45_000;
+    while (broker.subscribes.stream().noneMatch(n -> n >= 2) && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    Thread.sleep(500);
+    String log = String.join("\n", host.logLines);
+    assertThat(host.failures).as("no failure: " + what()).isEmpty();
+    assertThat(log).as("not said as refused: " + what()).doesNotContain("refused the subscription");
+    assertThat(log)
+        .as("said as no answer: " + what())
+        .contains(": the broker did not answer the subscription to plant/# within 15 seconds. Trying again.");
+    assertThat(broker.subscribes).as("asked again on the next connection: " + what()).contains(1, 2);
+  }
+
+  /**
+   * A broker that never answers the SUBSCRIBE, with 'Give up after' 1 minute: it counts as not
+   * reached (each connection ends before it stayed up), so after that minute the node fails once,
+   * as documented, in the words of a broker not reachable, never as a refusal; and not again.
+   */
+  @Test
+  void aBrokerThatNeverAnswersASubscriptionIsGivenUpOnOnceInWordsAfterTheGiveUpTime()
+      throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.subackAt = n -> false;
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20), 1);
+    long started = System.nanoTime();
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 110_000;
+    while (host.failures.isEmpty() && System.currentTimeMillis() < end) {
+      Thread.sleep(100);
+    }
+    long failedAfter = (System.nanoTime() - started) / 1_000_000;
+    Thread.sleep(17_000); // past one more subscription with no answer: a second failure would come
+    assertThat(host.failures).as("failed once: " + what()).hasSize(1);
+    String words = String.valueOf(host.failures.get(0).getMessage());
+    assertThat(words)
+        .as("in the words of a broker not reachable: " + what())
+        .contains("The broker has not been reachable for")
+        .doesNotContain("refused");
+    assertThat(failedAfter).as("not before the minute: " + what()).isGreaterThanOrEqualTo(60_000);
+  }
+
+  /**
+   * As the slow production rows: a kept message is being taken (slowly) when the subscription gets
+   * no answer. The engine restarts a failed node; a restart would forget the message was taken and
+   * take it again when the broker sends it again. It is taken once, and acknowledged when sent again.
+   */
+  @Test
+  void aMessageBeingTakenWhenTheSubscriptionGetsNoAnswerIsTakenOnce() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.subackAt = n -> n >= 2;
+    byte[] first = AtOnceBroker.publish("plant/s", 8, false, 8);
+    byte[] again = AtOnceBroker.publish("plant/s", 8, true, 8); // sent again: no PUBACK yet
+    broker.script = n -> List.of(n == 1 ? first : again);
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20));
+    restartOnFailure = true;
+    firstTake = () -> sleepQuietly(16_000); // still being taken when the subscribe wait ends
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 45_000;
+    while (broker.pubacks.stream().noneMatch(p -> !p.startsWith("1:"))
+        && host.emitted.size() < 2
+        && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    Thread.sleep(1_000); // a second hand-over would come now
+    assertThat(host.failures).as("no failure, so no restart: " + what()).isEmpty();
+    assertThat(host.emitted).as("taken once: " + what()).hasSize(1);
+    assertThat(broker.pubacks)
+        .as("acknowledged when sent again: " + what())
+        .anyMatch(p -> !p.startsWith("1:") && p.endsWith(":8"));
+  }
+}

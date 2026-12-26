@@ -116,6 +116,10 @@ class MqttConnectNotReadTest {
     volatile java.util.function.IntPredicate smallAgainAt = n -> true;
     /** How long after a CONNECT its CONNACK is written. */
     volatile long connackDelayMillis;
+    /** Whether connect number n (from 1) answers a SUBSCRIBE (false: never a SUBACK). */
+    volatile java.util.function.IntPredicate subackAt = n -> true;
+    /** Each SUBSCRIBE received, as the connect number it came on. */
+    final List<Integer> subscribes = new CopyOnWriteArrayList<>();
     /** The sockets open now. */
     final List<Socket> open = new CopyOnWriteArrayList<>();
 
@@ -295,8 +299,11 @@ class MqttConnectNotReadTest {
           int type = first >> 4;
           byte[] b = body(in);
           if (type == 8) { // SUBSCRIBE: grant one filter at QoS 1
-            out.write(new byte[] {(byte) 0x90, 0x03, b[0], b[1], 0x01});
-            out.flush();
+            subscribes.add(number);
+            if (subackAt.test(number)) {
+              out.write(new byte[] {(byte) 0x90, 0x03, b[0], b[1], 0x01});
+              out.flush();
+            }
           } else if (type == 12) { // PINGREQ
             out.write(new byte[] {(byte) 0xd0, 0x00});
             out.flush();
