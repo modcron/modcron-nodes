@@ -164,21 +164,31 @@ class MqttNotReadGateTest {
     };
   }
 
-  /** A QoS 0 message: the server's never gets the session advice, its now does not. */
+  /**
+   * A QoS 0 message: one the server can never take is read past and dropped, said in words (the
+   * client never sees it, the connection stays); one it has no room for now is not read, in the
+   * words of now (not the session advice).
+   */
   @Test
   void aQos0MessageGetsTheAdviceOfWhatTheServerSays() throws Exception {
-    byte[] wire = MqttReadGateTest.publish("plant/a", 0, 100_000);
+    var wire = new java.io.ByteArrayOutputStream();
+    wire.writeBytes(MqttReadGateTest.publish("plant/a", 0, 100_000));
+    byte[] next = MqttReadGateTest.publish("plant/b", 0, 10);
+    wire.writeBytes(next);
     NodeMemory never =
         refusing("'q' asked for 200000 bytes: more than this server " + Refusal.EVER + ".");
     MqttReadGate g1 = new MqttReadGate(() -> null, () -> never, length -> 2 * length);
-    assertThatThrownBy(() -> MqttReadGateTest.readPacket(g1.watch(new ByteArrayInputStream(wire))))
-        .isInstanceOfSatisfying(
-            MqttReadGate.NotRead.class,
-            n -> assertThat(n.words).contains(MqttReadGate.NOT_READ_NEVER_WORDS));
+    byte[][] seen = new byte[1][];
+    Throwable failed =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> seen[0] = MqttReadGateTest.readPacket(g1.watch(new ByteArrayInputStream(wire.toByteArray()))));
+    assertThat(failed).as("read past, not refused").isNull();
+    assertThat(seen[0]).as("the client gets the next message").hasSize(next.length - 2);
+    byte[] alone = MqttReadGateTest.publish("plant/a", 0, 100_000);
 
     NodeMemory now = refusing("other nodes hold the server's working memory now.");
     MqttReadGate g2 = new MqttReadGate(() -> null, () -> now, length -> 2 * length);
-    assertThatThrownBy(() -> MqttReadGateTest.readPacket(g2.watch(new ByteArrayInputStream(wire))))
+    assertThatThrownBy(() -> MqttReadGateTest.readPacket(g2.watch(new ByteArrayInputStream(alone))))
         .isInstanceOfSatisfying(
             MqttReadGate.NotRead.class,
             n ->

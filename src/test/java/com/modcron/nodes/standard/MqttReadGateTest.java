@@ -223,6 +223,117 @@ class MqttReadGateTest {
     assertThat(body.length).isGreaterThan(3 << 20);
   }
 
+  /**
+   * The fixed header is read ahead of the client: what the client reads of packets that are read
+   * is every byte as it came, in order, whatever the packets.
+   */
+  @Test
+  void theClientReadsEveryByteOfThePacketsThatAreReadAsTheyCame() throws Exception {
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    wire.writeBytes(packet(0x90, new byte[] {0, 1, 1})); // SUBACK
+    wire.writeBytes(publish("plant/d", 1, 10));
+    wire.writeBytes(packet(0xd0, new byte[0])); // PINGRESP
+    wire.writeBytes(publish("plant/e", 0, 50_000));
+    wire.writeBytes(publish("plant/f", 2, 200)); // a remaining length of two bytes
+    MqttReadGate gate = new MqttReadGate(() -> new Place(8 << 20));
+    InputStream watched = gate.watch(new ByteArrayInputStream(wire.toByteArray()));
+    ByteArrayOutputStream got = new ByteArrayOutputStream();
+    byte[] some = new byte[777];
+    int n;
+    while ((n = watched.read(some, 0, some.length)) >= 0) {
+      got.write(some, 0, n);
+    }
+    assertThat(got.toByteArray()).isEqualTo(wire.toByteArray());
+  }
+
+  /** A source of {@code head}, then {@code zeros} zero bytes, then {@code tail}: it records the largest read. */
+  static final class Generated extends InputStream {
+    final byte[] head;
+    final long zeros;
+    final byte[] tail;
+    long pos;
+    int largestRead;
+
+    Generated(byte[] head, long zeros, byte[] tail) {
+      this.head = head;
+      this.zeros = zeros;
+      this.tail = tail;
+    }
+
+    long size() {
+      return head.length + zeros + tail.length;
+    }
+
+    @Override
+    public int read() {
+      byte[] one = new byte[1];
+      return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) {
+      largestRead = Math.max(largestRead, len);
+      if (pos >= size()) {
+        return -1;
+      }
+      int n = (int) Math.min(len, size() - pos);
+      for (int i = 0; i < n; i++, pos++) {
+        b[off + i] =
+            pos < head.length
+                ? head[(int) pos]
+                : pos < head.length + zeros ? 0 : tail[(int) (pos - head.length - zeros)];
+      }
+      return n;
+    }
+  }
+
+  /**
+   * A QoS 0 message of 100 MB the server can never take is read past, at most 8 KB at a time
+   * (nothing of it kept); the client gets the next message, byte for byte.
+   */
+  @Test
+  void aQos0MessageNeverToBeTakenIsReadPastAChunkAtATime() throws Exception {
+    long body = 100L << 20;
+    byte[] t = "plant/huge".getBytes(StandardCharsets.UTF_8);
+    ByteArrayOutputStream rest = new ByteArrayOutputStream();
+    rest.write(t.length >> 8);
+    rest.write(t.length & 255);
+    rest.write(t);
+    long remaining = rest.size() + body;
+    ByteArrayOutputStream head = new ByteArrayOutputStream();
+    head.write(0x30);
+    long r = remaining;
+    do {
+      int d = (int) (r % 128);
+      r /= 128;
+      head.write(r > 0 ? d | 128 : d);
+    } while (r > 0);
+    head.writeBytes(rest.toByteArray());
+    byte[] next = publish("plant/next", 0, 10);
+    Generated source = new Generated(head.toByteArray(), body, next);
+    com.modcron.node.NodeMemory never =
+        MqttNotReadGateTest.refusing(
+            "'q' asked for 200 MB: more than this server " + Refusal.EVER + ".");
+    MqttReadGate gate = new MqttReadGate(() -> null, () -> never, length -> 2 * length);
+    InputStream watched = gate.watch(source);
+    ByteArrayOutputStream got = new ByteArrayOutputStream();
+    Throwable failed =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> {
+              byte[] some = new byte[64 * 1024];
+              int n;
+              while ((n = watched.read(some, 0, some.length)) >= 0) {
+                got.write(some, 0, n);
+              }
+            });
+    assertThat(failed).as("read past, not refused").isNull();
+    assertThat(got.toByteArray()).as("the client gets the next message only").isEqualTo(next);
+    assertThat(source.pos).as("all of it read past").isEqualTo(source.size());
+    assertThat(source.largestRead)
+        .as("read past a chunk at a time")
+        .isLessThanOrEqualTo(8 * 1024);
+  }
+
   /** The place a connection has once it gave back its room: it holds nothing, and says so. */
   @Test
   void thePlaceGivenBackTakesNothing() {
