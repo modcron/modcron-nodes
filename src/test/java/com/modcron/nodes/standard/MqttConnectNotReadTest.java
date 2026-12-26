@@ -118,6 +118,10 @@ class MqttConnectNotReadTest {
     volatile long connackDelayMillis;
     /** Whether connect number n (from 1) answers a SUBSCRIBE (false: never a SUBACK). */
     volatile java.util.function.IntPredicate subackAt = n -> true;
+    /** For {@link Order#SCRIPTED}: the later packets wait for this (null: they go 50 ms apart). */
+    volatile java.util.concurrent.CountDownLatch laterGate;
+    /** How long after writing what it sends at a connect the broker starts to read the client. */
+    volatile long readDelayMillis;
     /** Each SUBSCRIBE received, as the connect number it came on. */
     final List<Integer> subscribes = new CopyOnWriteArrayList<>();
     /** The sockets open now. */
@@ -265,12 +269,24 @@ class MqttConnectNotReadTest {
         out.flush();
         for (byte[] p : later) {
           try {
-            Thread.sleep(50);
+            var gate = laterGate;
+            if (gate != null) {
+              gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            } else {
+              Thread.sleep(50);
+            }
           } catch (InterruptedException e) {
             return;
           }
           out.write(p);
           out.flush();
+        }
+        if (readDelayMillis > 0) {
+          try {
+            Thread.sleep(readDelayMillis); // what the client wrote meanwhile waits unread here
+          } catch (InterruptedException e) {
+            return;
+          }
         }
         if (sentAgain != null && againTwice) {
           try {
@@ -578,6 +594,94 @@ class MqttConnectNotReadTest {
             Thread.currentThread().interrupt();
           }
         };
+  }
+
+  /**
+   * A message is taken and its acknowledgement queued while connected; right after, the next
+   * message is one this server does not read, so the connection is closed (with that message's
+   * body unread). The broker had not yet read the acknowledgement when the connection closed. If
+   * it never got it, it sends the message again (dup) at the next connection of the session: it
+   * is acknowledged there and not handed over again.
+   */
+  @Test
+  void aMessageAcknowledgedJustBeforeACloseForAMessageNotReadIsNotTakenTwice() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    byte[] small = AtOnceBroker.publish("plant/s", 8, false, 8);
+    byte[] again = AtOnceBroker.publish("plant/s", 8, true, 8);
+    byte[] large = AtOnceBroker.publish("plant/k", 9, false, 20 * 1024);
+    broker.script =
+        n -> n == 1
+            ? List.of(small, large)
+            : broker.pubacks.contains("1:8") ? List.of() : List.of(again);
+    broker.laterGate = new java.util.concurrent.CountDownLatch(1);
+    broker.readDelayMillis = 300;
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    share.used.set(63 * 1024); // room for the small message only
+    host = hostWith(share, 0);
+    MqttShared.unitMillis = 200;
+    MqttReadGate.ownRoomWaitMillis = 0;
+    var gate = broker.laterGate;
+    MqttShared.afterAck = gate::countDown; // the large one comes right after the PUBACK is queued
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.levels.size() >= 3, 30_000);
+    Thread.sleep(1_000); // a second hand-over would come now
+    String what =
+        "taken " + host.emitted.size() + ", pubacks " + broker.pubacks + ", levels "
+            + broker.levels + ", log " + host.logLines;
+    assertThat(host.logLines).as("the large one was not read: " + what).anyMatch(l -> l.contains("was not read"));
+    assertThat(host.emitted).as("handed over once: " + what).hasSize(1);
+  }
+
+  /**
+   * Some brokers send an unacknowledged message again on the same connection, on a timer
+   * (Moquette; others with an in-flight retry): here the copy (dup) comes right after the node
+   * queued its PUBACK, before the broker read it. It is the same message, taken already: it is
+   * acknowledged again and not handed over a second time, with a kept session or a clean one.
+   */
+  @org.junit.jupiter.params.ParameterizedTest(name = "kept session {0}")
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+  void aCopySentAgainOnTheSameConnectionRightAfterOurAcknowledgementIsNotTakenAgain(boolean keep)
+      throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    byte[] small = AtOnceBroker.publish("plant/s", 8, false, 8);
+    byte[] copy = AtOnceBroker.publish("plant/s", 8, true, 8);
+    broker.script = n -> n == 1 ? List.of(small, copy) : List.of();
+    broker.sessionPresentAt = n -> keep && n > 1;
+    broker.laterGate = new java.util.concurrent.CountDownLatch(1);
+    var gate = broker.laterGate;
+    MqttShared.afterAck = gate::countDown; // the copy comes once our PUBACK is queued
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20), 0, keep);
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.pubacks.stream().filter("1:8"::equals).count() >= 2 || host.emitted.size() >= 2, 10_000);
+    Thread.sleep(500);
+    String what = "taken " + host.emitted.size() + ", pubacks " + broker.pubacks + ", log " + host.logLines;
+    assertThat(host.emitted).as("handed over once: " + what).hasSize(1);
+    assertThat(broker.pubacks).as("both acknowledged: " + what).containsExactly("1:8", "1:8");
+  }
+
+  /**
+   * A new message (no dup) with the same packet id after our PUBACK: the broker had it and used the
+   * id again. That is another message: it is handed over.
+   */
+  @Test
+  void aNewMessageWithTheSameIdAfterOurAcknowledgementIsHandedOver() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    byte[] first = AtOnceBroker.publish("plant/s", 8, false, 8);
+    byte[] next = AtOnceBroker.publish("plant/t", 8, false, 8);
+    broker.script = n -> n == 1 ? List.of(first, next) : List.of();
+    broker.laterGate = new java.util.concurrent.CountDownLatch(1);
+    var gate = broker.laterGate;
+    MqttShared.afterAck = gate::countDown;
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20), 0, true);
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> host.emitted.size() >= 2, 10_000);
+    Thread.sleep(300);
+    String what = "taken " + host.emitted.size() + ", pubacks " + broker.pubacks + ", log " + host.logLines;
+    assertThat(host.emitted).as("both handed over: " + what).hasSize(2);
+    assertThat(broker.pubacks).as("both acknowledged: " + what).containsExactly("1:8", "1:8");
   }
 
   /** Tests: runs once, as the flow takes the first message (then cleared). */
