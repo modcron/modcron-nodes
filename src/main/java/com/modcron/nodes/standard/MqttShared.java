@@ -182,6 +182,22 @@ final class MqttShared {
   /** The keepalive, in seconds: tests make it shorter to run a busy flow past it. */
   static volatile int keepAliveSeconds = 30;
 
+  /** How long a subscription waits for the broker's answer (SUBACK), not counting our own wait. */
+  static final long SUBSCRIBE_WAIT_MILLIS = 15_000;
+
+  /**
+   * Whether a subscription asked at {@code startNanos} has waited long enough for its answer at
+   * {@code nowNanos}: {@link #SUBSCRIBE_WAIT_MILLIS}, plus the time the reading thread waited for
+   * its connection's own room meanwhile ({@code ownWaitNanos}: the answer was there, behind a
+   * message not yet read), and never more than one and a half keepalives in all.
+   */
+  static boolean subscribeWaitOver(
+      long startNanos, long nowNanos, long ownWaitNanos, int keepAliveSeconds) {
+    long most = Math.max(SUBSCRIBE_WAIT_MILLIS, keepAliveSeconds * 1500L) * 1_000_000;
+    long wait = Math.min(most, SUBSCRIBE_WAIT_MILLIS * 1_000_000 + Math.max(0, ownWaitNanos));
+    return nowNanos - startNanos >= wait;
+  }
+
   /**
    * The QoS 1/2 messages Paho had read but not yet handed to us when the connection was lost: its
    * callback queue, which Paho clears at the next connect. Read through reflection (Paho 1.2.5
@@ -1434,8 +1450,10 @@ final class MqttShared {
           // A refused subscription is reported to the links that asked; the connection stays.
           resubscribeAll();
           boolean reconnect = again;
-          for (Link l : links) {
-            safely(() -> l.events.connected(reconnect));
+          if (noAnswerAt != generation) {
+            for (Link l : links) {
+              safely(() -> l.events.connected(reconnect));
+            }
           }
           again = true;
           long stayLeft = stableMillis - (System.nanoTime() - upSince) / 1_000_000;
@@ -1670,8 +1688,28 @@ final class MqttShared {
         if (hook != null) {
           hook.before(filter);
         }
+        long asked = System.nanoTime();
+        MqttReadGate g = gate;
+        long ownBefore = g == null ? 0 : g.ownWaitNanos();
         IMqttToken token = client.subscribe(filter, qos);
-        token.waitForCompletion(15_000);
+        while (!token.isComplete()) {
+          try {
+            token.waitForCompletion(100);
+          } catch (MqttException e) {
+            if (e.getReasonCode() != MqttException.REASON_CODE_CLIENT_TIMEOUT) {
+              throw e;
+            }
+          }
+          long own = g == null ? 0 : g.ownWaitNanos() - ownBefore;
+          if (!token.isComplete()
+              && subscribeWaitOver(asked, System.nanoTime(), own, keepAliveSeconds)) {
+            noAnswer(filter, (System.nanoTime() - asked) / 1_000_000);
+            return false;
+          }
+        }
+        if (token.getException() != null) {
+          throw token.getException();
+        }
         int[] granted = token.getGrantedQos();
         if (granted != null && granted.length > 0 && granted[0] == 0x80) {
           throw new MqttException(MqttException.REASON_CODE_NOT_AUTHORIZED);
@@ -1697,6 +1735,33 @@ final class MqttShared {
         }
         return false;
       }
+    }
+
+    /** The generation whose connection was closed for a subscription with no answer. */
+    private volatile long noAnswerAt = -1;
+
+    /**
+     * The broker did not answer a subscription: not a refusal (the node does not fail), a broker
+     * not answering. The connection is closed and made again, as for one lost before it stayed up.
+     */
+    private void noAnswer(String filter, long waitedMillis) {
+      if (noAnswerAt == generation) {
+        return;
+      }
+      noAnswerAt = generation;
+      String why =
+          "the broker did not answer the subscription to "
+              + filter
+              + " within "
+              + Math.max(1, Math.round(waitedMillis / 1000.0))
+              + " seconds";
+      MqttAsyncClient c = client;
+      try {
+        c.disconnectForcibly(0, 0, false);
+      } catch (MqttException e) {
+        // closing anyway
+      }
+      lostFor(why);
     }
 
     void subscribeLater(Link link, Sub sub) {
@@ -1867,6 +1932,14 @@ final class MqttShared {
 
     @Override
     public void connectionLost(Throwable cause) {
+      if (noAnswerAt == generation) {
+        return; // closed by us for a subscription with no answer: said and counted already
+      }
+      lostFor(cause == null ? "unknown reason" : Why.of(cause));
+    }
+
+    /** The connection is lost, for the words {@code why}. */
+    private void lostFor(String why) {
       synchronized (stateLock) {
         connected = false;
       }
@@ -1916,7 +1989,6 @@ final class MqttShared {
                   byTopic.forEach((t, n) -> safely(() -> l.events.lostAtDrop(t, n))));
         }
       }
-      String why = cause == null ? "unknown reason" : Why.of(cause);
       lostWhy = why;
       if (!notRead) { // a message not read: its own words say the connection was closed
         for (Link l : links) {

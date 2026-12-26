@@ -449,22 +449,45 @@ public final class MqttReadGate {
         // only words
       }
     }
-    long end = System.nanoTime() + most * 1_000_000;
-    while (System.nanoTime() < end) {
-      try {
-        Thread.sleep(10);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new java.io.InterruptedIOException("closed while a message waited for room");
+    long began = System.nanoTime();
+    long end = began + most * 1_000_000;
+    ownWaitSince = began;
+    try {
+      while (System.nanoTime() < end) {
+        try {
+          Thread.sleep(10);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new java.io.InterruptedIOException("closed while a message waited for room");
+        }
+        if (place.take(bytes)) {
+          return true;
+        }
+        if (own.getAsLong() <= 0) {
+          return false;
+        }
       }
-      if (place.take(bytes)) {
-        return true;
-      }
-      if (own.getAsLong() <= 0) {
-        return false;
-      }
+      return false;
+    } finally {
+      ownWaitDone += System.nanoTime() - began;
+      ownWaitSince = 0;
     }
-    return false;
+  }
+
+  /** The nanoseconds waited for own room before now, on this gate's reading thread. */
+  private volatile long ownWaitDone;
+
+  /** When the wait for own room going on now began (System.nanoTime), or 0: none. */
+  private volatile long ownWaitSince;
+
+  /**
+   * How long, in all, the reading thread has waited for its connection's own room (the wait going
+   * on now included): while it waits, what the broker sent after that message is not read. A
+   * subscribe waiting for its answer does not count that time against the broker.
+   */
+  long ownWaitNanos() {
+    long since = ownWaitSince;
+    return ownWaitDone + (since == 0 ? 0 : Math.max(0, System.nanoTime() - since));
   }
 
   /**

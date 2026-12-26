@@ -156,6 +156,31 @@ class MqttSubscribeNoAnswerTest {
   }
 
   /**
+   * The subscribe wait: 15 s, plus what the reading thread waited for its own room, and never more
+   * than one and a half keepalives in all (15 s when that is less), however long the reading waits.
+   */
+  @Test
+  void theSubscribeWaitGrowsByOurOwnWaitUpToOneAndAHalfKeepalives() {
+    long s = 1_000_000_000L; // nanoseconds
+    // no own wait: 15 s
+    assertThat(MqttShared.subscribeWaitOver(0, 14 * s, 0, 30)).isFalse();
+    assertThat(MqttShared.subscribeWaitOver(0, 15 * s, 0, 30)).isTrue();
+    // 16 s of own wait: 31 s
+    assertThat(MqttShared.subscribeWaitOver(0, 30 * s, 16 * s, 30)).isFalse();
+    assertThat(MqttShared.subscribeWaitOver(0, 31 * s, 16 * s, 30)).isTrue();
+    // the cap: keepalive 30 s → 45 s in all, whatever the own wait
+    assertThat(MqttShared.subscribeWaitOver(0, 44 * s, 1_000 * s, 30)).isFalse();
+    assertThat(MqttShared.subscribeWaitOver(0, 45 * s, 1_000 * s, 30)).isTrue();
+    assertThat(MqttShared.subscribeWaitOver(0, 45 * s, Long.MAX_VALUE, 30)).isTrue();
+    // keepalive 4 s: 1.5 keepalives is 6 s, so 15 s stays the floor
+    assertThat(MqttShared.subscribeWaitOver(0, 14 * s, 1_000 * s, 4)).isFalse();
+    assertThat(MqttShared.subscribeWaitOver(0, 15 * s, 1_000 * s, 4)).isTrue();
+    // a start later than 0, and a negative own wait counts as none
+    assertThat(MqttShared.subscribeWaitOver(100 * s, 114 * s, -5 * s, 30)).isFalse();
+    assertThat(MqttShared.subscribeWaitOver(100 * s, 115 * s, -5 * s, 30)).isTrue();
+  }
+
+  /**
    * The broker never answers the SUBSCRIBE. That is no answer, not a refusal: said as such, the
    * connection is made again and the subscription asked again there, and the node does not fail.
    */
