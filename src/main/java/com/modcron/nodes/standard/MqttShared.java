@@ -2086,7 +2086,10 @@ final class MqttShared {
           ackedAgain.remove(a.id);
           matchedOn = null;
         }
-        if (again && (matchedOn != null || takenNotAcked.remove(a.id))) {
+        // sent again on this same connection after we acknowledged it (a broker that resends on a
+        // timer, before it read our PUBACK): with a kept session or a clean one, the same message
+        boolean againHere = a.qos == 1 && message.isDuplicate() && matchedOn != null;
+        if (againHere || again && (matchedOn != null || takenNotAcked.remove(a.id))) {
           // taken already: acknowledged now, not handed over again
           ackedAgain.put(a.id, a.generation);
           giveBack(pre);
@@ -2571,6 +2574,10 @@ final class MqttShared {
             takenNotAcked.add(a.id);
           }
           return;
+        }
+        if (taken && a.qos == 1) {
+          // a copy the broker sends again on this connection before it reads the PUBACK is this one
+          ackedAgain.put(a.id, generation);
         }
         // the broker may send the next message before the deliverer takes this one out of line:
         // its place and bytes are free now, or that message would find the line full and be
