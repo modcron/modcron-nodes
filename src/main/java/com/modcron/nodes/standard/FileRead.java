@@ -745,7 +745,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     FileNodes.where(page, f);
     page.put("total", total);
     page.put("replaced", replaced);
-    return pageOutputs(in, parts, page, finished);
+    return pageOutputs(in, parts, page);
   }
 
   private static NodeError shrank(FileRef f) {
@@ -776,7 +776,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
   }
 
   private static Outputs pageOutputs(
-      Message in, List<Message> parts, ObjectNode page, boolean finished) {
+      Message in, List<Message> parts, ObjectNode page) {
     Message pageMessage = in.withPayload(page);
     Outputs o = parts.isEmpty() ? Outputs.none() : Outputs.toAll("out", parts);
     return o.and("done", pageMessage).allOrNothing();
@@ -862,7 +862,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     ObjectNode page = Paging.pagePayload(finished, nextAt, "chunks", parts.size());
     FileNodes.where(page, f);
     page.put("total", total);
-    return pageOutputs(in, marked, page, finished);
+    return pageOutputs(in, marked, page);
   }
 
   @Override

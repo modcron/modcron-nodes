@@ -2766,7 +2766,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     try {
       // Not closed on a result: the engine copies the result under it after the handler returns,
       // and the server gives it back then.
-      return run(in, host, scripting, view, size, lease, code, limit, outputNames);
+      return run(in, host, scripting, view, lease, code, limit, outputNames);
     } catch (NodeError | RuntimeException | Error e) {
       lease.close();
       throw e;
@@ -2778,7 +2778,6 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       NodeHost<Config> host,
       Scripting scripting,
       ObjectNode view,
-      JsonSize size,
       MemoryLease lease,
       String code,
       long limit,

@@ -366,7 +366,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     Config c = host.config();
     try {
       if ("write".equals(c.direction())) return write(in, c, host);
-      if (LINE_IN_ROW_OUT.equals(c.emit())) return lineInRowOut(in, c, host);
+      if (LINE_IN_ROW_OUT.equals(c.emit())) return lineInRowOut(in, c);
       return parse(in, c, host);
     } catch (IOException e) {
       throw new NodeError("The CSV could not be read: " + FileNodes.words(e), e);
@@ -827,7 +827,7 @@ public class Csv implements ProcessNode<Csv.Config> {
    * file it is. The header of a stream is its line with index 0, remembered by the trace the lines
    * share (the message the stream started from).
    */
-  private Outputs lineInRowOut(Message in, Config c, NodeHost<Config> host) throws NodeError, IOException {
+  private Outputs lineInRowOut(Message in, Config c) throws NodeError, IOException {
     String path = c.textPath() == null || c.textPath().isBlank() ? "payload" : c.textPath();
     JsonNode v;
     try {

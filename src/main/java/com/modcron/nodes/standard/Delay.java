@@ -137,7 +137,7 @@ public class Delay implements ProcessNode<Delay.Config> {
     Instant arrived = arrival(in, host.now());
     Instant until = arrived.plus(Duration.ofNanos((long) (seconds * 1_000_000_000L)));
     if ("path".equals(c.mode())) {
-      return byDueTime(in, until, delayPath, c, host, max);
+      return byDueTime(in, until, delayPath, host, max);
     }
     Duration wait = Duration.between(host.now(), until);
     if (!wait.isNegative() && !wait.isZero()) {
@@ -154,7 +154,7 @@ public class Delay implements ProcessNode<Delay.Config> {
    * the path is parsed once. Nothing stays processing between calls.
    */
   private static Outputs byDueTime(
-      Message first, Instant firstDue, Path path, Config c, NodeHost<Config> host, double max) {
+      Message first, Instant firstDue, Path path, NodeHost<Config> host, double max) {
     Instant now = host.now();
     // null: a path that is not under payload reads no waiting message
     Path delayPath = path.root().equals("payload") ? path : null;

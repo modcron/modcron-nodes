@@ -262,7 +262,7 @@ final class YamlReader {
         case Scalar -> {
           ScalarEvent s = (ScalarEvent) e;
           count(mark, depth, false, false);
-          result = scalar(s, tag(s.getTag(), null, mark, s));
+          result = scalar(s, tag(s.getTag(), s));
           // as DocumentCount counts it: null, true/false and 0 to 9 are shared, a number is its node
           budget.add(
               result.isNull() || result.isBoolean() || (result.isInt() && result.intValue() >= 0 && result.intValue() <= 9)
@@ -315,7 +315,7 @@ final class YamlReader {
           count(km, depth + 1, false, false);
           key = ks.getValue();
           budget.add(DocumentCount.YAML_KEY + key.length() + DocumentCount.ENTRY); // and the copy's entry
-          merge = tag(ks.getTag(), null, km, ks).equals(Tag.MERGE);
+          merge = tag(ks.getTag(), ks).equals(Tag.MERGE);
         } else if (k instanceof AliasEvent) {
           JsonNode v = value(depth + 1);
           if (v.isContainer())
@@ -379,7 +379,7 @@ final class YamlReader {
         throw refuse(mark, "uses the tag " + tag.get() + ", which is refused");
     }
 
-    private Tag tag(Optional<String> tag, Tag unused, Optional<Mark> mark, ScalarEvent s) {
+    private Tag tag(Optional<String> tag, ScalarEvent s) {
       if (tag.isEmpty() || tag.get().equals("!"))
         return resolver.resolve(s.getValue(), s.getImplicit().canOmitTagInPlainScalar());
       return new Tag(tag.get());

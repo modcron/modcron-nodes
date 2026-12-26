@@ -296,7 +296,7 @@ public class Hash implements ProcessNode<Hash.Config> {
     } catch (GeneralSecurityException e) {
       throw new NodeError("This server cannot compute " + name);
     }
-    feed(input, d::update, in, c, property);
+    feed(input, d::update, c, property);
     return text(encode(d.digest(), c));
   }
 
@@ -306,7 +306,7 @@ public class Hash implements ProcessNode<Hash.Config> {
   }
 
   /** Feeds the input to a digest or MAC; a text the encoding cannot hold is refused in words. */
-  private static void feed(Signatures.Data input, Sink sink, Message in, Config c, String property) throws NodeError {
+  private static void feed(Signatures.Data input, Sink sink, Config c, String property) throws NodeError {
     try {
       input.writeTo(
           new java.io.OutputStream() {
@@ -338,7 +338,7 @@ public class Hash implements ProcessNode<Hash.Config> {
     } catch (GeneralSecurityException e) {
       throw new NodeError("This server cannot compute " + name + " with this key");
     }
-    feed(input, m::update, in, c, property);
+    feed(input, m::update, c, property);
     byte[] mac = m.doFinal();
     if (blank(c.compareWith())) {
       return text(encode(mac, c));

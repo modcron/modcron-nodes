@@ -242,7 +242,7 @@ public class Join implements ProcessNode<Join.Config> {
 
     List<String> ids = mates.stream().map(WaitingMessage::id).toList();
     if (1 + mates.size() >= expected && expected > 0) {
-      return Outputs.to("out", join(first, host.take(ids), mark, c, mode, false));
+      return Outputs.to("out", join(first, host.take(ids), mark, c, false));
     }
 
     // Not complete: wait, or give up when the oldest part has waited long enough.
@@ -275,7 +275,7 @@ public class Join implements ProcessNode<Join.Config> {
       }
       return out;
     }
-    return Outputs.to("out", join(first, taken, mark, c, mode, true));
+    return Outputs.to("out", join(first, taken, mark, c, true));
   }
 
   /** When a message entered this inbox; failing that, when it left the node before, or now. */
@@ -323,7 +323,6 @@ public class Join implements ProcessNode<Join.Config> {
       List<Message> taken,
       SplitParts.Part mark,
       Config c,
-      String mode,
       boolean incomplete)
       throws NodeError {
     List<Message> parts = new ArrayList<>(List.of(first));
@@ -338,7 +337,7 @@ public class Join implements ProcessNode<Join.Config> {
           }));
     }
     try {
-      return assemble(new Group(parts, mark), c, mode, incomplete);
+      return assemble(new Group(parts, mark), c, incomplete);
     } catch (IllegalArgumentException e) {
       throw new NodeError(e.getMessage(), e);
     }
@@ -359,7 +358,7 @@ public class Join implements ProcessNode<Join.Config> {
         java.util.Comparator.comparing(Message::arrivedAt).thenComparingLong(Message::arrivalSeq));
   }
 
-  private static Message assemble(Group g, Config c, String mode, boolean incomplete)
+  private static Message assemble(Group g, Config c, boolean incomplete)
       throws NodeError {
     String partPath = blank(c.partPath()) ? "payload" : c.partPath();
     String resultPath = blank(c.resultPath()) ? "payload" : c.resultPath();

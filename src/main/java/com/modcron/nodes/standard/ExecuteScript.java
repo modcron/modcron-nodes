@@ -367,7 +367,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
       throw new NodeError("Result path: " + e.getMessage(), e);
     }
 
-    if (simulating) return Outputs.to("out", target.write(in, preview(host, folder, Paths.shown(scriptTemplate, in, script), argsShown, env, c, seconds, kib, stdin)));
+    if (simulating) return Outputs.to("out", target.write(in, preview(host, folder, Paths.shown(scriptTemplate, in, script), argsShown, env, seconds, kib, stdin)));
 
     ScriptRun run =
         ScriptRun.of(folder, script)
@@ -380,7 +380,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     try {
       r = host.scripts().run(run); // never repeated: no retry anywhere below, whatever happens
     } catch (NotWhenSimulating e) {
-      return Outputs.to("out", target.write(in, preview(host, folder, Paths.shown(scriptTemplate, in, script), argsShown, env, c, seconds, kib, stdin)));
+      return Outputs.to("out", target.write(in, preview(host, folder, Paths.shown(scriptTemplate, in, script), argsShown, env, seconds, kib, stdin)));
     } catch (Overloaded e) {
       throw new NodeError("The script " + folder + "/" + script + " did not start: " + Why.of(e), e);
     }
@@ -449,7 +449,7 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
 
   private static JsonNode preview(
       NodeHost<Config> host, String folder, String script, List<String> args,
-      Map<String, String> env, Config c, double seconds, long kib, byte[] stdin) {
+      Map<String, String> env, double seconds, long kib, byte[] stdin) {
     ObjectNode o = host.json().objectNode();
     o.put("simulated", true);
     o.put("folder", folder);
