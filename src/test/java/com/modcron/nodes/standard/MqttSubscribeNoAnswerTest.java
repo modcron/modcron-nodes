@@ -50,6 +50,7 @@ class MqttSubscribeNoAnswerTest {
     MqttShared.jitter = savedJitter;
     MqttReadGate.ownRoomWaitMillis = savedOwnRoomWait;
     MqttShared.keepAliveSeconds = savedKeepAlive;
+    MqttShared.onHeldRoomPassed = null;
     firstTake = null;
     MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
     if (broker != null) {
@@ -178,6 +179,77 @@ class MqttSubscribeNoAnswerTest {
     // a start later than 0, and a negative own wait counts as none
     assertThat(MqttShared.subscribeWaitOver(100 * s, 114 * s, -5 * s, 30)).isFalse();
     assertThat(MqttShared.subscribeWaitOver(100 * s, 115 * s, -5 * s, 30)).isTrue();
+  }
+
+  /**
+   * The connection is lost while a subscription waits for its answer (the broker cut it 500 ms
+   * after the SUBSCRIBE, never answering). The subscription ends with the connection, at once:
+   * not said as a broker that did not answer, and the next connection comes after the short
+   * back-off, not after the 15 s subscribe wait.
+   */
+  @Test
+  void aSubscriptionWaitingWhenTheConnectionIsLostEndsWithIt() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.subackAt = n -> n >= 2;
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20));
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 10_000;
+    while (broker.subscribes.isEmpty() && System.currentTimeMillis() < end) {
+      Thread.sleep(10);
+    }
+    Thread.sleep(500);
+    long cut = System.nanoTime();
+    broker.cut();
+    end = System.currentTimeMillis() + 30_000;
+    while (broker.subscribes.stream().noneMatch(n -> n >= 2) && System.currentTimeMillis() < end) {
+      Thread.sleep(10);
+    }
+    long again = (System.nanoTime() - cut) / 1_000_000;
+    Thread.sleep(300);
+    assertThat(String.join("\n", host.logLines))
+        .as("not said as no answer: " + what())
+        .doesNotContain("did not answer");
+    assertThat(again).as("connected and subscribed again soon, ms: " + what()).isLessThan(5_000);
+    assertThat(host.failures).as("no failure: " + what()).isEmpty();
+  }
+
+  /**
+   * As the late SUBACK above, with the moment a message's held room passes from the read gate to
+   * the message handed to the nodes made 300 ms long (as a busy server can make it). The next
+   * message, waiting for its connection's own room meanwhile, still sees that room held, as it is:
+   * it waits, and is read once the first is taken; it is not refused as if no own room were held.
+   */
+  @Test
+  void aMessageWaitingForOwnRoomSeesTheRoomHeldWhileItPassesToTheNodes() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    var two = new java.io.ByteArrayOutputStream();
+    two.writeBytes(AtOnceBroker.publish("plant/one", 8, false, 12 * 1024));
+    two.writeBytes(AtOnceBroker.publish("plant/two", 9, false, 16 * 1024));
+    broker.script = n -> n == 1 ? List.of(two.toByteArray()) : List.of();
+    host = hostWith(new MqttNotReadLossTest.CountedShare(24 * 1024)); // room for one at a time
+    MqttShared.keepAliveSeconds = 60;
+    MqttReadGate.ownRoomWaitMillis = 10_000;
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.onHeldRoomPassed =
+        () -> {
+          if (first.compareAndSet(false, true)) {
+            sleepQuietly(300);
+          }
+        };
+    firstTake = () -> sleepQuietly(1_000);
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 20_000;
+    while (host.emitted.size() < 2 && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    Thread.sleep(500);
+    assertThat(String.join("\n", host.logLines))
+        .as("not refused: " + what())
+        .doesNotContain("was not read");
+    assertThat(host.emitted).as("both taken, once: " + what()).hasSize(2);
+    assertThat(broker.levels).as("one connection: " + what()).hasSize(1);
   }
 
   /**

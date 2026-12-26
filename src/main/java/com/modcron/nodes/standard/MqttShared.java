@@ -351,6 +351,9 @@ final class MqttShared {
   /** Tests: each message Paho hands to the node, as it arrives; null in use. */
   static volatile java.util.function.Consumer<MqttMessage> onArrived = null;
 
+  /** Tests: runs as a message's held room passes from the read gate to its arrival; null in use. */
+  static volatile Runnable onHeldRoomPassed = null;
+
   /** Tests: runs before each subscribe, and may fail it as the client would. */
   interface SubscribeHook {
     void before(String filter) throws MqttException;
@@ -2051,6 +2054,10 @@ final class MqttShared {
       MqttReadGate g = gate;
       // the held room taken before the body was read, if it was large: now this arrival's
       MqttReadGate.HeldRoom pre = g == null ? null : g.heldRoom(message);
+      Runnable passing = onHeldRoomPassed;
+      if (passing != null) {
+        passing.run();
+      }
       boolean full;
       synchronized (arrivals) {
         if (closed) {

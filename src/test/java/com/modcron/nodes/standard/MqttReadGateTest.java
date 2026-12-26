@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 class MqttReadGateTest {
 
   /** A connection's place that counts the bytes it holds, refusing past {@code room}. */
-  static final class Place implements ConnectionLease {
+  static class Place implements ConnectionLease {
     final long room;
     final AtomicLong held = new AtomicLong();
 

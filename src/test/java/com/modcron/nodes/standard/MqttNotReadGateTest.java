@@ -115,6 +115,80 @@ class MqttNotReadGateTest {
     assertThat(((MqttReadGate.NotRead) r[0]).words).contains(MqttReadGate.NOT_READ_HELD_WORDS);
   }
 
+  /**
+   * Its own connection's message is taken while the waiting one looks: the room comes back at the
+   * same moment its own room is no longer held (the flow took it and gave it back). It is read in
+   * that room, not refused because its own connection holds none any more.
+   */
+  @Test
+  void theRoomGivenBackAsItsOwnMessageIsTakenIsUsed() throws Exception {
+    MqttReadGate.ownRoomWaitMillis = 10_000;
+    MqttShared.keepAliveSeconds = 60;
+    var place = new MqttReadGateTest.Place(1 << 20);
+    place.held.set(1 << 20); // full: its own message holds the room
+    MqttReadGate gate = new MqttReadGate(() -> place);
+    var calls = new AtomicInteger();
+    gate.ownHeld =
+        () -> {
+          if (calls.incrementAndGet() == 1) {
+            return 200_000; // its own message holds room: it waits
+          }
+          place.held.set(0); // taken by the flow: its room given back, its own hold gone
+          return 0;
+        };
+    byte[] wire = MqttReadGateTest.publish("plant/a", 1, 100_000);
+    Throwable failed =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> MqttReadGateTest.readPacket(gate.watch(new ByteArrayInputStream(wire))));
+    assertThat(failed).as("read in the room given back, not refused").isNull();
+    assertThat(place.held.get()).as("its room taken").isGreaterThan(0);
+  }
+
+  /**
+   * A message its own connection read before is handed over without becoming a held arrival (no
+   * node wanted it), and giving its room back takes a while (300 ms here). The waiting message
+   * sees that room as its own until it is back, so it is read in it, not refused in between.
+   */
+  @Test
+  void aRoomBeingGivenBackByTheGateIsSeenUntilItIsBack() throws Exception {
+    MqttReadGate.ownRoomWaitMillis = 10_000;
+    MqttShared.keepAliveSeconds = 60;
+    var place =
+        new MqttReadGateTest.Place(150_000) {
+          @Override
+          public void give(long bytes) {
+            try {
+              Thread.sleep(300); // a give-back that takes a while
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+            super.give(bytes);
+          }
+        };
+    MqttReadGate gate = new MqttReadGate(() -> place);
+    gate.ownHeld = () -> 0; // no held arrivals: only what the gate holds
+    var wire = new java.io.ByteArrayOutputStream();
+    wire.writeBytes(MqttReadGateTest.publish("plant/a", 1, 100_000));
+    wire.writeBytes(MqttReadGateTest.publish("plant/b", 1, 100_000));
+    java.io.InputStream watched = gate.watch(new ByteArrayInputStream(wire.toByteArray()));
+    MqttReadGateTest.readPacket(watched);
+    Object first = new Object();
+    gate.decoded(first); // held by the gate until handed over
+    new Thread(
+            () -> {
+              try {
+                Thread.sleep(200); // the second waits for its own room meanwhile
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              gate.handedOver(first);
+            })
+        .start();
+    Throwable failed =
+        org.assertj.core.api.Assertions.catchThrowable(() -> MqttReadGateTest.readPacket(watched));
+    assertThat(failed).as("read in the room given back, not refused").isNull();
+  }
+
   /** The wait is the shorter of its own bound and half the keepalive. */
   @Test
   void theWaitIsTheShorterOfItsBoundAndHalfTheKeepalive() throws Exception {
