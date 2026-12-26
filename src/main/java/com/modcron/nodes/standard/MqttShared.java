@@ -1695,16 +1695,18 @@ final class MqttShared {
         MqttReadGate g = gate;
         long ownBefore = g == null ? 0 : g.ownWaitNanos();
         IMqttToken token = client.subscribe(filter, qos);
-        while (!token.isComplete()) {
+        // answered once the SUBACK is read or the subscribe failed. Not waitForCompletion with a
+        // short timeout: Paho keeps that timeout on the token as its failure, and a token with a
+        // failure is not failed again when the connection is lost, so it would never end
+        while (!answered(token)) {
           try {
-            token.waitForCompletion(100);
-          } catch (MqttException e) {
-            if (e.getReasonCode() != MqttException.REASON_CODE_CLIENT_TIMEOUT) {
-              throw e;
-            }
+            Thread.sleep(20);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
           }
           long own = g == null ? 0 : g.ownWaitNanos() - ownBefore;
-          if (!token.isComplete()
+          if (!answered(token)
               && subscribeWaitOver(asked, System.nanoTime(), own, keepAliveSeconds)) {
             noAnswer(filter, (System.nanoTime() - asked) / 1_000_000);
             return false;
@@ -1738,6 +1740,11 @@ final class MqttShared {
         }
         return false;
       }
+    }
+
+    /** Whether a subscribe has its answer (the SUBACK read) or has failed. */
+    private static boolean answered(IMqttToken token) {
+      return token.isComplete() || token.getResponse() != null || token.getException() != null;
     }
 
     /** The generation whose connection was closed for a subscription with no answer. */
@@ -2052,14 +2059,17 @@ final class MqttShared {
       }
       Arrival a = new Arrival(in, message.getId(), message.getQos(), generation, targets);
       MqttReadGate g = gate;
-      // the held room taken before the body was read, if it was large: now this arrival's
-      MqttReadGate.HeldRoom pre = g == null ? null : g.heldRoom(message);
-      Runnable passing = onHeldRoomPassed;
-      if (passing != null) {
-        passing.run();
-      }
       boolean full;
+      MqttReadGate.HeldRoom pre;
       synchronized (arrivals) {
+        // the held room taken before the body was read, if it was large: now this arrival's. Under
+        // the arrivals' lock, so a message waiting for its connection's own room (ownHeldBytes,
+        // after the gate's own count) never sees it in neither place
+        pre = g == null ? null : g.heldRoom(message);
+        Runnable passing = onHeldRoomPassed;
+        if (passing != null) {
+          passing.run();
+        }
         if (closed) {
           giveBack(pre);
           return; // not acknowledged: the broker has it (sent again with a kept session)

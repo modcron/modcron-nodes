@@ -120,6 +120,11 @@ public final class MqttReadGate {
       if (work != null) {
         work.close();
       }
+      giveShare();
+    }
+
+    /** Gives back the share's room only (the working memory is the caller's to close). */
+    void giveShare() {
       if (share == null) {
         return;
       }
@@ -127,6 +132,12 @@ public final class MqttReadGate {
         share.give(shareBytes);
       } catch (RuntimeException e) {
         // a closed lease has given everything back already
+      }
+    }
+
+    void closeWork() {
+      if (work != null) {
+        work.close();
       }
     }
   }
@@ -259,9 +270,16 @@ public final class MqttReadGate {
     Room r;
     synchronized (held) {
       r = held.remove(message);
+      if (r != null) {
+        // under the lock readHeldBytes takes: a message waiting for its connection's own room
+        // sees this room held until it is back in the share, never neither. This relies on
+        // ConnectionLease.give not blocking and running no node code on the calling thread, so it
+        // may be called while this lock is held
+        r.giveShare();
+      }
     }
     if (r != null) {
-      r.close();
+      r.closeWork();
     }
   }
 
@@ -276,9 +294,12 @@ public final class MqttReadGate {
     synchronized (held) {
       all = new java.util.ArrayList<>(held.values());
       held.clear();
+      for (Room l : all) {
+        l.giveShare(); // as in handedOver: back in the share before it is no longer seen held
+      }
     }
     for (Room l : all) {
-      l.close();
+      l.closeWork();
     }
   }
 
@@ -434,10 +455,14 @@ public final class MqttReadGate {
     if (arrivals == null) {
       return false;
     }
-    // this connection's own: its arrivals' room, and what messages read and not yet handed over hold
-    java.util.function.LongSupplier own = () -> arrivals.getAsLong() + readHeldBytes();
+    // this connection's own: what messages read and not yet handed over hold, then its arrivals'
+    // room. In that order: a message's room passes from the first to the second under the
+    // arrivals' lock, so it is counted in one of them at every moment (in both at worst)
+    java.util.function.LongSupplier own = () -> readHeldBytes() + arrivals.getAsLong();
     if (own.getAsLong() <= 0) {
-      return false; // other connections hold the room: not read, as before
+      // other connections hold the room: not read, as before. Unless its own was given back just
+      // now, after the caller's take and before this look: then the room is there
+      return place.take(bytes);
     }
     ownWaited = true;
     long most = Math.min(ownRoomWaitMillis, MqttShared.keepAliveSeconds * 1000L / 2);
@@ -464,7 +489,8 @@ public final class MqttReadGate {
           return true;
         }
         if (own.getAsLong() <= 0) {
-          return false;
+          // its own room may have been given back between the take and this look: once more
+          return place.take(bytes);
         }
       }
       return false;
