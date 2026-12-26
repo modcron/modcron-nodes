@@ -20,4 +20,18 @@ class MqttInQosHelpTest {
         .contains("0: a message the flow has no room for is dropped.")
         .doesNotContain("busy flow");
   }
+
+  @Test
+  void theQosHelpSaysAMessageThatCanNeverBeTakenIsAcknowledgedAtQos1And2() {
+    var field =
+        java.util.Arrays.stream(MqttIn.Config.class.getRecordComponents())
+            .filter(c -> c.getName().equals("qos"))
+            .findFirst()
+            .orElseThrow()
+            .getAnnotation(com.modcron.node.Field.class);
+    assertThat(field.help())
+        .contains(
+            "A message this server can never take is dropped with an alarm; at QoS 1 and 2 it is"
+                + " acknowledged, so the broker does not send it again.");
+  }
 }

@@ -246,6 +246,35 @@ class MqttReadGateTest {
     assertThat(got.toByteArray()).isEqualTo(wire.toByteArray());
   }
 
+  /**
+   * The client reading one byte at a time gets the packets that are read as they came, and a QoS 0
+   * message never to be taken between them is still read past: each body byte read singly counts.
+   */
+  @Test
+  void aClientReadingOneByteAtATimeGetsTheSameAndTheNeverOneIsReadPast() throws Exception {
+    byte[] first = publish("plant/a", 1, 300);
+    byte[] never = publish("plant/n", 0, 100_000);
+    byte[] last = publish("plant/b", 0, 20);
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    wire.writeBytes(first);
+    wire.writeBytes(never);
+    wire.writeBytes(last);
+    com.modcron.node.NodeMemory refuses =
+        MqttNotReadGateTest.refusing("'q' asked for 200 KB: more than this server " + Refusal.EVER + ".");
+    MqttReadGate gate =
+        new MqttReadGate(() -> new Place(8 << 20), () -> refuses, length -> 2 * length);
+    InputStream watched = gate.watch(new ByteArrayInputStream(wire.toByteArray()));
+    ByteArrayOutputStream got = new ByteArrayOutputStream();
+    int b;
+    while ((b = watched.read()) >= 0) {
+      got.write(b);
+    }
+    ByteArrayOutputStream expected = new ByteArrayOutputStream();
+    expected.writeBytes(first);
+    expected.writeBytes(last);
+    assertThat(got.toByteArray()).as("byte by byte: the read packets, the never one read past").isEqualTo(expected.toByteArray());
+  }
+
   /** A source of {@code head}, then {@code zeros} zero bytes, then {@code tail}: it records the largest read. */
   static final class Generated extends InputStream {
     final byte[] head;

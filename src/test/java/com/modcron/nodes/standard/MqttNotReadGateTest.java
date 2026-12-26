@@ -182,6 +182,7 @@ class MqttNotReadGateTest {
         .contains(
             " on plant/a can never be taken and was dropped: it needs more working memory than"
                 + " this server can ever give (")
+        .contains("'q' asked for 200000 bytes: more than this server " + Refusal.EVER + ".")
         .endsWith(" At QoS 0 the broker does not send it again.")
         .doesNotContain(MqttReadGate.NOT_READ_NEVER_WORDS);
     assertThat(MqttReadGate.DROP_CHUNK_BYTES).isEqualTo(8 * 1024);

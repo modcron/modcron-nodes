@@ -123,6 +123,20 @@ class MqttNeverTakenTest {
     assertThat(h.alarm).startsWith("6 messages on plant/# can never be taken and were dropped since ");
   }
 
+  /** The node error line of a message more than all the inboxes may hold: what happened, in full. */
+  @org.junit.jupiter.api.Test
+  void theErrorLineSaysItCanNeverBeTakenAndWasAcknowledged() {
+    var h = flow(1);
+    new MqttIn().receive(h, null, message(1));
+    List<String> errors = h.logLines.stream().filter(l -> l.startsWith("error: ")).toList();
+    assertThat(errors)
+        .singleElement()
+        .asString()
+        .contains(
+            " on plant/a can never be taken and was dropped: it is more than all the inboxes may"
+                + " hold in memory, so it was acknowledged and not sent again.");
+  }
+
   @org.junit.jupiter.api.Test
   void aDropIsCounted() {
     var h = flow(1);
