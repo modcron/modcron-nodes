@@ -1611,8 +1611,8 @@ class MqttConnectNotReadTest {
   /**
    * MQTT Out's QoS 1 message lost in flight with its connection: Paho sends it again (dup) on the
    * next connection of the session, once (what takes the left acknowledgements out before a
-   * connect leaves an outbound message alone). The publish itself fails with the connection lost,
-   * as it did before.
+   * connect leaves an outbound message alone). The publish itself fails, and says the message may
+   * have been published, as the broker may still get it.
    */
   @Test
   void anOutboundMessageInFlightAcrossAReconnectIsDeliveredOnce() throws Exception {
@@ -1623,11 +1623,17 @@ class MqttConnectNotReadTest {
     outHost.services.put("b", new MqttBroker(broker.url(), "out-once", null, null, null, null, true));
     out.start(outHost);
     try {
+      com.modcron.node.NodeError failed = null;
       try {
         out.onMessage(TestMessage.of("\"x\""), outHost);
       } catch (com.modcron.node.NodeError e) {
-        assertThat(e).hasMessageContaining("Connection lost"); // as before
+        failed = e;
       }
+      assertThat(failed).as("the publish fails with the connection lost").isNotNull();
+      assertThat(failed)
+          .hasMessageStartingWith("Not confirmed")
+          .hasMessageContaining("It may have been published, and with 'Keep messages while away'")
+          .hasMessageContaining("Connection lost");
       waitFor(() -> broker.publishes.size() >= 2, 20_000);
       Thread.sleep(1_000); // a third would come now
       String what = "publishes " + broker.publishes + ", levels " + broker.levels + ", log " + outHost.logLines;

@@ -238,12 +238,33 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
       throw new NodeError(
           "Not published within " + Sizes.seconds(timeoutMillis / 1000) + ": " + Why.of(e), e);
     } catch (MqttException e) {
-      throw new NodeError("Not published: " + Why.of(e), e);
+      throw publishFailed(qos, e);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new NodeError("The publish was interrupted", e);
     }
     return Outputs.to("out", in);
+  }
+
+  /**
+   * The error for a publish that Paho failed. A QoS 1 or 2 message lost in flight with its
+   * connection says it is not confirmed rather than not published.
+   */
+  static NodeError publishFailed(int qos, MqttException e) {
+    if (qos > 0 && e.getReasonCode() == MqttException.REASON_CODE_CONNECTION_LOST) {
+      // The broker may have got a QoS 1 or 2 message before the connection was lost, and with
+      // the session kept Paho sends it again on the next connection, so the broker may still
+      // get it: a flow that sends it again on this error would send it twice.
+      return new NodeError(
+          "Not confirmed: the connection was lost before the broker acknowledged the message."
+              + " It may have been published, and with 'Keep messages while away' the broker"
+              + " may still get it when the connection is back: check before sending it"
+              + " again ("
+              + Why.of(e)
+              + ")",
+          e);
+    }
+    return new NodeError("Not published: " + Why.of(e), e);
   }
 
   static byte[] body(Message in, Config c) throws NodeError {
