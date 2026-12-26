@@ -30,8 +30,10 @@ import java.util.function.Supplier;
  *       as before.
  * </ul>
  *
- * A message that may not be read is not read: the connection is closed instead, with the reason
- * in words ({@link NotRead}), and the message is not acknowledged. Room taken for a message is
+ * A message that may not be read now is not read: the connection is closed instead, with the
+ * reason in words ({@link NotRead}), and the message is not acknowledged. A QoS 0 message this
+ * server can never take is read past instead, a chunk at a time, and the connection stays
+ * ({@link #onNeverDropped}). Room taken for a message is
  * given back when the nodes have been handed it ({@link #handedOver}) unless it passed to the
  * held message, at once for a packet that is not a message, and for all of them when the
  * connection ends ({@link #clear}).
@@ -373,7 +375,10 @@ public final class MqttReadGate {
 
   /** Why there was no room, as far as it is known: what the words advise. */
   enum Room0 {
-    /** More than this server can ever give: the message must be removed at the broker. */
+    /**
+     * More than this server can ever give: a QoS 0 message is read past and dropped (not sent
+     * again); a QoS 1 or 2 message refused so waits at the broker until it is removed there.
+     */
     NEVER,
     /** QoS 0: no working memory now (not sent again). */
     NOW_QOS0,
@@ -468,8 +473,6 @@ public final class MqttReadGate {
    * disconnect cannot be used from here: it waits for this very thread to stop reading.
    */
   volatile Runnable beforeNotRead;
-
-
 
   /**
    * The advice when the message can never be read here: read by MqttReadGateTest; pinned by

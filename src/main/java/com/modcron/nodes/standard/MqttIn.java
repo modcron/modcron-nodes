@@ -89,27 +89,32 @@ import tools.jackson.databind.node.ObjectNode;
         flow takes it, as before. A QoS 0 message needs working memory while it is read and \
         the node builds its message from it: about twice its size. While other nodes hold that \
         memory, it waits for it up to 15 seconds, and the messages that follow it on this \
-        connection wait with it. A message the server cannot hold is not read: the node closes \
-        the connection to the broker before the message's body arrives, says its size, its \
-        topic and why in the node log and in the alarm, which stays until the next message is \
-        taken, and connects again. The message is not acknowledged (a QoS 0 message never is). \
-        Before that, a QoS 1 or 2 message waits up to 10 seconds for room that the messages \
-        before it on the same connection hold until the flow takes them.
+        connection wait with it. A message the server cannot hold now is not read: the node \
+        closes the connection to the broker before the message's body arrives, says its size, \
+        its topic and why in the node log and in the alarm, which stays until the next message \
+        is taken, and connects again. The message is not acknowledged (a QoS 0 message never \
+        is). A QoS 0 message that needs more working memory than this server can ever give is \
+        dropped: the node log and an alarm that stays say so, and the connection stays. Before \
+        that, a QoS 1 or 2 message waits up to 10 seconds for room that the messages before it \
+        on the same connection hold until the flow takes them.
 
         With a clean session the broker does not send it again. With 'Keep messages while \
         away' at QoS 1 or 2 it sends it again at every connection, and it is read once there is \
-        room. If it can never fit, the messages that follow it on this connection wait until \
-        it is removed: remove this client's session at the broker (or connect once with its \
-        client id and a clean session).
+        room. If it can never fit (it is larger than all of this server's connections memory), \
+        the messages that follow it on this connection wait until it is removed: remove this \
+        client's session at the broker (or connect once with its client id and a clean \
+        session).
 
         A JSON body read as a value (with 'Payload as' set to 'json', or to 'auto' for an object \
         or array) also needs working memory for the value:"""
             + " "
             + Json.SIZES_HELP
             + """
-        . If the server has no room for the value, it is not built: a QoS 0 message is dropped, \
-        and a QoS 1 or 2 message is not taken and waits at the broker; the node log and alarm \
-        say so.
+        . If the server has no room for the value now, it is not built: a QoS 0 message is \
+        dropped, and a QoS 1 or 2 message is not taken and waits at the broker; the node log and \
+        alarm say so. A value this server can never give the memory for is not built either: \
+        the message is dropped (at QoS 1 and 2 acknowledged, so the broker does not send it \
+        again), with an error line in the node log and an alarm that stays.
 
         ## Errors
 
