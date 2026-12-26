@@ -1925,10 +1925,10 @@ class MqttConnectNotReadTest {
     return f.get(o);
   }
 
-  /** A host whose connections share is {@code share} and whose flow takes slowMillis per message. */
   /** How long the flow takes per message (0: at once, and nothing is ever taken). */
   long slowMillis;
 
+  /** A host whose connections share is {@code share} and whose flow takes slowMillis per message. */
   private TestHost<MqttIn.Config> hostWith(MqttNotReadLossTest.CountedShare share, long slow) {
     return hostWith(share, slow, true);
   }

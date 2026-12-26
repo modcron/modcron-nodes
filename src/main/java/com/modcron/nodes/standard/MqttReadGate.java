@@ -244,10 +244,6 @@ public final class MqttReadGate {
   }
 
   /**
-   * The held room this message brought (a QoS 1/2 message's, taken before it was read), now the
-   * caller's to give back; null if it brought none.
-   */
-  /**
    * The working memory reserved for this (QoS 0) message before its body was read, still held until
    * {@link #handedOver}; null if none. For the one node it is for to build within.
    */
@@ -258,6 +254,10 @@ public final class MqttReadGate {
     }
   }
 
+  /**
+   * The held room this message brought (a QoS 1/2 message's, taken before it was read), now the
+   * caller's to give back; null if it brought none.
+   */
   HeldRoom heldRoom(Object message) {
     synchronized (held) {
       Room r = held.remove(message);

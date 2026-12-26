@@ -51,7 +51,7 @@ class JsFunctionMemoryWatchTest {
 
   static final long MAX = Runtime.getRuntime().maxMemory();
 
-  /** The memory watch sees this figure after a collection from now on (until {@link #real}). */
+  /** The memory watch sees this figure after a collection from now on (until what {@link #keep} returns is run). */
   static void figure(double partOfMax, boolean whole, long count) {
     JsFunction.HeapAfterCollection.given =
         new JsFunction.HeapAfterCollection.Figure((long) (partOfMax * MAX), whole, count);

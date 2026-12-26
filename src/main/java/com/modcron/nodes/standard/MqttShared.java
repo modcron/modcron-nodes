@@ -656,12 +656,15 @@ final class MqttShared {
   }
 
   /**
+   * The info line of {@link Connection#unsubscribeUnwanted} at most this often per topic: tests
+   * shorten it.
+   */
+  static volatile long noteEveryMillis = 10 * 60_000;
+
+  /**
    * The topic filters each kept session ({@link Settings#keepWhileAway}) has subscribed to in this
    * server run, by key: what a message no node wants any more can be unsubscribed by.
    */
-  /** The info line of {@link #unsubscribeUnwanted} at most this often per topic: tests shorten it. */
-  static volatile long noteEveryMillis = 10 * 60_000;
-
   private static final Map<Key, java.util.Set<String>> SUBSCRIBED =
       new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -763,7 +766,6 @@ final class MqttShared {
     }
   }
 
-  /** A node's hold on a shared connection. */
   /**
    * The working memory a message's one node builds within: a QoS 0 message for one node builds
    * within what was reserved for its read (and may attach the payload from it without a copy);
@@ -792,6 +794,7 @@ final class MqttShared {
     return half.compareTo(WorkWait.asked) < 0 ? half : WorkWait.asked;
   }
 
+  /** A node's hold on a shared connection. */
   static final class Link implements AutoCloseable {
     private final Connection connection;
     final long giveUpMillis;
@@ -2605,11 +2608,6 @@ final class MqttShared {
     public void deliveryComplete(org.eclipse.paho.client.mqttv3.IMqttDeliveryToken token) {}
   }
 
-  /**
-   * The words for a connection refused because no authority the server trusts vouches for the
-   * broker's certificate, or null when that is not why: core's sentence for the connections nodes
-   * make, naming both ways out, the option being on the broker service.
-   */
   /** What an alarm says for {@link #untrustedWords}: it fits; the node log has the sentence. */
   static final String UNTRUSTED_SHORT = "The broker's certificate is not trusted: see the node log";
 
@@ -2621,6 +2619,11 @@ final class MqttShared {
             + " certificate.");
   }
 
+  /**
+   * The words for a connection refused because no authority the server trusts vouches for the
+   * broker's certificate, or null when that is not why: core's sentence for the connections nodes
+   * make, naming both ways out, the option being on the broker service.
+   */
   static String untrustedWords(Throwable failure, String uri) {
     boolean pkix = false;
     for (Throwable t = failure; t != null && !pkix; t = t.getCause()) {

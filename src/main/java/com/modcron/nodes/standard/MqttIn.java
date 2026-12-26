@@ -1350,10 +1350,6 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   }
 
   /**
-   * The MQTT client of its broker (one for all nodes on the same broker settings, keyed by them)
-   * and its topic filter: what it opens while connected.
-   */
-  /**
    * Whether the broker service it names says not to check the broker's certificate (with TLS), read
    * as at start: a change to the service counts from the node's next start.
    */
@@ -1363,6 +1359,10 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     return s != null && s.skipsTlsChecks();
   }
 
+  /**
+   * The MQTT client of its broker (one for all nodes on the same broker settings, keyed by them)
+   * and its topic filter: what it opens while connected.
+   */
   @Override
   public List<com.modcron.node.ConnectionNeed> connections(
       Config c, com.modcron.node.ServiceView services) {
