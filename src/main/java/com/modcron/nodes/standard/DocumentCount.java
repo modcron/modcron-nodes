@@ -18,15 +18,9 @@ import java.io.Reader;
  * misses (an alias of YAML expanded, thousands of distinct element names) is counted as the value
  * is built, and grows the reservation then (see {@link WorkBudget}).
  *
- * <p>The costs were measured as the heap the value and its copy retain after a full collection, on
- * documents of 2 MiB of one shape each (compressed object pointers, heaps under 32 GB), and fitted.
- * Measured per character of text, then counted: XML {@code <i a="1">x</i>} 44.1 and 46.8, {@code
- * <i a="1"/>} 49.5 and 50.4, nested elements 38.3 and 40.6, records of a few fields 5.9 to 15.9
- * and 6.9 to 17.1; YAML {@code - {i: 1, v: ab}} 37.5 and 41.0, {@code [{a: 1}, …]} 54.9 and 57.0,
- * {@code - {a: {b: {c: 1}}}} 69.4 and 70.1, records 10.0 to 17.2 and 11.5 to 18.8. The count is
- * 1.0 to 1.3 times what is held for every shape tried, but three: lists of nothing but nulls or
- * digits (2 a character, counted at 5), lists of small lists (1.2 to 1.5), and elements of
- * thousands of distinct names (0.82), which the count kept while reading covers.
+ * <p>The count is 1.0 to 1.3 times what is held for most shapes; lists of nulls, digits or small
+ * lists are counted higher, and many distinct element names lower. Measurements:
+ * docs/notes/memory-estimates.md, "XML and YAML documents".
  */
 final class DocumentCount {
   private DocumentCount() {}

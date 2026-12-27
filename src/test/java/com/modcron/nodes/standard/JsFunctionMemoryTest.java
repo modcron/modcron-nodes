@@ -230,10 +230,11 @@ class JsFunctionMemoryTest {
   }
 
   /**
-   * A list of records with longer texts takes far less a character than one of tiny records: a
-   * 4 MiB list of 51,600 records of two texts measured 49.8 MB with its text and the engine's two
-   * copies (Serial, compressed pointers), and is asked for as such, not as tiny records (88 MiB,
-   * which one worker alone at 128 MB could never be given).
+   * A list of records with longer texts takes far less a character than one of tiny records, and is
+   * asked for as such: asked for as tiny records, this 4 MiB list would need 88 MiB, which one
+   * worker alone at 128 MB could never be given.
+   *
+   * <p>Measurements: docs/notes/memory-estimates.md, "Returned records".
    */
   @Test
   void aReturnedListOfRecordsWithLongerTextsIsAskedForByItsShapeNotItsLength() throws Exception {

@@ -20,15 +20,14 @@ import java.util.List;
  * as Java allows, and saying how much those copies hold so a node can reserve them first.
  *
  * <p>Java holds a text as one byte a character while every character is Latin-1, and two bytes a
- * character otherwise. The JDK's shortcuts make copies a node does not see: {@code
- * getBytes(UTF_8)} of a text with a character beyond Latin-1 makes an array of three bytes a
- * character and then trims it (about 4 bytes a character at the peak); a decoder's {@code
- * decode(...).toString()} about 5 bytes a character of the result; {@code new String(bytes,
- * UTF_8)} about 5. Here a text is encoded a piece at a time, so nothing its size is made, and a
- * text is built in two passes: the first counts its characters and whether any is beyond Latin-1,
+ * character otherwise. The JDK's shortcuts make copies a node does not see, up to about 5 bytes a
+ * character at the peak. Here a text is encoded a piece at a time, so nothing its size is made, and
+ * a text is built in two passes: the first counts its characters and whether any is beyond Latin-1,
  * the second decodes into small pieces joined once into the text, so what is held at the peak is
  * the pieces and the text (2 bytes a character each, or 1 for Latin-1), and the text is the only
  * large array.
+ *
+ * <p>Measurements: docs/notes/memory-estimates.md, "Large texts".
  */
 final class LargeText {
   private LargeText() {}

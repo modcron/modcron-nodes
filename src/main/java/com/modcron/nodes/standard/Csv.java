@@ -506,11 +506,12 @@ public class Csv implements ProcessNode<Csv.Config> {
 
   /**
    * What one row of the all-rows list takes at the peak: its object (the object node, its map, the
-   * map's table and an entry a column) once for the node and once in each of the engine's copies
-   * of the list's lists and objects ({@link Json#COPIES} in all), its texts once (the copies share
-   * them: a text node, the string and its bytes, a byte a character for Latin-1, else two), and
-   * the row's line number and list places. Measured with a class histogram (JDK 27, compressed
-   * pointers): a row of 10 four-letter fields holds 472 bytes of object and 600 of texts.
+   * map's table and an entry a column) once for the node and once in each of the engine's copies of
+   * the list's lists and objects ({@link Json#COPIES} in all), its texts once (the copies share
+   * them: a text node, the string and its bytes, a byte a character for Latin-1, else two), and the
+   * row's line number and list places.
+   *
+   * <p>Measurements: docs/notes/memory-estimates.md, "CSV rows".
    */
   static long listRowBytes(CsvReader.Row row, int columns) {
     int table = 16;

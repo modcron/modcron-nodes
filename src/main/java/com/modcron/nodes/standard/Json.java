@@ -60,13 +60,14 @@ final class Json {
 
 
   /**
-   * What the parser holds beyond the value while it reads the longest text value, at most: the
-   * text in its pieces (two bytes a character) and the builder it joins them in (one byte a
-   * character for Latin-1, else two); the string it makes is the value's own, counted in {@link
-   * Estimate#tree}. MEASURED with a heap dump at the end of an 80 MB text: the pieces 160 MB, the
-   * builder 80 MB, the string 80 MB. Below {@link #TRANSIENT_FROM} characters it is not counted.
-   * A text past {@link #MAX_TEXT}: the pieces up to the limit, where the parser fails (it checks the
-   * length as its pieces grow).
+   * What the parser holds beyond the value while it reads the longest text value, at most: the text
+   * in its pieces (two bytes a character) and the builder it joins them in (one byte a character
+   * for Latin-1, else two); the string it makes is the value's own, counted in
+   * {@link Estimate#tree}. Below {@link #TRANSIENT_FROM} characters it is not counted. A text past
+   * {@link #MAX_TEXT}: the pieces up to the limit, where the parser fails (it checks the length as
+   * its pieces grow).
+   *
+   * <p>Measurements: docs/notes/memory-estimates.md, "Parsing long text values".
    */
   static long parseTransient(Estimate e) {
     if (e.longestText() < TRANSIENT_FROM) return 0;

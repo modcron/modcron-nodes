@@ -37,11 +37,10 @@ final class Markdown {
 
   /**
    * What converting this text takes: the parsed document, the HTML being built (with the builder's
-   * spare room) and the HTML text. The document grows with the marks in the text, not its length:
-   * measured after a collection (Serial, compressed pointers), plain prose took about 3.5 bytes a
-   * character in all, and texts of nothing but short parts (*a* repeated; tables; nested lists;
-   * links, code, strong and strikethrough mixed) 24 to 63, all of them under {@link #PER_CHAR} a
-   * character plus {@link #PER_MARK} a mark.
+   * spare room) and the HTML text. The document grows with the marks in the text, not its length,
+   * so each character counts {@link #PER_CHAR} and each mark {@link #PER_MARK} more.
+   *
+   * <p>Measurements: docs/notes/memory-estimates.md, "Markdown conversion".
    */
   static long estimate(String markdown) {
     long marks = 0;

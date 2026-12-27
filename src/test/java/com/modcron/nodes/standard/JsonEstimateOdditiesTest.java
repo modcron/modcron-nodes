@@ -234,9 +234,10 @@ class JsonEstimateOdditiesTest {
 
   /**
    * The count against the value as measured, for each shape the fuzz draws from, sent with each
-   * kind of thing around it that a door still parses: never under half of it (measured, JDK 27: 0.67
-   * for one long text, the parser's buffer counted with it; 1.2 to 4.5 for the others, the count
-   * holding the engine's copies of lists and objects).
+   * kind of thing around it that a door still parses: never under half of it (the lowest is one
+   * long text, whose parser's buffer is measured with it).
+   *
+   * <p>Measurements: docs/notes/memory-estimates.md, "The JSON count against the value".
    */
   @Test
   void theCountIsAtLeastHalfOfTheValueAsMeasuredWhateverIsAroundIt() {
