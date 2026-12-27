@@ -3,6 +3,7 @@ package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.modcron.node.ConnectionLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeConnections;
 import com.modcron.node.Overloaded;
@@ -205,6 +206,33 @@ class MqttQos2StoreTest {
   /** The server's connections share, or null: a server that does not count it. */
   MqttNotReadLossTest.CountedShare share;
 
+  /** What the share says it could ever give one connection; -1: not known. */
+  long capacity = -1;
+
+  private ConnectionLease withCapacity(ConnectionLease lease) {
+    return new ConnectionLease() {
+      @Override
+      public boolean take(long bytes) {
+        return lease.take(bytes);
+      }
+
+      @Override
+      public void give(long bytes) {
+        lease.give(bytes);
+      }
+
+      @Override
+      public long capacity() {
+        return capacity;
+      }
+
+      @Override
+      public void close() {
+        lease.close();
+      }
+    };
+  }
+
   @BeforeEach
   void start() throws Exception {
     savedJitter = MqttShared.jitter;
@@ -237,7 +265,7 @@ class MqttQos2StoreTest {
         new TestHost<>(config) {
           @Override
           public NodeConnections connections() {
-            return share != null ? share : super.connections();
+            return share != null ? need -> withCapacity(share.open(need)) : super.connections();
           }
         };
     h.serverPluginData = serverFolder;
@@ -451,6 +479,50 @@ class MqttQos2StoreTest {
     assertThat(broker.pubcomps).containsExactly("2:1", "2:2", "2:3");
     assertThat(topics(host)).isEqualTo(plant(1, 3));
     assertThat(host.logLines.stream().filter(l -> l.contains("waits there until"))).hasSize(1);
+  }
+
+  /** Left on disk unanswered, it would take a place in the broker's window for good. */
+  @Test
+  void aMessageLargerThanTheShareCanEverGiveIsDroppedAsOneThatCanNeverBeTaken() throws Exception {
+    leaveOneTooLarge();
+    capacity = 150_000;
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 3);
+    assertThat(topics(host)).containsExactly("plant/1", "plant/3");
+    assertThat(host.logLines.stream().filter(l -> l.startsWith("error: ")))
+        .singleElement()
+        .asString()
+        .contains(" on plant/2 can never be taken and was dropped: ", "modcron.connections.memory");
+    assertThat(host.alarm).startsWith("1 message on plant/# can never be taken and was dropped");
+    assertThat(folders()).isEmpty();
+  }
+
+  /** Where the share does not say what it could ever give, the message may still fit later. */
+  @Test
+  void aLargeMessageStaysOnDiskWhenItIsNotKnownWhetherItCanEverFit() throws Exception {
+    leaveOneTooLarge();
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("the others completed", () -> broker.pubcomps.size() == 2);
+    MqttNodesTest.awaitTrue("said", () -> said("waits there until"));
+    assertThat(topics(host)).containsExactly("plant/1", "plant/3");
+    assertThat(files()).hasSize(1);
+    assertThat(host.logLines).noneMatch(l -> l.startsWith("error: "));
+  }
+
+  /** Messages 1 to 3 on disk, the second larger than the share (150,000 bytes) of the next start. */
+  private void leaveOneTooLarge() throws Exception {
+    startNode(true, true);
+    broker.publish(1, "plant/1", new byte[1000]);
+    broker.publish(2, "plant/2", new byte[200_000]);
+    broker.publish(3, "plant/3", new byte[1000]);
+    MqttNodesTest.awaitTrue("every PUBREC", () -> broker.released() == 3);
+    stopNode();
+    assertThat(files()).hasSize(3);
+    share = new MqttNotReadLossTest.CountedShare(150_000);
   }
 
   @Test

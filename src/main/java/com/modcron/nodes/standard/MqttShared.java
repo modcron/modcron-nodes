@@ -637,9 +637,10 @@ final class MqttShared {
     default void notRead(String words) {}
 
     /**
-     * A QoS 0 message on a topic this link subscribes to could never be taken here (more working
-     * memory than this server can ever give): read past and dropped, {@code words} for the node
-     * log. The connection stays.
+     * A message on a topic this link subscribes to could never be taken here and was dropped, {@code
+     * words} for the node log: at QoS 0 one that needs more working memory than this server can ever
+     * give, read past; at QoS 2 one on disk larger than the connections share could ever give. The
+     * connection stays.
      */
     default void neverDropped(String words) {}
 
@@ -2824,17 +2825,10 @@ final class MqttShared {
               on,
               topic -> !targets(topic).isEmpty(),
               upLong,
-              bytes -> {
-                if (l == null || l.isEmpty()) {
-                  return new MqttQos2Restore.Held(null, 0);
-                }
-                try {
-                  return l.get(0).take(bytes) ? new MqttQos2Restore.Held(l.get(0), bytes) : null;
-                } catch (RuntimeException e) {
-                  // a lease that cannot count bytes (an older server), or one given back meanwhile
-                  return lease == l ? new MqttQos2Restore.Held(null, 0) : null;
-                }
-              });
+              roomFor(l));
+      for (MqttQos2Restore.Entry e : f.never()) {
+        dropNever(e, on, roomFor(l).capacity());
+      }
       giveUp(
           f.unwanted(),
           on,
@@ -2867,6 +2861,64 @@ final class MqttShared {
       return a;
     }
 
+    /** The room for messages on disk in these places in the share; null or none: not counted. */
+    private MqttQos2Restore.Room roomFor(List<ConnectionLease> l) {
+      ConnectionLease place = l == null || l.isEmpty() ? null : l.get(0);
+      return new MqttQos2Restore.Room() {
+        @Override
+        public MqttQos2Restore.Held take(long bytes) {
+          if (place == null) {
+            return new MqttQos2Restore.Held(null, 0);
+          }
+          try {
+            return place.take(bytes) ? new MqttQos2Restore.Held(place, bytes) : null;
+          } catch (RuntimeException e) {
+            // a lease that cannot count bytes (an older server), or one given back meanwhile
+            return lease == l ? new MqttQos2Restore.Held(null, 0) : null;
+          }
+        }
+
+        @Override
+        public long capacity() {
+          return place == null ? -1 : place.capacity();
+        }
+      };
+    }
+
+    /**
+     * Acknowledges and deletes a message on disk that needs more room than there could ever be: left
+     * there, it would take a place in the broker's window for good. Said as any message that can
+     * never be taken.
+     */
+    private void dropNever(MqttQos2Restore.Entry e, long on, long most) {
+      String words =
+          "A message of "
+              + Sizes.words(e.payloadLength())
+              + " on "
+              + e.topic()
+              + " can never be taken and was dropped: it was kept on disk and needs "
+              + Sizes.words(e.bytes())
+              + " of this server's connections memory, which can give one connection at most "
+              + Sizes.words(most)
+              + " (the setting modcron.connections.memory). It was acknowledged, so the broker does"
+              + " not send it again.";
+      java.util.Set<Link> wanting = new java.util.LinkedHashSet<>();
+      targets(e.topic()).forEach(t -> wanting.add(t.link()));
+      drop(e, on);
+      for (Link l : wanting) {
+        safely(() -> l.events.neverDropped(words));
+      }
+    }
+
+    /** Acknowledges and deletes a message on disk without handing it over. */
+    private void drop(MqttQos2Restore.Entry e, long on) {
+      restore.remove(e);
+      var nothing =
+          new org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish(e.topic(), new MqttMessage());
+      acknowledge(fromDisk(e, nothing, on), false);
+      store.delete(e.name);
+    }
+
     private Arrival fromDisk(
         MqttQos2Restore.Entry e,
         org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish p,
@@ -2886,14 +2938,10 @@ final class MqttShared {
       }
       java.util.Set<String> topics = new java.util.TreeSet<>();
       for (MqttQos2Restore.Entry e : entries) {
-        restore.remove(e);
         if (!e.topic().isEmpty()) {
           topics.add(e.topic());
         }
-        var nothing =
-            new org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish(e.topic(), new MqttMessage());
-        acknowledge(fromDisk(e, nothing, on), false);
-        store.delete(e.name);
+        drop(e, on);
       }
       int n = entries.size();
       String some = String.join(", ", topics.stream().limit(5).toList());

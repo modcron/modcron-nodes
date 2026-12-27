@@ -17,10 +17,12 @@ import org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish;
 final class MqttQos2Restore {
 
   /** Takes room for a message before it is read. */
-  @FunctionalInterface
   interface Room {
     /** Null: there is none now. */
     Held take(long bytes);
+
+    /** The most {@link #take} could ever give; -1: not known. */
+    long capacity();
   }
 
   /** Room taken; {@code lease} null: a server that does not count it. */
@@ -59,6 +61,15 @@ final class MqttQos2Restore {
     String topic() {
       return head == null ? "" : head.topic();
     }
+
+    /** The room it needs; its head has been read. */
+    long bytes() {
+      return MqttShared.frameBytes(head.payloadLength(), head.topic());
+    }
+
+    int payloadLength() {
+      return head.payloadLength();
+    }
   }
 
   /** A message read, with the room it holds. */
@@ -66,12 +77,12 @@ final class MqttQos2Restore {
 
   /**
    * What {@link #next} found. {@code loaded}: the message to hand over, or null. {@code unwanted}:
-   * no node wants them. {@code broken}: their files cannot be used, for {@code why}. {@code
+   * no node wants them. {@code never}: larger than the room there could ever be. {@code broken}: their files cannot be used, for {@code why}. {@code
    * noRoom}: the size of a message that waits for room, or 0. {@code unreadable}: why a file could
    * not be read now, or null.
    */
   record Found(
-      Loaded loaded, List<Entry> unwanted, List<Entry> broken, String why, long noRoom,
+      Loaded loaded, List<Entry> unwanted, List<Entry> never, List<Entry> broken, String why, long noRoom,
       IOException unreadable) {}
 
   private final MqttQos2Store store;
@@ -124,6 +135,7 @@ final class MqttQos2Restore {
    */
   Found next(long generation, Predicate<String> wanted, boolean dropUnwanted, Room room) {
     List<Entry> unwanted = new ArrayList<>();
+    List<Entry> never = new ArrayList<>();
     List<Entry> broken = new ArrayList<>();
     String why = null;
     long noRoom = 0;
@@ -140,7 +152,12 @@ final class MqttQos2Restore {
           }
           continue;
         }
-        long bytes = MqttShared.frameBytes(e.head.payloadLength(), e.head.topic());
+        long bytes = e.bytes();
+        long most = room.capacity();
+        if (most >= 0 && bytes > most) {
+          never.add(e);
+          continue;
+        }
         if (noRoom > 0 && bytes >= noRoom) {
           continue;
         }
@@ -152,7 +169,7 @@ final class MqttQos2Restore {
         MqttPublish p = store.read(e.name, e.head);
         Loaded loaded = new Loaded(e, p, held);
         held = null;
-        return new Found(loaded, unwanted, broken, why, noRoom, unreadable);
+        return new Found(loaded, unwanted, never, broken, why, noRoom, unreadable);
       } catch (NoSuchFileException x) {
         remove(e); // done with meanwhile
       } catch (MqttQos2Store.NotWhole x) {
@@ -166,6 +183,6 @@ final class MqttQos2Restore {
         }
       }
     }
-    return new Found(null, unwanted, broken, why, noRoom, unreadable);
+    return new Found(null, unwanted, never, broken, why, noRoom, unreadable);
   }
 }
