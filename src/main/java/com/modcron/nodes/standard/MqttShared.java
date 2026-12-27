@@ -354,6 +354,9 @@ final class MqttShared {
   /** Tests: runs as a message's held room passes from the read gate to its arrival; null in use. */
   static volatile Runnable onHeldRoomPassed = null;
 
+  /** Tests: runs once a connect has returned, before what was taken before it is forgotten; null in use. */
+  static volatile Runnable beforeSessionForget = null;
+
   /** Tests: runs before each subscribe, and may fail it as the client would. */
   interface SubscribeHook {
     void before(String filter) throws MqttException;
@@ -1439,6 +1442,10 @@ final class MqttShared {
           MqttReadGate g0 = gate;
           refusalsBefore = g0 == null ? 0 : g0.refusals();
           connectOnce();
+          Runnable forgetting = beforeSessionForget;
+          if (forgetting != null) {
+            forgetting.run();
+          }
           forgetUnlessSessionPresent();
           untrusted = null;
           long upSince = System.nanoTime();
