@@ -1,6 +1,6 @@
 --- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
 +++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
-@@ -12,6 +12,17 @@
+@@ -12,6 +12,19 @@
   *
   * Contributors:
   *    Dave Locke - initial API and implementation and/or initial documentation
@@ -15,10 +15,12 @@
 + * Change: the socket stream is read through the client's read gate, if it has one
 + * (com.modcron.nodes.standard.MqttReadGate): a packet's body is read only once the server has room
 + * for it, and the gate is told each packet that was decoded.
++ * Change: the gate is asked first about each PUBREL; one for a message kept on disk from an earlier
++ * client is not passed on, so it is not answered here.
   */
  package org.eclipse.paho.client.mqttv3.internal;
  
-@@ -45,15 +56,21 @@
+@@ -45,15 +58,21 @@
  	private final Object lifecycle = new Object();
  	private String threadName;
  	private Future<?> receiverFuture;
@@ -41,7 +43,7 @@
  		this.clientComms = clientComms;
  		this.clientState = clientState;
  		this.tokenStore = tokenStore;
-@@ -72,6 +89,7 @@
+@@ -72,6 +91,7 @@
  		log.fine(CLASS_NAME,methodName, "855");
  		synchronized (lifecycle) {
  			if (current_state == State.STOPPED && target_state == State.STOPPED) {
@@ -49,7 +51,7 @@
  				target_state = State.RUNNING;
  				if (executorService == null) {
  					new Thread(this).start();
-@@ -80,7 +98,7 @@
+@@ -80,7 +100,7 @@
  				}
  			}
  		}
@@ -58,7 +60,7 @@
  			try { Thread.sleep(100); } catch (Exception e) { }
  		}
  	}
-@@ -135,6 +153,10 @@
+@@ -135,6 +155,10 @@
  						}
  					}
  					MqttWireMessage message = in.readMqttWireMessage();
@@ -69,7 +71,19 @@
  					synchronized (lifecycle) {
  						current_state = State.RUNNING;
  					}
-@@ -210,6 +232,7 @@
+@@ -162,7 +186,10 @@
+ 							throw new MqttException(MqttException.REASON_CODE_UNEXPECTED_ERROR);
+ 						}
+ 					} else {
+-						if (message != null) {
++						if (gate != null && message instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPubRel
++								&& gate.released(message.getMessageId())) {
++							// Modcron: a message on disk from an earlier client; answered once it is taken.
++						} else if (message != null) {
+ 							// A new message has arrived
+ 							clientState.notifyReceivedMsg(message);
+ 						}  
+@@ -210,6 +237,7 @@
  		} finally {
  			synchronized (lifecycle) {
  				current_state = State.STOPPED;

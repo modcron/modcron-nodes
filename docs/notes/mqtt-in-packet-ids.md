@@ -12,11 +12,13 @@ Code references are methods of `MqttShared.Connection` (`src/main/java/com/modcr
 
 ## What MQTT In keeps
 
-Everything is kept per `Connection` (one per broker service and client id). When the node is started again, a new one begins empty.
+Everything but the QoS 2 files is kept per `Connection` (one per broker service and client id). When the node is started again, a new one begins empty.
 
 - **taken, not acknowledged** (`takenNotAcked`): ids of messages every node took whose acknowledgement could not be queued, because the connection was ending or lost. Forgotten when the next connect finds no session (`forgetUnlessSessionPresent`).
 - **acknowledged on this connection** (`ackedAgain`): QoS 1 ids whose acknowledgement was queued, with the connection (generation) it was queued on. Only for messages every node took; a dropped message leaves no record.
-- **Paho's QoS 2 store**: the Paho client (1.2.5, in-memory persistence) keeps a QoS 2 message from its PUBLISH, which it answers with PUBREC itself, until our PUBCOMP. It hands the message to MQTT In only at the broker's PUBREL. The store lives as long as the client, across connections, and ends when the node stops.
+- **Paho's QoS 2 store**: the Paho client (1.2.5) keeps in memory a QoS 2 message from its PUBLISH, which it answers with PUBREC itself, until our PUBCOMP. It hands the message to MQTT In only at the broker's PUBREL. The store lives as long as the client, across connections, and ends when the node stops.
+
+- **QoS 2 files** (`MqttQos2Store`): each QoS 2 message is also written to disk, before its PUBREC is sent, and its file is deleted once every node took it. The files outlive the client and the server. Paho is never given the files of an earlier client, because it would read them all into memory at once. When a PUBREL comes for a message that only a file has, `releasedOnDisk` takes it instead of Paho, and the message is read once there is room for it (`MqttQos2Restore`). Until then it is not answered.
 
 The signals MQTT In can use:
 - the **DUP** flag;
@@ -43,7 +45,7 @@ The states:
 
 ## QoS 2
 
-Paho hands a QoS 2 message to MQTT In only at the broker's PUBREL, from its own store. A PUBREL whose id is not in the store is answered with PUBCOMP, and nothing is handed over. With a kept session every QoS 2 message counts as possibly sent again, so only "taken, not acknowledged" can match it. QoS 2 ids get no "acknowledged on this connection" record.
+Paho hands a QoS 2 message to MQTT In only at the broker's PUBREL, from its own store. A PUBREL whose id is neither in the store nor in a file is answered with PUBCOMP, and nothing is handed over. With a kept session every QoS 2 message counts as possibly sent again, so only "taken, not acknowledged" can match it. QoS 2 ids get no "acknowledged on this connection" record.
 
 The states:
 - **Received:** Paho stored it and sent PUBREC; no PUBREL yet.
@@ -54,9 +56,9 @@ The states:
 
 | State | Connection made again (session kept) | Node started again | Closed for a message not read | Sent again on the same connection | Id used again for a new message |
 |---|---|---|---|---|---|
-| **Received** | The client keeps its store; the PUBREL hands it over. Right. | The new client's store is empty. The broker's PUBREL is answered with PUBCOMP, and **the message is never handed over: it is lost.** | The check before a message is read decides before its body is read; a message not read gets no PUBREC, and the broker sends its PUBLISH again. One already received: as "connection made again". Right. | A PUBLISH with the same id before the PUBREL is the same message (MQTT 3.1.1, 4.3.3); handed over once. Right. | Not allowed before our PUBCOMP. |
-| **Held** | Taken out of the line (`lostFor`). The PUBREL sent again hands it over from Paho's store. The one being handed over is completed on the next connection (`arrived`, `ackOn`). Right. | As "Received": **lost** if not yet taken. | As "connection made again". Right. | A PUBREL again: Paho hands it over again, and it matches the held one (`arrived`). Handed over once. Right. | Not allowed. |
-| **Taken** | The PUBREL sent again is matched in "taken, not acknowledged": completed, not handed over (`arrived`, `ackAgain`). Right. | The store is gone; the PUBREL is answered with PUBCOMP. Handed over once. Right. | Recorded (`acknowledge`), then as "connection made again". Right. | Does not happen. | Not allowed. |
+| **Received** | The client keeps its store; the PUBREL hands it over. Right. | The file is there: at the PUBREL the message is handed over from it, and completed once taken. Right. If the file could not be written (a full disk), or a power cut lost it, the message is **lost**. | The check before a message is read decides before its body is read; a message not read gets no PUBREC, and the broker sends its PUBLISH again. One already received: as "connection made again". Right. | A PUBLISH with the same id before the PUBREL is the same message (MQTT 3.1.1, 4.3.3); handed over once. Right. | Not allowed before our PUBCOMP. |
+| **Held** | Taken out of the line (`lostFor`). The PUBREL sent again hands it over from Paho's store. The one being handed over is completed on the next connection (`arrived`, `ackOn`). Right. | As "Received". | As "connection made again". Right. | A PUBREL again: Paho hands it over again, and it matches the held one (`arrived`). Handed over once. Right. | Not allowed. |
+| **Taken** | The PUBREL sent again is matched in "taken, not acknowledged": completed, not handed over (`arrived`, `ackAgain`). Right. | The file was deleted when the message was taken; the PUBREL is answered with PUBCOMP. Handed over once. Right. (The server ended by force between the two: **taken twice**.) | Recorded (`acknowledge`), then as "connection made again". Right. | Does not happen. | Not allowed. |
 | **Completed** | A PUBREL again (our PUBCOMP lost) finds no message in the store: PUBCOMP, nothing handed over. Right. | The same. Right. | The same. Right. | The same. Right. | A new PUBLISH with that id, then its PUBREL, is handed over: no record holds QoS 2 ids. Right. |
 
 ## When the broker may use an id again, and how MQTT In tells
@@ -120,7 +122,8 @@ The states:
 - **Held, connection made again:** `aQos2MessageTakenAfterItsConnectionWasLostIsNotHandedOverAgainAtThePubrel`
 - **Taken, connection made again:** `aQos2MessageWhosePubcompWasLostIsHandedOverOnceAndItsIdIsFreeAgain`
 - **Completed, id used again:** `aNewQos2MessageWithTheIdOfOneCompletedOnTheSameConnectionIsHandedOver`
-- **Received or held, node started again:** none.
+- **Received or held, node started again:** `MqttQos2RestartTest`; more messages than there is room for, a file cut short, a full disk: `MqttQos2StoreTest`
+- **Taken, node started again:** `MqttQos2StoreTest.aMessageTakenWhoseAcknowledgementWasLostIsNotHandedOverAfterARestart`
 - **Received, sent again on the same connection:** none (Paho's own behaviour).
 - **Completed, PUBREL again:** none.
 
@@ -128,8 +131,10 @@ The states:
 
 Where MQTT In can tell a message sent again from a new one, every case is right with the records as they are: QoS 1 on the same connection, and QoS 2 through Paho's store. "Acknowledged on this connection" is kept per connection and for QoS 1 only. It is made only for messages taken and acknowledged, and it is dropped at the first match on a later connection.
 
-Two kinds of case are not exact, and no record kept in memory can make them exact:
+**The broker no longer has the session.** No PUBREL comes for the QoS 2 messages it had released to us. They are handed over once from their files, under names of their own, since the broker may use their ids for new messages. One that was being handed over as the session went may be taken twice.
+
+Two kinds of case are not exact:
 1. **QoS 1, a copy on a later connection after our acknowledgement.** MQTT 3.1.1 gives no signal to tell a message sent again from a new one, so it is handed over and may be taken twice.
 2. **The node started again.** Every record ends with the old connection:
    - At QoS 1 a message the broker sends again is taken twice.
-   - At QoS 2 a message received or held, but not yet taken, is lost: the new client's store does not have it, and the broker's PUBREL is answered with PUBCOMP.
+   - At QoS 2 a message received or held, but not yet taken, is handed over from its file. It is lost only if the file was not written or a power cut lost it.
