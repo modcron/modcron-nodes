@@ -25,6 +25,7 @@
  * for it, and the gate is told each packet that was decoded.
  * Change: the gate is asked first about each PUBREL; one for a message kept on disk from an earlier
  * client is not passed on, so it is not answered here.
+ * Change: the gate is told what each CONNACK says of the session, before the next packet is read.
  */
 package org.eclipse.paho.client.mqttv3.internal;
 
@@ -155,6 +156,10 @@ public class CommsReceiver implements Runnable {
 						}
 					}
 					MqttWireMessage message = in.readMqttWireMessage();
+					if (gate != null && message instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttConnack) {
+						// Modcron: before the next packet is read; the connect's token knows only later
+						gate.connack(((org.eclipse.paho.client.mqttv3.internal.wire.MqttConnack) message).getSessionPresent());
+					}
 					if (gate != null && message != null) {
 						gate.decoded(message instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish
 								? ((org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish) message).getMessage() : null);

@@ -49,6 +49,8 @@ class MqttQos2StoreTest {
     final ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
     /** Each PUBCOMP received, as "connect number:packet id". */
     final List<String> pubcomps = new CopyOnWriteArrayList<>();
+    /** Each PUBREC received, as "connect number:packet id". */
+    final List<String> pubrecs = new CopyOnWriteArrayList<>();
     private final Map<Integer, Sent> session = new LinkedHashMap<>();
     private boolean hasSession;
     private int connects;
@@ -79,6 +81,11 @@ class MqttQos2StoreTest {
     synchronized void forgetSession() {
       session.clear();
       hasSession = false;
+    }
+
+    /** As if the PUBREC of this message had not reached the broker: it sends the message again. */
+    synchronized void pubrecLost(int id) {
+      session.computeIfPresent(id, (i, m) -> new Sent(m.topic(), m.payload(), false));
     }
 
     /** As if an earlier client had sent the PUBREC of this message. */
@@ -170,6 +177,7 @@ class MqttQos2StoreTest {
                 }
               }
               case 5 -> {
+                pubrecs.add(number + ":" + id(body));
                 session.computeIfPresent(
                     id(body), (id, m) -> new Sent(m.topic(), m.payload(), true));
                 if (!withholdsPubrel) {
@@ -988,6 +996,21 @@ class MqttQos2StoreTest {
     broker.publish(1, "plant/new", "n".getBytes());
     MqttNodesTest.awaitTrue("the new one completed", () -> broker.pubcomps.contains("2:1"));
     assertThat(topics(host)).containsExactly("plant/1", "plant/new");
+  }
+
+  /** Taken for one of a session that is gone, it would be handed over twice. */
+  @Test
+  void aMessageOnDiskThatTheBrokerSendsAgainAtOnceIsReceivedAgainAndHandedOverOnce()
+      throws Exception {
+    leaveOnDisk(1, 10);
+    broker.pubrecLost(1);
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
+    MqttNodesTest.awaitTrue("nothing left on disk", this::noFolder);
+    assertThat(broker.pubrecs).containsExactly("1:1", "2:1");
+    assertThat(topics(host)).containsExactly("plant/1");
   }
 
   /** An older version kept nothing on disk, and may have left a message at the broker. */

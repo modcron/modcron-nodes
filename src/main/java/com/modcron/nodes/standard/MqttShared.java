@@ -3027,7 +3027,8 @@ final class MqttShared {
 
       @Override
       public boolean sessionPresent() {
-        return Connection.this.sessionPresent();
+        MqttReadGate g = gate;
+        return g != null && g.sessionPresent();
       }
     }
 

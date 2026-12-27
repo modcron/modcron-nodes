@@ -280,6 +280,22 @@ public final class MqttReadGate {
     }
   }
 
+  /** What the last CONNACK said of the session. */
+  private volatile boolean sessionPresent;
+
+  /** A CONNACK was read (on the client's reading thread, before it reads the next packet). */
+  public void connack(boolean sessionPresent) {
+    this.sessionPresent = sessionPresent;
+  }
+
+  /**
+   * Whether the broker has the session of this connection, for the client's reading thread: the
+   * token of the connect learns it on another thread, perhaps after the first message was read.
+   */
+  boolean sessionPresent() {
+    return sessionPresent;
+  }
+
   /** Takes the PUBREL of a message that is on disk and not in the client; null: none is. */
   volatile java.util.function.IntPredicate onReleased;
 

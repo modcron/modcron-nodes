@@ -1,6 +1,6 @@
 --- a/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
 +++ b/org.eclipse.paho.client.mqttv3/src/main/java/org/eclipse/paho/client/mqttv3/internal/CommsReceiver.java
-@@ -12,6 +12,19 @@
+@@ -12,6 +12,20 @@
   *
   * Contributors:
   *    Dave Locke - initial API and implementation and/or initial documentation
@@ -17,10 +17,11 @@
 + * for it, and the gate is told each packet that was decoded.
 + * Change: the gate is asked first about each PUBREL; one for a message kept on disk from an earlier
 + * client is not passed on, so it is not answered here.
++ * Change: the gate is told what each CONNACK says of the session, before the next packet is read.
   */
  package org.eclipse.paho.client.mqttv3.internal;
  
-@@ -45,15 +58,21 @@
+@@ -45,15 +59,21 @@
  	private final Object lifecycle = new Object();
  	private String threadName;
  	private Future<?> receiverFuture;
@@ -43,7 +44,7 @@
  		this.clientComms = clientComms;
  		this.clientState = clientState;
  		this.tokenStore = tokenStore;
-@@ -72,6 +91,7 @@
+@@ -72,6 +92,7 @@
  		log.fine(CLASS_NAME,methodName, "855");
  		synchronized (lifecycle) {
  			if (current_state == State.STOPPED && target_state == State.STOPPED) {
@@ -51,7 +52,7 @@
  				target_state = State.RUNNING;
  				if (executorService == null) {
  					new Thread(this).start();
-@@ -80,7 +100,7 @@
+@@ -80,7 +101,7 @@
  				}
  			}
  		}
@@ -60,10 +61,14 @@
  			try { Thread.sleep(100); } catch (Exception e) { }
  		}
  	}
-@@ -135,6 +155,10 @@
+@@ -135,6 +156,14 @@
  						}
  					}
  					MqttWireMessage message = in.readMqttWireMessage();
++					if (gate != null && message instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttConnack) {
++						// Modcron: before the next packet is read; the connect's token knows only later
++						gate.connack(((org.eclipse.paho.client.mqttv3.internal.wire.MqttConnack) message).getSessionPresent());
++					}
 +					if (gate != null && message != null) {
 +						gate.decoded(message instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish
 +								? ((org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish) message).getMessage() : null);
@@ -71,7 +76,7 @@
  					synchronized (lifecycle) {
  						current_state = State.RUNNING;
  					}
-@@ -162,7 +186,10 @@
+@@ -162,7 +191,10 @@
  							throw new MqttException(MqttException.REASON_CODE_UNEXPECTED_ERROR);
  						}
  					} else {
@@ -83,7 +88,7 @@
  							// A new message has arrived
  							clientState.notifyReceivedMsg(message);
  						}  
-@@ -210,6 +237,7 @@
+@@ -210,6 +242,7 @@
  		} finally {
  			synchronized (lifecycle) {
  				current_state = State.STOPPED;
