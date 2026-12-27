@@ -279,6 +279,44 @@ class MqttSubscribeNoAnswerTest {
   }
 
   /**
+   * A packet the MQTT client cannot read comes where the SUBACK should be. The client loses the
+   * connection for it; nothing was refused. The connection is made again and the subscription asked
+   * again there, and the node does not fail (it would be started again, and with a kept session
+   * take a message twice that it was taking).
+   */
+  @Test
+  void anUnreadablePacketInPlaceOfTheSubackIsALostConnectionNotARefusal() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.subackInstead = (n, id) -> n == 1 ? new byte[] {0x00, 0x00} : null; // packet type 0
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20));
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue(
+        "connected again",
+        () -> host.logLines.stream().anyMatch(l -> l.contains("Connected again to ")));
+    assertThat(host.failures).as("no failure: " + what()).isEmpty();
+    assertThat(String.join("\n", host.logLines))
+        .as("said as a lost connection: " + what())
+        .contains("No connection to ")
+        .doesNotContain("refused the subscription");
+    assertThat(broker.subscribes).as("asked again, once: " + what()).containsExactly(1, 2);
+  }
+
+  /** The broker refuses the subscription (a SUBACK with 0x80): said as refused, the node fails. */
+  @Test
+  void aSubscriptionTheBrokerRefusesFailsTheNode() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.subackInstead = (n, id) -> new byte[] {(byte) 0x90, 0x03, id[0], id[1], (byte) 0x80};
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20));
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue("the node failed", () -> !host.failures.isEmpty());
+    assertThat(host.failures.get(0))
+        .as(what())
+        .hasMessageContaining("The broker refused the subscription to plant/#");
+  }
+
+  /**
    * A connection closed because the broker did not answer its subscription is not said as
    * connected: only the next one, which is answered, is.
    */

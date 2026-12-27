@@ -126,6 +126,11 @@ class MqttConnectNotReadTest {
     volatile java.util.function.IntPredicate pubackLostAt = n -> false;
     /** Written once, as the answer to the first PUBCOMP received (null: nothing). */
     volatile byte[] afterFirstPubcomp;
+    /**
+     * What a SUBSCRIBE is answered with in place of the granting SUBACK, from the connect number
+     * and the SUBSCRIBE's two packet id bytes (null: the SUBACK).
+     */
+    volatile java.util.function.BiFunction<Integer, byte[], byte[]> subackInstead = (n, id) -> null;
     /** Each SUBSCRIBE received, as the connect number it came on. */
     final List<Integer> subscribes = new CopyOnWriteArrayList<>();
     /** The sockets open now. */
@@ -320,7 +325,11 @@ class MqttConnectNotReadTest {
           byte[] b = body(in);
           if (type == 8) { // SUBSCRIBE: grant one filter at QoS 1
             subscribes.add(number);
-            if (subackAt.test(number)) {
+            byte[] instead = subackInstead.apply(number, new byte[] {b[0], b[1]});
+            if (instead != null) {
+              out.write(instead);
+              out.flush();
+            } else if (subackAt.test(number)) {
               out.write(new byte[] {(byte) 0x90, 0x03, b[0], b[1], 0x01});
               out.flush();
             }

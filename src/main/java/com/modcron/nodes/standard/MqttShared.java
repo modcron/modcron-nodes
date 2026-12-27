@@ -1732,7 +1732,10 @@ final class MqttShared {
           }
         }
         if (token.getException() != null) {
-          throw token.getException();
+          // no answer was read: the client fails a subscribe only as it loses its connection (for
+          // a packet it cannot read, too), and the loop connects and subscribes again. A refusal
+          // is an answer, below
+          return false;
         }
         int[] granted = token.getGrantedQos();
         if (granted != null && granted.length > 0 && granted[0] == 0x80) {
