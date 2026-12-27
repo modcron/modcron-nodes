@@ -51,6 +51,7 @@ class MqttSubscribeNoAnswerTest {
     MqttReadGate.ownRoomWaitMillis = savedOwnRoomWait;
     MqttShared.keepAliveSeconds = savedKeepAlive;
     MqttShared.onHeldRoomPassed = null;
+    MqttShared.beforeSubscribe = null;
     firstTake = null;
     MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
     if (broker != null) {
@@ -278,6 +279,117 @@ class MqttSubscribeNoAnswerTest {
   }
 
   /**
+   * A connection closed because the broker did not answer its subscription is not said as
+   * connected: only the next one, which is answered, is.
+   */
+  @Test
+  void aConnectionClosedForASubscriptionWithNoAnswerIsNotSaidAsConnected() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.subackAt = n -> n >= 2;
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20));
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 45_000;
+    while (host.logLines.stream().noneMatch(l -> l.contains("Connected again to "))
+        && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    Thread.sleep(500);
+    assertThat(broker.subscribes).as("subscribed on both: " + what()).contains(1, 2);
+    assertThat(host.logLines.stream().filter(l -> l.contains("Connected")))
+        .as("said as connected once, for the second: " + what())
+        .hasSize(1)
+        .allMatch(l -> l.contains("Connected again to "));
+  }
+
+  /**
+   * The connection was closed because the broker did not answer a subscription. Paho may then tell
+   * of a lost connection too, and a second subscription whose wait ended at the same time comes to
+   * the same end: the connection is said as lost once, for no answer, and made again once.
+   */
+  @Test
+  void aConnectionClosedForNoAnswerIsSaidAsLostOnceWhateverElseEndsIt() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20));
+    MqttShared.unitMillis = 1_000; // the next connect at least 1 s after the close
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 10_000;
+    while (host.logLines.stream().noneMatch(l -> l.contains("Connected to "))
+        && System.currentTimeMillis() < end) {
+      Thread.sleep(20);
+    }
+    Object c = onlyConnection();
+    var noAnswer = c.getClass().getDeclaredMethod("noAnswer", String.class, long.class);
+    noAnswer.setAccessible(true);
+    noAnswer.invoke(c, "plant/#", 15_000L); // closes the connection, said once
+    noAnswer.invoke(c, "plant/#", 15_000L); // a second subscription's wait, ended together
+    ((org.eclipse.paho.client.mqttv3.MqttCallback) c)
+        .connectionLost(new java.io.IOException("Connection reset")); // Paho telling of it
+    end = System.currentTimeMillis() + 10_000;
+    while (broker.subscribes.stream().noneMatch(n -> n >= 2) && System.currentTimeMillis() < end) {
+      Thread.sleep(20);
+    }
+    Thread.sleep(2_500); // a second loss would make one more connection by now
+    assertThat(host.logLines.stream().filter(l -> l.contains("No connection to ")))
+        .as("said as lost once, for no answer: " + what())
+        .hasSize(1)
+        .allMatch(
+            l -> l.contains("the broker did not answer the subscription to plant/# within 15 seconds"));
+    assertThat(broker.levels).as("made again once: " + what()).hasSize(2);
+  }
+
+  /**
+   * The reading thread waited 10 s for its connection's own room before the subscribe is asked
+   * (both kept messages are taken by then). That wait is not the subscription's: a broker that
+   * does not answer it is no answer after the 15 s subscribe wait, not 25 s.
+   */
+  @Test
+  void anOwnRoomWaitBeforeTheSubscribeDoesNotLengthenItsWait() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.subackAt = n -> n >= 2;
+    var two = new java.io.ByteArrayOutputStream();
+    two.writeBytes(AtOnceBroker.publish("plant/one", 8, false, 12 * 1024));
+    two.writeBytes(AtOnceBroker.publish("plant/two", 9, false, 16 * 1024));
+    broker.script = n -> n == 1 ? List.of(two.toByteArray()) : List.of();
+    host = hostWith(new MqttNotReadLossTest.CountedShare(24 * 1024)); // room for one at a time
+    MqttShared.keepAliveSeconds = 60;
+    MqttReadGate.ownRoomWaitMillis = 20_000;
+    firstTake = () -> sleepQuietly(10_000); // the second waits for its own room meanwhile
+    var first = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.beforeSubscribe =
+        filter -> {
+          if (first.compareAndSet(false, true)) {
+            long until = System.currentTimeMillis() + 30_000;
+            while (host.emitted.size() < 2 && System.currentTimeMillis() < until) {
+              sleepQuietly(20); // the subscribe is asked once the wait is over
+            }
+          }
+        };
+    node = new MqttIn();
+    node.start(host);
+    long end = System.currentTimeMillis() + 60_000;
+    while (host.logLines.stream().noneMatch(l -> l.contains("did not answer"))
+        && System.currentTimeMillis() < end) {
+      Thread.sleep(50);
+    }
+    assertThat(host.emitted).as("both taken before the subscribe: " + what()).hasSize(2);
+    assertThat(String.join("\n", host.logLines))
+        .as("no answer after 15 s: " + what())
+        .contains("the broker did not answer the subscription to plant/# within 15 seconds");
+  }
+
+  private static Object onlyConnection() throws Exception {
+    var f = MqttShared.class.getDeclaredField("CONNECTIONS");
+    f.setAccessible(true);
+    var map = (java.util.Map<?, ?>) f.get(null);
+    synchronized (map) {
+      assertThat(map).hasSize(1);
+      return map.values().iterator().next();
+    }
+  }
+
+  /**
    * A broker that never answers the SUBSCRIBE, with 'Give up after' 1 minute: it counts as not
    * reached (each connection ends before it stayed up), so after that minute the node fails once,
    * as documented, in the words of a broker not reachable, never as a refusal; and not again.
@@ -307,9 +419,10 @@ class MqttSubscribeNoAnswerTest {
   }
 
   /**
-   * As the slow production rows: a kept message is being taken (slowly) when the subscription gets
-   * no answer. The engine restarts a failed node; a restart would forget the message was taken and
-   * take it again when the broker sends it again. It is taken once, and acknowledged when sent again.
+   * A flow slower than the subscribe wait, with a kept session: a message is being taken (slowly)
+   * when the subscription gets no answer. The engine restarts a failed node; a restart would forget
+   * the message was taken and take it again when the broker sends it again. It is taken once, and
+   * acknowledged when sent again.
    */
   @Test
   void aMessageBeingTakenWhenTheSubscriptionGetsNoAnswerIsTakenOnce() throws Exception {

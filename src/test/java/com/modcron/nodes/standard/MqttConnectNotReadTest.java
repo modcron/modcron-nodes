@@ -124,6 +124,8 @@ class MqttConnectNotReadTest {
     volatile long readDelayMillis;
     /** Whether a PUBACK that reaches connect number n is lost (not counted as read): a broker that never got it. */
     volatile java.util.function.IntPredicate pubackLostAt = n -> false;
+    /** Written once, as the answer to the first PUBCOMP received (null: nothing). */
+    volatile byte[] afterFirstPubcomp;
     /** Each SUBSCRIBE received, as the connect number it came on. */
     final List<Integer> subscribes = new CopyOnWriteArrayList<>();
     /** The sockets open now. */
@@ -334,6 +336,12 @@ class MqttConnectNotReadTest {
             out.flush();
           } else if (type == 7) { // PUBCOMP
             pubcomps.add(number + ":" + ((b[0] & 0xff) << 8 | b[1] & 0xff));
+            byte[] next = afterFirstPubcomp;
+            if (next != null) {
+              afterFirstPubcomp = null;
+              out.write(next);
+              out.flush();
+            }
           } else if (type == 3 && order == Order.OUT_IN_FLIGHT) { // PUBLISH from the client
             publishes.add(number + ":" + ((first & 0x08) != 0 ? 1 : 0));
             if (number == 1) {
@@ -657,14 +665,24 @@ class MqttConnectNotReadTest {
     var gate = broker.laterGate;
     var acked = new java.util.concurrent.CountDownLatch(1);
     MqttShared.afterAck = acked::countDown;
+    var ackedBefore = new java.util.concurrent.atomic.AtomicBoolean();
+    int marker = 77; // an id no message has: the forget after this point clears it
     // the connect returns only once the first message is taken and its PUBACK queued (a broker
     // sends right after the CONNACK); the copy comes after what the connect forgets is forgotten
     MqttShared.beforeSessionForget =
         () -> {
           try {
-            acked.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            ackedBefore.set(acked.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            Object c = onlyConnection();
+            synchronized (field(c, "arrivals")) {
+              @SuppressWarnings("unchecked")
+              var taken = (java.util.Set<Integer>) field(c, "takenNotAcked");
+              taken.add(marker);
+            }
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
           }
           Thread.ofVirtual()
               .start(
@@ -683,8 +701,81 @@ class MqttConnectNotReadTest {
     waitFor(() -> broker.pubacks.stream().filter("1:8"::equals).count() >= 2 || host.emitted.size() >= 2, 10_000);
     Thread.sleep(500);
     String what = "taken " + host.emitted.size() + ", pubacks " + broker.pubacks + ", log " + host.logLines;
+    assertThat(ackedBefore.get())
+        .as("the first was acknowledged before what the connect forgets is forgotten: " + what)
+        .isTrue();
+    Object c = onlyConnection();
+    synchronized (field(c, "arrivals")) {
+      assertThat(((java.util.Set<?>) field(c, "takenNotAcked")).contains(marker))
+          .as("forgotten after that point (the first connection has no session): " + what)
+          .isFalse();
+    }
     assertThat(host.emitted).as("handed over once: " + what).hasSize(1);
     assertThat(broker.pubacks).as("both acknowledged: " + what).containsExactly("1:8", "1:8");
+  }
+
+  /**
+   * A clean session, and no room in the connections share when a message comes: it is acknowledged
+   * and dropped (said as such). The broker sends it again on that connection (dup), before it read
+   * that PUBACK, and now there is room. It was never taken: it is handed over, not acknowledged away
+   * as a copy of one taken.
+   */
+  @Test
+  void aCopyOfAMessageDroppedForWantOfRoomIsHandedOverWhenThereIsRoom() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    byte[] small = AtOnceBroker.publish("plant/s", 8, false, 8);
+    byte[] copy = AtOnceBroker.publish("plant/s", 8, true, 8);
+    broker.script = n -> n == 1 ? List.of(small, copy) : List.of();
+    broker.sessionPresentAt = n -> false;
+    broker.laterGate = new java.util.concurrent.CountDownLatch(1);
+    var gate = broker.laterGate;
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    share.used.set(64 * 1024); // no room: the first is dropped
+    host = hostWith(share, 0, false);
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.pubacks.contains("1:8"), 10_000); // the drop is acknowledged
+    share.used.set(0); // room now
+    gate.countDown(); // the copy comes
+    waitFor(() -> host.emitted.size() >= 1 && broker.pubacks.size() >= 2, 10_000);
+    Thread.sleep(500);
+    String what = "taken " + host.emitted.size() + ", pubacks " + broker.pubacks + ", log " + host.logLines;
+    assertThat(broker.levels).as("one connection: " + what).hasSize(1);
+    assertThat(host.emitted).as("the copy handed over: " + what).hasSize(1);
+    assertThat(broker.pubacks).as("both acknowledged: " + what).containsExactly("1:8", "1:8");
+  }
+
+  /**
+   * A kept session: a QoS 2 message is taken and completed (PUBCOMP). The broker then uses its
+   * packet id for a new QoS 2 message on the same connection (no dup: it had the PUBCOMP). That is
+   * another message: it is handed over too, not acknowledged as if it were the first again.
+   */
+  @Test
+  void aNewQos2MessageWithTheIdOfOneCompletedOnTheSameConnectionIsHandedOver() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    byte[] first = qos2("plant/q1", 9);
+    byte[] next = qos2("plant/q2", 9);
+    broker.script = n -> n == 1 ? List.of(first) : List.of();
+    broker.afterFirstPubcomp = next; // the next one, with the same id, once the first is complete
+    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20), 0, true);
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> host.emitted.size() >= 2 && broker.pubcomps.size() >= 2, 10_000);
+    Thread.sleep(500);
+    String what =
+        "taken " + host.emitted.size() + ", pubcomps " + broker.pubcomps + ", levels "
+            + broker.levels + ", log " + host.logLines;
+    assertThat(broker.levels).as("one connection: " + what).hasSize(1);
+    assertThat(host.emitted).as("both handed over: " + what).hasSize(2);
+    assertThat(broker.pubcomps).as("both completed: " + what).containsExactly("1:9", "1:9");
+  }
+
+  /** A QoS 2 PUBLISH of 8 bytes on {@code topic} with packet id {@code id}. */
+  private static byte[] qos2(String topic, int id) throws IOException {
+    byte[] p = MqttReadGateTest.publish(topic, 2, 8);
+    p[p.length - 8 - 2] = (byte) (id >> 8);
+    p[p.length - 8 - 1] = (byte) id;
+    return p;
   }
 
   /**
