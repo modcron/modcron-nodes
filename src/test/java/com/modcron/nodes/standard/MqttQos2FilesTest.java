@@ -223,18 +223,20 @@ class MqttQos2FilesTest {
 
   // What waits on disk
 
-  private static final MqttQos2Restore.Room ROOM =
-      new MqttQos2Restore.Room() {
-        @Override
-        public MqttQos2Restore.Held take(long bytes) {
-          return new MqttQos2Restore.Held(null, bytes);
-        }
+  /** Room for every message, up to {@code capacity} each; -1: not known. */
+  private static MqttQos2Restore.Room room(long capacity) {
+    return new MqttQos2Restore.Room() {
+      @Override
+      public MqttQos2Restore.Held take(long bytes) {
+        return new MqttQos2Restore.Held(null, bytes);
+      }
 
-        @Override
-        public long capacity() {
-          return -1;
-        }
-      };
+      @Override
+      public long capacity() {
+        return capacity;
+      }
+    };
+  }
 
   @Test
   void aPubrelSentAgainOnANewConnectionReplacesTheOneBefore() throws Exception {
@@ -244,7 +246,7 @@ class MqttQos2FilesTest {
 
     restore.released(7, 2);
 
-    MqttQos2Restore.Loaded loaded = restore.next(2, topic -> true, false, ROOM).loaded();
+    MqttQos2Restore.Loaded loaded = restore.next(2, topic -> true, false, room(-1)).loaded();
     assertThat(loaded).isNotNull();
     assertThat(loaded.entry().generation).isEqualTo(2);
   }
@@ -257,7 +259,23 @@ class MqttQos2FilesTest {
     restore.released(7, 1);
     restore.released(7, 1);
 
-    restore.remove(restore.next(1, topic -> true, false, ROOM).loaded().entry());
+    restore.remove(restore.next(1, topic -> true, false, room(-1)).loaded().entry());
     assertThat(restore.isEmpty()).isTrue();
+  }
+
+  @Test
+  void onlyAMessageLargerThanTheMostRoomThereCouldBeCanNeverFit() throws Exception {
+    write(7, new byte[1000]);
+    var restore = new MqttQos2Restore(store);
+    restore.released(7, 1);
+    long needs = MqttShared.frameBytes(1000, "plant/1");
+
+    MqttQos2Restore.Found tooSmall = restore.next(1, topic -> true, false, room(needs - 1));
+    MqttQos2Restore.Found exact = restore.next(1, topic -> true, false, room(needs));
+
+    assertThat(tooSmall.never()).hasSize(1);
+    assertThat(tooSmall.loaded()).isNull();
+    assertThat(exact.never()).isEmpty();
+    assertThat(exact.loaded()).isNotNull();
   }
 }

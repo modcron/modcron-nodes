@@ -511,6 +511,27 @@ class MqttQos2StoreTest {
     MqttNodesTest.awaitTrue("all room given back", () -> share.used.get() == 0);
   }
 
+  /** Counted with the new ones, it would have them dropped although the bounds hold them. */
+  @Test
+  void aMessageFromDiskDoesNotCountAgainstTheBoundOfNewOnes() throws Exception {
+    leaveOnDisk(1, 1000);
+    share = new MqttNotReadLossTest.CountedShare(1_000_000);
+    int held = MqttShared.maxHeld;
+    MqttShared.maxHeld = 1;
+    try {
+      startNode(true, true);
+      MqttNodesTest.awaitTrue("the one from disk is offered", () -> share.used.get() > 0);
+      broker.publish(2, "plant/2", new byte[1000]);
+      MqttNodesTest.awaitTrue("both have their room", () -> share.used.get() > 2000);
+
+      host.emitRefusal = null;
+      MqttNodesTest.awaitTrue("both completed", () -> broker.pubcomps.size() == 2);
+    } finally {
+      MqttShared.maxHeld = held;
+    }
+    assertThat(topics(host)).containsExactly("plant/1", "plant/2");
+  }
+
   /** Dropped, or left until the next connection, it would be lost or late. */
   @Test
   void withoutRoomAMessageStaysOnDiskUnansweredUntilThereIsRoomOnTheSameConnection()
