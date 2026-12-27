@@ -362,6 +362,9 @@ final class MqttShared {
     void before(String filter) throws MqttException;
   }
 
+  /** Tests: runs between the two steps of a node's stop: its connection closed, the node removed. */
+  static volatile Runnable betweenStopSteps = null;
+
   /** Tests: {@link SubscribeHook}; null in use. */
   static volatile SubscribeHook beforeSubscribe = null;
 
@@ -871,14 +874,20 @@ final class MqttShared {
       boolean last;
       boolean wasConnected = connection.connected;
       synchronized (CONNECTIONS) {
-        connection.links.remove(this);
-        connection.dropSubscriptions(this);
-        last = connection.links.isEmpty();
+        last = connection.links.stream().allMatch(l -> l == this);
         if (last) {
           CONNECTIONS.remove(connection.settings.key(), connection);
           ENDING.put(connection.settings.key(), connection);
+          // before this node is removed: a message that arrived in between would be for no node, and
+          // so acknowledged and dropped
           connection.close();
         }
+        Runnable between = betweenStopSteps;
+        if (between != null) {
+          between.run();
+        }
+        connection.links.remove(this);
+        connection.dropSubscriptions(this);
         gone = true;
       }
       connection.wakeDeliverer();
