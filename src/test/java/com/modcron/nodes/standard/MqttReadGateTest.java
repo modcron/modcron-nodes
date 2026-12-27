@@ -275,6 +275,206 @@ class MqttReadGateTest {
     assertThat(got.toByteArray()).as("byte by byte: the read packets, the never one read past").isEqualTo(expected.toByteArray());
   }
 
+  /** A refusal of working memory in the engine's words for an ask it can never give. */
+  private static com.modcron.node.NodeMemory never() {
+    return MqttNotReadGateTest.refusing(
+        "'q' asked for 200 KB: more than this server " + Refusal.EVER + ".");
+  }
+
+  /** A stream that gives at most one byte per read, as a slow socket can. */
+  static final class Trickle extends java.io.FilterInputStream {
+    Trickle(InputStream in) {
+      super(in);
+    }
+
+    @Override
+    public int read(byte[] b, int off, int len) throws IOException {
+      return super.read(b, off, Math.min(len, 1));
+    }
+  }
+
+  /** A QoS 0 PUBLISH of {@code bodyBytes} with a topic length field of {@code topicLength} and {@code topic} bytes. */
+  private static byte[] qos0(int topicLength, byte[] topic, int bodyBytes) {
+    ByteArrayOutputStream rest = new ByteArrayOutputStream();
+    rest.write(topicLength >> 8);
+    rest.write(topicLength & 255);
+    rest.writeBytes(topic);
+    rest.writeBytes(new byte[bodyBytes]);
+    return packet(0x30, rest.toByteArray());
+  }
+
+  /** The gate's stream does not offer mark/reset: a reset would break the count of the packet. */
+  @Test
+  void theWatchedStreamDoesNotSupportMark() {
+    MqttReadGate gate = new MqttReadGate(() -> new Place(1 << 20));
+    assertThat(gate.watch(new ByteArrayInputStream(new byte[0])).markSupported()).isFalse();
+  }
+
+  /**
+   * A fixed header whose four length bytes all say "more follows" is given to the client as it
+   * came, five bytes and then the next: no failure of ours (the client says it is malformed).
+   */
+  @Test
+  void aFixedHeaderOfFiveBytesIsGivenToTheClientAsItCame() throws Exception {
+    byte[] wire = {0x30, (byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff, 0x01, 0x02, 0x03};
+    MqttReadGate gate = new MqttReadGate(() -> null);
+    InputStream watched = gate.watch(new ByteArrayInputStream(wire));
+    byte[] got = new byte[5];
+    Throwable failed =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> {
+              for (int i = 0; i < got.length; i++) {
+                got[i] = (byte) watched.read();
+              }
+            });
+    assertThat(failed).as("no failure of the gate").isNull();
+    assertThat(got).containsExactly(0x30, 0xff, 0xff, 0xff, 0xff);
+  }
+
+  /**
+   * A packet that is not a PUBLISH (its flag bits look like QoS 0) with a remaining length this
+   * server can never give the memory for is not read past and dropped: it is refused, as before.
+   */
+  @Test
+  void aPacketThatIsNotAPublishIsRefusedNotReadPast() throws Exception {
+    byte[] wire = packet(0x90, new byte[100_000]); // a SUBACK-typed packet far too long
+    MqttReadGate gate = new MqttReadGate(() -> null, MqttReadGateTest::never, length -> 2 * length);
+    var said = new java.util.ArrayList<String>();
+    gate.onNeverDropped = (topic, words) -> said.add(words);
+    Throwable failed =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> readPacket(gate.watch(new ByteArrayInputStream(wire))));
+    assertThat(failed).as("refused").isInstanceOf(MqttReadGate.NotRead.class);
+    assertThat(said).as("not said as dropped").isEmpty();
+  }
+
+  /** The words of a QoS 0 message read past name its size and its topic. */
+  @Test
+  void theWordsOfAMessageReadPastNameItsSize() throws Exception {
+    byte[] wire = qos0(7, "plant/a".getBytes(StandardCharsets.UTF_8), 100_000);
+    MqttReadGate gate = new MqttReadGate(() -> null, MqttReadGateTest::never, length -> 2 * length);
+    var said = new java.util.ArrayList<String>();
+    gate.onNeverDropped = (topic, words) -> said.add(words);
+    InputStream watched = gate.watch(new ByteArrayInputStream(wire));
+    while (watched.read() >= 0) {}
+    assertThat(said)
+        .singleElement()
+        .asString()
+        .startsWith("A message of " + Sizes.words(2 + 7 + 100_000) + " on plant/a can never be taken");
+  }
+
+  /**
+   * A QoS 0 message read past from a socket that gives one byte at a time: every byte of its body
+   * is read past, and the next packet is read from its first byte.
+   */
+  @Test
+  void aMessageReadPastFromASlowSocketLeavesTheNextPacketWhole() throws Exception {
+    byte[] next = publish("plant/next", 0, 10);
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    wire.writeBytes(qos0(7, "plant/n".getBytes(StandardCharsets.UTF_8), 9_001));
+    wire.writeBytes(next);
+    MqttReadGate gate = new MqttReadGate(() -> null, MqttReadGateTest::never, length -> 2 * length);
+    InputStream watched = gate.watch(new Trickle(new ByteArrayInputStream(wire.toByteArray())));
+    ByteArrayOutputStream got = new ByteArrayOutputStream();
+    int b;
+    while ((b = watched.read()) >= 0) {
+      got.write(b);
+    }
+    assertThat(got.toByteArray()).as("the next packet, whole").isEqualTo(next);
+  }
+
+  /**
+   * The connection ends inside a body being read past: the end reaches the client as a failure of
+   * the stream, and nothing is said as dropped (the message was not read to its end).
+   */
+  @Test
+  void theStreamEndingInsideABodyReadPastIsAnEndNotADrop() throws Exception {
+    byte[] whole = qos0(7, "plant/a".getBytes(StandardCharsets.UTF_8), 100_000);
+    byte[] cut = java.util.Arrays.copyOf(whole, 50_000);
+    MqttReadGate gate = new MqttReadGate(() -> null, MqttReadGateTest::never, length -> 2 * length);
+    var said = new java.util.ArrayList<String>();
+    gate.onNeverDropped = (topic, words) -> said.add(words);
+    InputStream watched = gate.watch(new ByteArrayInputStream(cut));
+    Throwable failed = org.assertj.core.api.Assertions.catchThrowable(watched::read);
+    assertThat(failed).as("the stream ended").isInstanceOf(java.io.EOFException.class);
+    assertThat(said).as("not said as dropped").isEmpty();
+  }
+
+  /**
+   * A packet with no body (a PINGRESP, remaining length 0) is given whole, and the packet after it
+   * is decided from its own first byte: a QoS 0 message this server can never take after it is
+   * still read past, and the client gets the PINGRESP and the message after that, at once.
+   */
+  @Test
+  void aPacketWithNoBodyIsGivenAndThePacketAfterItIsDecidedFromItsFirstByte() throws Exception {
+    byte[] ping = packet(0xd0, new byte[0]);
+    byte[] last = publish("plant/next", 0, 10);
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    wire.writeBytes(ping);
+    wire.writeBytes(qos0(7, "plant/n".getBytes(StandardCharsets.UTF_8), 100_000));
+    wire.writeBytes(last);
+    MqttReadGate gate = new MqttReadGate(() -> null, MqttReadGateTest::never, length -> 2 * length);
+    ByteArrayOutputStream expected = new ByteArrayOutputStream();
+    expected.writeBytes(ping);
+    expected.writeBytes(last);
+    byte[] got =
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(
+            java.time.Duration.ofSeconds(5),
+            () -> {
+              InputStream watched = gate.watch(new ByteArrayInputStream(wire.toByteArray()));
+              ByteArrayOutputStream all = new ByteArrayOutputStream();
+              int c;
+              while ((c = watched.read()) >= 0) {
+                all.write(c);
+              }
+              return all.toByteArray();
+            });
+    assertThat(got).isEqualTo(expected.toByteArray());
+  }
+
+  /** A PUBLISH whose topic length is 0: the words name no topic (no " on "). */
+  @Test
+  void aMessageWithAnEmptyTopicIsSaidWithoutOne() throws Exception {
+    byte[] wire = qos0(0, new byte[0], 100_000);
+    MqttReadGate gate = new MqttReadGate(() -> null, MqttReadGateTest::never, length -> 2 * length);
+    var said = new java.util.ArrayList<String>();
+    gate.onNeverDropped = (topic, words) -> said.add(words);
+    InputStream watched = gate.watch(new ByteArrayInputStream(wire));
+    while (watched.read() >= 0) {}
+    assertThat(said)
+        .singleElement()
+        .asString()
+        .startsWith("A message of " + Sizes.words(2 + 100_000) + " can never be taken");
+  }
+
+  /**
+   * A QoS 1 message not read whose topic is cut short by the end of the stream: its words name no
+   * topic, not the part of it that came.
+   */
+  @Test
+  void aTopicCutShortIsNotNamed() throws Exception {
+    ByteArrayOutputStream rest = new ByteArrayOutputStream();
+    rest.write(0);
+    rest.write(10); // a topic of 10 bytes ...
+    rest.writeBytes("pla".getBytes(StandardCharsets.UTF_8)); // ... of which 3 came
+    // the fixed header of a QoS 1 PUBLISH claiming 100 KB, then only those 5 bytes
+    ByteArrayOutputStream wire = new ByteArrayOutputStream();
+    wire.write(0x32);
+    long r = 100_000;
+    do {
+      int d = (int) (r % 128);
+      r /= 128;
+      wire.write(r > 0 ? d | 128 : d);
+    } while (r > 0);
+    wire.writeBytes(rest.toByteArray());
+    MqttReadGate gate = new MqttReadGate(() -> MqttNotReadGateTest.FULL);
+    Throwable failed =
+        org.assertj.core.api.Assertions.catchThrowable(
+            () -> readPacket(gate.watch(new ByteArrayInputStream(wire.toByteArray()))));
+    assertThat(failed).isInstanceOf(MqttReadGate.NotRead.class);
+    assertThat(((MqttReadGate.NotRead) failed).words).as("no topic named").doesNotContain(" on pla");
+  }
+
   /** A source of {@code head}, then {@code zeros} zero bytes, then {@code tail}: it records the largest read. */
   static final class Generated extends InputStream {
     final byte[] head;
