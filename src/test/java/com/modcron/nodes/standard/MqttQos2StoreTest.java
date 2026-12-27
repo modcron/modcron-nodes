@@ -92,6 +92,9 @@ class MqttQos2StoreTest {
 
     final AtomicInteger triesWhileAway = new AtomicInteger();
 
+    /** Answers no PUBREC: a message stays received and not released. */
+    volatile boolean withholdsPubrel;
+
     /** Sends nothing of the session at a connect: {@link #sendPubrel} does. */
     volatile boolean silentAtConnect;
 
@@ -169,7 +172,9 @@ class MqttQos2StoreTest {
               case 5 -> {
                 session.computeIfPresent(
                     id(body), (id, m) -> new Sent(m.topic(), m.payload(), true));
-                send(ack(0x62, id(body)));
+                if (!withholdsPubrel) {
+                  send(ack(0x62, id(body)));
+                }
               }
               case 7 -> {
                 session.remove(id(body));
@@ -233,6 +238,9 @@ class MqttQos2StoreTest {
   /** What the share says it could ever give one connection; -1: not known. */
   long capacity = -1;
 
+  /** A share that gives a place and cannot count bytes. */
+  boolean cannotCount;
+
   /** Runs while a node hands a message to its flow. */
   volatile Runnable duringEmit;
 
@@ -240,6 +248,9 @@ class MqttQos2StoreTest {
     return new ConnectionLease() {
       @Override
       public boolean take(long bytes) {
+        if (cannotCount) {
+          throw new UnsupportedOperationException();
+        }
         return lease.take(bytes);
       }
 
@@ -604,7 +615,10 @@ class MqttQos2StoreTest {
     assertThat(host.logLines.stream().filter(l -> l.startsWith("error: ")))
         .singleElement()
         .asString()
-        .contains(" on plant/2 can never be taken and was dropped: ", "modcron.connections.memory");
+        .contains(
+            " on plant/2 can never be taken and was dropped: ",
+            "at most " + Sizes.words(150_000),
+            "modcron.connections.memory");
     assertThat(host.alarm).startsWith("1 message on plant/# can never be taken and was dropped");
     assertThat(folders()).isEmpty();
   }
@@ -661,6 +675,8 @@ class MqttQos2StoreTest {
     try {
       MqttNodesTest.awaitTrue("connected", () -> broker.connects() == 2);
       Thread.sleep(300); // the PUBREL has come
+      MqttShared.unitMillis = 600_000; // told of the new node, not found at the next look
+      Thread.sleep(200);
       assertThat(broker.pubcomps).as("not answered for want of a node").isEmpty();
 
       startNode(false, true);
@@ -874,6 +890,104 @@ class MqttQos2StoreTest {
     var all = new ArrayList<>(topics(first));
     all.addAll(topics(host));
     assertThat(all).containsExactly("plant/1", "plant/2");
+  }
+
+  @Test
+  void aShareThatCannotCountBytesDoesNotKeepAMessageOnDisk() throws Exception {
+    leaveOnDisk(1, 10);
+    share = new MqttNotReadLossTest.CountedShare(1_000_000);
+    cannotCount = true;
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  /** Its PUBREL comes again on the next connection: the file must not be there then. */
+  @Test
+  void aMessageDroppedAsTheConnectionIsLostIsDroppedOnce() throws Exception {
+    leaveOnDisk(1, 200_000);
+    share = new MqttNotReadLossTest.CountedShare(150_000);
+    capacity = 150_000;
+    loseTheNextAcknowledgement();
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("3:1"));
+    assertThat(host.logLines.stream().filter(l -> l.contains("can never be taken"))).hasSize(1);
+  }
+
+  @Test
+  void ofManyDroppedMessagesFiveTopicsAreNamed() throws Exception {
+    leaveOnDisk(7, 10);
+    MqttShared.stableMillis = 500;
+    host = host(new MqttIn.Config("b", "elsewhere/#", 2, "text", 0), true);
+    node = new MqttIn();
+
+    node.start(host);
+
+    MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 7);
+    MqttNodesTest.awaitTrue("said", () -> host.alarm != null);
+    assertThat(host.alarm)
+        .startsWith(
+            "7 QoS 2 messages kept on disk (plant/1, plant/2, plant/3, plant/4, plant/5, \u2026)"
+                + " were acknowledged");
+  }
+
+  /** The next connection must not find the file of a message the flow is about to have taken. */
+  @Test
+  void aMessageTheFlowTakesWhileTheNodeStopsIsNotHandedOverToTheNextOne() throws Exception {
+    startNode(false, true);
+    var first = host;
+    var offered = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    duringEmit =
+        () -> {
+          duringEmit = null;
+          offered.countDown();
+          await(goOn);
+        };
+    broker.publish(1, "plant/1", "a".getBytes());
+    await(offered);
+    Thread.ofVirtual()
+        .start(
+            () -> {
+              try {
+                Thread.sleep(400); // within the second a connection waits for it at its end
+              } catch (InterruptedException e) {
+                // let go at once
+              }
+              goOn.countDown();
+            });
+    node.stop(first);
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("completed", () -> !broker.pubcomps.isEmpty());
+    broker.publish(2, "plant/2", "b".getBytes());
+    MqttNodesTest.awaitTrue("the next one completed", () -> broker.pubcomps.size() == 2);
+    var all = new ArrayList<>(topics(first));
+    all.addAll(topics(host));
+    assertThat(all).containsExactly("plant/1", "plant/2");
+  }
+
+  /** The broker forgot the session between two connections of one client. */
+  @Test
+  void aMessageNotReleasedWhenTheSessionIsGoneAtAReconnectIsHandedOverOnce() throws Exception {
+    startNode(false, true);
+    broker.withholdsPubrel = true;
+    broker.publish(1, "plant/1", "a".getBytes());
+    MqttNodesTest.awaitTrue("received", () -> broker.released() == 1);
+    broker.withholdsPubrel = false;
+    broker.forgetSession();
+
+    broker.cut();
+
+    MqttNodesTest.awaitTrue("handed over", () -> !host.emitted.isEmpty());
+    broker.publish(1, "plant/new", "n".getBytes());
+    MqttNodesTest.awaitTrue("the new one completed", () -> broker.pubcomps.contains("2:1"));
+    assertThat(topics(host)).containsExactly("plant/1", "plant/new");
   }
 
   /** An older version kept nothing on disk, and may have left a message at the broker. */
