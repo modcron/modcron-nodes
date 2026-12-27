@@ -304,7 +304,9 @@ class MqttWithoutLossTest {
           .singleElement()
           .asString()
           .contains("acknowledged and dropped: more messages waited for the flow");
-      assertThat(h.alarm).startsWith("1 message on plant/# dropped since ");
+      MqttNodesTest.awaitTrue(
+          "the alarm counts all six at once",
+          () -> h.alarm != null && h.alarm.startsWith("6 messages on plant/# dropped since "));
 
       h.emitRefusal = null;
       MqttNodesTest.awaitTrue("the four held taken", () -> h.emitted.size() >= 4);
@@ -321,7 +323,7 @@ class MqttWithoutLossTest {
                   l.startsWith("warn: 5 more messages (the last on plant/a) acknowledged and"
                       + " dropped since "));
       assertThat(h.alarm)
-          .as("the alarm catches up with the count")
+          .as("the alarm still says the count")
           .startsWith("6 messages on plant/# dropped since ")
           .endsWith("more waited for the flow than the broker connection may hold (see the node"
               + " log)");

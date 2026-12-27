@@ -33,11 +33,12 @@ class MqttBusyTest {
     in.receive(h, null, msg());
     assertThat(h.alarm)
         .isEqualTo("the flow is backed up: 1 message on plant/# dropped since 12:34 UTC");
-    int raised = h.alarms.size();
     for (int i = 0; i < 49; i++) {
       in.receive(h, null, msg());
     }
-    assertThat(h.alarms).as("not renewed at every message").hasSize(raised);
+    assertThat(h.alarm)
+        .as("every drop counted at once")
+        .isEqualTo("the flow is backed up: 50 messages on plant/# dropped since 12:34 UTC");
     assertThat(h.logLines.stream().filter(l -> l.startsWith("warn: ")))
         .singleElement()
         .asString()

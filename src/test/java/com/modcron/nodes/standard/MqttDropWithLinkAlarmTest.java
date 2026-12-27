@@ -206,18 +206,19 @@ class MqttDropWithLinkAlarmTest {
   }
 
   /**
-   * A never drop again within the alarm's renewal limit, after a message taken moved the first one
-   * off the front: it is said in front of the connection's alarm again.
+   * A never drop again, after a message taken moved the first one off the front: it is said in
+   * front of the connection's alarm again, with both counted.
    */
   @Test
-  void aNeverDropWithinTheRenewalLimitIsSaidInFrontAgain() throws Exception {
+  void aNeverDropAfterAMessageTakenIsSaidInFrontAgain() throws Exception {
     quiet();
     neverDrop();
     assertDropFirstThenNotConnected(NEVER);
     taken(1);
     assertThat(h.alarm).as("off the front").isEqualTo(linkAlarm());
-    neverDrop(); // same clock: within the renewal limit
-    assertDropFirstThenNotConnected(NEVER);
+    neverDrop();
+    assertDropFirstThenNotConnected(
+        "2 messages on plant/# can never be taken and were dropped since 12:34 UTC");
   }
 
   /**
@@ -290,15 +291,57 @@ class MqttDropWithLinkAlarmTest {
     assertThat(h.alarm).as("the connection's alarm alone").isEqualTo(linkAlarm());
   }
 
-  /** Overflow drops within the renewal limit: the alarm catches up with the count, link or not. */
+  static final String LOST = "2 messages on plant/a lost when the broker connection dropped";
+
+  /** Messages lost with the connection are not hidden by the next drop: said at least 10 s. */
   @Test
-  void theOverflowAlarmCatchesUpWithItsCountWhileTheConnectionsAlarmStands() throws Exception {
+  void theAlarmOfMessagesLostStandsTenSecondsAgainstADrop() throws Exception {
     quiet();
+    events().lostAtDrop("plant/a", 2);
     node.overflowed(h, "plant/a");
-    node.overflowed(h, "plant/a"); // same clock: within the renewal limit, not said yet
-    assertDropFirstThenNotConnected(OVERFLOW);
+    h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
+    node.receive(h, null, message(0));
+    assertDropFirstThenNotConnected(LOST);
+    h.advance(java.time.Duration.ofMillis(9_999));
+    node.overflowed(h, "plant/a");
+    assertDropFirstThenNotConnected(LOST);
+    h.advance(java.time.Duration.ofMillis(1));
+    node.overflowed(h, "plant/a");
+    assertDropFirstThenNotConnected("4 messages on plant/# dropped since 12:34 UTC");
+  }
+
+  /** A drop not said because messages lost stood in the alarm is said by the timer. */
+  @Test
+  void aDropHeldBackByTheAlarmOfMessagesLostIsSaidByTheTimer() throws Exception {
+    quiet();
+    events().lostAtDrop("plant/a", 2);
+    node.overflowed(h, "plant/a");
+    node.overflowTick(h);
+    assertDropFirstThenNotConnected(LOST);
     h.advance(java.time.Duration.ofMinutes(1));
     node.overflowTick(h);
+    assertDropFirstThenNotConnected("1 message on plant/# dropped since 12:34 UTC: more waited");
+  }
+
+  /** A steady run of one kind of drop does not keep another kind out of the alarm. */
+  @Test
+  void aSteadyRunOfOneKindOfDropLetsAnotherKindInAfterTenSeconds() throws Exception {
+    quiet();
+    h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
+    for (int i = 0; i <= 10; i++) {
+      node.receive(h, null, message(0));
+      h.advance(java.time.Duration.ofSeconds(1));
+    }
+    node.overflowed(h, "plant/a");
+    assertDropFirstThenNotConnected("12 messages on plant/# dropped since 12:34 UTC: more waited");
+  }
+
+  /** Several overflow drops at once: the alarm says them all, without waiting for the timer. */
+  @Test
+  void theOverflowAlarmCountsEveryDropAtOnceWhileTheConnectionsAlarmStands() throws Exception {
+    quiet();
+    node.overflowed(h, "plant/a");
+    node.overflowed(h, "plant/a");
     assertDropFirstThenNotConnected("2 messages on plant/# dropped since 12:34 UTC");
   }
 

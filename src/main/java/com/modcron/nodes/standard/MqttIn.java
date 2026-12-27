@@ -199,16 +199,27 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   private final FlowBusy busy = new FlowBusy();
 
-  /** The busy alarm's text is renewed at most this often (each raise writes an event). */
-  static final java.time.Duration BUSY_ALARM_EVERY = java.time.Duration.ofSeconds(10);
-
   // Messages the flow refused, and the alarm that says so.
   private final Object busyLock = new Object();
   private volatile boolean busyActive;
   private volatile boolean busyUp;
   private int busyDropped;
   private java.time.Instant busySince;
-  private java.time.Instant busyAlarmAt;
+
+  /** What a drop alarm says: more of the same is counted at once, another kind waits its turn. */
+  private enum DropKind {
+    REFUSED,
+    REFUSED_NEVER,
+    OVERFLOW,
+    LOST
+  }
+
+  /** A drop alarm stands at least this long before a drop of another kind replaces it. */
+  static final java.time.Duration DROP_KIND_STANDS = java.time.Duration.ofSeconds(10);
+
+  // The kind the drop alarm says now, and since when; under busyLock.
+  private DropKind busyKind;
+  private java.time.Instant busyKindAt;
 
   /** A drop alarm stands this long after the last overflow drop, whatever is taken meanwhile. */
   static final java.time.Duration OVERFLOW_ALARM_STANDS = java.time.Duration.ofMinutes(10);
@@ -223,7 +234,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private int overflowUnlogged;
   private String overflowUnloggedTopic;
   private com.modcron.node.Registration overflowTimer;
-  private int overflowSaid; // the count the drop alarm says
+  private int overflowSaid; // the count the overflow alarm last said
 
   /**
    * Whether the connection alarm (a flapping broker, or one not reached) is up. A drop is never
@@ -317,14 +328,22 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     }
   }
 
-  /** Raises the drop alarm standing now: with the connection's while that one is up. */
+  /** One drop alarm is read and raised at a time: two drops at once never leave the older count. */
+  private final Object sayLock = new Object();
+
+  /**
+   * Raises the drop alarm standing now: with the connection's while that one is up. At every drop,
+   * so its count is right: only the first raise writes an event, a new text replaces it.
+   */
   private void sayDrop(TriggerHost<Config> host) {
-    String d = dropText();
-    if (d == null) {
-      return;
+    synchronized (sayLock) {
+      String d = dropText();
+      if (d == null) {
+        return;
+      }
+      String link = linkPart;
+      raise(host, linkAlarmUp && link != null ? withLink(d, link) : d);
     }
-    String link = linkPart;
-    raise(host, linkAlarmUp && link != null ? withLink(d, link) : d);
   }
 
   /** A drop alarm ended: the connection's stands alone if it is up, else none. */
@@ -385,7 +404,6 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   // and stands (a message taken after them does not end it); under busyLock.
   private int neverDropped;
   private java.time.Instant neverSince;
-  private java.time.Instant neverAlarmAt;
 
   /**
    * A QoS 1/2 message that can never be taken (more than all the inboxes may hold) is acknowledged
@@ -414,19 +432,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       java.time.Instant now = host.now();
       neverDropped++;
       if (neverSince == null) neverSince = now;
-      boolean wasInFront = neverInFront;
       neverInFront = true; // until the next message is taken
-      if (neverAlarmAt != null
-          && java.time.Duration.between(neverAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0) {
-        if (wasInFront || !linkAlarmUp) {
-          return; // said within the renewal limit
-        }
-        // back in front of the connection's alarm: said now, with the count it last said
-      } else {
-        neverAlarmAt = now;
-        holdAlarm = null;
-        neverText = neverAlarm(neverDropped, host.config().topic(), neverSince);
-      }
+      holdAlarm = null;
+      neverText = neverAlarm(neverDropped, host.config().topic(), neverSince);
     }
     sayDrop(host); // with the connection's alarm if that one is up: never hidden behind it
   }
@@ -490,6 +498,26 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     }
   }
 
+  /**
+   * Whether a drop of this kind may be said in the drop alarm now, which is then its own: not while
+   * one of another kind has stood less than {@link #DROP_KIND_STANDS}. Counted from when that kind
+   * came up, not from its last count, so a steady run of one kind never keeps another out. Under
+   * busyLock.
+   */
+  private boolean takesDropAlarm(DropKind kind, java.time.Instant now) {
+    if (!busyUp || busyKind != kind) {
+      if (busyUp
+          && java.time.Duration.between(busyKindAt, now).compareTo(DROP_KIND_STANDS) < 0) {
+        return false;
+      }
+      busyKind = kind;
+      busyKindAt = now;
+    }
+    busyUp = true;
+    holdAlarm = null; // a drop is said over the waiting alarm; that one comes back after it
+    return true;
+  }
+
   /** One more message was refused: the full reason to the log, the count to the alarm. */
   private void refused(TriggerHost<Config> host, Overloaded e) {
     refusedTotal.incrementAndGet();
@@ -501,12 +529,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       busyActive = true;
       busyDropped++;
       if (busySince == null) busySince = now;
-      if (busyUp && java.time.Duration.between(busyAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0) {
+      if (!takesDropAlarm(never ? DropKind.REFUSED_NEVER : DropKind.REFUSED, now)) {
         return;
       }
-      busyUp = true;
-      busyAlarmAt = now;
-      holdAlarm = null; // a drop is said over the waiting alarm; that one comes back after it
       text =
           never
               ? neverAlarm(busyDropped, host.config().topic(), busySince)
@@ -548,7 +573,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       busyText = null;
       busyDropped = 0;
       busySince = null;
-      busyAlarmAt = null;
+      overflowSaid = 0;
       overflowStandsUntil = null;
       return was;
     }
@@ -660,8 +685,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   // ends, as the busy one, when a message is taken again
                   busyActive = true;
                   busyUp = true;
-                  busyAlarmAt = host.now();
-                  if (busySince == null) busySince = busyAlarmAt;
+                  busyKind = DropKind.LOST; // said at once, whatever drop alarm stands
+                  busyKindAt = host.now();
+                  if (busySince == null) busySince = busyKindAt;
                   busyText = text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
                 }
                 sayDrop(host); // with the connection's alarm if that one is up: never hidden
@@ -841,7 +867,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   void overflowed(TriggerHost<Config> host, String topic) {
     refusedTotal.incrementAndGet();
     String line = null;
-    String alarm = null;
+    boolean say;
     boolean startTimer;
     synchronized (busyLock) {
       java.time.Instant now = host.now();
@@ -860,15 +886,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       if (busySince == null) busySince = now;
       overflowStandsUntil = now.plus(OVERFLOW_ALARM_STANDS);
       startTimer = overflowTimer == null;
-      if (!(busyUp
-          && java.time.Duration.between(busyAlarmAt, now).compareTo(BUSY_ALARM_EVERY) < 0)) {
-        busyUp = true;
-        busyAlarmAt = now;
-        holdAlarm = null; // a drop is said over the waiting alarm
-        alarm = overflowAlarm(busyDropped, host.config().topic(), busySince);
-        busyText = alarm;
-        overflowSaid = busyDropped;
-      }
+      say = sayOverflow(host, now); // if not now, the timer says it
     }
     if (line != null) {
       host.log().warn(line);
@@ -886,9 +904,19 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         // A stale host: the node was replaced.
       }
     }
-    if (alarm != null) {
+    if (say) {
       sayDrop(host); // with the connection's alarm if that one is up: never hidden behind it
     }
+  }
+
+  /** Makes the drop alarm say the overflows' count, if it may now. Under busyLock. */
+  private boolean sayOverflow(TriggerHost<Config> host, java.time.Instant now) {
+    if (!takesDropAlarm(DropKind.OVERFLOW, now)) {
+      return false;
+    }
+    busyText = overflowAlarm(busyDropped, host.config().topic(), busySince);
+    overflowSaid = busyDropped;
+    return true;
   }
 
   /**
@@ -897,7 +925,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
    */
   void overflowTick(TriggerHost<Config> host) {
     String line = null;
-    String alarm = null;
+    boolean say = false;
     boolean end = false;
     com.modcron.node.Registration timer = null;
     synchronized (busyLock) {
@@ -924,17 +952,13 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         }
         end = busyUp;
       } else if (busyUp && overflowSaid != busyDropped) {
-        // drops within the alarm's renewal limit: the alarm catches up with the count
-        alarm = overflowAlarm(busyDropped, host.config().topic(), busySince);
-        busyText = alarm;
-        overflowSaid = busyDropped;
-        busyAlarmAt = now;
+        say = sayOverflow(host, now); // drops not said while another kind stood
       }
     }
     if (line != null) {
       host.log().warn(line);
     }
-    if (alarm != null) {
+    if (say) {
       sayDrop(host);
     }
     if (timer != null) {

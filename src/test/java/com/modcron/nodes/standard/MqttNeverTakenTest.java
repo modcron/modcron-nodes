@@ -108,18 +108,16 @@ class MqttNeverTakenTest {
   }
 
   @org.junit.jupiter.api.Test
-  void severalDropsInTenSecondsRaiseTheAlarmOnceAndTheNextOneSaysTheCount() {
+  void severalDropsAtOnceAreAllCountedInTheAlarm() {
     var h = flow(2);
     var node = new MqttIn();
     for (int i = 0; i < 5; i++) {
       assertThat(node.receive(h, null, message(2))).isEqualTo(MqttShared.Delivery.DROPPED);
     }
-    assertThat(h.alarms).hasSize(1);
-    assertThat(h.alarm).startsWith("1 message on plant/#");
+    assertThat(h.alarm).startsWith("5 messages on plant/# can never be taken and were dropped since ");
     assertThat(h.logLines.stream().filter(l -> l.startsWith("error: "))).as("one per message").hasSize(5);
     h.advance(java.time.Duration.ofSeconds(11));
     node.receive(h, null, message(2));
-    assertThat(h.alarms).hasSize(2);
     assertThat(h.alarm).startsWith("6 messages on plant/# can never be taken and were dropped since ");
   }
 
