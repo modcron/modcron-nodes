@@ -2090,6 +2090,9 @@ final class MqttShared {
                 && sessionPresent();
         Long matchedOn = ackedAgain.get(a.id);
         if (matchedOn != null && matchedOn != a.generation) {
+          // acknowledged on an earlier connection: a copy the broker sends again and a new message
+          // that reuses the id look the same here. Both are handed over: at least once, never
+          // dropped
           ackedAgain.remove(a.id);
           matchedOn = null;
         }
@@ -2380,11 +2383,13 @@ final class MqttShared {
     private final java.util.Set<Integer> takenNotAcked = new java.util.HashSet<>();
 
     /**
-     * Packet ids matched in {@link #takenNotAcked} on this connection (generation), acknowledged
-     * again: the broker may send that message once more on the same connection before our PUBACK
-     * reaches it (some resend on a timer, Moquette among them), and that one is acknowledged too,
-     * not handed over. Only for the connection it was matched on: on the next one our PUBACK may
-     * have reached the broker and the id be used for a new message. Under the arrivals' lock.
+     * Packet ids of QoS 1 messages acknowledged on this connection (generation): taken and
+     * acknowledged, or matched in {@link #takenNotAcked} and acknowledged again. The broker may send
+     * that message once more on the same connection before our PUBACK reaches it (some resend on a
+     * timer, Moquette among them), and that one is acknowledged too, not handed over. Only for the
+     * connection it was acknowledged on: on the next one our PUBACK may have reached the broker and
+     * the id be used for a new message, which cannot be told from the old one, so it is handed over
+     * (a duplicate rather than a loss). Under the arrivals' lock.
      */
     private final Map<Integer, Long> ackedAgain = new HashMap<>();
 
@@ -2410,7 +2415,9 @@ final class MqttShared {
       if (!sessionPresent()) {
         synchronized (arrivals) {
           takenNotAcked.clear();
-          ackedAgain.clear();
+          // not what was acknowledged on this connection already: a broker may send right after
+          // the CONNACK, before the connect returns here, and send a message again before our PUBACK
+          ackedAgain.values().removeIf(on -> on != generation);
         }
       }
     }
