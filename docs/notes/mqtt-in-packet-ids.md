@@ -2,7 +2,11 @@
 
 How MQTT In treats a QoS 1 or QoS 2 message's packet id, from its arrival until it is forgotten. For each state it says what happens when the connection is made again, when the node is started again, when MQTT In closes the connection for a message it has no room to read, when the broker sends the message again on the same connection, and when the broker uses the id again for a new message. Unless a row says otherwise, the service has "Keep messages while away" set (a kept session).
 
-The rule behind every choice: where MQTT In cannot tell a message sent again from a new one, it hands the message over. QoS 1 and 2 are "at least once" from the broker's side, so a message taken twice is better than a message lost. "Never send twice" applies to what MQTT In sends, not to dropping what a broker sends it.
+The rule behind every choice: where MQTT In cannot tell a message sent again from a new one, it hands the message over. QoS 1 is "at least once" from the broker's side, so a message taken twice is better than a message lost. "Never send twice" applies to what MQTT In sends, not to dropping what a broker sends it.
+
+Handed over: given to the nodes after MQTT In. Taken: every node took it.
+
+'The node is started again' means a deploy, an enable, or the server starting a node that crashed; the same words are used in the tables.
 
 Code references are methods of `MqttShared.Connection` (`src/main/java/com/modcron/nodes/standard/MqttShared.java`).
 
@@ -50,7 +54,7 @@ The states:
 
 | State | Connection made again (session kept) | Node started again | Closed for a message not read | Sent again on the same connection | Id used again for a new message |
 |---|---|---|---|---|---|
-| **Received** | The client keeps its store; the PUBREL hands it over. Right. | The new client's store is empty. The broker's PUBREL is answered with PUBCOMP, and **the message is never handed over: it is lost.** | The read gate decides before the body is read; a message not read gets no PUBREC, and the broker sends its PUBLISH again. One already received: as "connection made again". Right. | A PUBLISH with the same id before the PUBREL is the same message (MQTT 3.1.1, 4.3.3); handed over once. Right. | Not allowed before our PUBCOMP. |
+| **Received** | The client keeps its store; the PUBREL hands it over. Right. | The new client's store is empty. The broker's PUBREL is answered with PUBCOMP, and **the message is never handed over: it is lost.** | The check before a message is read decides before its body is read; a message not read gets no PUBREC, and the broker sends its PUBLISH again. One already received: as "connection made again". Right. | A PUBLISH with the same id before the PUBREL is the same message (MQTT 3.1.1, 4.3.3); handed over once. Right. | Not allowed before our PUBCOMP. |
 | **Held** | Taken out of the line (`lostFor`). The PUBREL sent again hands it over from Paho's store. The one being handed over is completed on the next connection (`arrived`, `ackOn`). Right. | As "Received": **lost** if not yet taken. | As "connection made again". Right. | A PUBREL again: Paho hands it over again, and it matches the held one (`arrived`). Handed over once. Right. | Not allowed. |
 | **Taken** | The PUBREL sent again is matched in "taken, not acknowledged": completed, not handed over (`arrived`, `ackAgain`). Right. | The store is gone; the PUBREL is answered with PUBCOMP. Handed over once. Right. | Recorded (`acknowledge`), then as "connection made again". Right. | Does not happen. | Not allowed. |
 | **Completed** | A PUBREL again (our PUBCOMP lost) finds no message in the store: PUBCOMP, nothing handed over. Right. | The same. Right. | The same. Right. | The same. Right. | A new PUBLISH with that id, then its PUBREL, is handed over: no record holds QoS 2 ids. Right. |
@@ -60,7 +64,7 @@ The states:
 - **QoS 1:** the broker may use an id again once it has our PUBACK.
   - **On the same connection,** a new message comes without DUP, and a message sent again comes with DUP. So DUP together with "acknowledged on this connection" means sent again. MQTT In can tell.
   - **On a later connection,** a new message whose first send was lost with the connection comes with DUP, the same as a message sent again after our PUBACK was lost. Nothing in the packet tells them apart, so MQTT In hands over.
-  - The read gate knows the id of a message it does not read (it reads the header), but not the ids of the messages behind it, so that does not help.
+  - The check before a message is read knows the id of a message it does not read (it reads the header), but not the ids of the messages behind it, so that does not help.
 - **QoS 2:** the broker may use an id again once it has our PUBCOMP.
   - A new message is a new PUBLISH and then a PUBREL. A message sent again after our PUBCOMP is only a PUBREL, which Paho answers without handing anything over. Paho's store tells them apart, on any connection of the same client.
 
@@ -119,7 +123,7 @@ The states:
 - **Received, sent again on the same connection:** none (Paho's own behaviour).
 - **Completed, PUBREL again:** none.
 
-## Judgement
+## What is not exact
 
 Where MQTT In can tell a message sent again from a new one, every case is right with the records as they are: QoS 1 on the same connection, and QoS 2 through Paho's store. "Acknowledged on this connection" is kept per connection and for QoS 1 only. It is made only for messages taken and acknowledged, and it is dropped at the first match on a later connection.
 
