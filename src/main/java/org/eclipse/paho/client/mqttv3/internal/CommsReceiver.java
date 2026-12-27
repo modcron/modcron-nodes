@@ -23,6 +23,8 @@
  * Change: the socket stream is read through the client's read gate, if it has one
  * (com.modcron.nodes.standard.MqttReadGate): a packet's body is read only once the server has room
  * for it, and the gate is told each packet that was decoded.
+ * Change: the gate is asked first about each PUBREL; one for a message kept on disk from an earlier
+ * client is not passed on, so it is not answered here.
  */
 package org.eclipse.paho.client.mqttv3.internal;
 
@@ -184,7 +186,10 @@ public class CommsReceiver implements Runnable {
 							throw new MqttException(MqttException.REASON_CODE_UNEXPECTED_ERROR);
 						}
 					} else {
-						if (message != null) {
+						if (gate != null && message instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttPubRel
+								&& gate.released(message.getMessageId())) {
+							// Modcron: a message on disk from an earlier client; answered once it is taken.
+						} else if (message != null) {
 							// A new message has arrived
 							clientState.notifyReceivedMsg(message);
 						}  

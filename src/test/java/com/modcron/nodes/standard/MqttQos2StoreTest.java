@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Message;
+import com.modcron.node.NodeConnections;
+import com.modcron.node.Overloaded;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.DoubleSupplier;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The QoS 2 messages MQTT In keeps on disk with 'Keep messages while away': when they are written
+ * and deleted, and how the ones an earlier client left are handed over.
+ */
+class MqttQos2StoreTest {
+
+  /** A broker stand-in with one kept session of QoS 2 messages, sent without a window. */
+  static final class SessionBroker implements AutoCloseable {
+    private record Sent(String topic, byte[] payload, boolean released) {}
+
+    final ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+    /** Each PUBCOMP received, as "connect number:packet id". */
+    final List<String> pubcomps = new CopyOnWriteArrayList<>();
+    private final Map<Integer, Sent> session = new LinkedHashMap<>();
+    private boolean hasSession;
+    private int connects;
+    private Socket current;
+
+    SessionBroker() throws IOException {
+      Thread.ofVirtual().start(this::acceptLoop);
+    }
+
+    String url() {
+      return "tcp://127.0.0.1:" + server.getLocalPort();
+    }
+
+    synchronized int connects() {
+      return connects;
+    }
+
+    synchronized void publish(int id, String topic, byte[] payload) throws IOException {
+      session.put(id, new Sent(topic, payload, false));
+      send(publishPacket(id, topic, payload));
+    }
+
+    /** Messages the broker has had the PUBREC for: it sends only their PUBREL from now on. */
+    synchronized long released() {
+      return session.values().stream().filter(Sent::released).count();
+    }
+
+    synchronized void forgetSession() {
+      session.clear();
+      hasSession = false;
+    }
+
+    /** As if an earlier client had sent the PUBREC of this message. */
+    synchronized void alreadyReleased(int id) {
+      hasSession = true;
+      session.put(id, new Sent("old", new byte[0], true));
+    }
+
+    synchronized void cut() throws IOException {
+      current.close();
+    }
+
+    private void acceptLoop() {
+      try {
+        while (true) {
+          Socket s = server.accept();
+          Thread.ofVirtual().start(() -> serve(s));
+        }
+      } catch (IOException e) {
+        // closed
+      }
+    }
+
+    private synchronized void send(byte[]... packets) throws IOException {
+      OutputStream out = current.getOutputStream();
+      for (byte[] p : packets) {
+        out.write(p);
+      }
+      out.flush();
+    }
+
+    private void serve(Socket s) {
+      try (s) {
+        var in = new DataInputStream(s.getInputStream());
+        int number = 0;
+        while (true) {
+          int first = in.read();
+          if (first < 0) {
+            return;
+          }
+          int length = 0;
+          int shift = 0;
+          int b;
+          do {
+            b = in.readUnsignedByte();
+            length |= (b & 0x7f) << shift;
+            shift += 7;
+          } while ((b & 0x80) != 0);
+          byte[] body = in.readNBytes(length);
+          synchronized (this) {
+            switch (first >> 4) {
+              case 1 -> {
+                number = ++connects;
+                current = s;
+                boolean clean = (body[7] & 2) != 0;
+                if (clean) {
+                  forgetSession();
+                }
+                send(new byte[] {0x20, 2, (byte) (hasSession ? 1 : 0), 0});
+                hasSession = !clean;
+                for (var e : List.copyOf(session.entrySet())) {
+                  Sent m = e.getValue();
+                  send(
+                      m.released()
+                          ? ack(0x62, e.getKey())
+                          : publishPacket(e.getKey(), m.topic(), m.payload()));
+                }
+              }
+              case 5 -> {
+                session.computeIfPresent(
+                    id(body), (id, m) -> new Sent(m.topic(), m.payload(), true));
+                send(ack(0x62, id(body)));
+              }
+              case 7 -> {
+                session.remove(id(body));
+                pubcomps.add(number + ":" + id(body));
+              }
+              case 8 ->
+                  send(new byte[] {(byte) 0x90, 3, body[0], body[1], body[body.length - 1]});
+              case 12 -> send(new byte[] {(byte) 0xd0, 0});
+              default -> {}
+            }
+          }
+        }
+      } catch (IOException e) {
+        // the connection ended
+      }
+    }
+
+    private static byte[] ack(int first, int id) {
+      return new byte[] {(byte) first, 2, (byte) (id >> 8), (byte) id};
+    }
+
+    private static int id(byte[] b) {
+      return (b[0] & 0xff) << 8 | b[1] & 0xff;
+    }
+
+    private static byte[] publishPacket(int id, String topic, byte[] payload) {
+      byte[] t = topic.getBytes(StandardCharsets.UTF_8);
+      var p = new ByteArrayOutputStream();
+      p.write(0x34);
+      int left = 2 + t.length + 2 + payload.length;
+      do {
+        p.write(left > 127 ? left & 0x7f | 0x80 : left);
+        left >>= 7;
+      } while (left > 0);
+      p.write(t.length >> 8);
+      p.write(t.length);
+      p.writeBytes(t);
+      p.write(id >> 8);
+      p.write(id);
+      p.writeBytes(payload);
+      return p.toByteArray();
+    }
+
+    @Override
+    public void close() throws IOException {
+      server.close();
+    }
+  }
+
+  @TempDir Path serverFolder;
+
+  DoubleSupplier savedJitter;
+  long savedStable;
+  SessionBroker broker;
+  MqttIn node;
+  TestHost<MqttIn.Config> host;
+
+  /** The server's connections share, or null: a server that does not count it. */
+  MqttNotReadLossTest.CountedShare share;
+
+  @BeforeEach
+  void start() throws Exception {
+    savedJitter = MqttShared.jitter;
+    savedStable = MqttShared.stableMillis;
+    MqttShared.unitMillis = 50;
+    MqttShared.jitter = () -> 1.0;
+    MqttQos2Store.serverFolder = h -> ((TestHost<?>) h).serverPluginData;
+    broker = new SessionBroker();
+  }
+
+  @AfterEach
+  void stop() throws Exception {
+    MqttQos2Store.beforeWrite = null;
+    MqttShared.beforeAck = null;
+    if (node != null) {
+      node.stop(host);
+    }
+    MqttQos2Store.serverFolder = h -> null;
+    MqttShared.unitMillis = 1000;
+    MqttShared.stableMillis = savedStable;
+    MqttShared.jitter = savedJitter;
+    MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
+    broker.close();
+  }
+
+  private MqttBroker service(boolean keep) {
+    return new MqttBroker(broker.url(), "qos2-store", "anna", "s3cret", null, null, keep);
+  }
+
+  private <C extends Record> TestHost<C> host(C config, boolean keep) {
+    TestHost<C> h =
+        new TestHost<>(config) {
+          @Override
+          public NodeConnections connections() {
+            return share != null ? share : super.connections();
+          }
+        };
+    h.serverPluginData = serverFolder;
+    h.services.put("b", service(keep));
+    h.secrets.put("s3cret", "s3cret");
+    return h;
+  }
+
+  private void startNode(boolean busy, boolean keep) throws Exception {
+    host = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), keep);
+    if (busy) {
+      host.emitRefusal = new Overloaded(MqttWithoutLossTest.REASON);
+    }
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+  }
+
+  private void stopNode() throws Exception {
+    node.stop(host);
+    node = null;
+    MqttNodesTest.awaitTrue("the client gone", () -> MqttShared.openConnections() == 0);
+  }
+
+  private boolean said(String words) {
+    return host.logLines.stream().anyMatch(l -> l.contains(words));
+  }
+
+  private List<Path> files() throws IOException {
+    try (Stream<Path> all = Files.walk(serverFolder)) {
+      return all.filter(Files::isRegularFile).sorted().toList();
+    }
+  }
+
+  /** The folders of sessions, empty ones included. */
+  private List<Path> folders() throws IOException {
+    Path mqtt = serverFolder.resolve("mqtt");
+    if (!Files.isDirectory(mqtt)) {
+      return List.of();
+    }
+    try (Stream<Path> all = Files.list(mqtt)) {
+      return all.toList();
+    }
+  }
+
+  private boolean noFolder() {
+    try {
+      return folders().isEmpty();
+    } catch (IOException e) {
+      return false; // deleted while it was listed
+    }
+  }
+
+  private static List<String> topics(TestHost<?> h) {
+    return h.emitted.stream()
+        .map(e -> ((Message) e[1]).payload().path("topic").asString())
+        .toList();
+  }
+
+  private static List<String> plant(int from, int to) {
+    return IntStream.rangeClosed(from, to).mapToObj(i -> "plant/" + i).toList();
+  }
+
+  /** Leaves messages 1 to {@code count} on disk, their PUBREC sent, the node stopped. */
+  private void leaveOnDisk(int count, int payload) throws Exception {
+    startNode(true, true);
+    for (int i = 1; i <= count; i++) {
+      broker.publish(i, "plant/" + i, new byte[payload]);
+    }
+    MqttNodesTest.awaitTrue("every PUBREC", () -> broker.released() == count);
+    stopNode();
+    assertThat(files()).as("on disk after the stop").hasSize(count);
+    assertThat(broker.pubcomps).as("none completed").isEmpty();
+  }
+
+  @Test
+  void aMessageIsOnDiskUntilTheFlowTakesItAndTheFolderGoesWithTheLastOne() throws Exception {
+    startNode(true, true);
+    assertThat(folders()).as("no folder before the first message").isEmpty();
+    broker.publish(1, "plant/1", "a".getBytes());
+    broker.publish(2, "plant/2", "b".getBytes());
+    MqttNodesTest.awaitTrue("both received", () -> broker.released() == 2);
+    assertThat(files()).hasSize(2);
+
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("both completed", () -> broker.pubcomps.size() == 2);
+
+    assertThat(topics(host)).containsExactly("plant/1", "plant/2");
+    assertThat(folders()).as("the folder is gone while the node runs").isEmpty();
+  }
+
+  @Test
+  void neitherUserNameNorPasswordIsInTheFolderAndTheFilesAreTheServersOwn() throws Exception {
+    leaveOnDisk(1, 10);
+    Path file = files().getFirst();
+    assertThat(file.getParent().getFileName().toString())
+        .as("named after the broker and the client id only")
+        .isEqualTo(
+            new MqttQos2Store(serverFolder, broker.url(), "qos2-store")
+                .folder()
+                .getFileName()
+                .toString());
+    String text = Files.readString(file, StandardCharsets.ISO_8859_1);
+    assertThat(text).contains("plant/1").doesNotContain("anna").doesNotContain("s3cret");
+    assertThat(Files.getPosixFilePermissions(file)).hasSize(2);
+    assertThat(Files.getPosixFilePermissions(file.getParent())).hasSize(3);
+  }
+
+  @Test
+  void aCleanConnectDeletesWhatWasKept() throws Exception {
+    leaveOnDisk(2, 10);
+
+    startNode(false, false);
+
+    MqttNodesTest.awaitTrue("said", () -> said("2 QoS 2 messages kept on disk"));
+    assertThat(folders()).isEmpty();
+    assertThat(host.emitted).isEmpty();
+  }
+
+  @Test
+  void aFullDiskIsSaidOnceAndTheMessagesStillArriveOverTheSameConnection() throws Exception {
+    MqttQos2Store.beforeWrite =
+        file -> {
+          throw new FileSystemException(file.toString(), null, "No space left on device");
+        };
+    startNode(true, true);
+    broker.publish(1, "plant/1", "a".getBytes());
+    broker.publish(2, "plant/2", "b".getBytes());
+    MqttNodesTest.awaitTrue("both received", () -> broker.released() == 2);
+    assertThat(host.alarms).anyMatch(a -> a.startsWith("QoS 2 messages cannot be written to disk"));
+    assertThat(host.logLines.stream().filter(l -> l.contains("could not be written to disk")))
+        .singleElement()
+        .asString()
+        .startsWith("warn: ")
+        .contains("plant/1", "No space left on device");
+    assertThat(folders()).as("no empty folder left").isEmpty();
+
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("both completed", () -> broker.pubcomps.size() == 2);
+    assertThat(topics(host)).containsExactly("plant/1", "plant/2");
+    assertThat(broker.connects()).as("the connection stayed").isEqualTo(1);
+    assertThat(host.alarm).as("stands").startsWith("QoS 2 messages cannot be written to disk");
+
+    MqttQos2Store.beforeWrite = null;
+    broker.publish(3, "plant/3", "c".getBytes());
+    MqttNodesTest.awaitTrue("the alarm ends", () -> host.alarm == null);
+    assertThat(said("QoS 2 messages are written to disk again")).isTrue();
+  }
+
+  /** The older message left there would be handed over after a restart in place of the new one. */
+  @Test
+  void aWriteThatFailsLeavesNoOlderMessageUnderItsId() throws Exception {
+    var store = new MqttQos2Store(serverFolder, "tcp://b:1883", "c");
+    store.write(7, new byte[] {1}, new byte[] {2});
+    MqttQos2Store.beforeWrite =
+        file -> {
+          throw new FileSystemException(file.toString(), null, "No space left on device");
+        };
+    org.assertj.core.api.Assertions.assertThatThrownBy(
+            () -> store.write(7, new byte[] {1}, new byte[] {3}))
+        .isInstanceOf(FileSystemException.class);
+    assertThat(store.has(7)).isFalse();
+    assertThat(files()).isEmpty();
+  }
+
+  /** The bounds for new messages (10, and 1 MB) would acknowledge and drop the rest. */
+  @Test
+  void moreMessagesThanAConnectionHoldsAreAllHandedOverAfterARestart() throws Exception {
+    leaveOnDisk(25, 100_000);
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 25);
+    assertThat(topics(host)).as("each once, in order").isEqualTo(plant(1, 25));
+    assertThat(folders()).isEmpty();
+  }
+
+  /** Paho reads its whole store into the heap when a client is made. */
+  @Test
+  void messagesOnDiskTakeRoomOneAtATimeBeforeTheyAreRead() throws Exception {
+    leaveOnDisk(6, 100_000);
+    share = new MqttNotReadLossTest.CountedShare(150_000);
+    startNode(true, true);
+    MqttNodesTest.awaitTrue("one is offered", () -> share.used.get() > 0);
+    Thread.sleep(300); // time for a second to be read, were it to be
+    assertThat(share.used.get()).as("one message's room").isBetween(100_000L, 101_000L);
+    assertThat(broker.pubcomps).isEmpty();
+
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 6);
+    assertThat(topics(host)).isEqualTo(plant(1, 6));
+    MqttNodesTest.awaitTrue("all room given back", () -> share.used.get() == 0);
+  }
+
+  /** Dropped, or left until the next connection, it would be lost or late. */
+  @Test
+  void withoutRoomAMessageStaysOnDiskUnansweredUntilThereIsRoomOnTheSameConnection()
+      throws Exception {
+    leaveOnDisk(3, 100_000);
+    share = new MqttNotReadLossTest.CountedShare(150_000);
+    share.used.set(140_000); // held by others
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("said", () -> said("waits there until"));
+    assertThat(host.emitted).isEmpty();
+    assertThat(broker.pubcomps).isEmpty();
+    assertThat(files()).hasSize(3);
+
+    share.used.addAndGet(-140_000);
+
+    MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 3);
+    assertThat(broker.pubcomps).containsExactly("2:1", "2:2", "2:3");
+    assertThat(topics(host)).isEqualTo(plant(1, 3));
+    assertThat(host.logLines.stream().filter(l -> l.contains("waits there until"))).hasSize(1);
+  }
+
+  @Test
+  void aFileCutShortIsDroppedInWordsAndTheOthersArrive() throws Exception {
+    leaveOnDisk(3, 1000);
+    Path second = files().get(1);
+    Files.write(second, java.util.Arrays.copyOf(Files.readAllBytes(second), 500));
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 3);
+    assertThat(topics(host)).containsExactly("plant/1", "plant/3");
+    assertThat(said("1 QoS 2 message kept on disk was acknowledged and dropped")).isTrue();
+    assertThat(said("it was cut short")).isTrue();
+    assertThat(folders()).isEmpty();
+  }
+
+  /** A connection opened by MQTT Out gets the PUBREL while no node wants the topic. */
+  @Test
+  void aMessageWaitsForAnMqttInThatStartsAfterAnMqttOutOnTheSameConnection() throws Exception {
+    leaveOnDisk(1, 10);
+    var outHost =
+        host(new MqttOut.Config("b", "other", 0, false, null, null, 5), true);
+    var out = new MqttOut();
+    out.start(outHost);
+    try {
+      MqttNodesTest.awaitTrue("connected", () -> broker.connects() == 2);
+      Thread.sleep(300); // the PUBREL has come
+      assertThat(broker.pubcomps).as("not answered for want of a node").isEmpty();
+
+      startNode(false, true);
+
+      MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
+      assertThat(topics(host)).containsExactly("plant/1");
+    } finally {
+      out.stop(outHost);
+    }
+  }
+
+  @Test
+  void aMessageNoNodeWantsIsDroppedInWordsOnceTheConnectionHasStayedUp() throws Exception {
+    leaveOnDisk(2, 10);
+    MqttShared.stableMillis = 1000;
+    host = host(new MqttIn.Config("b", "elsewhere/#", 2, "text", 0), true);
+    node = new MqttIn();
+    long began = System.nanoTime();
+    node.start(host);
+
+    MqttNodesTest.awaitTrue("both completed", () -> broker.pubcomps.size() == 2);
+
+    assertThat(System.nanoTime() - began).as("after its time").isGreaterThan(1_000_000_000L);
+    MqttNodesTest.awaitTrue("said", () -> host.alarm != null);
+    String words =
+        "2 QoS 2 messages kept on disk (plant/1, plant/2) were acknowledged and dropped: no node on"
+            + " this broker connection wants their topics";
+    assertThat(host.logLines).contains("warn: " + words + ".");
+    assertThat(host.alarm).isEqualTo(words);
+    assertThat(folders()).isEmpty();
+  }
+
+  /** No PUBREL will come for them, and the broker counts them as delivered. */
+  @Test
+  void messagesOfASessionTheBrokerNoLongerHasAreHandedOverOnceBesideNewOnesWithTheirIds()
+      throws Exception {
+    leaveOnDisk(2, 10);
+    broker.forgetSession();
+
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("both handed over", () -> host.emitted.size() == 2);
+    assertThat(said("2 QoS 2 messages kept on disk from an earlier session")).isTrue();
+    broker.publish(1, "plant/new", "n".getBytes());
+    MqttNodesTest.awaitTrue("the new one completed", () -> broker.pubcomps.size() == 1);
+    assertThat(topics(host)).containsExactlyInAnyOrder("plant/1", "plant/2", "plant/new");
+    MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+
+    stopNode();
+    startNode(false, true);
+    Thread.sleep(300);
+    assertThat(host.emitted).as("not again").isEmpty();
+  }
+
+  @Test
+  void aMessageTakenWhoseAcknowledgementWasLostIsNotHandedOverAfterARestart() throws Exception {
+    startNode(false, true);
+    MqttShared.beforeAck =
+        () -> {
+          MqttShared.beforeAck = null;
+          try {
+            broker.cut();
+            MqttNodesTest.awaitTrue("lost", () -> said("No connection to"));
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+        };
+    var first = host;
+    broker.publish(1, "plant/1", "a".getBytes());
+    MqttNodesTest.awaitTrue("taken", () -> !first.emitted.isEmpty());
+    stopNode();
+    assertThat(files()).as("taken: no longer on disk").isEmpty();
+
+    startNode(false, true);
+    broker.publish(2, "plant/2", "b".getBytes());
+    MqttNodesTest.awaitTrue(
+        "both completed", () -> broker.pubcomps.stream().anyMatch(p -> p.endsWith(":2")));
+
+    var all = new ArrayList<>(topics(first));
+    all.addAll(topics(host));
+    assertThat(all).containsExactly("plant/1", "plant/2");
+  }
+
+  /** An older version kept nothing on disk, and may have left a message at the broker. */
+  @Test
+  void afterAnUpgradeAnOlderVersionsMessageIsCompletedAndTheNextRestartLosesNothing()
+      throws Exception {
+    broker.alreadyReleased(1);
+    startNode(true, true);
+    MqttNodesTest.awaitTrue("the old one completed", () -> broker.pubcomps.contains("1:1"));
+    broker.publish(2, "plant/2", "b".getBytes());
+    MqttNodesTest.awaitTrue("received", () -> broker.released() == 1);
+    stopNode();
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:2"));
+    assertThat(topics(host)).containsExactly("plant/2");
+  }
+}

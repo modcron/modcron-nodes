@@ -32,6 +32,9 @@ import tools.jackson.databind.node.JsonNodeFactory;
 /** A fake engine handle for tests: records what the node did. */
 class TestHost<C extends Record> implements TriggerHost<C> {
   final C config;
+  /** The plugin's folder for the whole server, which outlives the host; null: none. */
+  java.nio.file.Path serverPluginData;
+
   final List<String> logLines = new java.util.concurrent.CopyOnWriteArrayList<>();
   final List<Object[]> emitted = new java.util.concurrent.CopyOnWriteArrayList<>();
   final List<HttpReply> replies = new ArrayList<>();

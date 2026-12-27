@@ -280,6 +280,19 @@ public final class MqttReadGate {
     }
   }
 
+  /** Takes the PUBREL of a message that is on disk and not in the client; null: none is. */
+  volatile java.util.function.IntPredicate onReleased;
+
+  /**
+   * The broker released (PUBREL) the QoS 2 message with this packet id. True: the message is on disk
+   * from an earlier client, and MQTT In answers once the flow has taken it. False: the client goes on
+   * with it.
+   */
+  public boolean released(int id) {
+    java.util.function.IntPredicate r = onReleased;
+    return r != null && r.test(id);
+  }
+
   /** The nodes have been handed this message (or it was dropped): what it holds is given back. */
   void handedOver(Object message) {
     Room r;

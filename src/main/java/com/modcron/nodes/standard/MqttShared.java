@@ -232,7 +232,11 @@ final class MqttShared {
 
   /** What a held message counts for: its payload, its topic and the objects around them. */
   static long frameBytes(Incoming in) {
-    return in.payload().length + 2L * in.topic().length() + MqttReadGate.HELD_EXTRA_BYTES;
+    return frameBytes(in.payload().length, in.topic());
+  }
+
+  static long frameBytes(int payloadLength, String topic) {
+    return payloadLength + 2L * topic.length() + MqttReadGate.HELD_EXTRA_BYTES;
   }
 
   /**
@@ -638,6 +642,21 @@ final class MqttShared {
      * log. The connection stays.
      */
     default void neverDropped(String words) {}
+
+    /**
+     * A QoS 2 message could not be written to disk and is held in memory only: {@code words} for the
+     * node log. Told once until {@link #writtenAgain}.
+     */
+    default void notWritten(String words) {}
+
+    /** QoS 2 messages are written to disk again. */
+    default void writtenAgain() {}
+
+    /**
+     * {@code count} QoS 2 messages kept on disk from before were given up: {@code words}, how many,
+     * the topics and why, for the node log.
+     */
+    default void keptDropped(int count, String words) {}
   }
 
   /**
@@ -693,10 +712,24 @@ final class MqttShared {
       Events events,
       Leases leases,
       javax.net.ssl.SSLSocketFactory tls) {
+    return open(settings, giveUpMillis, events, leases, tls, null);
+  }
+
+  /**
+   * As above, with the plugin's folder for the whole server ({@link MqttQos2Store#serverFolder}), in
+   * which a kept session's QoS 2 messages outlive the client; null: in memory only.
+   */
+  static Link open(
+      Settings settings,
+      long giveUpMillis,
+      Events events,
+      Leases leases,
+      javax.net.ssl.SSLSocketFactory tls,
+      java.nio.file.Path serverFolder) {
     synchronized (CONNECTIONS) {
       Connection c =
           CONNECTIONS.computeIfAbsent(
-              settings.key(), k -> new Connection(settings, ENDING.get(k), tls));
+              settings.key(), k -> new Connection(settings, ENDING.get(k), tls, serverFolder));
       Link link = new Link(c, giveUpMillis, events, leases);
       c.links.add(link);
       c.start();
@@ -821,6 +854,7 @@ final class MqttShared {
       Sub sub = new Sub(filter, qos, receiver);
       subs.add(sub);
       connection.subscribeLater(this, sub);
+      connection.wakeDeliverer(); // a message on disk may be for it
     }
 
     boolean connected() {
@@ -901,11 +935,20 @@ final class MqttShared {
     volatile int next;
 
     /**
+     * Its acknowledgement is queued, and it is about to leave the line: a PUBREL for its id that
+     * comes now is not for it. Under the arrivals' lock.
+     */
+    boolean acknowledged;
+
+    /**
      * The later connection (generation) whose broker sent it again (dup) while it was still being
      * handed over: it is acknowledged on that one, once taken; -1: none. Set under the arrivals'
      * lock.
      */
     volatile long ackOn = -1;
+
+    /** The message it is on disk, left by an earlier client, or null: it came from this one. */
+    MqttQos2Restore.Entry fromDisk;
 
     /** The connection it is acknowledged on, and handed over for. */
     long ackGeneration() {
@@ -1021,7 +1064,26 @@ final class MqttShared {
      */
     private volatile String untrusted;
 
-    Connection(Settings settings, Connection predecessor, javax.net.ssl.SSLSocketFactory tls) {
+    /** The QoS 2 messages on disk; null: none are kept there. */
+    private final MqttQos2Store store;
+
+    /** What the client keeps, with those messages; null without {@link #store} or a kept session. */
+    private final MqttQos2Persistence persistence;
+
+    /** The messages an earlier client left, waiting to be handed over; null as above. */
+    private final MqttQos2Restore restore;
+
+    /** Counts what {@link #restore} was given, under the arrivals' lock. */
+    private long restoreChanges;
+
+    /** When the connection came up (nanoseconds), while {@link #connected}. */
+    private volatile long upAt;
+
+    Connection(
+        Settings settings,
+        Connection predecessor,
+        javax.net.ssl.SSLSocketFactory tls,
+        java.nio.file.Path serverFolder) {
       this.settings = settings;
       this.predecessor = predecessor;
       this.tls = tls;
@@ -1029,6 +1091,13 @@ final class MqttShared {
           settings.clientId() == null || settings.clientId().isBlank()
               ? "modcron-" + UUID.randomUUID().toString().substring(0, 12)
               : settings.clientId();
+      this.store =
+          serverFolder == null || !hasFixedClientId()
+              ? null
+              : new MqttQos2Store(serverFolder, settings.address(), clientId);
+      boolean keeps = store != null && settings.keepWhileAway();
+      this.persistence = keeps ? new MqttQos2Persistence(store, new DiskEvents()) : null;
+      this.restore = keeps ? new MqttQos2Restore(store) : null;
     }
 
     synchronized void start() {
@@ -1270,6 +1339,7 @@ final class MqttShared {
         loop();
       } finally {
         shutdownClient();
+        endStore();
         giveBackLease();
         ENDING.remove(settings.key(), this);
       }
@@ -1365,7 +1435,11 @@ final class MqttShared {
       boolean again = false;
       boolean serverRefused = false; // the last attempt was refused by this server
       try {
-        client = new MqttAsyncClient(settings.uri(), clientId, new MemoryPersistence());
+        client = 
+            new MqttAsyncClient(
+                settings.uri(),
+                clientId,
+                persistence != null ? persistence : new MemoryPersistence());
         client.setCallback(this);
         // acknowledged once the nodes have taken it; QoS 0 has nothing to acknowledge
         client.setManualAcks(true);
@@ -1403,6 +1477,10 @@ final class MqttShared {
               }
               awaitAcksSent(made);
             };
+        if (persistence != null) {
+          store.tidy();
+          gate.onReleased = this::releasedOnDisk;
+        }
         gate.countsSmallHeld = settings.keepWhileAway();
         gate.nothingWaitsForFlow =
             () -> {
@@ -1450,14 +1528,19 @@ final class MqttShared {
           generation++;
           MqttReadGate g0 = gate;
           refusalsBefore = g0 == null ? 0 : g0.refusals();
+          if (persistence != null) {
+            persistence.connecting();
+          }
           connectOnce();
           Runnable forgetting = beforeSessionForget;
           if (forgetting != null) {
             forgetting.run();
           }
           forgetUnlessSessionPresent();
+          storeAfterConnect();
           untrusted = null;
           long upSince = System.nanoTime();
+          upAt = upSince;
           synchronized (stateLock) {
             connected = true;
             stateLock.notifyAll();
@@ -2045,7 +2128,8 @@ final class MqttShared {
       }
     }
 
-    private void arrived(String topic, MqttMessage message) {
+    /** The subscriptions a message on this topic is for. */
+    private List<Target> targets(String topic) {
       List<Target> targets = new java.util.ArrayList<>();
       for (Link l : links) {
         for (Sub s : l.subs) {
@@ -2054,6 +2138,11 @@ final class MqttShared {
           }
         }
       }
+      return targets;
+    }
+
+    private void arrived(String topic, MqttMessage message) {
+      List<Target> targets = targets(topic);
       com.modcron.node.MemoryLease work = workFor(gate, message, message.getQos(), targets.size());
       Incoming in =
           new Incoming(
@@ -2267,14 +2356,31 @@ final class MqttShared {
     /** The deliverer's loop: each arrival in turn, to every node it is for, then acknowledged. */
     private void deliverAll() {
       while (true) {
+        long changes;
+        synchronized (arrivals) {
+          changes = restoreChanges;
+        }
+        Arrival fromDisk = nextFromDisk();
         Arrival a;
         synchronized (arrivals) {
-          while (arrivals.isEmpty() && !closed) {
+          while (fromDisk == null && arrivals.isEmpty() && !closed && restoreChanges == changes) {
             try {
-              arrivals.wait();
+              if (restore == null || restore.isEmpty()) {
+                arrivals.wait();
+              } else {
+                // nothing says when the server's share has room again, or the time to give up what
+                // no node wants has come
+                arrivals.wait(Math.max(1, unitMillis));
+                break;
+              }
             } catch (InterruptedException e) {
               return;
             }
+          }
+          if (fromDisk != null) {
+            arrivals.addFirst(fromDisk);
+            byId.computeIfAbsent(fromDisk.id, k -> new java.util.ArrayList<>(1)).add(0, fromDisk);
+            restore.remove(fromDisk.fromDisk);
           }
           if (closed) {
             for (Arrival left : arrivals) {
@@ -2283,6 +2389,9 @@ final class MqttShared {
             return;
           }
           a = arrivals.peek();
+          if (a == null) {
+            continue;
+          }
           delivering = a;
         }
         boolean done = deliver(a);
@@ -2377,6 +2486,9 @@ final class MqttShared {
 
     /** With a kept session, an arrival from a lost connection: the broker sends it again. */
     private boolean stale(Arrival a) {
+      if (a.fromDisk != null && a.fromDisk.aside()) {
+        return false; // of a session that is gone: no broker sends it again
+      }
       return settings.keepWhileAway() && a.ackGeneration() != generation;
     }
 
@@ -2565,6 +2677,10 @@ final class MqttShared {
       if (a.qos == 0) {
         return;
       }
+      if (a.fromDisk != null && a.fromDisk.aside()) {
+        store.delete(a.fromDisk.name); // no broker waits for its acknowledgement
+        return;
+      }
       Runnable hook = beforeAck;
       if (hook != null) {
         hook.run();
@@ -2579,7 +2695,7 @@ final class MqttShared {
           // flow that is not a CONNECT makes the next connect's sender stop at once, so that
           // CONNECT is never written. One taken is not handed over again when it comes again.
           if (taken && settings.keepWhileAway()) {
-            takenNotAcked.add(a.id);
+            takenNotAcked(a);
           }
           return;
         }
@@ -2592,7 +2708,7 @@ final class MqttShared {
         } catch (MqttException | RuntimeException e) {
           // the connection is going: the broker has it unacknowledged, as above
           if (taken && settings.keepWhileAway()) {
-            takenNotAcked.add(a.id);
+            takenNotAcked(a);
           }
           return;
         }
@@ -2603,7 +2719,263 @@ final class MqttShared {
         // the broker may send the next message before the deliverer takes this one out of line:
         // its room is given back now, or that message could find none and be dropped or not read
         // although nothing waits
+        a.acknowledged = true;
         release(a);
+      }
+    }
+
+    /** Remembers a message taken but not acknowledged. Under the arrivals' lock. */
+    private void takenNotAcked(Arrival a) {
+      takenNotAcked.add(a.id);
+      if (a.qos == 2 && store != null) {
+        // not after a restart either: the PUBREL that comes then finds nothing and is answered
+        store.delete(MqttQos2Store.name(a.id));
+      }
+    }
+
+    // ---- QoS 2 messages on disk (MqttQos2Store)
+
+    /**
+     * The broker released a QoS 2 message (on the client's reading thread): true if it is one an
+     * earlier client left on disk, which is then handed over by the deliverer and acknowledged once
+     * taken; false if the client has it, or nobody does, and the client answers.
+     */
+    private boolean releasedOnDisk(int id) {
+      if (persistence.inClient(id)) {
+        return false;
+      }
+      synchronized (arrivals) {
+        if (takenNotAcked.remove(id)) {
+          return false; // taken before, its file gone
+        }
+        for (Arrival h : arrivals) {
+          if (h.fromDisk != null && !h.fromDisk.aside() && h.id == id && !h.acknowledged) {
+            if (h.generation != generation) {
+              h.ackOn = generation; // being handed over since the connection before
+            }
+            return true;
+          }
+        }
+        if (!store.has(id)) {
+          return false;
+        }
+        restore.released(id, generation);
+        restoreChanges++;
+        arrivals.notifyAll();
+        return true;
+      }
+    }
+
+    /** After a connect: what the broker's answer means for the messages on disk. */
+    private void storeAfterConnect() {
+      if (store == null) {
+        return;
+      }
+      if (!settings.keepWhileAway()) {
+        int n = store.clear();
+        if (n > 0) {
+          note(
+              Sizes.count(n)
+                  + (n == 1 ? " QoS 2 message" : " QoS 2 messages")
+                  + " kept on disk for client id "
+                  + clientId
+                  + " deleted: 'Keep messages while away' is off now, so the broker's session ended.");
+        }
+        return;
+      }
+      IMqttToken t = connectToken;
+      if (t != null
+          && t.getResponse() instanceof org.eclipse.paho.client.mqttv3.internal.wire.MqttConnack
+          && !t.getSessionPresent()) {
+        persistence.sessionGone();
+      }
+      int n = restore.addAside();
+      if (n > 0) {
+        note(
+            Sizes.count(n)
+                + (n == 1 ? " QoS 2 message" : " QoS 2 messages")
+                + " kept on disk from an earlier session, which the broker no longer has: handed over"
+                + " now. One the flow took before may arrive twice.");
+        synchronized (arrivals) {
+          restoreChanges++;
+          arrivals.notifyAll();
+        }
+      }
+    }
+
+    /** The connection it was last said for that a message on disk waits for room or is unreadable. */
+    private long diskWaitSaid = -1;
+
+    /** The next message on disk to hand over, read, with its room taken; null: none now. */
+    private Arrival nextFromDisk() {
+      if (restore == null || restore.isEmpty() || closed) {
+        return null;
+      }
+      long on = generation;
+      List<ConnectionLease> l = lease;
+      MqttAsyncClient c = client;
+      boolean counts = !Boolean.FALSE.equals(shareCounts); // false: a server without the share
+      if (l == null && counts || c == null || !c.isConnected()) {
+        return null; // no place in the share now, or nothing to acknowledge on
+      }
+      boolean upLong =
+          connected && System.nanoTime() - upAt >= stableMillis * 1_000_000;
+      MqttQos2Restore.Found f =
+          restore.next(
+              on,
+              topic -> !targets(topic).isEmpty(),
+              upLong,
+              bytes -> {
+                if (l == null || l.isEmpty()) {
+                  return new MqttQos2Restore.Held(null, 0);
+                }
+                try {
+                  return l.get(0).take(bytes) ? new MqttQos2Restore.Held(l.get(0), bytes) : null;
+                } catch (RuntimeException e) {
+                  // a lease that cannot count bytes (an older server), or one given back meanwhile
+                  return lease == l ? new MqttQos2Restore.Held(null, 0) : null;
+                }
+              });
+      giveUp(
+          f.unwanted(),
+          on,
+          "no node on this broker connection wants "
+              + (f.unwanted().size() == 1 ? "its topic" : "their topics"));
+      giveUp(
+          f.broken(),
+          on,
+          (f.broken().size() == 1 ? "its file" : "their files") + " cannot be used: " + f.why());
+      if ((f.noRoom() > 0 || f.unreadable() != null) && diskWaitSaid != on) {
+        diskWaitSaid = on;
+        note(
+            f.noRoom() > 0
+                ? "A QoS 2 message kept on disk ("
+                    + Sizes.words(f.noRoom())
+                    + ") waits there until this server's connections memory has room for it (the"
+                    + " setting modcron.connections.memory)."
+                : "A QoS 2 message kept on disk cannot be read now and is tried again: "
+                    + Why.of(f.unreadable()));
+      }
+      MqttQos2Restore.Loaded got = f.loaded();
+      if (got == null) {
+        return null;
+      }
+      Arrival a = fromDisk(got.entry(), got.publish(), on);
+      a.bytes = got.held().bytes();
+      a.charged = got.held().lease();
+      return a;
+    }
+
+    private Arrival fromDisk(
+        MqttQos2Restore.Entry e,
+        org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish p,
+        long on) {
+      MqttMessage m = p.getMessage();
+      Incoming in =
+          new Incoming(p.getTopicName(), m.getPayload(), 2, m.isRetained(), m.isDuplicate());
+      Arrival a = new Arrival(in, e.id, 2, on, targets(p.getTopicName()));
+      a.fromDisk = e;
+      return a;
+    }
+
+    /** Acknowledges and deletes messages on disk that cannot be handed over, in words. */
+    private void giveUp(List<MqttQos2Restore.Entry> entries, long on, String why) {
+      if (entries.isEmpty()) {
+        return;
+      }
+      java.util.Set<String> topics = new java.util.TreeSet<>();
+      for (MqttQos2Restore.Entry e : entries) {
+        restore.remove(e);
+        if (!e.topic().isEmpty()) {
+          topics.add(e.topic());
+        }
+        var nothing =
+            new org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish(e.topic(), new MqttMessage());
+        acknowledge(fromDisk(e, nothing, on), false);
+        store.delete(e.name);
+      }
+      int n = entries.size();
+      String some = String.join(", ", topics.stream().limit(5).toList());
+      String words =
+          Sizes.count(n)
+              + (n == 1 ? " QoS 2 message" : " QoS 2 messages")
+              + " kept on disk"
+              + (topics.isEmpty() ? "" : " (" + some + (topics.size() > 5 ? ", \u2026" : "") + ")")
+              + (n == 1 ? " was" : " were")
+              + " acknowledged and dropped: "
+              + why;
+      tellOne(l -> l.events.keptDropped(n, words));
+    }
+
+    private void note(String line) {
+      tellOne(l -> l.events.note(line));
+    }
+
+    /** Tells one node of the connection: one that receives messages, if there is one. */
+    private void tellOne(Consumer<Link> what) {
+      Link to = null;
+      for (Link l : links) {
+        if (!l.closed && (to == null || to.subs.isEmpty() && !l.subs.isEmpty())) {
+          to = l;
+        }
+      }
+      if (to != null) {
+        Link one = to;
+        safely(() -> what.accept(one));
+      }
+    }
+
+    /** The connection ended: an empty folder goes with it, one with messages stays. */
+    private void endStore() {
+      if (store == null) {
+        return;
+      }
+      Thread d = deliverer;
+      if (d != null) {
+        try {
+          d.join(1_000); // the message it is handing over is deleted if it is taken
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      }
+      store.removeIfEmpty();
+    }
+
+    /** What the nodes hear when a message cannot be written, on the client's reading thread. */
+    private final class DiskEvents implements MqttQos2Persistence.Events {
+      @Override
+      public void notWritten(String topic, long bytes, Exception why) {
+        String words =
+            "A QoS 2 message of "
+                + Sizes.words(bytes)
+                + " on "
+                + topic
+                + " could not be written to disk: "
+                + Why.of(why)
+                + ". It is held in memory, as are those after it while this lasts: they are lost if"
+                + " the server stops before the flow takes them.";
+        boolean told = false;
+        for (Link l : links) {
+          if (l.subs.stream().anyMatch(s -> matches(s.filter(), topic))) {
+            safely(() -> l.events.notWritten(words));
+            told = true;
+          }
+        }
+        if (!told) {
+          tellOne(l -> l.events.notWritten(words));
+        }
+      }
+
+      @Override
+      public void writtenAgain() {
+        for (Link l : links) {
+          safely(l.events::writtenAgain);
+        }
+      }
+
+      @Override
+      public boolean sessionPresent() {
+        return Connection.this.sessionPresent();
       }
     }
 

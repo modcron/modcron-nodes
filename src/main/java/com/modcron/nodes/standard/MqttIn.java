@@ -333,6 +333,32 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     }
   }
 
+  /** The alarm while QoS 2 messages cannot be written to disk, said when no other is up, or null. */
+  private volatile String notWrittenAlarm;
+
+  /** No other alarm is up: the one for messages not written stands, if there is one, else none. */
+  private void clearAlarm(TriggerHost<Config> host) {
+    String t = notWrittenAlarm;
+    if (t != null) {
+      host.alarm(t);
+    } else {
+      host.clearAlarm();
+    }
+  }
+
+  /** The drop alarm of messages lost: ends, as the busy one, when a message is taken again. */
+  private void saidLost(TriggerHost<Config> host, String text) {
+    synchronized (busyLock) {
+      busyActive = true;
+      busyUp = true;
+      busyKind = DropKind.LOST; // said at once, whatever drop alarm stands
+      busyKindAt = host.now();
+      if (busySince == null) busySince = busyKindAt;
+      busyText = text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
+    }
+    sayDrop(host); // with the connection's alarm if that one is up: never hidden
+  }
+
   /** One drop alarm is read and raised at a time: two drops at once never leave the older count. */
   private final Object sayLock = new Object();
 
@@ -359,7 +385,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       return;
     }
     try {
-      host.clearAlarm();
+      clearAlarm(host);
     } catch (TriggerDisabled ex) {
       // A stale host refuses alarms; the node was replaced.
     }
@@ -625,7 +651,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                     sayDrop(host); // the drop's alarm stands alone again
                   } else if (holdAlarm == null) {
                     try {
-                      host.clearAlarm();
+                      clearAlarm(host);
                     } catch (TriggerDisabled ex) {
                       // A stale host refuses alarms; the node was replaced.
                     }
@@ -676,7 +702,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                 if (dropText() != null) {
                   sayDrop(host); // the drop's alarm stands alone again
                 } else if (!notReadUp && holdAlarm == null) { // not the connection's
-                  host.clearAlarm();
+                  clearAlarm(host);
                 }
               }
 
@@ -700,16 +726,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                         + " lost when the broker connection dropped: read, not yet taken, and a"
                         + " clean session does not get them again";
                 host.log().warn(text + ". 'Keep messages while away' on the service keeps them.");
-                synchronized (busyLock) {
-                  // ends, as the busy one, when a message is taken again
-                  busyActive = true;
-                  busyUp = true;
-                  busyKind = DropKind.LOST; // said at once, whatever drop alarm stands
-                  busyKindAt = host.now();
-                  if (busySince == null) busySince = busyKindAt;
-                  busyText = text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
-                }
-                sayDrop(host); // with the connection's alarm if that one is up: never hidden
+                saidLost(host, text);
               }
 
               @Override
@@ -720,6 +737,40 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               @Override
               public void neverDropped(String words) {
                 droppedNever(host, words);
+              }
+
+              @Override
+              public void notWritten(String words) {
+                host.log().warn(words);
+                notWrittenAlarm =
+                    "QoS 2 messages cannot be written to disk: those not yet taken are lost if the"
+                        + " server stops (see the node log)";
+                if (!linkAlarmUp && !notReadUp && holdAlarm == null && dropText() == null) {
+                  raise(host, notWrittenAlarm);
+                }
+              }
+
+              @Override
+              public void writtenAgain() {
+                if (notWrittenAlarm == null) {
+                  return;
+                }
+                notWrittenAlarm = null;
+                host.log().info("QoS 2 messages are written to disk again.");
+                if (!linkAlarmUp && !notReadUp && holdAlarm == null && dropText() == null) {
+                  try {
+                    clearAlarm(host);
+                  } catch (TriggerDisabled ex) {
+                    // A stale host refuses alarms; the node was replaced.
+                  }
+                }
+              }
+
+              @Override
+              public void keptDropped(int count, String words) {
+                lostTotal.addAndGet(count);
+                host.log().warn(words + ".");
+                saidLost(host, words);
               }
 
               @Override
@@ -748,7 +799,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   holdAlarm = null;
                   if (!linkAlarmUp && !busyUp) {
                     try {
-                      host.clearAlarm();
+                      clearAlarm(host);
                     } catch (TriggerDisabled ex) {
                       // A stale host refuses alarms; the node was replaced.
                     }
@@ -783,7 +834,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                 return readNeed(c.payloadAs(), length);
               }
             },
-            MqttShared.tlsFactory(host, settings));
+            MqttShared.tlsFactory(host, settings),
+            MqttQos2Store.serverFolder(host, settings));
     link.receive(c.topic(), qos, incoming -> receive(host, c.payloadAs(), incoming));
   }
 
@@ -836,7 +888,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         notReadUp = false;
         if (!linkAlarmUp && !busyUp) {
           try {
-            host.clearAlarm();
+            clearAlarm(host);
           } catch (TriggerDisabled ex) {
             // A stale host refuses alarms; the node was replaced.
           }

@@ -173,6 +173,22 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               }
 
               @Override
+              public void note(String line) {
+                host.log().info(line);
+              }
+
+              @Override
+              public void notWritten(String words) {
+                host.log().warn(words);
+              }
+
+              @Override
+              public void keptDropped(int count, String words) {
+                host.log().warn(words + ".");
+                host.alarm(words.length() > 200 ? words.substring(0, 199) + "\u2026" : words);
+              }
+
+              @Override
               public void failed(String why, Throwable cause) {
                 host.log().error(why, cause);
                 // the broker refused the sign-in (or the client): it is not tried again until
@@ -195,7 +211,8 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
                 return host.connections().open(MqttShared.filterNeed(settings, filter));
               }
             },
-            MqttShared.tlsFactory(host, settings));
+            MqttShared.tlsFactory(host, settings),
+            MqttQos2Store.serverFolder(host, settings));
   }
 
   @Override
