@@ -27,16 +27,15 @@ import java.util.function.Supplier;
  *       same test the held message had to pass after it was read, and it passes to the message
  *       ({@link #heldRoom});
  *   <li>any other packet (a QoS 0 message) is held by no one once the nodes have it: it is read
- *       as before.
+ *       as it comes.
  * </ul>
  *
  * A message that may not be read now is not read: the connection is closed instead, with the
  * reason in words ({@link NotRead}), and the message is not acknowledged. A QoS 0 message this
  * server can never take is read past instead, a chunk at a time, and the connection stays
- * ({@link #onNeverDropped}). Room taken for a message is
- * given back when the nodes have been handed it ({@link #handedOver}) unless it passed to the
- * held message, at once for a packet that is not a message, and for all of them when the
- * connection ends ({@link #clear}).
+ * ({@link #onNeverDropped}). Room taken for a message is given back when the nodes have been
+ * handed it ({@link #handedOver}) unless it passed to the held message, at once for a packet that
+ * is not a message, and for all of them when the connection ends ({@link #clear}).
  */
 public final class MqttReadGate {
 
@@ -363,12 +362,12 @@ public final class MqttReadGate {
         throw new java.io.InterruptedIOException(
             "the node stopped while a message waited for working memory");
       } catch (RuntimeException e) {
-        return null; // a host that cannot count: read as before
+        return null; // a host that cannot count: read without a count of its own
       }
     }
     ConnectionLease place = share == null ? null : share.get();
     if (place == null) {
-      return null; // a server that cannot count: read as before
+      return null; // a server that cannot count: read without a count of its own
     }
     if (place == GIVEN_BACK) {
       // a connect of Paho's own still reading after the node let go of the connection
@@ -388,7 +387,8 @@ public final class MqttReadGate {
                 + "; the setting modcron.connections.memory)");
       }
     } catch (RuntimeException e) {
-      return null; // a lease that cannot count bytes (an older server): read as before
+      // a lease that cannot count bytes (an older server): read without a count of its own
+      return null;
     }
     reading = new Room(place, bytes);
     return null;
@@ -460,7 +460,7 @@ public final class MqttReadGate {
     // arrivals' lock, so it is counted in one of them at every moment (in both at worst)
     java.util.function.LongSupplier own = () -> readHeldBytes() + arrivals.getAsLong();
     if (own.getAsLong() <= 0) {
-      // other connections hold the room: not read, as before. Unless its own was given back just
+      // other connections hold the room: not read. Unless its own was given back just
       // now, after the caller's take and before this look: then the room is there
       return place.take(bytes);
     }

@@ -984,7 +984,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /**
    * The working memory a message of this length needs at its peak, from its first byte read until
    * this node has built its message from it: the payload, and what is built from it in this mode.
-   * MEASURED per mode (flight recordings at 128, 256 and 512 MB): see PEAK_*.
+   * Measured per mode (flight recordings at 128, 256 and 512 MB): see PEAK_*.
    */
   static long readNeed(String payloadAs, long length) {
     String mode = payloadAs == null || payloadAs.isBlank() ? "auto" : payloadAs;
@@ -1137,7 +1137,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
    * stays text as it would have); null when not tried, and the body goes the text's way. Tried for
    * a body read as JSON whose text ({@code text.strip()} in auto) is {@link Json#RESERVE_FROM}
    * characters or more and starts as JSON: the same text the text's way parses and counts, read
-   * from the bytes so that the text is never made beside the value (MEASURED, flight recording at
+   * from the bytes so that the text is never made beside the value (measured, flight recording at
    * 512 MB: the payload, the text, the parser's pieces of the longest text value (two bytes a
    * character) and its builder, and the value, all held at once). The read's reservation held the
    * text's room: the value grows it by its own need less that.

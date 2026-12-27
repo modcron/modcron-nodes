@@ -163,9 +163,9 @@ final class MqttShared {
 
   /**
    * The most bytes of QoS 1/2 messages a connection holds that the nodes have not all taken, each
-   * also taken from its place in the server's connections share . Paho's
-   * reading never waits for the flow: a message past this, or one the share has no room for, is
-   * acknowledged and dropped with the node's "backed up" alarm, as before. Below it, the
+   * also taken from its place in the server's connections share. Paho's reading never waits for
+   * the flow: a message past this, or one the share has no room for, is acknowledged and dropped
+   * with the node's "backed up" alarm. Below it, the
    * broker's own in-flight window (10 to 32 on common brokers) is what stops the sending.
    */
   static volatile long maxHeldBytes = 1024 * 1024;
@@ -2053,12 +2053,12 @@ final class MqttShared {
               message.isRetained(),
               message.isDuplicate(),
               work);
-      // Paho's callback thread never waits here : it also reads PINGRESPs'
-      // turn and completes MQTT Out's tokens, so a wait for the flow cost the connection.
+      // Paho's callback thread never waits here: it also reads PINGRESPs' turn and completes MQTT
+      // Out's tokens, so a wait for the flow would cost the connection.
       if (message.getQos() == 0) {
         notReadSaid = null; // a message got through: the next one not read is a new episode
         // nothing to acknowledge, nothing to hold: handed over at once, out of the line, a refused
-        // one dropped with the node's alarm, as before
+        // one dropped with the node's alarm
         for (Target t : targets) {
           safely(() -> t.sub().receiver().receive(in));
         }
