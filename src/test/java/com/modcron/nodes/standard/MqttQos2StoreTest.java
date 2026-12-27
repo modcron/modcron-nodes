@@ -23,6 +23,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.DoubleSupplier;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -84,6 +87,18 @@ class MqttQos2StoreTest {
       session.put(id, new Sent("old", new byte[0], true));
     }
 
+    /** Ends each new connection before it answers. */
+    volatile boolean away;
+
+    final AtomicInteger triesWhileAway = new AtomicInteger();
+
+    /** Sends nothing of the session at a connect: {@link #sendPubrel} does. */
+    volatile boolean silentAtConnect;
+
+    synchronized void sendPubrel(int id) throws IOException {
+      send(ack(0x62, id));
+    }
+
     synchronized void cut() throws IOException {
       current.close();
     }
@@ -92,6 +107,11 @@ class MqttQos2StoreTest {
       try {
         while (true) {
           Socket s = server.accept();
+          if (away) {
+            s.close();
+            triesWhileAway.incrementAndGet();
+            continue;
+          }
           Thread.ofVirtual().start(() -> serve(s));
         }
       } catch (IOException e) {
@@ -136,7 +156,9 @@ class MqttQos2StoreTest {
                 }
                 send(new byte[] {0x20, 2, (byte) (hasSession ? 1 : 0), 0});
                 hasSession = !clean;
-                for (var e : List.copyOf(session.entrySet())) {
+                List<Map.Entry<Integer, Sent>> again =
+                    silentAtConnect ? List.of() : List.copyOf(session.entrySet());
+                for (var e : again) {
                   Sent m = e.getValue();
                   send(
                       m.released()
@@ -211,6 +233,9 @@ class MqttQos2StoreTest {
   /** What the share says it could ever give one connection; -1: not known. */
   long capacity = -1;
 
+  /** Runs while a node hands a message to its flow. */
+  volatile Runnable duringEmit;
+
   private ConnectionLease withCapacity(ConnectionLease lease) {
     return new ConnectionLease() {
       @Override
@@ -268,6 +293,15 @@ class MqttQos2StoreTest {
           @Override
           public NodeConnections connections() {
             return share != null ? need -> withCapacity(share.open(need)) : super.connections();
+          }
+
+          @Override
+          public void emit(String output, Message message) {
+            Runnable hook = duringEmit;
+            if (hook != null) {
+              hook.run();
+            }
+            super.emit(output, message);
           }
         };
     h.serverPluginData = serverFolder;
@@ -541,6 +575,10 @@ class MqttQos2StoreTest {
     share.used.set(140_000); // held by others
     startNode(false, true);
     MqttNodesTest.awaitTrue("said", () -> said("waits there until"));
+    Thread.sleep(300); // tried again several times
+    assertThat(host.logLines.stream().filter(l -> l.contains("waits there until")))
+        .as("said once for a connection")
+        .hasSize(1);
     assertThat(host.emitted).isEmpty();
     assertThat(broker.pubcomps).isEmpty();
     assertThat(files()).hasSize(3);
@@ -676,9 +714,8 @@ class MqttQos2StoreTest {
     assertThat(host.emitted).as("not again").isEmpty();
   }
 
-  @Test
-  void aMessageTakenWhoseAcknowledgementWasLostIsNotHandedOverAfterARestart() throws Exception {
-    startNode(false, true);
+  /** The connection ends once the flow has taken a message, before it is acknowledged. */
+  private void loseTheNextAcknowledgement() {
     MqttShared.beforeAck =
         () -> {
           MqttShared.beforeAck = null;
@@ -689,6 +726,137 @@ class MqttQos2StoreTest {
             throw new IllegalStateException(e);
           }
         };
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      if (!latch.await(30, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("not let go");
+      }
+    } catch (InterruptedException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  /** No broker sends it again: that the connection is lost is no reason to wait. */
+  @Test
+  void aMessageOfAnEarlierSessionIsHandedOverThoughTheConnectionIsLostMeanwhile()
+      throws Exception {
+    leaveOnDisk(1, 10);
+    broker.forgetSession();
+    share = new MqttNotReadLossTest.CountedShare(1_000_000);
+    startNode(true, true);
+    MqttNodesTest.awaitTrue("offered", () -> share.used.get() > 0);
+    broker.away = true;
+    broker.cut();
+    MqttNodesTest.awaitTrue("tried again", () -> broker.triesWhileAway.get() >= 2);
+
+    host.emitRefusal = null;
+
+    MqttNodesTest.awaitTrue("handed over", () -> !host.emitted.isEmpty());
+    MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  @Test
+  void aMessageTakenWhoseAcknowledgementWasLostIsNotHandedOverOnTheNextConnection()
+      throws Exception {
+    startNode(false, true);
+    loseTheNextAcknowledgement();
+    broker.publish(1, "plant/1", "a".getBytes());
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
+
+    broker.publish(2, "plant/2", "b".getBytes());
+    MqttNodesTest.awaitTrue("the next one completed", () -> broker.pubcomps.contains("2:2"));
+    assertThat(topics(host)).containsExactly("plant/1", "plant/2");
+  }
+
+  /** Still remembered as taken, the new message would be answered and lost. */
+  @Test
+  void aNewMessageWithTheIdOfOneFromDiskWhoseAcknowledgementWasLostIsHandedOver()
+      throws Exception {
+    leaveOnDisk(1, 10);
+    loseTheNextAcknowledgement();
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("3:1"));
+
+    broker.publish(1, "plant/new", "n".getBytes());
+
+    MqttNodesTest.awaitTrue("the new one completed", () -> broker.pubcomps.size() == 2);
+    assertThat(topics(host)).containsExactly("plant/1", "plant/new");
+  }
+
+  /** Taken for one still waiting, it would never be answered. */
+  @Test
+  void aPubrelSentAgainAfterTheAcknowledgementIsAnswered() throws Exception {
+    leaveOnDisk(1, 10);
+    var acknowledged = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    MqttShared.afterAck =
+        () -> {
+          MqttShared.afterAck = null;
+          acknowledged.countDown();
+          await(goOn);
+        };
+    try {
+      startNode(false, true);
+      await(acknowledged);
+      MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.size() == 1);
+
+      broker.sendPubrel(1);
+
+      MqttNodesTest.awaitTrue("answered", () -> broker.pubcomps.size() == 2);
+    } finally {
+      MqttShared.afterAck = null;
+      goOn.countDown();
+    }
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  @Test
+  void aMessageFromDiskTakenAfterTheConnectionWasMadeAgainIsAcknowledgedOnTheNewOne()
+      throws Exception {
+    leaveOnDisk(1, 10);
+    var offered = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    duringEmit =
+        () -> {
+          offered.countDown();
+          await(goOn);
+        };
+    try {
+      startNode(false, true);
+      await(offered);
+      broker.cut();
+      MqttNodesTest.awaitTrue("connected again", () -> broker.connects() == 3);
+      Thread.sleep(300); // its PUBREL has come again
+    } finally {
+      goOn.countDown();
+    }
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("3:1"));
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  @Test
+  void aPubrelIsActedOnAtOnce() throws Exception {
+    leaveOnDisk(1, 10);
+    broker.silentAtConnect = true;
+    MqttShared.unitMillis = 600_000; // the next look at the disk without being told
+    startNode(false, true);
+    Thread.sleep(300); // subscribed, and nothing to hand over
+
+    broker.sendPubrel(1);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  @Test
+  void aMessageTakenWhoseAcknowledgementWasLostIsNotHandedOverAfterARestart() throws Exception {
+    startNode(false, true);
+    loseTheNextAcknowledgement();
     var first = host;
     broker.publish(1, "plant/1", "a".getBytes());
     MqttNodesTest.awaitTrue("taken", () -> !first.emitted.isEmpty());
