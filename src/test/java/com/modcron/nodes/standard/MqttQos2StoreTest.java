@@ -30,6 +30,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The QoS 2 messages MQTT In keeps on disk with 'Keep messages while away': when they are written
@@ -372,6 +374,23 @@ class MqttQos2StoreTest {
     assertThat(text).contains("plant/1").doesNotContain("anna").doesNotContain("s3cret");
     assertThat(Files.getPosixFilePermissions(file)).hasSize(2);
     assertThat(Files.getPosixFilePermissions(file.getParent())).hasSize(3);
+  }
+
+  /**
+   * Anyone who may write a flow chooses the broker address and the client id, and the folder is the
+   * whole server's: as text in a path they could name a place outside it, or another flow's folder.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {"../../../elsewhere", "/etc/elsewhere", "a/b", "..", "", "nul\0", "C:\\elsewhere"})
+  void neitherClientIdNorAddressIsTextInThePath(String text) {
+    for (Path folder :
+        List.of(
+            new MqttQos2Store(serverFolder, "tcp://broker:1883", text).folder(),
+            new MqttQos2Store(serverFolder, text, "client").folder())) {
+      assertThat(folder.getParent()).isEqualTo(serverFolder.resolve("mqtt"));
+      assertThat(folder.getFileName().toString()).matches("[0-9a-f]{64}");
+    }
   }
 
   @Test
