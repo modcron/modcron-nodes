@@ -2843,11 +2843,9 @@ final class MqttShared {
       giveUp(
           f.broken(),
           on,
-          (f.broken().size() == 1
-                  ? "the file of a message kept on disk"
-                  : "the files of messages kept on disk")
-              + " cannot be read: "
-              + f.why());
+          (f.broken().size() == 1 ? "its file was " : "their files were ")
+              + f.why()
+              + " and cannot be read");
       if ((f.noRoom() > 0 || f.unreadable() != null) && diskWaitSaid != on) {
         diskWaitSaid = on;
         note(

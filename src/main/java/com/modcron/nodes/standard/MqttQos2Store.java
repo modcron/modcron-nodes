@@ -80,6 +80,7 @@ final class MqttQos2Store {
   static final class NotWhole extends IOException {
     private static final long serialVersionUID = 1L;
 
+    /** @param why what the file was, as in "its file was cut short" */
     NotWhole(String why) {
       super(why);
     }
@@ -171,7 +172,7 @@ final class MqttQos2Store {
       var in = new DataInputStream(bytes);
       byte info = in.readByte();
       if ((info >> 4 & 0x0f) != 3 || (info >> 1 & 3) != 2) {
-        throw new NotWhole("it does not hold a QoS 2 message");
+        throw new NotWhole("damaged");
       }
       long length = 0;
       int shift = 0;
@@ -182,7 +183,7 @@ final class MqttQos2Store {
         shift += 7;
       } while ((b & 0x80) != 0 && shift < 28);
       if (start.length - bytes.available() + length != size) {
-        throw new NotWhole("it was cut short");
+        throw new NotWhole("cut short");
       }
       byte[] topic = new byte[in.readUnsignedShort()];
       in.readFully(topic);
@@ -195,7 +196,7 @@ final class MqttQos2Store {
           at,
           Math.toIntExact(size - at));
     } catch (EOFException e) {
-      throw new NotWhole("it was cut short");
+      throw new NotWhole("cut short");
     }
   }
 
@@ -207,11 +208,11 @@ final class MqttQos2Store {
       for (int at = 0; at < payload.length; at += PIECE) {
         int piece = Math.min(PIECE, payload.length - at);
         if (in.readNBytes(payload, at, piece) < piece) {
-          throw new NotWhole("it was cut short");
+          throw new NotWhole("cut short");
         }
       }
     } catch (EOFException e) {
-      throw new NotWhole("it was cut short");
+      throw new NotWhole("cut short");
     }
     return new MqttPublish(head.info(), head.topic(), head.id(), payload);
   }

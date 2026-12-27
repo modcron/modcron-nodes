@@ -464,7 +464,7 @@ class MqttQos2StoreTest {
     MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 3);
     assertThat(topics(host)).containsExactly("plant/1", "plant/3");
     assertThat(said("A QoS 2 message kept on disk was acknowledged and dropped")).isTrue();
-    assertThat(said("it was cut short")).isTrue();
+    assertThat(said("dropped: its file was cut short and cannot be read")).isTrue();
     assertThat(folders()).isEmpty();
   }
 
@@ -548,8 +548,11 @@ class MqttQos2StoreTest {
     var first = host;
     broker.publish(1, "plant/1", "a".getBytes());
     MqttNodesTest.awaitTrue("taken", () -> !first.emitted.isEmpty());
+    // a node that has stopped is no longer told, and the hook above waits for its line
+    MqttNodesTest.awaitTrue("lost", () -> said("No connection to"));
     stopNode();
-    assertThat(files()).as("taken: no longer on disk").isEmpty();
+    // a connection already lost ends on its own thread, after the stop has returned
+    MqttNodesTest.awaitTrue("taken: no longer on disk", this::noFolder);
 
     startNode(false, true);
     broker.publish(2, "plant/2", "b".getBytes());
