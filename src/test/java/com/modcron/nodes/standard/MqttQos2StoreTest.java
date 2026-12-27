@@ -980,6 +980,30 @@ class MqttQos2StoreTest {
     assertThat(all).containsExactly("plant/1", "plant/2");
   }
 
+  /** Cut short, the wait let the next connection hand over a message the flow was taking. */
+  @Test
+  void theWaitForTheMessageBeingHandedOverIsNotCutShortByAnInterrupt() throws Exception {
+    var goOn = new CountDownLatch(1);
+    Thread handingOver = Thread.ofVirtual().start(() -> await(goOn));
+    Thread.ofVirtual()
+        .start(
+            () -> {
+              try {
+                Thread.sleep(200);
+              } catch (InterruptedException e) {
+                // let go at once
+              }
+              goOn.countDown();
+            });
+    Thread.currentThread().interrupt();
+
+    MqttShared.awaitThread(handingOver, 30_000);
+
+    boolean interruptKept = Thread.interrupted();
+    assertThat(handingOver.isAlive()).isFalse();
+    assertThat(interruptKept).isTrue();
+  }
+
   /** The broker forgot the session between two connections of one client. */
   @Test
   void aMessageNotReleasedWhenTheSessionIsGoneAtAReconnectIsHandedOverOnce() throws Exception {

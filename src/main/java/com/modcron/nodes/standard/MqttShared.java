@@ -2984,11 +2984,9 @@ final class MqttShared {
       }
       Thread d = deliverer;
       if (d != null) {
-        try {
-          d.join(1_000); // the message it is handing over is deleted if it is taken
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-        }
+        // the message it is handing over is deleted if it is taken: the next connection must not
+        // find it
+        awaitThread(d, 1_000);
       }
       store.removeIfEmpty();
     }
@@ -3034,6 +3032,26 @@ final class MqttShared {
 
     @Override
     public void deliveryComplete(org.eclipse.paho.client.mqttv3.IMqttDeliveryToken token) {}
+  }
+
+  /**
+   * Waits until the thread has ended, for at most this long. An interrupt does not cut the wait
+   * short and is kept: a connection's close may interrupt its thread as late as this.
+   */
+  static void awaitThread(Thread t, long millis) {
+    long end = System.nanoTime() + millis * 1_000_000;
+    boolean interrupted = false;
+    long left;
+    while (t.isAlive() && (left = end - System.nanoTime()) > 0) {
+      try {
+        t.join(Math.max(1, left / 1_000_000));
+      } catch (InterruptedException e) {
+        interrupted = true;
+      }
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   /** What an alarm says for {@link #untrustedWords}: it fits; the node log has the sentence. */
