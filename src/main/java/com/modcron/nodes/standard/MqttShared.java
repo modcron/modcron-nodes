@@ -2775,10 +2775,10 @@ final class MqttShared {
         int n = store.clear();
         if (n > 0) {
           note(
-              Sizes.count(n)
-                  + (n == 1 ? " QoS 2 message" : " QoS 2 messages")
+              qos2Messages(n)
                   + " kept on disk for client id "
                   + clientId
+                  + (n == 1 ? " was" : " were")
                   + " deleted: 'Keep messages while away' is off now, so the broker's session ended.");
         }
         return;
@@ -2792,10 +2792,9 @@ final class MqttShared {
       int n = restore.addAside();
       if (n > 0) {
         note(
-            Sizes.count(n)
-                + (n == 1 ? " QoS 2 message" : " QoS 2 messages")
+            qos2Messages(n)
                 + " kept on disk from an earlier session, which the broker no longer has: handed over"
-                + " now. One the flow took before may arrive twice.");
+                + " now. Any the flow took before may arrive twice.");
         synchronized (arrivals) {
           restoreChanges++;
           arrivals.notifyAll();
@@ -2844,7 +2843,11 @@ final class MqttShared {
       giveUp(
           f.broken(),
           on,
-          (f.broken().size() == 1 ? "its file" : "their files") + " cannot be used: " + f.why());
+          (f.broken().size() == 1
+                  ? "the file of a message kept on disk"
+                  : "the files of messages kept on disk")
+              + " cannot be read: "
+              + f.why());
       if ((f.noRoom() > 0 || f.unreadable() != null) && diskWaitSaid != on) {
         diskWaitSaid = on;
         note(
@@ -2897,14 +2900,17 @@ final class MqttShared {
       int n = entries.size();
       String some = String.join(", ", topics.stream().limit(5).toList());
       String words =
-          Sizes.count(n)
-              + (n == 1 ? " QoS 2 message" : " QoS 2 messages")
+          qos2Messages(n)
               + " kept on disk"
               + (topics.isEmpty() ? "" : " (" + some + (topics.size() > 5 ? ", \u2026" : "") + ")")
               + (n == 1 ? " was" : " were")
               + " acknowledged and dropped: "
               + why;
       tellOne(l -> l.events.keptDropped(n, words));
+    }
+
+    private static String qos2Messages(int n) {
+      return n == 1 ? "A QoS 2 message" : Sizes.count(n) + " QoS 2 messages";
     }
 
     private void note(String line) {

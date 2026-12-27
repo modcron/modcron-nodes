@@ -162,7 +162,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   "The quality of service to ask for: 0 at most once, 1 at least "
                   + "once. 2: the broker confirms in two steps; a message can still "
                   + "arrive twice if the server restarts in between, or be lost if "
-                  + "'Keep messages while away' is off on the broker service. The "
+                  + "*Keep messages while away* is off in the broker's service. The "
                   + "broker may give less.\n\n"
                   + "At 1 and 2 a message is acknowledged only once the flow has "
                   + "taken it, so none is lost when the flow is busy, and one may "

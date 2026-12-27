@@ -161,7 +161,6 @@ class MqttQos2RestartTest {
     savedJitter = MqttShared.jitter;
     MqttShared.unitMillis = 50;
     MqttShared.jitter = () -> 1.0;
-    MqttQos2Store.serverFolder = h -> ((TestHost<?>) h).serverPluginData;
     broker = new OneQos2MessageBroker();
   }
 
@@ -172,7 +171,6 @@ class MqttQos2RestartTest {
     }
     MqttShared.unitMillis = 1000;
     MqttShared.jitter = savedJitter;
-    MqttQos2Store.serverFolder = h -> null;
     MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
     broker.close();
   }

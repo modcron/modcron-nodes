@@ -211,7 +211,6 @@ class MqttQos2StoreTest {
     savedStable = MqttShared.stableMillis;
     MqttShared.unitMillis = 50;
     MqttShared.jitter = () -> 1.0;
-    MqttQos2Store.serverFolder = h -> ((TestHost<?>) h).serverPluginData;
     broker = new SessionBroker();
   }
 
@@ -222,7 +221,6 @@ class MqttQos2StoreTest {
     if (node != null) {
       node.stop(host);
     }
-    MqttQos2Store.serverFolder = h -> null;
     MqttShared.unitMillis = 1000;
     MqttShared.stableMillis = savedStable;
     MqttShared.jitter = savedJitter;
@@ -465,7 +463,7 @@ class MqttQos2StoreTest {
 
     MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 3);
     assertThat(topics(host)).containsExactly("plant/1", "plant/3");
-    assertThat(said("1 QoS 2 message kept on disk was acknowledged and dropped")).isTrue();
+    assertThat(said("A QoS 2 message kept on disk was acknowledged and dropped")).isTrue();
     assertThat(said("it was cut short")).isTrue();
     assertThat(folders()).isEmpty();
   }

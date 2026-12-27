@@ -35,6 +35,14 @@ class TestHost<C extends Record> implements TriggerHost<C> {
   /** The plugin's folder for the whole server, which outlives the host; null: none. */
   java.nio.file.Path serverPluginData;
 
+  @Override
+  public java.nio.file.Path serverPluginData() throws NodeError {
+    if (serverPluginData == null) {
+      throw new NodeError("This server keeps no plugin data");
+    }
+    return serverPluginData;
+  }
+
   final List<String> logLines = new java.util.concurrent.CopyOnWriteArrayList<>();
   final List<Object[]> emitted = new java.util.concurrent.CopyOnWriteArrayList<>();
   final List<HttpReply> replies = new ArrayList<>();

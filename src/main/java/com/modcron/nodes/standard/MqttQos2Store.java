@@ -38,15 +38,6 @@ import org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish;
  */
 final class MqttQos2Store {
 
-  /** Asks a node's host for the plugin's folder for the whole server. */
-  @FunctionalInterface
-  interface ServerFolder {
-    Path of(NodeHost<?> host) throws NodeError;
-  }
-
-  /** Null: this server gives none, and QoS 2 messages are held in memory only. */
-  static volatile ServerFolder serverFolder = host -> null;
-
   /** Tests: runs before each file is written, and may fail it as a full disk does; null in use. */
   static volatile Write beforeWrite = null;
 
@@ -65,7 +56,7 @@ final class MqttQos2Store {
       return null;
     }
     try {
-      return serverFolder.of(host);
+      return host.serverPluginData();
     } catch (NodeError | RuntimeException e) {
       if (settings.keepWhileAway()) {
         host.log()

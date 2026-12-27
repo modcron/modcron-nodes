@@ -42,7 +42,7 @@ class MqttInQosHelpTest {
         .startsWith(
             "The quality of service to ask for: 0 at most once, 1 at least once. 2: the broker"
                 + " confirms in two steps; a message can still arrive twice if the server restarts"
-                + " in between, or be lost if 'Keep messages while away' is off on the broker"
+                + " in between, or be lost if *Keep messages while away* is off in the broker's"
                 + " service. The broker may give less.\n\n")
         .doesNotContain("exactly once");
     assertThat(qosHelp(MqttOut.Config.class))
