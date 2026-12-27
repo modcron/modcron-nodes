@@ -360,6 +360,38 @@ class MqttQos2StoreTest {
   }
 
   @Test
+  void eachMessageHasItsOwnContentAfterARestart() throws Exception {
+    // more than one piece of the file each
+    List<String> sent =
+        IntStream.rangeClosed(1, 3).mapToObj(i -> ("m" + i + ";").repeat(30_000)).toList();
+    startNode(true, true);
+    for (int i = 1; i <= 3; i++) {
+      broker.publish(i, "plant/" + i, sent.get(i - 1).getBytes(StandardCharsets.UTF_8));
+    }
+    MqttNodesTest.awaitTrue("every PUBREC", () -> broker.released() == 3);
+    stopNode();
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 3);
+    assertThat(
+            host.emitted.stream()
+                .map(e -> ((Message) e[1]).payload().path("payload").asString()))
+        .containsExactlyElementsOf(sent);
+  }
+
+  @Test
+  void aFileAnInterruptedWriteLeftIsDeletedAtTheNextConnect() throws Exception {
+    Path folder = new MqttQos2Store(serverFolder, broker.url(), "qos2-store").folder();
+    Files.createDirectories(folder);
+    Files.write(folder.resolve("7.part"), new byte[100]);
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+  }
+
+  @Test
   void neitherUserNameNorPasswordIsInTheFolderAndTheFilesAreTheServersOwn() throws Exception {
     leaveOnDisk(1, 10);
     Path file = files().getFirst();

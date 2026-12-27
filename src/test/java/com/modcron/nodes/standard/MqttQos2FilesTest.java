@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
+import java.util.Random;
+import org.eclipse.paho.client.mqttv3.MqttMessage;
+import org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * The files of QoS 2 messages, and who may use them, without a broker: {@link MqttQos2Store},
+ * {@link MqttQos2Persistence} and {@link MqttQos2Restore}. {@link MqttQos2StoreTest} has the same
+ * through a session.
+ */
+class MqttQos2FilesTest {
+  @TempDir Path serverFolder;
+
+  private MqttQos2Store store;
+
+  /** What the broker said of the session at the current connect. */
+  private boolean sessionPresent;
+
+  private MqttQos2Persistence persistence;
+
+  @BeforeEach
+  void start() throws Exception {
+    store = new MqttQos2Store(serverFolder, "tcp://broker:1883", "client");
+    persistence = persistence();
+    persistence.open("client", "tcp://broker:1883"); // as the client does before it uses it
+  }
+
+  private MqttQos2Persistence persistence() {
+    return new MqttQos2Persistence(
+        store,
+        new MqttQos2Persistence.Events() {
+          @Override
+          public void notWritten(String topic, long bytes, Exception why) {
+            throw new AssertionError(why);
+          }
+
+          @Override
+          public void writtenAgain() {}
+
+          @Override
+          public boolean sessionPresent() {
+            return sessionPresent;
+          }
+        });
+  }
+
+  private static MqttPublish message(int id, byte[] payload) {
+    MqttMessage m = new MqttMessage(payload);
+    m.setQos(2);
+    MqttPublish p = new MqttPublish("plant/1", m);
+    p.setMessageId(id);
+    return p;
+  }
+
+  private void write(int id, byte[] payload) throws Exception {
+    MqttPublish p = message(id, payload);
+    store.write(id, p.getHeaderBytes(), p.getPayloadBytes());
+  }
+
+  /** The client received a message. */
+  private void receive(int id, String text) throws Exception {
+    persistence.put("r-" + id, message(id, text.getBytes()));
+  }
+
+  private String text(String name) throws Exception {
+    return new String(store.read(name, store.head(name)).getMessage().getPayload());
+  }
+
+  private static byte[] random(int length) {
+    byte[] b = new byte[length];
+    new Random(length).nextBytes(b);
+    return b;
+  }
+
+  // The files
+
+  /** From 2 MiB on, the packet's length takes four bytes. */
+  @Test
+  void aMessageOfThreeMegabytesIsReadAsItWasWritten() throws Exception {
+    byte[] payload = random(3_000_000);
+    write(7, payload);
+
+    MqttQos2Store.Head head = store.head("7.publish");
+
+    assertThat(head.payloadLength()).isEqualTo(payload.length);
+    assertThat(head.id()).isEqualTo(7);
+    assertThat(Arrays.equals(store.read("7.publish", head).getMessage().getPayload(), payload))
+        .isTrue();
+  }
+
+  @Test
+  void aFileCutShortAfterItsHeadWasReadIsNotHandedOver() throws Exception {
+    write(7, random(100_000));
+    MqttQos2Store.Head head = store.head("7.publish");
+    try (var file =
+        Files.newByteChannel(store.folder().resolve("7.publish"), StandardOpenOption.WRITE)) {
+      file.truncate(90_000);
+    }
+
+    assertThatThrownBy(() -> store.read("7.publish", head))
+        .isInstanceOf(MqttQos2Store.NotWhole.class)
+        .hasMessage("cut short");
+  }
+
+  @Test
+  void aFileWithMoreThanItsMessageIsNotHandedOver() throws Exception {
+    write(7, random(100));
+    Files.write(store.folder().resolve("7.publish"), new byte[1], StandardOpenOption.APPEND);
+
+    assertThatThrownBy(() -> store.head("7.publish")).isInstanceOf(MqttQos2Store.NotWhole.class);
+  }
+
+  @Test
+  void clearDeletesEveryFileAndCountsTheMessagesOnly() throws Exception {
+    write(1, random(10));
+    write(2, random(10));
+    store.setAside(2);
+    Files.write(store.folder().resolve("3.part"), new byte[10]);
+
+    assertThat(store.clear()).isEqualTo(2);
+    assertThat(store.folder()).doesNotExist();
+  }
+
+  @Test
+  void anAddressAndAClientIdThatReadTheSameTogetherHaveTheirOwnFolders() {
+    assertThat(new MqttQos2Store(serverFolder, "ab", "c").folder())
+        .isNotEqualTo(new MqttQos2Store(serverFolder, "a", "bc").folder());
+  }
+
+  // What the client keeps
+
+  @Test
+  void aNewMessageWithTheIdOfOneFromASessionThatIsGoneSetsThatOneAside() throws Exception {
+    write(7, "earlier".getBytes());
+    persistence.connecting();
+
+    receive(7, "new");
+
+    assertThat(store.aside()).hasSize(1);
+    assertThat(text(store.aside().getFirst())).isEqualTo("earlier");
+    assertThat(text("7.publish")).isEqualTo("new");
+  }
+
+  @Test
+  void inASessionTheBrokerStillHasAMessageSentAgainReplacesItsFile() throws Exception {
+    sessionPresent = true;
+    write(7, "earlier".getBytes());
+    persistence.connecting();
+
+    receive(7, "again");
+
+    assertThat(store.aside()).isEmpty();
+    assertThat(text("7.publish")).isEqualTo("again");
+  }
+
+  @Test
+  void aMessageSentTwiceInOneConnectionIsNotSetAside() throws Exception {
+    persistence.connecting();
+
+    receive(7, "first");
+    receive(7, "again");
+
+    assertThat(store.aside()).isEmpty();
+  }
+
+  @Test
+  void aMessageOfTheConnectionBeforeIsSetAsideOnceItsSessionIsGone() throws Exception {
+    persistence.connecting();
+    receive(7, "earlier");
+    persistence.connecting();
+
+    receive(7, "new");
+
+    assertThat(store.aside()).hasSize(1);
+    assertThat(text(store.aside().getFirst())).isEqualTo("earlier");
+  }
+
+  @Test
+  void aSessionThatIsGoneLeavesTheMessagesOfThisConnectionUnderTheirIds() throws Exception {
+    write(3, "earlier".getBytes());
+    persistence.connecting();
+    receive(4, "new");
+
+    persistence.sessionGone();
+
+    assertThat(store.ids()).containsExactly(4);
+    assertThat(store.aside()).hasSize(1);
+    assertThat(text(store.aside().getFirst())).isEqualTo("earlier");
+  }
+
+  @Test
+  void theClientHasOnlyWhatItReceivedAndHasNotFinished() throws Exception {
+    write(6, "of an earlier client".getBytes());
+    sessionPresent = true;
+    persistence.connecting();
+    receive(7, "a");
+    receive(8, "b");
+
+    assertThat(persistence.inClient(6)).isFalse();
+    assertThat(persistence.inClient(7)).isTrue();
+
+    persistence.remove("r-7");
+    assertThat(persistence.inClient(7)).isFalse();
+    assertThat(persistence.inClient(8)).isTrue();
+    assertThat(store.ids()).containsExactly(6, 8);
+
+    persistence.clear();
+    assertThat(persistence.inClient(8)).isFalse();
+    assertThat(store.folder()).doesNotExist();
+  }
+
+  // What waits on disk
+
+  private static final MqttQos2Restore.Room ROOM =
+      new MqttQos2Restore.Room() {
+        @Override
+        public MqttQos2Restore.Held take(long bytes) {
+          return new MqttQos2Restore.Held(null, bytes);
+        }
+
+        @Override
+        public long capacity() {
+          return -1;
+        }
+      };
+
+  @Test
+  void aPubrelSentAgainOnANewConnectionReplacesTheOneBefore() throws Exception {
+    write(7, "a".getBytes());
+    var restore = new MqttQos2Restore(store);
+    restore.released(7, 1);
+
+    restore.released(7, 2);
+
+    MqttQos2Restore.Loaded loaded = restore.next(2, topic -> true, false, ROOM).loaded();
+    assertThat(loaded).isNotNull();
+    assertThat(loaded.entry().generation).isEqualTo(2);
+  }
+
+  @Test
+  void aPubrelSentTwiceOnOneConnectionWaitsOnce() throws Exception {
+    write(7, "a".getBytes());
+    var restore = new MqttQos2Restore(store);
+
+    restore.released(7, 1);
+    restore.released(7, 1);
+
+    restore.remove(restore.next(1, topic -> true, false, ROOM).loaded().entry());
+    assertThat(restore.isEmpty()).isTrue();
+  }
+}
