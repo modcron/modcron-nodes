@@ -157,8 +157,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               defaultValue = "0",
               help =
                   "The quality of service to ask for: 0 at most once, 1 at least "
-                  + "once, 2 exactly once between broker and server. The broker may "
-                  + "give less.\n\n"
+                  + "once. 2: the broker confirms in two steps; a message can still be "
+                  + "lost or arrive twice if the server restarts in between. The broker "
+                  + "may give less.\n\n"
                   + "At 1 and 2 a message is acknowledged only once the flow has "
                   + "taken it, so none is lost when the flow is busy, and one may "
                   + "arrive twice after a stop (at least once into the flow, also at "

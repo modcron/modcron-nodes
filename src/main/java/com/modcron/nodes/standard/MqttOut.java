@@ -91,8 +91,9 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               kind = FieldKind.NUMBER,
               defaultValue = "0",
               help =
-                  "0 at most once, 1 at least once, 2 exactly once. With 1 and 2 the node waits for"
-                      + " the broker to acknowledge.")
+                  "0 at most once, 1 at least once. 2: the broker confirms in two steps; a message"
+                      + " can still be lost or sent twice if the server restarts in between. With 1"
+                      + " and 2 the node waits for the broker to acknowledge.")
           Integer qos,
       @Field(
               label = "Retain",

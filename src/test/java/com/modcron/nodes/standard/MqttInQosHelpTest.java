@@ -35,6 +35,31 @@ class MqttInQosHelpTest {
                 + " acknowledged, so the broker does not send it again.");
   }
 
+  /** Neither node's QoS help promises exactly once at 2: a restart in between can lose or repeat. */
+  @Test
+  void theQosHelpSaysQos2CanStillLoseOrRepeatAMessageAcrossARestart() {
+    assertThat(qosHelp(MqttIn.Config.class))
+        .startsWith(
+            "The quality of service to ask for: 0 at most once, 1 at least once. 2: the broker"
+                + " confirms in two steps; a message can still be lost or arrive twice if the"
+                + " server restarts in between. The broker may give less.\n\n")
+        .doesNotContain("exactly once");
+    assertThat(qosHelp(MqttOut.Config.class))
+        .isEqualTo(
+            "0 at most once, 1 at least once. 2: the broker confirms in two steps; a message can"
+                + " still be lost or sent twice if the server restarts in between. With 1 and 2"
+                + " the node waits for the broker to acknowledge.");
+  }
+
+  private static String qosHelp(Class<? extends Record> config) {
+    return java.util.Arrays.stream(config.getRecordComponents())
+        .filter(c -> c.getName().equals("qos"))
+        .findFirst()
+        .orElseThrow()
+        .getAnnotation(com.modcron.node.Field.class)
+        .help();
+  }
+
   /** The node's help says what happens to a message this server can never take, at each QoS. */
   @Test
   void theHelpSaysWhatHappensToAMessageThatCanNeverBeTaken() {
