@@ -504,8 +504,8 @@ class MqttWithoutLossTest {
       publish("plant/a", "m2", 1);
       publish("plant/a", "m3", 1);
       MqttNodesTest.awaitTrue(
-          "the dropped alarm",
-          () -> h.alarm != null && h.alarm.startsWith("1 message on plant/# dropped since "));
+          "the alarm counts both drops",
+          () -> h.alarm != null && h.alarm.startsWith("2 messages on plant/# dropped since "));
       h.emitRefusal = null;
       MqttNodesTest.awaitTrue("the head taken", () -> h.emitted.size() == 1);
       Thread.sleep(400);
