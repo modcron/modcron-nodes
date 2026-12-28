@@ -224,6 +224,59 @@ class MqttHeldInShareTest {
         .isLessThanOrEqualTo(1 + MqttShared.CLIENT_BYTES / each);
   }
 
+  /**
+   * While a message waits for the flow, a small QoS 2 message behind it is not read without room:
+   * the flow gives that room back, and what would be read meanwhile has no bound in the share.
+   */
+  @Test
+  void aQos2MessageBehindOneTheFlowHasNotTakenIsNotReadWithoutRoom() throws Exception {
+    long each = "plant/a".length() + 4 + 1000 + MqttReadGate.HELD_EXTRA_BYTES;
+    share = new MqttNotReadLossTest.CountedShare(2 * each); // for the first two
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.pubrelAt = n -> false;
+    broker.laterGate = new java.util.concurrent.CountDownLatch(1);
+    var behind = new ByteArrayOutputStream();
+    behind.writeBytes(qos2(2, 1000));
+    behind.writeBytes(qos2(3, 1000));
+    broker.script =
+        n -> n == 1 ? List.of(qos1(1000), behind.toByteArray()) : List.of();
+    host =
+        new TestHost<>(new MqttIn.Config("b", "plant/#", 2, "text", 0)) {
+          @Override
+          public com.modcron.node.NodeConnections connections() {
+            return share;
+          }
+        };
+    host.emitRefusal = new Overloaded(MqttNotReadLossTest.REASON);
+    host.services.put("b", new MqttBroker(broker.url(), "held-line", null, null, null, null, true));
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue(
+        "the first waits for the flow",
+        () -> host.alarm != null && host.alarm.contains("1 held at the broker"));
+    broker.laterGate.countDown();
+    MqttNodesTest.awaitTrue(
+        "the third not read, or read",
+        () -> node.notReadTotal.get() > 0 || broker.pubrecs.contains("1:3"));
+    assertThat(broker.pubrecs).as("read without room").doesNotContain("1:3");
+    assertThat(node.notReadTotal.get()).isPositive();
+  }
+
+  private static byte[] qos1(int bodyBytes) {
+    try {
+      return AtOnceBroker.publish("plant/a", 1, false, bodyBytes);
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
+  private static byte[] qos2(int id, int bodyBytes) throws IOException {
+    byte[] m = MqttReadGateTest.publish("plant/a", 2, bodyBytes);
+    m[m.length - bodyBytes - 2] = 0;
+    m[m.length - bodyBytes - 1] = (byte) id;
+    return m;
+  }
+
   /** The node started; the broker sends this many QoS 2 messages in one write, before any PUBREL. */
   private void openQos2Burst(int messages, int bodyBytes, long shareBytes) throws Exception {
     MqttReadGate.ownRoomWaitMillis = 2_000;
@@ -231,10 +284,7 @@ class MqttHeldInShareTest {
     broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
     var all = new ByteArrayOutputStream();
     for (int id = 1; id <= messages; id++) {
-      byte[] m = MqttReadGateTest.publish("plant/a", 2, bodyBytes);
-      m[m.length - bodyBytes - 2] = 0;
-      m[m.length - bodyBytes - 1] = (byte) id;
-      all.writeBytes(m);
+      all.writeBytes(qos2(id, bodyBytes));
     }
     broker.script = n -> n == 1 ? List.of(all.toByteArray()) : List.of();
     host =

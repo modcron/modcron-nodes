@@ -10,6 +10,7 @@ import com.modcron.engine.SimulationResult;
 import com.modcron.node.NodeError;
 import com.modcron.node.Outputs;
 import java.net.InetAddress;
+import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -256,12 +257,31 @@ class PingTest {
     assertSaidAtInfoAndDebug(notExecutable.toString(), notExecutable.toString());
   }
 
-  /** Two messages: the first line at info, the second at debug; neither names the host. */
+  @Test
+  void aSystemWhosePingIsNotKnownFallsBackAndSaysSo() throws Exception {
+    assertSaidAtInfoAndDebug(
+        new Ping() {
+          @Override
+          List<String> command(InetAddress address, int count, int timeout, double interval) {
+            return null;
+          }
+        },
+        "there is no known way to call it on this system for this address");
+  }
+
   private static void assertSaidAtInfoAndDebug(String command, String reason) throws Exception {
     assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    assertSaidAtInfoAndDebug(new Ping(command), reason);
+  }
+
+  /** Two messages: the first line at info, the second at debug; neither names the host. */
+  private static void assertSaidAtInfoAndDebug(Ping node, String reason) throws Exception {
     var host = new TestHost<>(new Ping.Config("localhost", 1, 1, 0.2, null, null));
-    var node = new Ping(command);
-    for (int i = 0; i < 2; i++) node.onMessage(TestMessage.of("{}"), host);
+    for (int i = 0; i < 2; i++) {
+      Outputs o = node.onMessage(TestMessage.of("{}"), host);
+      assertThat(o.emissions().getFirst().message().payload().get("method").asString())
+          .isEqualTo("java-isreachable");
+    }
     assertThat(host.logLines).as(reason).hasSize(2);
     assertThat(host.logLines.get(0)).startsWith("info: ");
     assertThat(host.logLines.get(1)).startsWith("debug: ");
