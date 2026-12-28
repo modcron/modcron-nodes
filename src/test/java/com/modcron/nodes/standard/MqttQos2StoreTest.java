@@ -747,6 +747,78 @@ class MqttQos2StoreTest {
     }
   }
 
+  /**
+   * One message in line that the flow is held up with, once the deliverer has looked at the disk
+   * with that message in line. Let {@code end} go to have it taken.
+   */
+  private void holdUpTheFlow(CountDownLatch end) throws Exception {
+    var bothInLine = new CountDownLatch(1);
+    var offered = new AtomicInteger();
+    duringEmit = () -> await(offered.incrementAndGet() == 1 ? bothInLine : end);
+    long before = share.used.get();
+    broker.sendAtQos1(50, "plant/line");
+    broker.sendAtQos1(51, "plant/line");
+    MqttNodesTest.awaitTrue("both in line", () -> share.used.get() > before + 1_500);
+    bothInLine.countDown();
+    MqttNodesTest.awaitTrue("the second offered", () -> offered.get() > 1);
+  }
+
+  /** Room held by others: a pause for each new message would help nobody. */
+  @Test
+  void afterPausesInVainNewMessagesAreReadAtOnceForAMinute() throws Exception {
+    leaveOnDisk(1, 5000);
+    share = new MqttNotReadLossTest.CountedShare(8_000);
+    share.used.set(4_000); // held by others
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
+    var fresh = new NewMessages(2);
+    duringEmit = () -> sleep(5);
+    assertThat(fresh.sendUntil(20, () -> said("It did not get the room"))).isTrue();
+    MqttNodesTest.awaitTrue("line empty", () -> fresh.done() == fresh.sent);
+    broker.withholdsPubrel = true;
+    var end = new CountDownLatch(1);
+    holdUpTheFlow(end);
+    long began = System.nanoTime();
+
+    broker.publish(11, "plant/11", new byte[100]);
+
+    MqttNodesTest.awaitTrue("read", () -> broker.pubrecs.contains("2:11"));
+    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(2_000);
+    end.countDown();
+  }
+
+  @Test
+  void aStopDuringAPauseEndsThePause() throws Exception {
+    leaveOnDisk(1, 5000);
+    share = new MqttNotReadLossTest.CountedShare(8_000);
+    share.used.set(3_000); // held by others
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
+    var end = new CountDownLatch(1);
+    holdUpTheFlow(end);
+    broker.sendAtQos1(52, "plant/paused");
+    MqttNodesTest.awaitTrue("a pause", () -> pausedThreads() == 1);
+    Thread stopping = Thread.ofVirtual().start(() -> node.stop(host));
+
+    long began = System.nanoTime();
+    MqttNodesTest.awaitTrue("the pause over", () -> pausedThreads() == 0);
+
+    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(2_000);
+    end.countDown();
+    stopping.join();
+    node = null;
+  }
+
+  /** The reading threads that wait for a message on disk. */
+  private static long pausedThreads() {
+    return Thread.getAllStackTraces().values().stream()
+        .filter(
+            t ->
+                java.util.Arrays.stream(t)
+                    .anyMatch(f -> f.getMethodName().equals("letDiskFirst")))
+        .count();
+  }
+
   /** Their PUBRELs come behind them: a pause that waited for these would stop them itself. */
   @Test
   void tenNewQos2MessagesAtOnceWhileOneOnDiskWaitsForRoomAreAllHandedOverOnce() throws Exception {

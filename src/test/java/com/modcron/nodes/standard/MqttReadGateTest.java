@@ -109,6 +109,7 @@ class MqttReadGateTest {
     MqttReadGate gate = new MqttReadGate(() -> p);
     gate.countsSmallHeld = true;
     var millis = new java.util.ArrayList<Long>();
+    var during = new AtomicLong();
     gate.diskFirst =
         new MqttReadGate.DiskFirst() {
           @Override
@@ -120,6 +121,7 @@ class MqttReadGateTest {
           public void await(long end) throws InterruptedException {
             millis.add((end - System.nanoTime()) / 1_000_000);
             Thread.sleep(50);
+            during.set(gate.ownWaitNanos());
           }
         };
 
@@ -127,7 +129,8 @@ class MqttReadGateTest {
     assertThat(millis).as("QoS 0 is not held").isEmpty();
     readPacket(gate.watch(new ByteArrayInputStream(publish("plant/a", 1, 100))));
 
-    assertThat(gate.ownWaitNanos()).isGreaterThanOrEqualTo(49_000_000L);
+    assertThat(during.get()).as("while it goes on").isGreaterThanOrEqualTo(49_000_000L);
+    assertThat(gate.ownWaitNanos()).as("and after").isGreaterThanOrEqualTo(during.get());
     long both = millis.get(0) + MqttReadGate.ownRoomWaitMillis;
     assertThat(both).as("with the wait for its own room").isBetween(14_000L, 15_000L);
     assertThat(MqttShared.keepAliveSeconds).isEqualTo(30);
