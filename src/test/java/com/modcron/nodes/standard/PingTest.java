@@ -185,7 +185,7 @@ class PingTest {
     assertThat(infoLines(host))
         .singleElement()
         .asString()
-        .contains("Operation not permitted")
+        .contains("used: it is not allowed to open its socket. This node")
         .contains("java-isreachable")
         .contains("--sysctl net.ipv4.ping_group_range=\"10001 10001\"");
 
@@ -211,36 +211,41 @@ class PingTest {
   }
 
   @Test
-  void theFallbackLineDoesNotNameTheHost() throws Exception {
+  void theLogNeverQuotesWhatPingPrintedSoItCannotNameTheHostInAnyForm() throws Exception {
     assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
-    java.nio.file.Path script = fakePing("ping: 127.0.0.1: some failure\n", 2);
-    var host = new TestHost<>(new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null));
-    new Ping(script.toString()).onMessage(TestMessage.of("{}"), host);
-    assertThat(infoLines(host)).singleElement().asString().doesNotContain("127.0.0.1");
-    assertThat(host.logLines).noneMatch(l -> l.contains("127.0.0.1"));
-  }
-
-  @Test
-  void aReasonThatEndsInDotsOrIsLongGivesOneFullStop() throws Exception {
-    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
-    var c = new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null);
-    for (String printed : new String[] {"ping: not here.\n", "ping: " + "y".repeat(500) + "\n"}) {
-      var host = new TestHost<>(c);
-      new Ping(fakePing(printed, 2).toString()).onMessage(TestMessage.of("{}"), host);
-      assertThat(infoLines(host))
-          .singleElement()
-          .asString()
-          .containsPattern("[a-z]\\. This node uses")
-          .hasSizeLessThan(900);
+    for (String form :
+        new String[] {
+          "localhost", "LocalHost", "localhost.localdomain", "127.0.0.1", "127.1",
+          "::1", "0:0:0:0:0:0:0:1", "0000:0000:0000:0000:0000:0000:0000:0001", "::ffff:127.0.0.1"
+        }) {
+      var host = new TestHost<>(new Ping.Config("localhost", 1, 1, 0.2, null, null));
+      var node = new Ping(fakePing("ping: " + form + ": some failure\n", 2).toString());
+      for (int i = 0; i < 2; i++) node.onMessage(TestMessage.of("{}"), host); // info, then debug
+      assertThat(host.logLines).as(form).hasSize(2);
+      assertThat(host.logLines)
+          .as(form)
+          .allMatch(l -> l.contains("could not be used: it gave no report (exit code 2)"))
+          .noneMatch(l -> l.contains("some failure"));
     }
   }
 
   @Test
-  void aReasonOfOnlyDotsCountsAsNoReport() throws Exception {
+  void aRefusedSocketIsSaidInOurOwnWordsWithoutTheHost() throws Exception {
     assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
-    var host = new TestHost<>(new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null));
-    new Ping(fakePing("...\n", 2).toString()).onMessage(TestMessage.of("{}"), host);
-    assertThat(infoLines(host)).singleElement().asString().contains("used: it gave no report. This");
+    for (String why :
+        new String[] {
+          "socket: Operation not permitted", "socket: Permission denied", "missing cap_net_raw+p"
+        }) {
+      var host = new TestHost<>(new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null));
+      new Ping(fakePing("ping: LOCALHOST: " + why + "\n", 2).toString())
+          .onMessage(TestMessage.of("{}"), host);
+      assertThat(infoLines(host))
+          .as(why)
+          .singleElement()
+          .asString()
+          .contains("used: it is not allowed to open its socket. This node")
+          .doesNotContainIgnoringCase("localhost");
+    }
   }
 
   private static java.util.List<String> infoLines(TestHost<?> host) {

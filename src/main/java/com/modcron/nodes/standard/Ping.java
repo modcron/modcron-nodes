@@ -187,7 +187,7 @@ public class Ping implements ProcessNode<Ping.Config> {
     try {
       report = runSystemPing(address, count, timeout, interval);
     } catch (IOException e) {
-      sayFallback(host, e.getMessage(), name, address.getHostAddress());
+      sayFallback(host, e.getMessage());
       method = "java-isreachable";
       report = runReachable(address, count, timeout, interval, host::sleep);
     }
@@ -229,12 +229,8 @@ public class Ping implements ProcessNode<Ping.Config> {
     return Outputs.to("out", out);
   }
 
-  /** Once per start at info, then at debug. The host is never named: it may come from a secret. */
-  private void sayFallback(NodeHost<Config> host, String why, String name, String address) {
-    String reason = why == null ? "" : why.replaceAll("[.\\s]+$", ""); // a sentence follows
-    if (reason.isEmpty() || reason.contains(name) || reason.contains(address)) {
-      reason = "it gave no report";
-    }
+  /** Once per start at info, then at debug. */
+  private void sayFallback(NodeHost<Config> host, String reason) {
     String text = "The system's ping could not be used: " + reason;
     if (fallbackSaid.getAndSet(true)) {
       host.log().debug(text);
@@ -287,7 +283,7 @@ public class Ping implements ProcessNode<Ping.Config> {
       String printed = new String(output, StandardCharsets.UTF_8);
       Report report = parse(printed, count);
       if (report == null) {
-        throw new IOException(printedReason(printed));
+        throw new IOException(noReport(printed, process.exitValue()));
       }
       return report;
     } catch (InterruptedException e) {
@@ -299,13 +295,19 @@ public class Ping implements ProcessNode<Ping.Config> {
     }
   }
 
-  /** What ping printed instead of a report, on one line. */
-  private static String printedReason(String printed) {
-    String line = String.join("; ", printed.strip().split("\\s*\\R\\s*"));
-    if (line.isEmpty()) {
-      return "it printed nothing";
+  /**
+   * Why there is no report, in words of our own. What ping printed is never quoted: it can name the
+   * host in any form (another case, a canonical name, a short IPv6 address), and the host may come
+   * from a secret.
+   */
+  private static String noReport(String printed, int exitCode) {
+    String p = printed.toLowerCase(Locale.ROOT);
+    if (p.contains("operation not permitted")
+        || p.contains("permission denied")
+        || p.contains("cap_net_raw")) {
+      return "it is not allowed to open its socket";
     }
-    return line.length() > 200 ? line.substring(0, 200) : line;
+    return "it gave no report (exit code " + exitCode + ")";
   }
 
   /** The command line, or null on a system whose ping is not known. No shell is involved. */
