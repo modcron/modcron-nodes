@@ -174,6 +174,57 @@ class PingTest {
   }
 
   @Test
+  void theFallbackIsSaidOncePerStartWithItsReasonAndWhatWouldHelp() throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    java.nio.file.Path script =
+        fakePing("ping: socktype: SOCK_RAW\nping: socket: Operation not permitted\n", 2);
+    var host = new TestHost<>(new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null));
+    var node = new Ping(script.toString());
+    node.start(host);
+    for (int i = 0; i < 3; i++) node.onMessage(TestMessage.of("{}"), host);
+    assertThat(infoLines(host))
+        .singleElement()
+        .asString()
+        .contains("Operation not permitted")
+        .contains("java-isreachable")
+        .contains("--sysctl net.ipv4.ping_group_range=\"10001 10001\"");
+
+    node.start(host);
+    node.onMessage(TestMessage.of("{}"), host);
+    assertThat(infoLines(host)).as("said again after a new start").hasSize(2);
+  }
+
+  @Test
+  void theFallbackLineNamesAMissingCommandAndASystemPingSaysNothing() throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    var c = new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null);
+    var missing = new TestHost<>(c);
+    new Ping("modcron-no-such-ping-command").onMessage(TestMessage.of("{}"), missing);
+    assertThat(infoLines(missing))
+        .singleElement()
+        .asString()
+        .contains("modcron-no-such-ping-command");
+
+    var works = new TestHost<>(c);
+    new Ping(fakePing(LINUX_OUTPUT, 0).toString()).onMessage(TestMessage.of("{}"), works);
+    assertThat(infoLines(works)).isEmpty();
+  }
+
+  @Test
+  void theFallbackLineDoesNotNameTheHost() throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    java.nio.file.Path script = fakePing("ping: 127.0.0.1: some failure\n", 2);
+    var host = new TestHost<>(new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null));
+    new Ping(script.toString()).onMessage(TestMessage.of("{}"), host);
+    assertThat(infoLines(host)).singleElement().asString().doesNotContain("127.0.0.1");
+    assertThat(host.logLines).noneMatch(l -> l.contains("127.0.0.1"));
+  }
+
+  private static java.util.List<String> infoLines(TestHost<?> host) {
+    return host.logLines.stream().filter(l -> l.startsWith("info: ")).toList();
+  }
+
+  @Test
   void fallsBackToIsReachableWhenThereIsNoPingCommand() throws Exception {
     var c = new Ping.Config("127.0.0.1", 2, 1, 0.2, null, "payload.ping");
     Outputs o =

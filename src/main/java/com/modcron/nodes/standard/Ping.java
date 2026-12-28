@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import tools.jackson.databind.node.ArrayNode;
@@ -58,11 +59,11 @@ import tools.jackson.databind.node.ObjectNode;
         that answers a ping can show as not reachable, for example behind a firewall. Its times \
         include the node's own overhead.
 
-        In a container the ping command must be allowed to send ICMP. Set the container's \
-        sysctl net.ipv4.ping_group_range to a range that includes the group the server runs as, \
-        for example "0 2147483647". The capability NET_RAW also works, but only if the server runs as root \
-        or the ping command itself carries that capability. If ping is not allowed, 'method' \
-        says 'java-isreachable'.
+        In that case the node log says once per start, at info, why the system's ping could not \
+        be used. The server needs a ping command that it is allowed to run. With Docker, no \
+        setting is needed. In rootless podman, start the container with \
+        --sysctl net.ipv4.ping_group_range="10001 10001": the range must include the group the \
+        server runs as, which is 10001 in the Modcron image.
 
         ## Errors
 
@@ -124,6 +125,9 @@ public class Ping implements ProcessNode<Ping.Config> {
 
   private final String command;
 
+  /** Whether this start of the node has said in its log that it uses the fallback. */
+  private final AtomicBoolean fallbackSaid = new AtomicBoolean();
+
   public Ping() {
     this("ping");
   }
@@ -142,6 +146,11 @@ public class Ping implements ProcessNode<Ping.Config> {
       Double avg,
       Double max,
       Double mdev) {}
+
+  @Override
+  public void start(NodeHost<Config> host) {
+    fallbackSaid.set(false);
+  }
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -174,13 +183,11 @@ public class Ping implements ProcessNode<Ping.Config> {
     }
 
     String method = "system-ping";
-    Report report = null;
+    Report report;
     try {
       report = runSystemPing(address, count, timeout, interval);
     } catch (IOException e) {
-      host.log().debug("The system ping could not be used: " + e.getMessage());
-    }
-    if (report == null) {
+      sayFallback(host, e.getMessage(), name, address.getHostAddress());
       method = "java-isreachable";
       report = runReachable(address, count, timeout, interval, host::sleep);
     }
@@ -222,15 +229,35 @@ public class Ping implements ProcessNode<Ping.Config> {
     return Outputs.to("out", out);
   }
 
+  /** Once per start at info, then at debug. The host is never named: it may come from a secret. */
+  private void sayFallback(NodeHost<Config> host, String why, String name, String address) {
+    String reason =
+        why == null || why.contains(name) || why.contains(address) ? "it gave no report" : why;
+    String text = "The system's ping could not be used: " + reason;
+    if (fallbackSaid.getAndSet(true)) {
+      host.log().debug(text);
+      return;
+    }
+    host.log()
+        .info(
+            text
+                + ". This node uses Java's test instead ('method' says 'java-isreachable'), which"
+                + " without privileges is a TCP connection to port 7 and not a ping. For a real"
+                + " ping, the server needs a ping command that it is allowed to run. In rootless"
+                + " podman, start the container with --sysctl"
+                + " net.ipv4.ping_group_range=\"10001 10001\" (a range that includes the group the"
+                + " server runs as). This is said once per start of the node.");
+  }
+
   /**
-   * Runs the system's ping. Returns null if it cannot be used (not found, or its report cannot be
-   * read, as when it is not allowed to open a raw socket and says so).
+   * Runs the system's ping. An {@link IOException} says why it cannot be used: not found, or no
+   * report in what it printed, as when it is not allowed to open its socket.
    */
   Report runSystemPing(InetAddress address, int count, int timeout, double interval)
       throws NodeError, IOException {
     List<String> args = command(address, count, timeout, interval);
     if (args == null) {
-      return null;
+      throw new IOException("there is no known way to call it on this system for this address");
     }
     Process process = new ProcessBuilder(args).redirectErrorStream(true).start();
     try {
@@ -255,7 +282,12 @@ public class Ping implements ProcessNode<Ping.Config> {
       }
       reader.join(2000);
       output = buffer.toByteArray();
-      return parse(new String(output, StandardCharsets.UTF_8), count);
+      String printed = new String(output, StandardCharsets.UTF_8);
+      Report report = parse(printed, count);
+      if (report == null) {
+        throw new IOException(printedReason(printed));
+      }
+      return report;
     } catch (InterruptedException e) {
       process.destroyForcibly();
       Thread.currentThread().interrupt();
@@ -263,6 +295,15 @@ public class Ping implements ProcessNode<Ping.Config> {
     } finally {
       process.destroyForcibly(); // whatever ends the handler, the command ends with it
     }
+  }
+
+  /** What ping printed instead of a report, on one line. */
+  private static String printedReason(String printed) {
+    String line = String.join("; ", printed.strip().split("\\s*\\R\\s*"));
+    if (line.isEmpty()) {
+      return "it printed nothing";
+    }
+    return line.length() > 200 ? line.substring(0, 200) + "..." : line;
   }
 
   /** The command line, or null on a system whose ping is not known. No shell is involved. */
