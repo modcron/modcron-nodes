@@ -1216,6 +1216,8 @@ class MqttQos2StoreTest {
             broker.sendPubrel(1);
             broker.sendAtQos1(2, "plant/2");
             Thread.sleep(300); // time for both to be acknowledged, were they to be
+          } catch (java.net.SocketException e) {
+            // the connection was closed first: neither can arrive
           } catch (Exception e) {
             throw new IllegalStateException(e);
           }
