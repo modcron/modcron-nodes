@@ -163,7 +163,8 @@ public class Transform implements ProcessNode<Transform.Config> {
               help =
                   "The attachment to create or read, for the four operations that have 'attachment'"
                       + " in their name. Creating one with a name that is already there replaces"
-                      + " it.\n\nThe Attachments node can refuse a name that is already there, and renames and removes attachments.")
+                      + " it.\n\nTo rename or remove an attachment, or to refuse a name that is already"
+                      + " there, use the Attachments node.")
           String attachmentName,
       @Field(
               label = "Content type",
