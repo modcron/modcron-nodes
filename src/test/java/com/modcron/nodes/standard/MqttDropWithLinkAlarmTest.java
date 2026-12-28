@@ -490,4 +490,72 @@ class MqttDropWithLinkAlarmTest {
     assertDropFirstThenNotConnected(drop);
     assertTheNextTryKeepsIt(drop);
   }
+
+  static final String NOT_WRITTEN = "QoS 2 messages cannot be written to disk";
+
+  private void assertNotWrittenStands() {
+    assertThat(h.alarm).startsWith(NOT_WRITTEN);
+  }
+
+  @Test
+  void theAlarmOfMessagesNotWrittenShowsOnceTheConnectionIsBack() throws Exception {
+    quiet();
+    events().notWritten("words");
+    assertThat(h.alarm).startsWith("Not connected");
+
+    events().connected(true);
+
+    assertNotWrittenStands();
+  }
+
+  @Test
+  void theAlarmOfMessagesNotWrittenShowsOnceTheConnectionHasStayedUp() throws Exception {
+    quiet();
+    events().notWritten("words");
+
+    events().stayedUp();
+
+    assertNotWrittenStands();
+  }
+
+  @Test
+  void theAlarmOfMessagesNotWrittenShowsOnceADropAlarmHasEnded() throws Exception {
+    quiet();
+    events().connected(true);
+    node.overflowed(h, "plant/a");
+    events().notWritten("words");
+    assertThat(h.alarm).startsWith("1 message on plant/# dropped");
+
+    h.advance(MqttIn.OVERFLOW_ALARM_STANDS);
+    node.overflowTick(h);
+
+    assertNotWrittenStands();
+  }
+
+  @Test
+  void theAlarmOfMessagesNotWrittenShowsOnceTheFlowTakesMessagesAgain() throws Exception {
+    quiet();
+    events().connected(true);
+    events().waiting(1);
+    String waiting = h.alarm;
+    events().notWritten("words");
+    assertThat(h.alarm).as("the flow first").isNotNull().isEqualTo(waiting);
+
+    events().flowing();
+
+    assertNotWrittenStands();
+  }
+
+  @Test
+  void theAlarmOfMessagesNotWrittenShowsOnceAMessageIsTakenAfterOneNotRead() throws Exception {
+    quiet();
+    events().connected(true);
+    events().notRead("A message of 1 KB was not read: no room");
+    events().notWritten("words");
+    assertThat(h.alarm).doesNotStartWith(NOT_WRITTEN);
+
+    taken(1);
+
+    assertNotWrittenStands();
+  }
 }
