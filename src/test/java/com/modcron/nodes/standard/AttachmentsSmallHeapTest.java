@@ -63,12 +63,20 @@ class AttachmentsSmallHeapTest {
     resultOrMemoryWords(run("rename", 30, 2));
   }
 
-  /** The attachment and its copy are more than all the inboxes hold: refused, and the server stays up. */
+  /**
+   * 135 MB: the heap has no room for the copy, so the node refuses before it makes one. 100 MB, the
+   * figure in the help: the server refuses the result of any node that sends such a message on,
+   * because it counts the message and the result together.
+   */
   @Test
-  void renameOfAnAttachmentWhoseCopyHasNoRoomIsRefusedInWords() throws Exception {
+  void renameWithNoRoomIsRefusedInWordsByTheNodeOrByTheServer() throws Exception {
+    assertThat(run("rename", 135, 1))
+        .singleElement()
+        .satisfies(
+            l -> assertThat(l).startsWith("refused: Attachments cannot rename 'in.bin' (135 MB) now: "));
     assertThat(run("rename", 100, 1))
         .singleElement()
-        .satisfies(l -> assertThat(l).startsWith("refused: ").contains("100 MB").contains("more memory"));
+        .satisfies(l -> assertThat(l).startsWith("refused: Nothing of this result was delivered"));
   }
 
   @Test
