@@ -854,6 +854,119 @@ class MqttQos2StoreTest {
     assertThat(topics(host)).containsExactly("plant/1");
   }
 
+  /** Acknowledged there without its PUBREL, it would be a flow the broker has not finished. */
+  @Test
+  void aMessageWaitingForRoomIsNotHandedOverOnTheNextConnectionBeforeItsPubrelComesAgain()
+      throws Exception {
+    leaveOnDisk(1, 1000);
+    share = new MqttNotReadLossTest.CountedShare(10_000);
+    share.used.set(9_500); // held by others
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("released, without room", () -> said("waits there until"));
+    broker.silentAtConnect = true;
+    broker.cut();
+    MqttNodesTest.awaitTrue("connected again", () -> said("Connected again"));
+
+    share.used.addAndGet(-9_500);
+    Thread.sleep(300); // time to be looked at several times
+    assertThat(host.emitted).isEmpty();
+    assertThat(broker.pubcomps).isEmpty();
+    assertThat(files()).hasSize(1);
+    broker.sendPubrel(1);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("3:1"));
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  /** The broker sent it before them, in the session before the restart. */
+  @Test
+  void aMessageFromDiskIsHandedOverBeforeNewerOnesThatAreAlreadyInLine() throws Exception {
+    leaveOnDisk(1, 10);
+    share = new MqttNotReadLossTest.CountedShare(1_000_000);
+    broker.silentAtConnect = true;
+    var offered = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    duringEmit =
+        () -> {
+          offered.countDown();
+          await(goOn);
+        };
+    try {
+      startNode(false, true);
+      broker.sendAtQos1(51, "plant/new1");
+      await(offered);
+      long one = share.used.get();
+      broker.sendAtQos1(52, "plant/new2");
+      MqttNodesTest.awaitTrue("the second in line", () -> share.used.get() > one);
+      long two = share.used.get();
+      broker.sendPubrel(1);
+      broker.sendAtQos1(53, "plant/new3");
+      MqttNodesTest.awaitTrue("the PUBREL and the third read", () -> share.used.get() > two);
+    } finally {
+      goOn.countDown();
+    }
+
+    MqttNodesTest.awaitTrue("all handed over", () -> host.emitted.size() == 4);
+    assertThat(topics(host)).containsExactly("plant/new1", "plant/1", "plant/new2", "plant/new3");
+  }
+
+  /** Still waiting on disk after its turn, the first would have the second's file handed over. */
+  @Test
+  void aNewMessageWithTheIdOfOneJustTakenFromDiskWaitsForItsOwnPubrel() throws Exception {
+    leaveOnDisk(1, 10);
+    var acknowledged = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    MqttShared.afterAck =
+        () -> {
+          MqttShared.afterAck = null;
+          acknowledged.countDown();
+          await(goOn);
+        };
+    try {
+      startNode(false, true);
+      await(acknowledged);
+      MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
+      broker.withholdsPubrel = true;
+      broker.publish(1, "plant/2", new byte[10]);
+      MqttNodesTest.awaitTrue("the new one on disk", () -> broker.pubrecs.contains("2:1"));
+    } finally {
+      MqttShared.afterAck = null;
+      goOn.countDown();
+    }
+    Thread.sleep(300); // time to be handed over, were it to be
+    assertThat(topics(host)).containsExactly("plant/1");
+
+    broker.sendPubrel(1);
+
+    MqttNodesTest.awaitTrue("both completed", () -> broker.pubcomps.size() == 2);
+    assertThat(topics(host)).containsExactly("plant/1", "plant/2");
+  }
+
+  @Test
+  void aFileThatCannotBeReadNowIsSaidOnceForAConnectionAndTriedAgain() throws Exception {
+    leaveOnDisk(1, 10);
+    Path file = files().get(0);
+    byte[] content = Files.readAllBytes(file);
+    Files.delete(file);
+    Files.createDirectory(file); // opens, and cannot be read
+    String words = "A QoS 2 message kept on disk cannot be read now and is tried again: ";
+
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("said", () -> said(words));
+    Thread.sleep(300); // tried again several times
+    assertThat(host.logLines.stream().filter(l -> l.contains(words))).hasSize(1);
+    broker.cut();
+    MqttNodesTest.awaitTrue(
+        "said for the next connection",
+        () -> host.logLines.stream().filter(l -> l.contains(words)).count() == 2);
+    assertThat(broker.pubcomps).isEmpty();
+    Files.delete(file);
+    Files.write(file, content);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("3:1"));
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
   @Test
   void aPubrelIsActedOnAtOnce() throws Exception {
     leaveOnDisk(1, 10);

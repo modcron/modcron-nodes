@@ -4,16 +4,21 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
 import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * The files of QoS 2 messages, and who may use them, without a broker: {@link MqttQos2Store},
@@ -277,5 +282,70 @@ class MqttQos2FilesTest {
     assertThat(tooSmall.loaded()).isNull();
     assertThat(exact.never()).isEmpty();
     assertThat(exact.loaded()).isNotNull();
+  }
+
+  /** Kept, it would be missing from the server's connections memory until the connection ends. */
+  @ParameterizedTest
+  @ValueSource(strings = {"cut short", "deleted", "unreadable"})
+  void aFileThatFailsAfterItsRoomWasTakenGivesTheRoomBack(String failure) throws Exception {
+    write(7, new byte[1000]);
+    Path file = store.folder().resolve("7.publish");
+    var restore = new MqttQos2Restore(store);
+    restore.released(7, 1);
+    var share = new MqttNotReadLossTest.CountedShare(10_000);
+    var lease = share.open(null);
+    var taken = new AtomicLong();
+    var room =
+        new MqttQos2Restore.Room() {
+          @Override
+          public MqttQos2Restore.Held take(long bytes) {
+            assertThat(lease.take(bytes)).isTrue();
+            taken.set(share.used.get());
+            try {
+              if (failure.equals("cut short")) {
+                Files.write(file, Arrays.copyOf(Files.readAllBytes(file), 500));
+              } else {
+                Files.delete(file);
+                if (failure.equals("unreadable")) {
+                  Files.createDirectory(file); // opens, and cannot be read
+                }
+              }
+            } catch (IOException e) {
+              throw new UncheckedIOException(e);
+            }
+            return new MqttQos2Restore.Held(lease, bytes);
+          }
+
+          @Override
+          public long capacity() {
+            return -1;
+          }
+        };
+
+    MqttQos2Restore.Found found = restore.next(1, topic -> true, false, room);
+
+    assertThat(found.loaded()).isNull();
+    assertThat(found.broken()).hasSize(failure.equals("cut short") ? 1 : 0);
+    assertThat(found.unreadable() != null).isEqualTo(failure.equals("unreadable"));
+    assertThat(taken.get()).as("room was taken").isPositive();
+    assertThat(share.used.get()).as("and given back").isZero();
+  }
+
+  /** Waiting on, it would be looked for about once a second for as long as the connection lasts. */
+  @Test
+  void aMessageWhoseFileIsGoneNoLongerWaits() throws Exception {
+    write(7, "a".getBytes());
+    write(8, "b".getBytes());
+    var restore = new MqttQos2Restore(store);
+    restore.released(7, 1);
+    restore.released(8, 1);
+    Files.delete(store.folder().resolve("7.publish"));
+
+    MqttQos2Restore.Found found = restore.next(1, topic -> true, false, room(-1));
+
+    assertThat(found.loaded().entry().id).as("the next one is found").isEqualTo(8);
+    assertThat(found.broken()).isEmpty();
+    restore.remove(found.loaded().entry());
+    assertThat(restore.isEmpty()).isTrue();
   }
 }
