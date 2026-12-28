@@ -59,8 +59,8 @@ import tools.jackson.databind.node.ObjectNode;
         include the node's own overhead.
 
         In a container the ping command must be allowed to send ICMP. Set the container's \
-        sysctl net.ipv4.ping_group_range to a range that has the server's group, for example \
-        "0 2147483647". The capability NET_RAW also works, but only if the server runs as root \
+        sysctl net.ipv4.ping_group_range to a range that includes the group the server runs as, \
+        for example "0 2147483647". The capability NET_RAW also works, but only if the server runs as root \
         or the ping command itself carries that capability. If ping is not allowed, 'method' \
         says 'java-isreachable'.
 
