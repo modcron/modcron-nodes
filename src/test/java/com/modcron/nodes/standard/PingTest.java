@@ -220,6 +220,21 @@ class PingTest {
     assertThat(host.logLines).noneMatch(l -> l.contains("127.0.0.1"));
   }
 
+  @Test
+  void aReasonThatEndsInDotsOrIsLongGivesOneFullStop() throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    var c = new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null);
+    for (String printed : new String[] {"ping: not here.\n", "ping: " + "y".repeat(500) + "\n"}) {
+      var host = new TestHost<>(c);
+      new Ping(fakePing(printed, 2).toString()).onMessage(TestMessage.of("{}"), host);
+      assertThat(infoLines(host))
+          .singleElement()
+          .asString()
+          .containsPattern("[a-z]\\. This node uses")
+          .hasSizeLessThan(900);
+    }
+  }
+
   private static java.util.List<String> infoLines(TestHost<?> host) {
     return host.logLines.stream().filter(l -> l.startsWith("info: ")).toList();
   }

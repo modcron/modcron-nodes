@@ -59,8 +59,8 @@ import tools.jackson.databind.node.ObjectNode;
         that answers a ping can show as not reachable, for example behind a firewall. Its times \
         include the node's own overhead.
 
-        In that case the node log says once per start, at info, why the system's ping could not \
-        be used. The server needs a ping command that it is allowed to run. With Docker, no \
+        In that case the node log says why the system's ping could not be used: one info line \
+        after each start of the node. The server needs a ping command that it is allowed to run. With Docker, no \
         setting is needed. In rootless podman, start the container with \
         --sysctl net.ipv4.ping_group_range="10001 10001": the range must include the group the \
         server runs as, which is 10001 in the Modcron image.
@@ -232,7 +232,9 @@ public class Ping implements ProcessNode<Ping.Config> {
   /** Once per start at info, then at debug. The host is never named: it may come from a secret. */
   private void sayFallback(NodeHost<Config> host, String why, String name, String address) {
     String reason =
-        why == null || why.contains(name) || why.contains(address) ? "it gave no report" : why;
+        why == null || why.contains(name) || why.contains(address)
+            ? "it gave no report"
+            : why.replaceAll("[.\\s]+$", ""); // a sentence follows
     String text = "The system's ping could not be used: " + reason;
     if (fallbackSaid.getAndSet(true)) {
       host.log().debug(text);
@@ -303,7 +305,7 @@ public class Ping implements ProcessNode<Ping.Config> {
     if (line.isEmpty()) {
       return "it printed nothing";
     }
-    return line.length() > 200 ? line.substring(0, 200) + "..." : line;
+    return line.length() > 200 ? line.substring(0, 200) : line;
   }
 
   /** The command line, or null on a system whose ping is not known. No shell is involved. */
