@@ -54,8 +54,15 @@ import tools.jackson.databind.node.ObjectNode;
 
         Where there is no usable ping command it falls back to Java's InetAddress.isReachable \
         and 'method' says 'java-isreachable': that sends ICMP only if the server has the \
-        privilege, and otherwise tries a TCP connection to port 7, so it is a weaker test, and \
-        its times include the node's own overhead.
+        privilege. Otherwise it is not a ping but a test with a TCP connection to port 7: a host \
+        that answers a ping can show as not reachable, for example behind a firewall. Its times \
+        include the node's own overhead.
+
+        In a container the ping command must be allowed to send ICMP. Set the container's \
+        sysctl net.ipv4.ping_group_range to a range that has the server's group, for example \
+        "0 2147483647". The capability NET_RAW also works, but only if the server runs as root \
+        or the ping command itself carries that capability. If ping is not allowed, 'method' \
+        says 'java-isreachable'.
 
         ## Errors
 
