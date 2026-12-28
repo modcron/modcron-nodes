@@ -237,7 +237,7 @@ Transform's `markdown-to-html` turns the Markdown text at *Source path* into HTM
 
 ## Attachments
 
-One node, six operations (*Operation*) on the attachments of a message. It does not change what is in an attachment (Zip, Compress and Encrypt do that), and it can be simulated.
+One node, six operations (*Operation*) on the attachments of a message. It does not change what is in an attachment (Zip, Compress and Encrypt do that), and it is safe to simulate.
 
 - **rename** gives the attachment *From* (empty: the message's only one) the name *To*, and *Content type* if you set one; the type alone changes when *To* is empty or the same as *From*. If another attachment has the name already, the message goes to the error output, or *If To exists* `replace` lets the renamed one take its place.
 - **remove** takes off the attachments listed in *Names*, `all` of them, or `all-except` those listed. In *Names*, `*` stands for any characters (`*.wav`); no other character is special, so `report [1].pdf` is that name. A `*` that comes from the message through `{{path}}` is an ordinary character. A name that matches nothing is ignored, or an error if you choose that.
@@ -248,7 +248,9 @@ One node, six operations (*Operation*) on the attachments of a message. It does 
 
 **Save a downloaded mail under its subject:** a node that fetches a file often gives it a fixed name, such as `response`. Attachments (`rename`, From `response`, To `{{payload.fileName}}`, Content type `message/rfc822`) → a node that sends the attachment `{{payload.fileName}}`.
 
-**Working memory.** `rename` makes one copy of the attachment and asks for that much working memory first; `remove`, `list` and `split` copy no attachment. `to-attachment` and `to-payload` ask for what they build: text up to 2 bytes a character (and as much again while it is made, unless it is plain ASCII), base64 about 1.33 times the data (twice over while it is made), a JSON value many times its text. When the server cannot give it, the message goes to the error output in words (tried on a server with 512 MB of memory).
+**Working memory.** `rename` makes one copy of the attachment and asks for that much working memory first; `remove`, `list` and `split` copy no attachment. `to-attachment` and `to-payload` ask for what they build: text up to 2 bytes a character (and as much again while it is made, unless it is plain ASCII), base64 about 1.33 times the data (twice over while it is made), a JSON value many times its text. When the server cannot give it, the message goes to the error output in words.
+
+On a server with a heap of 512 MB and little else running, `rename` takes an attachment of 60 MB, or two of 16 MB at once, and one of 100 MB goes to the error output. `to-payload` takes 16 MB as text or as base64, two at once; as JSON it takes a list of small records of 4 MB, two at once, and one of 16 MB goes to the error output.
 
 ## Template
 

@@ -75,6 +75,13 @@ import tools.jackson.databind.node.ObjectNode;
         'rename' makes one copy of the attachment, so it needs as much working memory as the \
         attachment is large. 'remove', 'list' and 'split' copy no attachment.
 
+        On a server with a heap of 512 MB and little else running:
+
+        - 'rename' takes an attachment of 60 MB, or two of 16 MB at once; one of 100 MB goes to \
+        the error output.
+        - 'to-payload' takes 16 MB as text or as base64, two at once. As JSON it takes a list of \
+        small records of 4 MB, two at once; one of 16 MB goes to the error output.
+
         """
             + WorkWait.PARAGRAPH
             + """
@@ -98,7 +105,7 @@ import tools.jackson.databind.node.ObjectNode;
         The message's history shows an attachment that was renamed, removed or replaced as removed \
         or replaced by this node, and no longer holds its data.
 
-        It can be simulated.""")
+        It is safe to simulate.""")
 public class Attachments implements ProcessNode<Attachments.Config> {
   static final List<String> OPERATIONS =
       List.of("rename", "remove", "to-attachment", "to-payload", "list", "split");
