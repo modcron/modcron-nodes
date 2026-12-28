@@ -388,6 +388,8 @@ public class ExecuteScript implements ProcessNode<ExecuteScript.Config> {
     if (r.timedOut())
       throw new NodeError(
           "The script " + ref + " ran past its time limit of " + seconds(seconds) + " and was stopped, with its children.");
+    // The Node API gives -1 only for a run past its time limit, caught above. A negative code
+    // without that is left to a server or system that reports one for a run it did not see end.
     if (r.exitCode() < 0)
       throw new NodeError("The script " + ref + " was stopped before it ended.");
     if (Boolean.TRUE.equals(c.nonZeroIsError()) && r.exitCode() != 0)
