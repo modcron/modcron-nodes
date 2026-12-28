@@ -479,7 +479,9 @@ public final class MqttReadGate {
    * by messages not handed over yet, none by one waiting for the flow. Those are QoS 2 messages
    * waiting for their PUBREL, which comes behind this message on the same connection: not reading on
    * would hold that room until the connection is closed. The messages read so take room when they are
-   * handed over; before that they fit, together, in the place the client itself holds in the share.
+   * handed over; before that, together, they are at most {@link MqttShared#CLIENT_BYTES}: the room the
+   * client itself holds in the share already. Past it nothing is lost: the message is not read, and
+   * the connection closes with it unacknowledged.
    */
   private boolean mayReadUncounted(long bytes, boolean small) {
     var idle = nothingWaitsForFlow;
