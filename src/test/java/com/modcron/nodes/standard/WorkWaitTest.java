@@ -9,6 +9,8 @@ import com.modcron.engine.configuration.Connection;
 import com.modcron.engine.configuration.EngineSettings;
 import com.modcron.engine.configuration.Flow;
 import com.modcron.engine.configuration.Node;
+import com.modcron.engine.spi.InMemoryConfigurationRepository;
+import com.modcron.engine.spi.InMemoryInboxRepository;
 import com.modcron.node.Field;
 import com.modcron.node.Message;
 import com.modcron.node.NoConfig;
@@ -89,6 +91,11 @@ class WorkWaitTest {
 
   Engine engine;
 
+  /** Kept from one engine to the next, as a restart keeps the flows and what waits. */
+  final InMemoryConfigurationRepository flows = new InMemoryConfigurationRepository();
+
+  final InMemoryInboxRepository waiting = new InMemoryInboxRepository();
+
   @AfterEach
   void stop() {
     release.countDown();
@@ -126,20 +133,26 @@ class WorkWaitTest {
   }
 
   void start(Integer htmlTimeLimitSeconds, EngineLimits limits) throws Exception {
-    engine =
-        Engine.builder()
-            .classPathNodeTypes(false)
-            .nodeTypes(Start.class, Holder.class, Sink.class, HtmlExtract.class)
-            .workBytes(16 * MIB, 0)
-            .limits(limits)
-            .build();
-    engine.start();
+    startEngine(limits);
     putFlow(htmlTimeLimitSeconds);
     engine.configure().deploy("test");
     awaitStarts();
     // the holder has the memory before the page arrives
     STARTS.get("hold-start").emit("out", STARTS.get("hold-start").newMessage(JSON.readTree("{}")));
     assertThat(holding.await(20, TimeUnit.SECONDS)).as("the holder holds").isTrue();
+  }
+
+  void startEngine(EngineLimits limits) {
+    engine =
+        Engine.builder()
+            .classPathNodeTypes(false)
+            .nodeTypes(Start.class, Holder.class, Sink.class, HtmlExtract.class)
+            .configurationRepository(flows)
+            .inboxRepository(waiting)
+            .workBytes(16 * MIB, 0)
+            .limits(limits)
+            .build();
+    engine.start();
   }
 
   void putFlow(Integer htmlTimeLimitSeconds) {
@@ -305,7 +318,10 @@ class WorkWaitTest {
     assertWaitEndedWithinTheStopWait(began);
   }
 
-  /** The same bound for a stop of the engine: the wait does not outlast the stop wait. */
+  /**
+   * The same bound for a stop of the engine. And the page is neither lost nor doubled: after the
+   * next start it has left once, read or, in words, by the error output.
+   */
   @Test
   void aStopDuringTheWaitEndsItWithinTheStopWait() throws Exception {
     start(null, EngineLimits.DEFAULTS.withBusyNodeAtDeploy(STOP_WAIT));
@@ -318,6 +334,18 @@ class WorkWaitTest {
     assertWaitEndedWithinTheStopWait(began);
     release.countDown();
     assertThat(stopping.join(Duration.ofSeconds(60))).as("the engine has stopped").isTrue();
+    startEngine(EngineLimits.DEFAULTS);
+    assertThePageLeftOnce();
+  }
+
+  static void assertThePageLeftOnce() throws InterruptedException {
+    var read = GOT.computeIfAbsent("out", k -> new LinkedBlockingQueue<>());
+    var refused = GOT.computeIfAbsent("error", k -> new LinkedBlockingQueue<>());
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (read.isEmpty() && refused.isEmpty() && System.nanoTime() < end) Thread.sleep(20);
+    Thread.sleep(2000); // for a second copy to show
+    assertThat(read.size() + refused.size()).as("times the page left").isEqualTo(1);
+    assertThat(refused).allSatisfy(m -> assertThat(m.error().what()).isNotBlank());
   }
 
   /** Waits past the bound, so that a red says whether the wait ended late or not at all. */
