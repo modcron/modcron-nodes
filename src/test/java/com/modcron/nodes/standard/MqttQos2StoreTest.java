@@ -256,7 +256,7 @@ class MqttQos2StoreTest {
   MqttIn node;
   TestHost<MqttIn.Config> host;
 
-  /** The server's connections share, or null: a server that does not count it. */
+  /** The server's connections memory, or null: a server that does not count it. */
   MqttNotReadLossTest.CountedShare share;
 
   /** What the share says it could ever give one connection; -1: not known. */

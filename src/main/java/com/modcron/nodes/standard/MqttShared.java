@@ -639,7 +639,7 @@ final class MqttShared {
     /**
      * A message on a topic this link subscribes to could never be taken here and was dropped, {@code
      * words} for the node log: at QoS 0 one that needs more working memory than this server can ever
-     * give, read past; at QoS 2 one on disk larger than the connections share could ever give. The
+     * give, read past; at QoS 2 one on disk larger than the connections memory could ever give. The
      * connection stays.
      */
     default void neverDropped(String words) {}

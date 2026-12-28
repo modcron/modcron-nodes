@@ -457,7 +457,7 @@ class MqttDropWithLinkAlarmTest {
     assertDropFirstThenNotConnected(kept);
     h.advance(MqttIn.DROP_KIND_STANDS);
     node.overflowTick(h);
-    assertDropFirstThenNotConnected("1 message on plant/# dropped since 12:44 UTC: more waited");
+    assertDropFirstThenNotConnected("1 message on plant/# dropped since 12:44 UTC: the server's connections memory");
   }
 
   /** A steady run of one kind of drop does not keep another kind out of the alarm. */
