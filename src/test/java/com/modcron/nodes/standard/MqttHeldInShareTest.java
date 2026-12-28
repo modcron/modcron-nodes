@@ -201,15 +201,39 @@ class MqttHeldInShareTest {
    */
   @Test
   void qos2MessagesWaitingForTheirReleaseDoNotStopTheConnection() throws Exception {
-    MqttReadGate.ownRoomWaitMillis = 2_000;
     int messages = 10;
-    share = new MqttNotReadLossTest.CountedShare(4 * 1900);
+    openQos2Burst(messages, 1000, 4 * 1900);
+    MqttNodesTest.awaitTrue(
+        "all taken, or closed", () -> host.emitted.size() == messages || broker.levels.size() > 1);
+    assertThat(broker.levels).as("one connection: " + host.logLines).hasSize(1);
+    MqttNodesTest.awaitTrue("all acknowledged", () -> broker.pubcomps.size() == messages);
+    assertThat(host.emitted).hasSize(messages);
+    MqttNodesTest.awaitTrue("the share is given back", () -> share.used.get() == 0);
+  }
+
+  /** What is read without room is bounded: past the client's own place in the share, not read. */
+  @Test
+  void qos2MessagesReadWithoutRoomAreAtMostWhatTheClientItselfHolds() throws Exception {
+    int each = 2 + "plant/a".length() + 2 + 4000 + (int) MqttReadGate.HELD_EXTRA_BYTES;
+    openQos2Burst(20, 4000, each); // room for one
+    MqttNodesTest.awaitTrue(
+        "closed for one not read, or all read",
+        () -> broker.levels.size() > 1 || broker.pubrecs.size() == 20);
+    assertThat(node.notReadTotal.get()).as("not read: " + host.logLines).isPositive();
+    assertThat(broker.pubrecs.stream().filter(p -> p.startsWith("1:")).count())
+        .isLessThanOrEqualTo(1 + MqttShared.CLIENT_BYTES / each);
+  }
+
+  /** The node started; the broker sends this many QoS 2 messages in one write, before any PUBREL. */
+  private void openQos2Burst(int messages, int bodyBytes, long shareBytes) throws Exception {
+    MqttReadGate.ownRoomWaitMillis = 2_000;
+    share = new MqttNotReadLossTest.CountedShare(shareBytes);
     broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
     var all = new ByteArrayOutputStream();
     for (int id = 1; id <= messages; id++) {
-      byte[] m = MqttReadGateTest.publish("plant/a", 2, 1000);
-      m[m.length - 1000 - 2] = 0;
-      m[m.length - 1000 - 1] = (byte) id;
+      byte[] m = MqttReadGateTest.publish("plant/a", 2, bodyBytes);
+      m[m.length - bodyBytes - 2] = 0;
+      m[m.length - bodyBytes - 1] = (byte) id;
       all.writeBytes(m);
     }
     broker.script = n -> n == 1 ? List.of(all.toByteArray()) : List.of();
@@ -223,11 +247,5 @@ class MqttHeldInShareTest {
     host.services.put("b", new MqttBroker(broker.url(), "held-rel", null, null, null, null, true));
     node = new MqttIn();
     node.start(host);
-    MqttNodesTest.awaitTrue(
-        "all taken, or closed", () -> host.emitted.size() == messages || broker.levels.size() > 1);
-    assertThat(broker.levels).as("one connection: " + host.logLines).hasSize(1);
-    MqttNodesTest.awaitTrue("all acknowledged", () -> broker.pubcomps.size() == messages);
-    assertThat(host.emitted).hasSize(messages);
-    MqttNodesTest.awaitTrue("the share is given back", () -> share.used.get() == 0);
   }
 }
