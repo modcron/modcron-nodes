@@ -374,6 +374,42 @@ class MqttDropWithLinkAlarmTest {
     assertThat(h.registrationClosed).as("the timer has ended").isTrue();
   }
 
+  /** Held back in the same way, messages that can never be taken: the timer says that of them. */
+  @Test
+  void messagesNeverToBeTakenHeldBackAreSaidAsSuchByTheTimer() throws Exception {
+    quiet();
+    events().lostAtDrop("plant/a", 2);
+    h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
+    node.receive(h, null, message(0));
+    node.receive(h, null, message(0));
+    assertDropFirstThenNotConnected(LOST);
+    h.advance(java.time.Duration.ofMinutes(1));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertDropFirstThenNotConnected(
+        "2 messages on plant/# can never be taken and were dropped since 12:34 UTC");
+  }
+
+  /**
+   * A refused message held back, then counted in the overflow alarm: once that one has stood its
+   * time, the timer does not bring the refused message back.
+   */
+  @Test
+  void aRefusedMessageCountedInTheOverflowAlarmIsNotSaidAgainAfterIt() throws Exception {
+    quiet();
+    events().lostAtDrop("plant/a", 2);
+    h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
+    node.receive(h, null, message(0));
+    h.advance(MqttIn.DROP_KIND_STANDS);
+    node.overflowed(h, "plant/a");
+    assertDropFirstThenNotConnected("2 messages on plant/# dropped since 12:34 UTC: the server's");
+    h.advance(MqttIn.OVERFLOW_ALARM_STANDS);
+    node.overflowTick(h);
+    assertThat(h.alarm).as("the connection's alarm alone").isEqualTo(linkAlarm());
+    h.advance(java.time.Duration.ofMinutes(1));
+    node.overflowTick(h);
+    assertThat(h.alarm).as("and it stays so").isEqualTo(linkAlarm());
+  }
+
   /** A message taken meanwhile ends both: the timer raises no alarm of drops that are over. */
   @Test
   void aRefusedMessagesCountHeldBackIsNotSaidOnceTheFlowTakesAgain() throws Exception {
