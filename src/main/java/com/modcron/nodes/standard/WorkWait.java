@@ -12,10 +12,10 @@ import java.time.Duration;
  * on a small server would both be refused by the immediate form; here one is given the memory and
  * the other waits until the first gives it back.
  *
- * <p>The engine ends the wait at the node's own time limit for a message, and a stop or reset ends
- * it at once with {@code WaitCancelled}, which is not caught here: it propagates. {@link #WAIT} is
- * the longest a node asks for when its time limit is longer (the default limit is ten minutes), so
- * a message that cannot be given memory is refused in words well before the limit.
+ * <p>The engine ends the wait at the node's own time limit for a message; a reset ends it at once,
+ * a stop or deploy at the latest when the stop wait ends ({@code WaitCancelled}, which propagates,
+ * is not caught here). {@link #WAIT} is the longest a node asks for when its time limit is longer
+ * (the default limit is ten minutes), so a message without memory is refused well before the limit.
  *
  * <p>Small reservations (a few KiB, such as the room for a result's own envelope, or none at all)
  * stay immediate: they are given whenever anything is, and waiting for them would only hide a

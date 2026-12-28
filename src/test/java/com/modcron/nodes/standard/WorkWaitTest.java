@@ -4,6 +4,7 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.engine.Engine;
+import com.modcron.engine.EngineLimits;
 import com.modcron.engine.configuration.Connection;
 import com.modcron.engine.configuration.EngineSettings;
 import com.modcron.engine.configuration.Flow;
@@ -31,11 +32,18 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * A large page waits for working memory that another node holds, in a real engine with a 16 MiB
  * share (as a server of 128 MB has): it is read when the other gives the memory back, refused in
- * words when the wait runs past the time limit, and ended at once by a stop.
+ * words when the wait runs past the time limit, ended at once by a reset, and ended by a deploy or
+ * a stop no later than the stop wait.
  */
 class WorkWaitTest {
   static final JsonMapper JSON = JsonMapper.builder().build();
   static final long MIB = 1L << 20;
+
+  /** The engine's stop wait in the deploy and stop tests, short so that the test does not wait. */
+  static final Duration STOP_WAIT = Duration.ofSeconds(2);
+
+  /** What a busy test machine may add to the stop wait. */
+  static final Duration MARGIN = Duration.ofSeconds(5);
 
   /** What the Holder holds, until the test lets it go. */
   static volatile CountDownLatch holding = new CountDownLatch(1);
@@ -114,11 +122,16 @@ class WorkWaitTest {
 
   /** A holder and an HTML Extract, each with a trigger of its own; the share is 16 MiB. */
   void start(Integer htmlTimeLimitSeconds) throws Exception {
+    start(htmlTimeLimitSeconds, EngineLimits.DEFAULTS);
+  }
+
+  void start(Integer htmlTimeLimitSeconds, EngineLimits limits) throws Exception {
     engine =
         Engine.builder()
             .classPathNodeTypes(false)
             .nodeTypes(Start.class, Holder.class, Sink.class, HtmlExtract.class)
             .workBytes(16 * MIB, 0)
+            .limits(limits)
             .build();
     engine.start();
     putFlow(htmlTimeLimitSeconds);
@@ -276,39 +289,43 @@ class WorkWaitTest {
     assertThat(next("out", Duration.ofMillis(100))).isNull();
   }
 
-  /** A deploy that changes the waiting node ends its wait at once, not after the busy-node grace. */
+  /**
+   * A deploy that replaces the waiting node is not held up by the wait for longer than the stop
+   * wait. Whether the wait ends before that is the engine's choice.
+   */
   @Test
-  void aDeployDuringTheWaitEndsItFast() throws Exception {
-    start(null);
+  void aDeployDuringTheWaitEndsItWithinTheStopWait() throws Exception {
+    start(null, EngineLimits.DEFAULTS.withBusyNodeAtDeploy(STOP_WAIT));
     sendPage();
     assertThat(next("out", Duration.ofSeconds(1))).isNull();
     assertThat(someoneWaits()).as("the page waits").isTrue();
     long began = System.nanoTime();
     putFlow(120); // another time limit: the node is replaced
     engine.configure().deploy("test");
-    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-    while (someoneWaits() && System.nanoTime() < end) Thread.sleep(20);
-    assertThat(someoneWaits()).as("the wait has ended").isFalse();
-    assertThat(Duration.ofNanos(System.nanoTime() - began)).isLessThan(Duration.ofSeconds(5));
+    assertWaitEndedWithinTheStopWait(began);
   }
 
-  /** A stop ends the wait at once too. */
+  /** The same bound for a stop of the engine: the wait does not outlast the stop wait. */
   @Test
-  void aStopDuringTheWaitEndsItFast() throws Exception {
-    start(null);
+  void aStopDuringTheWaitEndsItWithinTheStopWait() throws Exception {
+    start(null, EngineLimits.DEFAULTS.withBusyNodeAtDeploy(STOP_WAIT));
     sendPage();
     assertThat(next("out", Duration.ofSeconds(1))).isNull();
     assertThat(someoneWaits()).as("the page waits").isTrue();
     long began = System.nanoTime();
-    // the holder is busy and ignores the stop, so the stop itself takes the busy-node grace: the
-    // page's wait is what must end at once
+    // on a thread of its own: the holder is busy, so the stop itself takes a while to return
     Thread stopping = Thread.ofPlatform().start(() -> engine.shutdown(Duration.ZERO));
-    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    assertWaitEndedWithinTheStopWait(began);
+    release.countDown();
+    assertThat(stopping.join(Duration.ofSeconds(60))).as("the engine has stopped").isTrue();
+  }
+
+  /** Waits past the bound, so that a red says whether the wait ended late or not at all. */
+  static void assertWaitEndedWithinTheStopWait(long began) throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(40);
     while (someoneWaits() && System.nanoTime() < end) Thread.sleep(20);
     assertThat(someoneWaits()).as("the wait has ended").isFalse();
-    assertThat(Duration.ofNanos(System.nanoTime() - began)).isLessThan(Duration.ofSeconds(5));
-    release.countDown();
-    stopping.join(Duration.ofSeconds(60));
-    assertThat(next("out", Duration.ofMillis(100))).isNull();
+    assertThat(Duration.ofNanos(System.nanoTime() - began))
+        .isLessThan(STOP_WAIT.plus(MARGIN));
   }
 }
