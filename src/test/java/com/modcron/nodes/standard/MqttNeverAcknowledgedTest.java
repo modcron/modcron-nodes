@@ -24,6 +24,20 @@ import org.junit.jupiter.api.Test;
  */
 class MqttNeverAcknowledgedTest {
 
+  /**
+   * A refusal that says "never" as a newer engine's does. The constructor that says it is newer than
+   * the Node API this plugin declares, so the tests would not compile on that one.
+   */
+  public static final class Never extends Overloaded {
+    Never(String message, String fact, String advice) {
+      super(message, fact, advice);
+    }
+
+    public boolean never() {
+      return true;
+    }
+  }
+
   /** Working memory that can never give {@code limit} bytes or more (as the engine says). */
   static final class NeverPast implements NodeMemory {
     final long limit;
@@ -35,11 +49,10 @@ class MqttNeverAcknowledgedTest {
     @Override
     public MemoryLease reserve(long bytes) throws Overloaded {
       if (bytes >= limit) {
-        throw new Overloaded(
+        throw new Never(
             "more than this server can ever give a node",
             "it needs " + Sizes.words(bytes) + ", the most this server can ever give is less",
-            "send a smaller message",
-            true);
+            "send a smaller message");
       }
       return new MemoryLease() {
         long held = bytes;
@@ -52,7 +65,7 @@ class MqttNeverAcknowledgedTest {
         @Override
         public void grow(long more) throws Overloaded {
           if (held + more >= limit) {
-            throw new Overloaded("never", "more than ever", "smaller", true);
+            throw new Never("never", "more than ever", "smaller");
           }
           held += more;
         }

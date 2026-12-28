@@ -32,5 +32,6 @@ Notes for anyone, person or agent, changing the code here. The README says what 
 | A `{@link}`, `@param` or `@throws` that names nothing | the compiler (`-Xdoclint:reference`) |
 | A parameter of a private method that nothing reads | PMD, at `verify` |
 | A source that PMD cannot parse | PMD, at `verify` |
+| Code or a test that needs a newer Node API than `pom.xml` names | `scripts/test-compile-on-declared-node-api.sh`, run by itself |
 
 Before you remove an unused parameter, look at the arguments its callers pass: one may do work. Do not add a list of exceptions to any of these checks.
