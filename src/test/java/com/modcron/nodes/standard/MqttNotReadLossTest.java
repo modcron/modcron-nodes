@@ -105,7 +105,7 @@ class MqttNotReadLossTest {
    * taken or dropped-and-counted (or 60 s passed), and a moment after.
    */
   List<String> runShape(String clientId) throws Exception {
-    var share = new CountedShare(2 * (20 * 1024 + 200));
+    var share = new CountedShare(2 * (20 * 1024 + 1000));
     host =
         new TestHost<>(new MqttIn.Config("b", "plant/#", 1, "text", 0)) {
           @Override

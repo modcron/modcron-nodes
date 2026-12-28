@@ -80,7 +80,7 @@ class MqttDropWithLinkAlarmTest {
   void aMessageAcknowledgedAndDroppedForWantOfRoomShowsWithTheNotConnectedAlarm()
       throws Exception {
     node.overflowed(h, "plant/a");
-    String drop = "1 message on plant/# dropped since 12:34 UTC: more waited for the flow";
+    String drop = "1 message on plant/# dropped since 12:34 UTC: the server's";
     assertDropFirstThenNotConnected(drop);
     assertTheNextTryKeepsIt(drop);
   }
@@ -192,7 +192,7 @@ class MqttDropWithLinkAlarmTest {
 
   static final String NEVER = "1 message on plant/# can never be taken and was dropped since 12:34 UTC";
   static final String BUSY = "the flow is backed up: 1 message on plant/# dropped since 12:34 UTC";
-  static final String OVERFLOW = "1 message on plant/# dropped since 12:34 UTC: more waited for the flow";
+  static final String OVERFLOW = "1 message on plant/# dropped since 12:34 UTC: the server's";
 
   /** The drop alarm ends while the connection's stands: the connection's is said alone again. */
   @Test
@@ -353,7 +353,41 @@ class MqttDropWithLinkAlarmTest {
     assertDropFirstThenNotConnected(LOST);
     h.advance(java.time.Duration.ofMinutes(1));
     node.overflowTick(h);
-    assertDropFirstThenNotConnected("1 message on plant/# dropped since 12:44 UTC: more waited");
+    assertDropFirstThenNotConnected("1 message on plant/# dropped since 12:44 UTC: the server's");
+  }
+
+  /**
+   * A message refused at QoS 0 while messages lost stand in the alarm, and nothing dropped after it:
+   * the timer says its count (the fault: only the node log said it), then ends.
+   */
+  @Test
+  void aRefusedMessageHeldBackByTheAlarmOfMessagesLostIsSaidByTheTimer() throws Exception {
+    quiet();
+    events().lostAtDrop("plant/a", 2);
+    h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
+    node.receive(h, null, message(0));
+    assertDropFirstThenNotConnected(LOST);
+    assertThat(h.tick).as("a timer runs").isNotNull();
+    h.advance(java.time.Duration.ofMinutes(1));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertDropFirstThenNotConnected(BUSY);
+    assertThat(h.registrationClosed).as("the timer has ended").isTrue();
+  }
+
+  /** A message taken meanwhile ends both: the timer raises no alarm of drops that are over. */
+  @Test
+  void aRefusedMessagesCountHeldBackIsNotSaidOnceTheFlowTakesAgain() throws Exception {
+    quiet();
+    events().lostAtDrop("plant/a", 2);
+    h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
+    node.receive(h, null, message(0));
+    h.emitRefusal = null;
+    node.receive(h, null, message(0));
+    assertThat(h.alarm).isEqualTo(linkAlarm());
+    h.advance(java.time.Duration.ofMinutes(1));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertThat(h.alarm).isEqualTo(linkAlarm());
+    assertThat(h.registrationClosed).as("the timer has ended").isTrue();
   }
 
   /** A steady run of one kind of drop does not keep another kind out of the alarm. */
@@ -366,7 +400,7 @@ class MqttDropWithLinkAlarmTest {
       h.advance(java.time.Duration.ofSeconds(1));
     }
     node.overflowed(h, "plant/a");
-    assertDropFirstThenNotConnected("12 messages on plant/# dropped since 12:34 UTC: more waited");
+    assertDropFirstThenNotConnected("12 messages on plant/# dropped since 12:34 UTC: the server's");
   }
 
   /** Several overflow drops at once: the alarm says them all, without waiting for the timer. */

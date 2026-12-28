@@ -64,9 +64,33 @@ class MqttWithoutLossTest {
     broker.close();
   }
 
+  /** A connections share with room for this many small messages, and half of one more. */
+  static MqttNotReadLossTest.CountedShare roomFor(int messages) {
+    long each =
+        MqttShared.frameBytes(new MqttShared.Incoming("plant/a", new byte[8], 1, false, false, null));
+    return new MqttNotReadLossTest.CountedShare(messages * each + each / 2);
+  }
+
+  /** A fake flow on a server whose connections share is this one. */
+  static TestHost<MqttIn.Config> hostOn(
+      com.modcron.node.NodeConnections share, MqttIn.Config config) {
+    return new TestHost<>(config) {
+      @Override
+      public com.modcron.node.NodeConnections connections() {
+        return share == null ? super.connections() : share;
+      }
+    };
+  }
+
   /** An MQTT In on a fake flow, started, on a service of this client id. */
   TestHost<MqttIn.Config> node(String clientId, String topic, int qos) throws Exception {
-    var h = new TestHost<>(new MqttIn.Config("b", topic, qos, "text", 0));
+    return node(clientId, topic, qos, null);
+  }
+
+  TestHost<MqttIn.Config> node(
+      String clientId, String topic, int qos, com.modcron.node.NodeConnections share)
+      throws Exception {
+    var h = hostOn(share, new MqttIn.Config("b", topic, qos, "text", 0));
     h.services.put("b", new MqttBroker(broker.url(), clientId, null, null, false, false));
     var in = new MqttIn();
     hosts.add(h);
@@ -281,80 +305,73 @@ class MqttWithoutLossTest {
   }
 
   /**
-   * A broker window above our bound (as EMQX's 32 above our 10; here Moquette's 10 above 4): the
-   * messages past the bound are acknowledged and dropped, and that is said: a warn line of its own
+   * A broker window above what the server's connections share has room for (here Moquette's 10 above
+   * 4), at a clean session: the messages past it are acknowledged and dropped, and that is said: a warn line of its own
    * (not under the refusals' limit), the ones in between counted on the next line, and the drop
    * alarm, which a take does not end; it stands until 10 minutes after the last drop.
    */
   @Test
-  void dropsPastTheHoldBoundAreSaidInTheLogAndTheAlarmStandsTenMinutes() throws Exception {
-    MqttShared.maxHeld = 4;
-    try {
-      var h = node("acks-over", "plant/#", 1);
-      MqttIn in = started.get(0);
-      h.emitRefusal = new Overloaded(REASON);
-      for (int i = 1; i <= 10; i++) {
-        publish("plant/a", "m" + i, 1); // all ten inside Moquette's window; four may wait
-      }
-      MqttNodesTest.awaitTrue("six dropped", () -> in.refusedTotal.get() == 6);
-      List<String> warns =
-          h.logLines.stream().filter(l -> l.startsWith("warn: A message on plant/a")).toList();
-      assertThat(warns)
-          .as("the first drop said at once, its own line beside the refusal's")
-          .singleElement()
-          .asString()
-          .contains("acknowledged and dropped: more messages waited for the flow");
-      MqttNodesTest.awaitTrue(
-          "the alarm counts all six at once",
-          () -> h.alarm != null && h.alarm.startsWith("6 messages on plant/# dropped since "));
-
-      h.emitRefusal = null;
-      MqttNodesTest.awaitTrue("the four held taken", () -> h.emitted.size() >= 4);
-      Thread.sleep(300);
-      assertThat(bodies(h)).containsExactly("m1", "m2", "m3", "m4");
-      assertThat(h.alarm).as("a take does not end the drop alarm").isNotNull();
-
-      h.advance(Duration.ofMinutes(1));
-      h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
-      assertThat(h.logLines)
-          .as("the five the limit held back are written by the timer")
-          .anyMatch(
-              l ->
-                  l.startsWith("warn: 5 more messages (the last on plant/a) acknowledged and"
-                      + " dropped since "));
-      assertThat(h.alarm)
-          .as("the alarm still says the count")
-          .startsWith("6 messages on plant/# dropped since ")
-          .endsWith("more waited for the flow than the broker connection may hold (see the node"
-              + " log)");
-
-      publish("plant/a", "after", 1);
-      MqttNodesTest.awaitTrue("taken", () -> h.emitted.size() >= 5);
-      h.advance(Duration.ofMinutes(8));
-      h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
-      assertThat(h.alarm).as("nine minutes after the last drop: it stands").isNotNull();
-
-      h.advance(Duration.ofMinutes(1));
-      h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
-      assertThat(h.alarm).as("ten minutes after the last drop: it ends").isNull();
-      assertThat(h.registrationClosed).as("and its timer with it").isTrue();
-    } finally {
-      MqttShared.maxHeld = MqttShared.MAX_HELD;
+  void dropsForWantOfRoomInTheShareAreSaidInTheLogAndTheAlarmStandsTenMinutes() throws Exception {
+    var h = node("acks-over", "plant/#", 1, roomFor(4));
+    MqttIn in = started.get(0);
+    h.emitRefusal = new Overloaded(REASON);
+    for (int i = 1; i <= 10; i++) {
+      publish("plant/a", "m" + i, 1); // all ten inside Moquette's window; room for four
     }
+    MqttNodesTest.awaitTrue("six dropped", () -> in.refusedTotal.get() == 6);
+    List<String> warns =
+        h.logLines.stream().filter(l -> l.startsWith("warn: A message on plant/a")).toList();
+    assertThat(warns)
+        .as("the first drop said at once, its own line beside the refusal's")
+        .singleElement()
+        .asString()
+        .contains("acknowledged and dropped: the server's connections memory");
+    MqttNodesTest.awaitTrue(
+        "the alarm counts all six at once",
+        () -> h.alarm != null && h.alarm.startsWith("6 messages on plant/# dropped since "));
+
+    h.emitRefusal = null;
+    MqttNodesTest.awaitTrue("the four held taken", () -> h.emitted.size() >= 4);
+    Thread.sleep(300);
+    assertThat(bodies(h)).containsExactly("m1", "m2", "m3", "m4");
+    assertThat(h.alarm).as("a take does not end the drop alarm").isNotNull();
+
+    h.advance(Duration.ofMinutes(1));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertThat(h.logLines)
+        .as("the five the limit held back are written by the timer")
+        .anyMatch(
+            l ->
+                l.startsWith("warn: 5 more messages (the last on plant/a) acknowledged and"
+                    + " dropped since "));
+    assertThat(h.alarm)
+        .as("the alarm still says the count")
+        .startsWith("6 messages on plant/# dropped since ")
+        .endsWith("the server's connections memory had no room to hold them (see the node log)");
+
+    publish("plant/a", "after", 1);
+    MqttNodesTest.awaitTrue("taken", () -> h.emitted.size() >= 5);
+    h.advance(Duration.ofMinutes(8));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertThat(h.alarm).as("nine minutes after the last drop: it stands").isNotNull();
+
+    h.advance(Duration.ofMinutes(1));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertThat(h.alarm).as("ten minutes after the last drop: it ends").isNull();
+    assertThat(h.registrationClosed).as("and its timer with it").isTrue();
   }
 
   /**
    * Gating test: the flow busy for longer than the keepalive (shortened to 2
-   * s), at a clean session, our bound below the broker's window. Every QoS 1 message published
+   * s), at a clean session, the share's room below the broker's window. Every QoS 1 message published
    * arrives or is counted (refused, or lost at a drop), none silently missing, the connection is
    * not lost, and an MQTT Out on the same service keeps publishing meanwhile.
    */
   @Test
   void aFlowBusyLongerThanTheKeepaliveLosesNothingSilentlyAndMqttOutGoesOn() throws Exception {
     MqttShared.keepAliveSeconds = 2;
-    MqttShared.maxHeld = 4; // below Moquette's window of 10, as ours is below EMQX's 32
     try {
-      var h = new TestHost<>(new MqttIn.Config("b", "load/#", 1, "text", 0));
+      var h = hostOn(roomFor(4), new MqttIn.Config("b", "load/#", 1, "text", 0));
       h.services.put("b", new MqttBroker(broker.url(), "acks-gate", null, null, false, false));
       var in = new MqttIn();
       hosts.add(h);
@@ -415,7 +432,6 @@ class MqttWithoutLossTest {
       }
     } finally {
       MqttShared.keepAliveSeconds = 30;
-      MqttShared.maxHeld = MqttShared.MAX_HELD;
     }
   }
 
@@ -487,36 +503,30 @@ class MqttWithoutLossTest {
   }
 
   /**
-   * What a connection holds is bounded (bytes, and the server's share); past it a QoS 1/2
-   * message is acknowledged and dropped with the drop alarm, never by stopping Paho's reading. The
+   * What a connection holds is bounded by the server's connections share; with a clean session a
+   * QoS 1/2 message past it is acknowledged and dropped with the drop alarm, never by stopping Paho's reading. The
    * alarm stands 10 minutes after the last drop, a take does not end it.
    */
   @Test
   void pastWhatTheConnectionMayHoldAMessageIsDroppedWithTheAlarm() throws Exception {
-    long saved = MqttShared.maxHeldBytes;
-    MqttShared.maxHeldBytes = 1; // only the head
-    try {
-      var h = node("acks-bound", "plant/#", 1);
-      h.emitRefusal = new Overloaded(REASON);
-      publish("plant/a", "m1", 1);
-      MqttNodesTest.awaitTrue(
-          "waiting", () -> h.alarm != null && h.alarm.startsWith("waiting for the flow"));
-      publish("plant/a", "m2", 1);
-      publish("plant/a", "m3", 1);
-      MqttNodesTest.awaitTrue(
-          "the alarm counts both drops",
-          () -> h.alarm != null && h.alarm.startsWith("2 messages on plant/# dropped since "));
-      h.emitRefusal = null;
-      MqttNodesTest.awaitTrue("the head taken", () -> h.emitted.size() == 1);
-      Thread.sleep(400);
-      assertThat(bodies(h)).containsExactly("m1");
-      assertThat(h.alarm).as("a take does not end it").isNotNull();
-      h.advance(Duration.ofMinutes(10));
-      h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
-      assertThat(h.alarm).as("ten minutes after the last drop").isNull();
-    } finally {
-      MqttShared.maxHeldBytes = saved;
-    }
+    var h = node("acks-bound", "plant/#", 1, roomFor(1)); // only the head
+    h.emitRefusal = new Overloaded(REASON);
+    publish("plant/a", "m1", 1);
+    MqttNodesTest.awaitTrue(
+        "waiting", () -> h.alarm != null && h.alarm.startsWith("waiting for the flow"));
+    publish("plant/a", "m2", 1);
+    publish("plant/a", "m3", 1);
+    MqttNodesTest.awaitTrue(
+        "the alarm counts both drops",
+        () -> h.alarm != null && h.alarm.startsWith("2 messages on plant/# dropped since "));
+    h.emitRefusal = null;
+    MqttNodesTest.awaitTrue("the head taken", () -> h.emitted.size() == 1);
+    Thread.sleep(400);
+    assertThat(bodies(h)).containsExactly("m1");
+    assertThat(h.alarm).as("a take does not end it").isNotNull();
+    h.advance(Duration.ofMinutes(10));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertThat(h.alarm).as("ten minutes after the last drop").isNull();
   }
 
   /**
@@ -674,7 +684,7 @@ class MqttWithoutLossTest {
         "unsubscribed at the broker", () -> broker.unsubscribes().contains("keep-moved: a/#"));
     publish("a/2", "for nobody again", 1); // unsubscribed: the broker no longer sends it
     for (int i = 2; i <= 12; i++) {
-      publish("b/1", "b" + i, 1); // more than MAX_HELD: nothing is stuck in the line
+      publish("b/1", "b" + i, 1); // nothing is stuck in the line
     }
     // a/2 was published before b2..b12 on the same publisher, so a delivered a/2 would already be
     // in the node log by the time all b are taken: no sleep needed to see it

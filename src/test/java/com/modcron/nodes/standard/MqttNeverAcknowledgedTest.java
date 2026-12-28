@@ -248,7 +248,7 @@ class MqttNeverAcknowledgedTest {
     assertThat(host.alarm)
         .as("the never part first, then the drop: " + host.alarm)
         .startsWith(NEVER_ALARM)
-        .contains("more waited for the flow")
+        .contains("connections memory had no room")
         .hasSizeLessThanOrEqualTo(200);
   }
 

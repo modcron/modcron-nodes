@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Overloaded;
+import com.modcron.nodes.standard.MqttConnectNotReadTest.AtOnceBroker;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.util.List;
+import java.util.function.DoubleSupplier;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * What a broker sends before the flow takes it is held while the server's connections share has
+ * room, however many messages that is: the fault guarded here is a slow flow losing messages past
+ * a fixed count or size. The broker is a stand-in that sends as many as the test says.
+ */
+class MqttHeldInShareTest {
+  private static final int MESSAGES = 20;
+
+  private AtOnceBroker broker;
+  private TestHost<MqttIn.Config> host;
+  private MqttIn node;
+  private MqttNotReadLossTest.CountedShare share;
+  private DoubleSupplier savedJitter;
+  private long savedOwnWait;
+
+  @BeforeEach
+  void start() {
+    savedJitter = MqttShared.jitter;
+    savedOwnWait = MqttReadGate.ownRoomWaitMillis;
+    MqttShared.unitMillis = 20;
+    MqttShared.jitter = () -> 1.0;
+    MqttReadGate.ownRoomWaitMillis = 100;
+  }
+
+  @AfterEach
+  void stop() throws Exception {
+    if (node != null) {
+      node.stop(host);
+    }
+    MqttShared.unitMillis = 1000;
+    MqttShared.jitter = savedJitter;
+    MqttReadGate.ownRoomWaitMillis = savedOwnWait;
+    MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
+    if (broker != null) {
+      broker.close();
+    }
+  }
+
+  /** {@link #MESSAGES} messages in one write at the first connect, ids 1 to 20. */
+  private static List<byte[]> burst(int bodyBytes) {
+    var all = new ByteArrayOutputStream();
+    try {
+      for (int id = 1; id <= MESSAGES; id++) {
+        all.writeBytes(AtOnceBroker.publish("plant/a", id, false, bodyBytes));
+      }
+    } catch (IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+    return List.of(all.toByteArray());
+  }
+
+  /** The node started with a flow that takes nothing, on a share of this many bytes. */
+  private void open(boolean kept, long shareBytes, int bodyBytes) throws Exception {
+    share = new MqttNotReadLossTest.CountedShare(shareBytes);
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.sessionPresentAt = n -> kept;
+    broker.script = n -> n == 1 || kept ? burst(bodyBytes) : List.of();
+    host =
+        new TestHost<>(new MqttIn.Config("b", "plant/#", 1, "text", 0)) {
+          @Override
+          public com.modcron.node.NodeConnections connections() {
+            return share;
+          }
+        };
+    host.emitRefusal = new Overloaded(MqttNotReadLossTest.REASON);
+    host.services.put("b", new MqttBroker(broker.url(), "held", null, null, null, null, kept));
+    node = new MqttIn();
+    node.start(host);
+  }
+
+  private void allHeldThenTaken(boolean kept, int bodyBytes) throws Exception {
+    open(kept, 64L * 1024 * 1024, bodyBytes);
+    MqttNodesTest.awaitTrue(
+        "all held or some dropped",
+        () ->
+            node.refusedTotal.get() > 0
+                || host.alarm != null && host.alarm.contains(MESSAGES + " held at the broker"));
+    assertThat(node.refusedTotal.get()).as("dropped: " + host.logLines).isZero();
+    assertThat(broker.pubacks).as("nothing acknowledged before the flow took it").isEmpty();
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("all acknowledged", () -> broker.pubacks.size() == MESSAGES);
+    assertThat(host.emitted).hasSize(MESSAGES);
+    assertThat(broker.pubacks)
+        .as("in order, on the first connection")
+        .isEqualTo(IntStream.rangeClosed(1, MESSAGES).mapToObj(i -> "1:" + i).toList());
+    MqttNodesTest.awaitTrue("the share is given back", () -> share.used.get() == 0);
+  }
+
+  @Test
+  void aKeptSessionHoldsMoreSmallMessagesThanTenUntilTheFlowTakesThem() throws Exception {
+    allHeldThenTaken(true, 8);
+  }
+
+  @Test
+  void aCleanSessionHoldsMoreSmallMessagesThanTenUntilTheFlowTakesThem() throws Exception {
+    allHeldThenTaken(false, 8);
+  }
+
+  @Test
+  void messagesOfMoreThanAMegabyteTogetherAreHeld() throws Exception {
+    allHeldThenTaken(true, 100 * 1024);
+  }
+
+  /** The share full: closed unacknowledged and said, nothing acknowledged, nothing dropped. */
+  @Test
+  void aSmallMessageWithNoRoomOnAKeptSessionIsLeftWithTheBroker() throws Exception {
+    open(true, 5 * 4096, 4000);
+    MqttNodesTest.awaitTrue(
+        "not read, or dropped",
+        () -> node.notReadTotal.get() > 0 || node.refusedTotal.get() > 0);
+    assertThat(node.refusedTotal.get()).as("dropped: " + host.logLines).isZero();
+    MqttNodesTest.awaitTrue("connected again", () -> broker.levels.size() >= 2);
+    assertThat(broker.pubacks).as("nothing acknowledged").isEmpty();
+    assertThat(host.logLines).anyMatch(l -> l.contains("was not read"));
+  }
+
+  /** The share full on a clean session: the connection stays, those past the room are dropped. */
+  @Test
+  void aSmallMessageWithNoRoomOnACleanSessionIsDroppedAloneAndSaid() throws Exception {
+    open(false, 15 * 4200, 4000);
+    MqttNodesTest.awaitTrue(
+        "all twenty held or dropped",
+        () ->
+            node.refusedTotal.get() > 0
+                && share.used.get() > 0
+                && broker.pubacks.size() == node.refusedTotal.get()
+                && host.alarm != null
+                && host.alarm.startsWith(node.refusedTotal.get() + " message"));
+    Thread.sleep(200);
+    int dropped = node.refusedTotal.get();
+    assertThat(dropped).as("only those past the share's room, not all past ten").isBetween(1, 9);
+    assertThat(broker.levels).as("one connection").hasSize(1);
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("the held ones taken", () -> host.emitted.size() == MESSAGES - dropped);
+  }
+}

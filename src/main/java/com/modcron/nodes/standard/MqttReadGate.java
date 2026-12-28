@@ -41,12 +41,18 @@ public final class MqttReadGate {
 
   /**
    * Packets up to this length are read as they come: they fit in the place the client already
-   * holds in the server's connections share ({@link MqttShared#CLIENT_BYTES}).
+   * holds in the server's connections share ({@link MqttShared#CLIENT_BYTES}). Not a QoS 1/2
+   * message where {@link #countsSmallHeld}.
    */
   static final long UNCOUNTED_BYTES = 8 * 1024;
 
-  /** Held room taken for a QoS 1/2 message besides its length: the frame around it. */
-  static final long HELD_EXTRA_BYTES = 16;
+  /**
+   * Held room taken for a QoS 1/2 message besides its length: the objects around it (its place in
+   * line, the MQTT client's own records). An estimate of what one message holds, not a bound on how
+   * many: measured at 512 MB with 60,000 one-byte messages held, about 350 bytes each at QoS 1 and
+   * 570 at QoS 2, and rounded up. How it was measured: docs/notes/mqtt-in-held-memory.md.
+   */
+  static final long HELD_EXTRA_BYTES = 768;
 
   /** The PUBLISH packet type: the one whose topic the words can name. */
   private static final int PUBLISH = 3;
@@ -84,6 +90,13 @@ public final class MqttReadGate {
   }
 
   private final Supplier<ConnectionLease> share;
+
+  /**
+   * Whether a QoS 1/2 message of any length needs its room before it is read (a kept session: one
+   * not read is sent again). With a clean session a small one is read, and dropped alone if there is
+   * no room to hold it: closing the connection would lose all the broker has queued for it.
+   */
+  volatile boolean countsSmallHeld;
 
   /**
    * What the share supplier gives once the connection's place in the share was given back (the
@@ -322,7 +335,8 @@ public final class MqttReadGate {
     if (old != null) {
       old.close();
     }
-    if (remaining <= UNCOUNTED_BYTES) {
+    boolean small = remaining <= UNCOUNTED_BYTES;
+    if (small && !(held && countsSmallHeld)) {
       return null;
     }
     if (!held) {
@@ -370,6 +384,9 @@ public final class MqttReadGate {
       return null; // a server that cannot count: read without a count of its own
     }
     if (place == GIVEN_BACK) {
+      if (small) {
+        return null; // an ordinary end: left unacknowledged, with no word of a message not read
+      }
       // a connect of Paho's own still reading after the node let go of the connection
       return new Refusal(
           Room0.ENDING,

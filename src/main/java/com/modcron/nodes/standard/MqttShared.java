@@ -161,24 +161,6 @@ final class MqttShared {
   /** The most seconds between two offers of a refused message (the busy back-off). */
   static final int MAX_REFUSED_BACKOFF_SECONDS = 30;
 
-  /**
-   * The most bytes of QoS 1/2 messages a connection holds that the nodes have not all taken, each
-   * also taken from its place in the server's connections share. Paho's reading never waits for
-   * the flow: a message past this, or one the share has no room for, is acknowledged and dropped
-   * with the node's "backed up" alarm. Below it, the
-   * broker's own in-flight window (10 to 32 on common brokers) is what stops the sending.
-   */
-  static volatile long maxHeldBytes = 1024 * 1024;
-
-  /**
-   * And the most such messages: Paho's in-flight window (a bound of the design). Past it a QoS
-   * 1/2 message is acknowledged and dropped with the node's alarm, counted as refused.
-   */
-  static final int MAX_HELD = MqttConnectOptions.MAX_INFLIGHT_DEFAULT;
-
-  /** {@link #MAX_HELD}; tests set it below the broker's window (Moquette's is 10, others 32). */
-  static volatile int maxHeld = MAX_HELD;
-
   /** The keepalive, in seconds: tests make it shorter to run a busy flow past it. */
   static volatile int keepAliveSeconds = 30;
 
@@ -248,9 +230,9 @@ final class MqttShared {
     }
   }
 
-  /** What a held message counts for: its payload, topic and the frame around them. */
+  /** What a held message counts for: its payload, its topic and the objects around them. */
   static long frameBytes(Incoming in) {
-    return in.payload().length + 2L * in.topic().length() + 16;
+    return in.payload().length + 2L * in.topic().length() + MqttReadGate.HELD_EXTRA_BYTES;
   }
 
   /**
@@ -622,7 +604,7 @@ final class MqttShared {
 
     /**
      * A QoS 1/2 message for this node was acknowledged and dropped: the connection holds as many
-     * waiting messages as it may ({@link #maxHeldBytes}, or the server's share has no room).
+     * waiting messages as the server's connections share has room for (a clean session).
      */
     default void overflow(String topic) {}
 
@@ -919,13 +901,6 @@ final class MqttShared {
     volatile int next;
 
     /**
-     * Its acknowledgement is queued: it no longer counts against the hold bounds (the broker sends
-     * the next message at once), but stays in line until removed, so a resend is recognised.
-     * Under the arrivals' lock.
-     */
-    boolean acknowledged;
-
-    /**
      * The later connection (generation) whose broker sent it again (dup) while it was still being
      * handed over: it is acknowledged on that one, once taken; -1: none. Set under the arrivals'
      * lock.
@@ -1010,6 +985,21 @@ final class MqttShared {
 
     /** Messages not yet taken by every node they are for, in arrival order; the lock for them. */
     private final java.util.ArrayDeque<Arrival> arrivals = new java.util.ArrayDeque<>();
+
+    /**
+     * The arrivals by packet id, oldest first (an id can be in line twice, from two connections), so
+     * a message sent again is found without a look at each one held: a broker may have 65,535 in
+     * flight. Under the arrivals' lock.
+     */
+    private final Map<Integer, List<Arrival>> byId = new HashMap<>();
+
+    /** Forgets an arrival that has left the line. Under the arrivals' lock. */
+    private void forgetId(Arrival a) {
+      List<Arrival> same = byId.get(a.id);
+      if (same != null && same.remove(a) && same.isEmpty()) {
+        byId.remove(a.id);
+      }
+    }
 
     /** Counts the connections made: an acknowledgement goes only on the one the message came on. */
     private volatile long generation;
@@ -1413,6 +1403,7 @@ final class MqttShared {
               }
               awaitAcksSent(made);
             };
+        gate.countsSmallHeld = settings.keepWhileAway();
         gate.ownHeld = this::ownHeldBytes;
         gate.waitsForOwnRoom = this::waitsForOwnRoom;
         MqttReadGate.register(client, gate);
@@ -1990,6 +1981,7 @@ final class MqttShared {
               a -> {
                 if (a.next == 0 && a != delivering) {
                   release(a);
+                  forgetId(a);
                   return true;
                 }
                 return false;
@@ -2126,10 +2118,7 @@ final class MqttShared {
           takenNotAcked.remove(a.id);
           ackedAgain.remove(a.id);
         }
-        for (Arrival h : arrivals) {
-          if (h.id != a.id) {
-            continue;
-          }
+        for (Arrival h : byId.getOrDefault(a.id, List.of())) {
           if (h.generation == a.generation || h.ackOn == a.generation) {
             // the broker sent it again while we hold it unacknowledged (some brokers resend on a
             // timer, Moquette among them): the held one is acknowledged when taken
@@ -2147,6 +2136,7 @@ final class MqttShared {
         full = !hold(a, pre);
         if (!full) {
           arrivals.add(a);
+          byId.computeIfAbsent(a.id, k -> new java.util.ArrayList<>(1)).add(a);
           arrivals.notifyAll();
         }
       }
@@ -2171,38 +2161,31 @@ final class MqttShared {
     }
 
     /**
-     * Takes the arrival's bytes, under the bounds and from the share; false if it may not. {@code
-     * pre}: the room taken for it before it was read (null: none), which it holds instead, or gives
-     * back if it may not be held.
+     * Holds the arrival in the server's connections share, the only bound there is: the broker's own
+     * in-flight window says how many messages come. {@code pre}: the room taken for it before it was
+     * read (null: none). False if the share has no room, only with a clean session: a kept one's
+     * messages had their room before they were read, and one read without (its connection was
+     * ending) is held uncounted, for acknowledging it would lose it.
      */
     private boolean hold(Arrival a, MqttReadGate.HeldRoom pre) {
-      long bytes = frameBytes(a.in);
-      long held = 0;
-      int waiting = 0;
-      for (Arrival h : arrivals) {
-        if (!h.acknowledged) {
-          held += h.bytes;
-          waiting++;
-        }
-      }
-      if (waiting > 0 && (waiting >= maxHeld || held + bytes > maxHeldBytes)) {
-        giveBack(pre);
-        return false;
-      }
       if (pre != null) {
         a.bytes = pre.bytes();
         a.charged = pre.lease();
         return true;
       }
+      long bytes = frameBytes(a.in);
       List<ConnectionLease> l = lease;
       ConnectionLease share = l == null || l.isEmpty() ? null : l.get(0);
       if (share != null) {
         try {
           if (!share.take(bytes)) {
-            return false;
+            if (!settings.keepWhileAway()) {
+              return false;
+            }
+            share = null;
           }
         } catch (RuntimeException e) {
-          share = null; // a lease that cannot count bytes (an older server): the bounds only
+          share = null; // a lease that cannot count bytes: held uncounted
         }
       }
       a.bytes = bytes;
@@ -2308,6 +2291,7 @@ final class MqttShared {
         synchronized (arrivals) {
           delivering = null;
           arrivals.remove(a);
+          forgetId(a);
           release(a);
           arrivals.notifyAll();
         }
@@ -2609,9 +2593,8 @@ final class MqttShared {
           ackedAgain.put(a.id, generation);
         }
         // the broker may send the next message before the deliverer takes this one out of line:
-        // its place and bytes are free now, or that message would find the line full and be
-        // dropped (an overflow) although nothing waits
-        a.acknowledged = true;
+        // its room is given back now, or that message could find none and be dropped or not read
+        // although nothing waits
         release(a);
       }
     }
