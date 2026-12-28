@@ -86,6 +86,12 @@ class MqttQos2StoreTest {
       hasSession = false;
     }
 
+    /** A new session with this message in it, sent right after the CONNACK of the next connect. */
+    synchronized void newSessionWith(int id, String topic, byte[] payload) {
+      forgetSession();
+      session.put(id, new Sent(topic, payload, false));
+    }
+
     /** As if the PUBREC of this message had not reached the broker: it sends the message again. */
     synchronized void pubrecLost(int id) {
       session.computeIfPresent(id, (i, m) -> new Sent(m.topic(), m.payload(), false));
@@ -303,6 +309,7 @@ class MqttQos2StoreTest {
     MqttQos2Store.beforeWrite = null;
     MqttShared.beforeAck = null;
     MqttShared.betweenStopSteps = null;
+    MqttShared.beforeSessionForget = null;
     if (node != null) {
       node.stop(host);
     }
@@ -1108,6 +1115,15 @@ class MqttQos2StoreTest {
     assertThat(interruptKept).isTrue();
   }
 
+  @Test
+  void theWaitForTheMessageBeingHandedOverLeavesNoInterruptOfItsOwn() {
+    Thread handingOver = Thread.ofVirtual().start(() -> {});
+
+    MqttShared.awaitThread(handingOver, 30_000);
+
+    assertThat(Thread.interrupted()).isFalse();
+  }
+
   /** The broker forgot the session between two connections of one client. */
   @Test
   void aMessageNotReleasedWhenTheSessionIsGoneAtAReconnectIsHandedOverOnce() throws Exception {
@@ -1138,6 +1154,49 @@ class MqttQos2StoreTest {
     MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
     MqttNodesTest.awaitTrue("nothing left on disk", this::noFolder);
     assertThat(broker.pubrecs).containsExactly("1:1", "2:1");
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  /** Has the message the broker sends right after the CONNACK received before the connect goes on. */
+  private void receiveBeforeTheConnectGoesOn() {
+    MqttShared.beforeSessionForget =
+        () -> {
+          MqttShared.beforeSessionForget = null;
+          try {
+            MqttNodesTest.awaitTrue("received", () -> broker.pubrecs.contains("2:1"));
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+        };
+  }
+
+  /** Taken for a copy of the old one, the new message would replace its file: the old one lost. */
+  @Test
+  void aNewMessageRightAfterTheConnackLeavesTheOneOfTheSessionThatIsGone() throws Exception {
+    leaveOnDisk(1, 10);
+    broker.newSessionWith(1, "plant/new", new byte[20]);
+    receiveBeforeTheConnectGoesOn();
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("both handed over", () -> host.emitted.size() >= 2);
+    MqttNodesTest.awaitTrue("nothing left on disk", this::noFolder);
+    assertThat(topics(host)).containsExactlyInAnyOrder("plant/1", "plant/new");
+    assertThat(broker.pubcomps).as("the new one only").containsExactly("2:1");
+  }
+
+  /** Taken for a new message, the one on disk would be set aside and handed over as well. */
+  @Test
+  void aCopyRightAfterTheConnackOfASessionTheBrokerStillHasReplacesTheOneOnDisk()
+      throws Exception {
+    leaveOnDisk(1, 10);
+    broker.pubrecLost(1);
+    receiveBeforeTheConnectGoesOn();
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
+    MqttNodesTest.awaitTrue("nothing left on disk", this::noFolder);
     assertThat(topics(host)).containsExactly("plant/1");
   }
 
