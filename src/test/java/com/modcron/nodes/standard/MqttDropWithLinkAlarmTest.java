@@ -443,6 +443,23 @@ class MqttDropWithLinkAlarmTest {
     assertThat(h.registrationClosed).as("the timer has ended").isTrue();
   }
 
+  @Test
+  void aDropRightAfterMessagesOnDiskWereDroppedDoesNotTakeTheirAlarm() throws Exception {
+    quiet();
+    node.overflowed(h, "plant/a"); // an earlier alarm of the same kind as the drop below, ended
+    h.advance(MqttIn.OVERFLOW_ALARM_STANDS);
+    node.overflowTick(h);
+    String kept = "2 QoS 2 messages kept on disk were dropped";
+
+    events().keptDropped(2, kept);
+    node.overflowed(h, "plant/a");
+
+    assertDropFirstThenNotConnected(kept);
+    h.advance(MqttIn.DROP_KIND_STANDS);
+    node.overflowTick(h);
+    assertDropFirstThenNotConnected("1 message on plant/# dropped since 12:44 UTC: more waited");
+  }
+
   /** A steady run of one kind of drop does not keep another kind out of the alarm. */
   @Test
   void aSteadyRunOfOneKindOfDropLetsAnotherKindInAfterTenSeconds() throws Exception {
