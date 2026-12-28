@@ -5,6 +5,9 @@ The words of the standard nodes, as their help, settings and errors use them. Mo
 **Aggregate** (List) — Turns a list of records into one list per field (`{"total": [3, 4]}`). Making one list out of several messages is Batch or Join.
 _Avoid_: merge
 
+**Attachments** (node) — A processing node that works on a message's attachments, one operation per node: rename (also sets the content type), remove, to-attachment (a value in the payload becomes an attachment), to-payload (an attachment becomes a value in the payload), list, or split (one message for each attachment, marked the way Split marks its parts, so Join counts them). It never changes an attachment's content: Transform, Zip, Compress and Encrypt do that.
+_Avoid_: files (an attachment is data on a message, not a file in a file area), Attachment Manager
+
 **Caller key** (HTTP In, HTTP Stream In) — The text a caller sends to be let in, when *Callers need a key* is on. It is looked up as the key of a record in the store of caller keys; if there is a record, the caller is let in, and the record's value is the message's `payload.caller`. Not an access key, which opens Modcron's own API.
 _Avoid_: access key, API key (except as an example in help), token
 

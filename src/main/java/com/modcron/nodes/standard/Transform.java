@@ -100,6 +100,9 @@ import tools.jackson.databind.node.JsonNodeFactory;
 
         ## Good to know
 
+        To rename, remove, list or split attachments, or to turn one into a JSON value in one \
+        step, use the Attachments node.
+
         It is safe to simulate.""")
 public class Transform implements ProcessNode<Transform.Config> {
 
@@ -160,7 +163,7 @@ public class Transform implements ProcessNode<Transform.Config> {
               help =
                   "The attachment to create or read, for the four operations that have 'attachment'"
                       + " in their name. Creating one with a name that is already there replaces"
-                      + " it.")
+                      + " it.\n\nTo rename or remove an attachment, use the Attachments node.")
           String attachmentName,
       @Field(
               label = "Content type",
@@ -685,7 +688,7 @@ public class Transform implements ProcessNode<Transform.Config> {
     }
   }
 
-  private static String build(byte[] bytes, LargeText.Measure m) {
+  static String build(byte[] bytes, LargeText.Measure m) {
     try {
       return LargeText.build(utf8Reader(bytes), m);
     } catch (IOException e) {
@@ -693,13 +696,13 @@ public class Transform implements ProcessNode<Transform.Config> {
     }
   }
 
-  private static boolean ascii(byte[] bytes) {
+  static boolean ascii(byte[] bytes) {
     for (byte b : bytes) if (b < 0) return false;
     return true;
   }
 
   /** Reads UTF-8, failing at the first byte that is not. */
-  private static Reader utf8Reader(byte[] bytes) {
+  static Reader utf8Reader(byte[] bytes) {
     return utf8Reader(new ByteArrayInputStream(bytes));
   }
 
@@ -716,7 +719,7 @@ public class Transform implements ProcessNode<Transform.Config> {
    * The message with the bytes as an attachment, without a copy: the engine counts them as held
    * until the message is sent. On a host without a server (a hand-written test host) a plain one.
    */
-  private static Message withAttachment(
+  static Message withAttachment(
       Message in, MemoryLease lease, String name, String type, byte[] bytes) {
     try {
       return in.withAttachment(lease.attachment(name, type, bytes));
@@ -750,7 +753,7 @@ public class Transform implements ProcessNode<Transform.Config> {
   }
 
   /** How many whitespace characters a text has (as \s matches them). */
-  private static int whitespace(String s) {
+  static int whitespace(String s) {
     int n = 0;
     for (int i = 0; i < s.length(); i++) if (isSpace(s.charAt(i))) n++;
     return n;
@@ -764,7 +767,7 @@ public class Transform implements ProcessNode<Transform.Config> {
    * The base64 characters of a text as bytes, whitespace left out: one array, with no stripped
    * copy of the text. A character that cannot be base64 is refused as the decoder would.
    */
-  private static byte[] base64Bytes(String s, int length) {
+  static byte[] base64Bytes(String s, int length) {
     byte[] out = new byte[length];
     int at = 0;
     for (int i = 0; i < s.length(); i++) {

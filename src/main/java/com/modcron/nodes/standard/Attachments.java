@@ -1,0 +1,845 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import com.modcron.node.Attachment;
+import com.modcron.node.DraftView;
+import com.modcron.node.Field;
+import com.modcron.node.FieldKind;
+import com.modcron.node.MemoryEstimate;
+import com.modcron.node.MemoryLease;
+import com.modcron.node.Message;
+import com.modcron.node.NodeError;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.Outputs;
+import com.modcron.node.Overloaded;
+import com.modcron.node.Path;
+import com.modcron.node.Problem;
+import com.modcron.node.ProcessNode;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+@NodeType(
+    id = "attachments",
+    name = "Attachments",
+    category = "basics",
+    icon = "paperclip",
+    simulateSafe = true,
+    summary =
+        "Renames, removes, lists or splits a message's attachments, or moves data between an"
+            + " attachment and the payload.",
+    description =
+        """
+        Works on the attachments of a message, one operation per node: rename one (or set its content \
+        type), remove some, make one from a value in the payload, put one into the payload, list \
+        them, or send one message for each. It does not change what is in an attachment: Zip, \
+        Compress and Encrypt do that.
+
+        ## What it does
+
+        - 'rename' gives the attachment From the name To, and the Content type if you set one. \
+        With To the same as From, only the content type changes.
+        - 'remove' takes attachments off the message: the ones named, all of them, or all except \
+        the ones named.
+        - 'to-attachment' makes an attachment of the value at Value at: a text, any value as JSON, \
+        or the data that a base64 text stands for. The value stays in the payload. An attachment \
+        that already has the name is replaced.
+        - 'to-payload' writes an attachment into the payload as text, as the value its JSON holds, \
+        or as base64 text. The attachment stays on the message.
+        - 'list' writes a list of the attachments into the payload: `[{name, contentType, size, \
+        checksum}]`, the size in bytes and the checksum as SHA-256 in hex.
+        - 'split' sends one message for each attachment. Each carries that one attachment and is \
+        otherwise a copy of the message.
+
+        ## Output
+
+        One message by 'out'; 'split' sends one for each attachment, in the order the message has \
+        them. They are marked as Split marks its parts (the tag \
+        `split:<depth>:<index>:<count>:<kind>:<group>`), so a Join in split mode knows when it has \
+        them all. Join puts the payloads together, not the attachments.
+
+        When 'split' finds no attachment to send, nothing is sent and the node log says so, or the \
+        message goes to the error output if you choose that.
+
+        ## Limits
+
+        'to-payload' refuses an attachment larger than its size limit. Text, JSON and base64 are \
+        read and written as UTF-8. As text an attachment takes up to 2 bytes of memory a \
+        character, as base64 about 1.33 times its size, and as a JSON value many times its size.
+
+        'rename' makes one copy of the attachment, so it needs as much working memory as the \
+        attachment is large. 'remove', 'list' and 'split' copy no attachment.
+
+        """
+            + WorkWait.PARAGRAPH
+            + """
+
+
+        ## Errors
+
+        These leave by the error output, with the message unchanged:
+
+        - the attachment to rename or to put into the payload is not there;
+        - the new name is empty, or another attachment has it and If To exists is error;
+        - a name in Names matches no attachment, if you choose that this is an error;
+        - there is no value at the path, or it is not text where text is needed;
+        - the data is not valid: bad base64, an attachment that is not UTF-8 text or not JSON;
+        - the attachment is larger than the size limit;
+        - the result cannot be written at the path;
+        - the server has no working memory for the work now (the words say how much it needs).
+
+        ## Good to know
+
+        The message's history shows an attachment that was renamed, removed or replaced as removed \
+        or replaced by this node, and no longer holds its data.
+
+        It is safe to simulate.""")
+public class Attachments implements ProcessNode<Attachments.Config> {
+  static final List<String> OPERATIONS =
+      List.of("rename", "remove", "to-attachment", "to-payload", "list", "split");
+  static final int DEFAULT_SIZE_MIB = 16;
+  static final int MAX_SIZE_MIB = 256;
+  static final String DEFAULT_CONTENT_PATH = "payload.content";
+  static final String DEFAULT_LIST_PATH = "payload.attachments";
+
+  /** After the server's words, when a wait for working memory ran out. */
+  static final String HINT = "A smaller attachment asks for less.";
+
+  /** What one entry of the list takes beside its name and type, with the copies made as it is sent. */
+  private static final long LIST_ENTRY_BYTES = 1_000;
+
+  /** The most names an error lists. */
+  private static final int NAMES_SHOWN = 10;
+
+  public record Config(
+      @Field(
+              label = "Operation",
+              kind = FieldKind.SELECT,
+              required = true,
+              options = {"rename", "remove", "to-attachment", "to-payload", "list", "split"},
+              defaultValue = "\"rename\"",
+              help =
+                  """
+                  - rename: give one attachment another name, another content type, or both.
+                  - remove: take attachments off the message.
+                  - to-attachment: make an attachment of a value in the payload.
+                  - to-payload: put an attachment into the payload.
+                  - list: write the attachments' names, content types, sizes and checksums into \
+                  the payload.
+                  - split: send one message for each attachment.""")
+          String operation,
+      @Field(
+              label = "From",
+              kind = FieldKind.TEXT,
+              templates = true,
+              showWhen = "operation=rename",
+              help =
+                  "The name of the attachment to rename, such as response. It may contain {{path}}"
+                      + " templates. Empty: the message's only attachment.")
+          String from,
+      @Field(
+              label = "To",
+              kind = FieldKind.TEXT,
+              templates = true,
+              intoMessage = true,
+              showWhen = "operation=rename",
+              help =
+                  "The new name, such as {{payload.fileName}} or invoice.pdf. Empty, or the same"
+                      + " as From: the name stays and only the content type changes.")
+          String to,
+      @Field(
+              label = "If To exists",
+              kind = FieldKind.SELECT,
+              options = {"error", "replace"},
+              defaultValue = "\"error\"",
+              showWhen = "operation=rename",
+              help =
+                  """
+                  What happens when another attachment of the message already has the new name.
+
+                  - error: the message goes to the error output, unchanged.
+                  - replace: the renamed attachment takes its place.""")
+          String ifToExists,
+      @Field(
+              label = "Remove",
+              kind = FieldKind.SELECT,
+              options = {"names", "all", "all-except"},
+              defaultValue = "\"names\"",
+              showWhen = "operation=remove",
+              help =
+                  """
+                  - names: the attachments listed in Names.
+                  - all: every attachment; Names is not used.
+                  - all-except: every attachment but those listed in Names.""")
+          String which,
+      @Field(
+              label = "Names",
+              kind = FieldKind.LIST,
+              templates = true,
+              showWhen = "operation=remove|split",
+              help =
+                  """
+                  Names of attachments. * stands for any characters, so *.wav is every name that \
+                  ends in .wav; upper and lower case are different. A name may contain {{path}} \
+                  templates; a * that comes from the message is an ordinary character.
+
+                  For split, empty means every attachment.""")
+          List<String> names,
+      @Field(
+              label = "If a name is missing",
+              kind = FieldKind.SELECT,
+              options = {"ignore", "error"},
+              defaultValue = "\"ignore\"",
+              showWhen = "operation=remove|split",
+              help =
+                  """
+                  What happens when a name in Names matches no attachment, or when split has no \
+                  attachment to send.
+
+                  - ignore: the node carries on with the others.
+                  - error: the message goes to the error output, unchanged.""")
+          String ifMissing,
+      @Field(
+              label = "Value at",
+              kind = FieldKind.PATH,
+              intoMessage = true,
+              defaultValue = "\"payload\"",
+              showWhen = "operation=to-attachment",
+              help = "Where the value is that becomes the attachment, such as payload.text.")
+          String valueAt,
+      @Field(
+              label = "Attachment name",
+              kind = FieldKind.TEXT,
+              templates = true,
+              intoMessage = true,
+              showWhen = "operation=to-attachment|to-payload",
+              help =
+                  """
+                  The attachment's name. It may contain {{path}} templates, such as \
+                  {{payload.id}}.json.
+
+                  - to-attachment: the name of the new attachment; required.
+                  - to-payload: the attachment to read. Empty: the message's only attachment.""")
+          String name,
+      @Field(
+              label = "As",
+              kind = FieldKind.SELECT,
+              options = {"text", "json", "base64"},
+              defaultValue = "\"text\"",
+              showWhen = "operation=to-attachment|to-payload",
+              help =
+                  """
+                  - text: text, in UTF-8.
+                  - json: any value, written as JSON text in the attachment.
+                  - base64: base64 text in the payload, the data itself in the attachment. Use it \
+                  for anything that is not text, such as a picture or a PDF.""")
+          String as,
+      @Field(
+              label = "Content type",
+              kind = FieldKind.TEXT,
+              templates = true,
+              intoMessage = true,
+              showWhen = "operation=rename|to-attachment",
+              help =
+                  """
+                  Such as message/rfc822 or application/pdf.
+
+                  - rename: empty keeps the content type the attachment has.
+                  - to-attachment: empty means text/plain for text, application/json for json, and \
+                  for base64 the type that goes with the name's extension.""")
+          String contentType,
+      @Field(
+              label = "Into",
+              kind = FieldKind.PATH,
+              showWhen = "operation=to-payload|list",
+              help =
+                  "Where the result is written. Must be under payload, or the payload itself."
+                      + " Empty: "
+                      + DEFAULT_CONTENT_PATH
+                      + " for to-payload, "
+                      + DEFAULT_LIST_PATH
+                      + " for list.")
+          String into,
+      @Field(
+              label = "Size limit (MB)",
+              kind = FieldKind.NUMBER,
+              defaultValue = "16",
+              showWhen = "operation=to-payload",
+              help =
+                  "The largest attachment put into the payload, in MB (1 to 256, default 16). A"
+                      + " larger one goes to the error output.")
+          Integer sizeLimitMib) {}
+
+  @Override
+  public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
+    Config c = host.config();
+    String op = blank(c.operation()) ? "rename" : c.operation();
+    try {
+      return switch (op) {
+        case "rename" -> rename(in, c, host);
+        case "remove" -> remove(in, c);
+        case "to-attachment" -> toAttachment(in, c, host);
+        case "to-payload" -> toPayload(in, c, host);
+        case "list" -> list(in, c, host);
+        case "split" -> split(in, c, host);
+        default -> throw new NodeError("Unknown operation: " + op);
+      };
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("The operation " + op + " failed: " + Why.of(e), e);
+    }
+  }
+
+  // rename
+
+  private static Outputs rename(Message in, Config c, NodeHost<Config> host) throws NodeError {
+    Attachment a = one(in, c.from(), "From", "rename");
+    String to = a.name();
+    String shown = to;
+    if (!blank(c.to())) {
+      to = Path.render(c.to(), in).strip();
+      if (to.isEmpty())
+        throw new NodeError(
+            "The new name is empty: To is '" + c.to().strip() + "', which gives nothing for this"
+                + " message.");
+      shown = Paths.shown(c.to(), in, to);
+    }
+    String type = blank(c.contentType()) ? "" : Path.render(c.contentType(), in).strip();
+    if (type.isEmpty()) type = a.contentType();
+    boolean sameName = to.equals(a.name());
+    if (sameName && type.equals(a.contentType())) return Outputs.to("out", in);
+    if (!sameName && in.attachments().containsKey(to) && !"replace".equals(c.ifToExists()))
+      throw new NodeError(
+          "The message already has an attachment named '"
+              + Unpacking.shown(shown)
+              + "', so '"
+              + Unpacking.shown(a.name())
+              + "' was not renamed: set If To exists to replace, or choose another name.");
+    Attachment renamed = renamed(a, to, type, host);
+    Message out = sameName ? in : in.withoutAttachment(a.name());
+    return Outputs.to("out", out.withAttachment(renamed));
+  }
+
+  /**
+   * The attachment's data under another name and content type. An attachment's name is fixed when it
+   * is made and the Node API has no way to give the same data another, so this is a copy, counted in
+   * working memory; the lease is left open for the engine to take back once the message is sent.
+   */
+  private static Attachment renamed(
+      Attachment a, String name, String type, NodeHost<Config> host) throws NodeError {
+    MemoryLease lease = reserve(host, "rename " + about(a), MemoryEstimate.bytes(a.size()));
+    try {
+      return lease.attachment(name, type, a.copyBytes());
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  // remove
+
+  private static Outputs remove(Message in, Config c) throws NodeError {
+    String which = blank(c.which()) ? "names" : c.which();
+    if (which.equals("all")) {
+      return Outputs.to("out", without(in, List.copyOf(in.attachments().keySet())));
+    }
+    if (!which.equals("names") && !which.equals("all-except"))
+      throw new NodeError("Unknown choice for Remove: " + which);
+    List<Pattern> patterns = patterns(c, in);
+    if (patterns.isEmpty())
+      throw new NodeError("Names is empty: list the attachments to " + (which.equals("names") ? "remove." : "keep."));
+    checkMissing(in, c, patterns);
+    boolean removeMatched = which.equals("names");
+    List<String> gone = new ArrayList<>();
+    for (String n : in.attachments().keySet()) if (matches(patterns, n) == removeMatched) gone.add(n);
+    return Outputs.to("out", without(in, gone));
+  }
+
+  private static Message without(Message in, List<String> names) {
+    Message out = in;
+    for (String n : names) out = out.withoutAttachment(n);
+    return out;
+  }
+
+  // to-attachment
+
+  private static Outputs toAttachment(Message in, Config c, NodeHost<Config> host)
+      throws NodeError {
+    if (blank(c.name())) throw new NodeError("Attachment name is empty: the new attachment needs a name.");
+    String name = Path.render(c.name(), in).strip();
+    if (name.isEmpty())
+      throw new NodeError(
+          "The new attachment's name is empty: Attachment name is '"
+              + c.name().strip()
+              + "', which gives nothing for this message.");
+    String at = blank(c.valueAt()) ? "payload" : c.valueAt().strip();
+    JsonNode value = Path.parse(at).read(in);
+    if (value == null || value.isMissingNode() || value.isNull())
+      throw new NodeError("There is no value at " + at + ".");
+    String as = as(c);
+    if (!as.equals("json") && !value.isString())
+      throw new NodeError(
+          "The value at "
+              + at
+              + " is not text (it is "
+              + value.getNodeType().name().toLowerCase(java.util.Locale.ROOT)
+              + "): choose As json to make an attachment of any value.");
+    String type = blank(c.contentType()) ? "" : Path.render(c.contentType(), in).strip();
+    if (type.isEmpty())
+      type =
+          switch (as) {
+            case "json" -> "application/json";
+            case "base64" -> FileNodes.contentType(name);
+            default -> "text/plain; charset=utf-8";
+          };
+    return switch (as) {
+      case "json" -> jsonToAttachment(in, value, at, name, type, host);
+      case "base64" -> base64ToAttachment(in, value.asString(), at, name, type, host);
+      default -> textToAttachment(in, value.asString(), at, name, type, host);
+    };
+  }
+
+  private static Outputs textToAttachment(
+      Message in, String s, String at, String name, String type, NodeHost<Config> host)
+      throws NodeError {
+    long n = Transform.utf8Length(s);
+    if (n > Transform.MAX_ARRAY) throw tooLong(at, n);
+    MemoryLease lease =
+        reserve(host, "make an attachment of " + text(at, s), MemoryEstimate.bytes(n));
+    try {
+      byte[] bytes = LargeText.encode(s, StandardCharsets.UTF_8, false, n);
+      return Outputs.to("out", Transform.withAttachment(in, lease, name, type, bytes));
+    } catch (IOException never) {
+      throw new UncheckedIOException(never); // counted above, written to an array
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  /** The length is found first by writing the JSON to nothing, so what is reserved is what is built. */
+  private static Outputs jsonToAttachment(
+      Message in, JsonNode value, String at, String name, String type, NodeHost<Config> host)
+      throws NodeError {
+    Transform.Counting counted = new Transform.Counting();
+    Json.MAPPER.writeValue(counted, value);
+    long n = counted.count;
+    if (n > Transform.MAX_ARRAY) throw tooLong(at, n);
+    MemoryLease lease =
+        reserve(
+            host,
+            "make an attachment of the value at " + at + " (" + Sizes.words(n) + " as JSON)",
+            MemoryEstimate.bytes(n));
+    try {
+      byte[] bytes = new byte[(int) n];
+      Json.MAPPER.writeValue(new Transform.Filling(bytes), value);
+      return Outputs.to("out", Transform.withAttachment(in, lease, name, type, bytes));
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  private static Outputs base64ToAttachment(
+      Message in, String s, String at, String name, String type, NodeHost<Config> host)
+      throws NodeError {
+    long chars = s.length() - Transform.whitespace(s);
+    MemoryLease lease =
+        reserve(
+            host,
+            "make an attachment of " + text(at, s),
+            MemoryEstimate.bytes(chars) + MemoryEstimate.bytes(Transform.decodedLength(chars)));
+    try {
+      byte[] bytes = Base64.getDecoder().decode(Transform.base64Bytes(s, (int) chars));
+      return Outputs.to("out", Transform.withAttachment(in, lease, name, type, bytes));
+    } catch (IllegalArgumentException e) {
+      lease.close();
+      throw new NodeError("The text at " + at + " is not base64: " + Why.of(e), e);
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  private static NodeError tooLong(String at, long bytes) {
+    return new NodeError(
+        "The value at " + at + " is " + Sizes.words(bytes) + ", more than one attachment can hold.");
+  }
+
+  // to-payload
+
+  private static Outputs toPayload(Message in, Config c, NodeHost<Config> host) throws NodeError {
+    Attachment a = one(in, c.name(), "Attachment name", "put into the payload");
+    long limit = (c.sizeLimitMib() == null ? DEFAULT_SIZE_MIB : c.sizeLimitMib()) * Sizes.MIB;
+    if (a.size() > limit)
+      throw new NodeError(
+          "The attachment '"
+              + Unpacking.shown(a.name())
+              + "' is "
+              + Sizes.words(a.size())
+              + ", over this node's size limit of "
+              + Sizes.words(limit)
+              + ": raise Size limit (MB) (at most "
+              + MAX_SIZE_MIB
+              + "), or leave it as an attachment.");
+    Path into = Path.parse(blank(c.into()) ? DEFAULT_CONTENT_PATH : c.into().strip());
+    byte[] bytes = a.bytesDoNotModify();
+    return switch (as(c)) {
+      case "json" -> jsonToPayload(in, a, bytes, into, host);
+      case "base64" -> base64ToPayload(in, a, bytes, into, host);
+      default -> textToPayload(in, a, bytes, into, host);
+    };
+  }
+
+  private static Outputs textToPayload(
+      Message in, Attachment a, byte[] bytes, Path into, NodeHost<Config> host) throws NodeError {
+    boolean ascii = Transform.ascii(bytes);
+    LargeText.Measure m = ascii ? null : measure(a, bytes);
+    MemoryLease lease =
+        reserve(
+            host,
+            "put " + about(a) + " into the payload",
+            ascii ? Transform.latin1(bytes.length) : m.building());
+    try {
+      String s = ascii ? new String(bytes, StandardCharsets.US_ASCII) : Transform.build(bytes, m);
+      return Outputs.to("out", into.write(in, host.json().stringNode(s)));
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  private static Outputs base64ToPayload(
+      Message in, Attachment a, byte[] bytes, Path into, NodeHost<Config> host) throws NodeError {
+    long n = Transform.base64Length(bytes.length, false);
+    MemoryLease lease =
+        reserve(
+            host,
+            "put " + about(a) + " into the payload as base64",
+            MemoryEstimate.bytes(n) + Transform.latin1(n));
+    try {
+      String s = Base64.getEncoder().encodeToString(bytes);
+      return Outputs.to("out", into.write(in, host.json().stringNode(s)));
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  private static Outputs jsonToPayload(
+      Message in, Attachment a, byte[] bytes, Path into, NodeHost<Config> host) throws NodeError {
+    measure(a, bytes); // refuses what is not UTF-8, which the count below relies on
+    boolean mark =
+        bytes.length >= 3
+            && bytes[0] == (byte) 0xEF
+            && bytes[1] == (byte) 0xBB
+            && bytes[2] == (byte) 0xBF;
+    int from = mark ? 3 : 0;
+    int length = bytes.length - from;
+    // the mapper would take a zero byte at the start for UTF-16 or UTF-32, and read other text
+    // than was counted
+    for (int i = from; i < Math.min(bytes.length, from + 4); i++)
+      if (bytes[i] == 0) throw notJson(a, "it is not text in UTF-8", null);
+    if (length == 0) throw notJson(a, "it is empty", null);
+    Json.Estimate e = Json.estimateUtf8(bytes, from, length);
+    MemoryLease lease =
+        reserve(
+            host,
+            "put " + about(a) + " into the payload as a JSON value",
+            e.tree() + Json.parseTransient(e));
+    try {
+      JsonNode value = Json.MAPPER.readTree(bytes, from, length);
+      if (value == null || value.isMissingNode()) {
+        lease.close();
+        throw notJson(a, "it is empty", null);
+      }
+      return Outputs.to("out", into.write(in, value));
+    } catch (tools.jackson.core.JacksonException ex) {
+      lease.close();
+      throw notJson(a, Json.isTooDeep(ex) ? "it is " + Json.TOO_DEEP_TEXT : ex.getOriginalMessage(), ex);
+    } catch (RuntimeException ex) {
+      lease.close();
+      throw ex;
+    }
+  }
+
+  private static NodeError notJson(Attachment a, String why, Throwable cause) {
+    return new NodeError(
+        "The attachment '" + Unpacking.shown(a.name()) + "' is not valid JSON: " + why, cause);
+  }
+
+  private static LargeText.Measure measure(Attachment a, byte[] bytes) throws NodeError {
+    try {
+      return LargeText.measure(Transform.utf8Reader(bytes));
+    } catch (CharacterCodingException e) {
+      throw new NodeError(
+          "The attachment '"
+              + Unpacking.shown(a.name())
+              + "' is not UTF-8 text: choose As base64 to put any data into the payload.",
+          e);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e); // an array is read
+    }
+  }
+
+  // list
+
+  private static Outputs list(Message in, Config c, NodeHost<Config> host) throws NodeError {
+    Path into = Path.parse(blank(c.into()) ? DEFAULT_LIST_PATH : c.into().strip());
+    long needs = 0;
+    for (Attachment a : in.attachments().values())
+      needs += LIST_ENTRY_BYTES + MemoryEstimate.text(a.name().length());
+    MemoryLease lease =
+        reserve(host, "list " + Sizes.count(in.attachments().size()) + " attachments", needs);
+    try {
+      ArrayNode list = host.json().arrayNode();
+      for (Attachment a : in.attachments().values()) {
+        ObjectNode o = list.addObject();
+        o.put("name", a.name());
+        o.put("contentType", a.contentType());
+        o.put("size", a.size());
+        o.put("checksum", a.checksum());
+      }
+      return Outputs.to("out", into.write(in, list));
+    } catch (RuntimeException e) {
+      lease.close();
+      throw e;
+    }
+  }
+
+  // split
+
+  private static Outputs split(Message in, Config c, NodeHost<Config> host) throws NodeError {
+    List<Pattern> patterns = patterns(c, in);
+    checkMissing(in, c, patterns);
+    List<Attachment> chosen = new ArrayList<>();
+    for (Attachment a : in.attachments().values())
+      if (patterns.isEmpty() || matches(patterns, a.name())) chosen.add(a);
+    if (chosen.isEmpty()) {
+      if ("error".equals(c.ifMissing())) throw new NodeError("The message has no attachment to split.");
+      host.log().info("No attachment to split: nothing sent.");
+      return Outputs.none();
+    }
+    // all taken off once, then one put back for each part: taking the others off part by part
+    // would take time by the square of their number
+    Message bare = without(in, List.copyOf(in.attachments().keySet()));
+    List<Message> parts = new ArrayList<>(chosen.size());
+    for (int i = 0; i < chosen.size(); i++)
+      parts.add(
+          SplitParts.mark(
+              bare.withAttachment(chosen.get(i)), in.id(), i, chosen.size(), "array", null));
+    return Outputs.toAllAsRoomAllows("out", parts);
+  }
+
+  // names
+
+  /** One entry of Names: the pieces between its wildcards, and how an error shows it. */
+  record Pattern(List<String> pieces, String shown) {
+    boolean matches(String name) {
+      String first = pieces.getFirst();
+      if (pieces.size() == 1) return name.equals(first);
+      String last = pieces.getLast();
+      if (name.length() < first.length() + last.length()
+          || !name.startsWith(first)
+          || !name.endsWith(last)) return false;
+      int at = first.length();
+      int end = name.length() - last.length();
+      for (String p : pieces.subList(1, pieces.size() - 1)) {
+        int found = name.indexOf(p, at);
+        if (found < 0 || found + p.length() > end) return false;
+        at = found + p.length();
+      }
+      return true;
+    }
+  }
+
+  /**
+   * The names, split at their wildcards before the templates are filled in, so a {@code *} in a
+   * value from the message matches only itself.
+   */
+  private static List<Pattern> patterns(Config c, Message in) throws NodeError {
+    List<Pattern> out = new ArrayList<>();
+    if (c.names() == null) return out;
+    for (String entry : c.names()) {
+      if (blank(entry)) continue;
+      String e = entry.strip();
+      List<String> pieces = new ArrayList<>();
+      for (String piece : e.split("\\*", -1)) {
+        String s = Path.render(piece, in);
+        // {{payload.name}}* with no name in the message would otherwise match everything
+        if (s.isEmpty() && !piece.isEmpty())
+          throw new NodeError(
+              "The name '" + e + "' in Names has a part that is empty for this message: nothing was done.");
+        pieces.add(s);
+      }
+      out.add(new Pattern(pieces, Paths.shown(e, in, String.join("*", pieces))));
+    }
+    return out;
+  }
+
+  private static boolean matches(List<Pattern> patterns, String name) {
+    for (Pattern p : patterns) if (p.matches(name)) return true;
+    return false;
+  }
+
+  private static void checkMissing(Message in, Config c, List<Pattern> patterns) throws NodeError {
+    if (!"error".equals(c.ifMissing())) return;
+    for (Pattern p : patterns) {
+      boolean found = false;
+      for (String n : in.attachments().keySet()) if (found = p.matches(n)) break;
+      if (!found) throw missing(in, p.shown());
+    }
+  }
+
+  /** The attachment a field names, or the message's only one when the field is empty. */
+  private static Attachment one(Message in, String field, String label, String work)
+      throws NodeError {
+    Map<String, Attachment> all = in.attachments();
+    if (!blank(field)) {
+      String name = Path.render(field, in).strip();
+      if (name.isEmpty())
+        throw new NodeError(
+            label + " is '" + field.strip() + "', which gives nothing for this message.");
+      Attachment a = all.get(name);
+      if (a == null) throw missing(in, Paths.shown(field, in, name));
+      return a;
+    }
+    if (all.isEmpty()) throw new NodeError("The message has no attachment to " + work + ".");
+    if (all.size() > 1)
+      throw new NodeError(
+          "The message has " + all.size() + " attachments (" + names(all) + "): name one in " + label + ".");
+    return all.values().iterator().next();
+  }
+
+  private static NodeError missing(Message in, String name) {
+    Map<String, Attachment> all = in.attachments();
+    return new NodeError(
+        "The message has no attachment named '"
+            + Unpacking.shown(name)
+            + "' ("
+            + (all.isEmpty() ? "it has none" : "it has: " + names(all))
+            + ").");
+  }
+
+  private static String names(Map<String, Attachment> all) {
+    List<String> shown = all.keySet().stream().limit(NAMES_SHOWN).map(Unpacking::shown).toList();
+    int more = all.size() - shown.size();
+    return String.join(", ", shown) + (more > 0 ? " and " + Sizes.count(more) + " more" : "");
+  }
+
+  // shared
+
+  /** Reserves the working memory of one message's work, waiting for it; refused in words. */
+  private static MemoryLease reserve(NodeHost<Config> host, String work, long bytes)
+      throws NodeError {
+    try {
+      return WorkWait.reserve(host.memory(), bytes, HINT);
+    } catch (Overloaded e) {
+      throw new NodeError(
+          "Attachments cannot "
+              + work
+              + " now: it needs "
+              + Sizes.words(bytes)
+              + " of working memory. "
+              + e.getMessage(),
+          e);
+    }
+  }
+
+  private static String about(Attachment a) {
+    return "'" + Unpacking.shown(a.name()) + "' (" + Sizes.words(a.size()) + ")";
+  }
+
+  private static String text(String at, String s) {
+    return "the text at " + at + " (" + Sizes.count(s.length()) + " characters)";
+  }
+
+  private static String as(Config c) throws NodeError {
+    String as = blank(c.as()) ? "text" : c.as();
+    if (!List.of("text", "json", "base64").contains(as)) throw new NodeError("Unknown choice for As: " + as);
+    return as;
+  }
+
+  private static boolean blank(String s) {
+    return s == null || s.isBlank();
+  }
+
+  @Override
+  public List<Problem> validate(Config c, DraftView draft) {
+    List<Problem> problems = new ArrayList<>();
+    String op = blank(c.operation()) ? "rename" : c.operation();
+    switch (op) {
+      case "rename" -> {
+        if (blank(c.to()) && blank(c.contentType()))
+          problems.add(Problem.error("to", "Give a new name in To, a Content type, or both."));
+        template("from", c.from(), problems);
+        template("to", c.to(), problems);
+        template("contentType", c.contentType(), problems);
+        choice("ifToExists", c.ifToExists(), List.of("error", "replace"), problems);
+      }
+      case "remove" -> {
+        choice("which", c.which(), List.of("names", "all", "all-except"), problems);
+        if (!"all".equals(c.which()) && (c.names() == null || c.names().stream().allMatch(Attachments::blank)))
+          problems.add(Problem.error("names", "List at least one name, or set Remove to all."));
+        names(c, problems);
+      }
+      case "to-attachment" -> {
+        if (!blank(c.valueAt())) Paths.checkPath("valueAt", c.valueAt(), problems);
+        if (blank(c.name())) problems.add(Problem.error("name", "The new attachment needs a name."));
+        template("name", c.name(), problems);
+        template("contentType", c.contentType(), problems);
+        choice("as", c.as(), List.of("text", "json", "base64"), problems);
+      }
+      case "to-payload" -> {
+        template("name", c.name(), problems);
+        choice("as", c.as(), List.of("text", "json", "base64"), problems);
+        into(c, problems);
+        if (c.sizeLimitMib() != null && (c.sizeLimitMib() < 1 || c.sizeLimitMib() > MAX_SIZE_MIB))
+          problems.add(Problem.error("sizeLimitMib", "The size limit is 1 to 256 MB."));
+        else
+          Capacity.check(
+              problems, draft, "sizeLimitMib", "The size limit",
+              (c.sizeLimitMib() == null ? DEFAULT_SIZE_MIB : c.sizeLimitMib()) * Sizes.MIB);
+      }
+      case "list" -> into(c, problems);
+      case "split" -> names(c, problems);
+      default ->
+          problems.add(Problem.error("operation", "Choose " + String.join(", ", OPERATIONS) + "."));
+    }
+    return problems;
+  }
+
+  private static void names(Config c, List<Problem> problems) {
+    if (c.names() != null) for (String n : c.names()) template("names", n, problems);
+    choice("ifMissing", c.ifMissing(), List.of("ignore", "error"), problems);
+  }
+
+  private static void into(Config c, List<Problem> problems) {
+    if (blank(c.into())) return;
+    Paths.checkPath("into", c.into(), problems);
+    if (Path.isValid(c.into()) && !Path.parse(c.into()).root().equals("payload"))
+      problems.add(Problem.error("into", "The result can only be written under payload."));
+  }
+
+  private static void template(String field, String text, List<Problem> problems) {
+    if (text != null) Paths.checkTemplate(field, text, problems);
+  }
+
+  private static void choice(String field, String value, List<String> allowed, List<Problem> problems) {
+    if (!blank(value) && !allowed.contains(value))
+      problems.add(Problem.error(field, "Choose " + String.join(" or ", allowed) + "."));
+  }
+
+  @Override
+  public com.modcron.node.Facts facts(Config c) {
+    return com.modcron.node.Facts.none();
+  }
+}

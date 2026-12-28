@@ -18,6 +18,7 @@ The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
 | JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit; it can use the stores its Stores field lists |
 | Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on), or turns Markdown into HTML |
+| Attachments | `attachments` | processing node | Renames, removes, lists or splits a message's attachments, or moves data between an attachment and the payload |
 | Hash | `hash` | processing node | Hashes text or an attachment, computes or checks an HMAC, signs and verifies JSON Web Tokens (HS256/384/512, RS256, ES256), with the key from a Secret key service |
 | Filter | `filter` | processing node | Passes a message only when the value at a path has changed |
 | Split | `split` | processing node | Turns one message into several: one per array element, line or key |
@@ -233,6 +234,21 @@ Transform's `markdown-to-html` turns the Markdown text at *Source path* into HTM
 - **Mail an AI reply:** an LLM's answer at `payload.text` → Transform (`markdown-to-html`, Target path `payload.html`) → a mail node with the body `{{payload.html}}`.
 - **HTML written in the Markdown is shown as text** by default (`<b>` arrives as `&lt;b&gt;`), and link and image addresses other than http, https and mailto (and data, for images) are left empty; links get `rel="nofollow"`. *Allow raw HTML* passes HTML through as it is, scripts and all: turn it on only for Markdown you wrote yourself, never for text from outside (a chat message, a web form, an AI reply) when the HTML is shown in a browser or sent as mail.
 - **Limits.** At most 262,144 characters (some shapes take time that grows with the square of a paragraph's length, so the limit is far below what memory would allow); longer text goes to the error output in words, unchanged. Working memory is reserved first, from the number of marks in the text (`*`, `|`, `[` and so on), not just its length. Two at once at the limit, of the shapes that make the largest documents, are checked at `-Xmx128m` (`TransformSmallHeapTest`).
+
+## Attachments
+
+One node, six operations (*Operation*) on the attachments of a message. It does not change what is in an attachment (Zip, Compress and Encrypt do that), and it is safe to simulate.
+
+- **rename** gives the attachment *From* (empty: the message's only one) the name *To*, and *Content type* if you set one; the type alone changes when *To* is empty or the same as *From*. If another attachment has the name already, the message goes to the error output, or *If To exists* `replace` lets the renamed one take its place.
+- **remove** takes off the attachments listed in *Names*, `all` of them, or `all-except` those listed. In *Names*, `*` stands for any characters (`*.wav`); no other character is special, so `report [1].pdf` is that name. A `*` that comes from the message through `{{path}}` is an ordinary character. A name that matches nothing is ignored, or an error if you choose that.
+- **to-attachment** makes an attachment of the value at *Value at*: `text`, `json` (any value) or `base64` (the data the text stands for). The value stays in the payload, and an attachment that already has the name is replaced.
+- **to-payload** writes an attachment at *Into* (default `payload.content`) as `text`, `json` (the value) or `base64`. The attachment stays on the message. One larger than *Size limit (MB)* (default 16, at most 256) goes to the error output.
+- **list** writes `[{name, contentType, size, checksum}]` at *Into* (default `payload.attachments`); the checksum is SHA-256 in hex.
+- **split** sends one message for each attachment (or for each that *Names* matches), carrying that attachment alone and the rest of the message. The messages are marked as Split marks its parts, so Join in `split` mode knows when it has them all; Join puts the payloads together, not the attachments.
+
+**Save a downloaded mail under its subject:** a node that fetches a file often gives it a fixed name, such as `response`. Attachments (`rename`, From `response`, To `{{payload.fileName}}`, Content type `message/rfc822`) → a node that sends the attachment `{{payload.fileName}}`.
+
+**Working memory.** `rename` makes one copy of the attachment and asks for that much working memory first; `remove`, `list` and `split` copy no attachment. `to-attachment` and `to-payload` ask for what they build: text up to 2 bytes a character (and as much again while it is made, unless it is plain ASCII), base64 about 1.33 times the data (twice over while it is made), a JSON value many times its text. When the server cannot give it, the message goes to the error output in words (`AttachmentsSmallHeapTest`, in a JVM with 512 MB).
 
 ## Template
 

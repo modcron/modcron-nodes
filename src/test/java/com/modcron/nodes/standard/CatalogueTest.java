@@ -26,6 +26,7 @@ class CatalogueTest {
       Router.class,
       JsFunction.class,
       Transform.class,
+      Attachments.class,
       Hash.class,
       Filter.class,
       Split.class,
@@ -90,7 +91,7 @@ class CatalogueTest {
     } finally {
       engine.shutdown(java.time.Duration.ZERO);
     }
-    assertThat(types).hasSize(45);
+    assertThat(types).hasSize(46);
     for (NodeTypeInfo t : types) {
       assertThat(t.description()).as(t.id()).isNotBlank();
       assertThat(t.icon()).as(t.id()).isNotBlank();
@@ -213,6 +214,7 @@ class CatalogueTest {
       Map.entry("router", "basics"),
       Map.entry("template", "basics"),
       Map.entry("transform", "basics"),
+      Map.entry("attachments", "basics"),
       Map.entry("batch", "flow-control"),
       Map.entry("delay", "flow-control"),
       Map.entry("join", "flow-control"),
