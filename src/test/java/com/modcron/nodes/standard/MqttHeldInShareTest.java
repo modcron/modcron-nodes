@@ -117,6 +117,29 @@ class MqttHeldInShareTest {
     allHeldThenTaken(true, 100 * 1024);
   }
 
+  /** The next message finds the room as soon as one is acknowledged, not only once it left the line. */
+  @Test
+  void theRoomOfAMessageIsGivenBackWithItsAcknowledgement() throws Exception {
+    open(true, 64L * 1024 * 1024, 1000);
+    MqttNodesTest.awaitTrue(
+        "all held",
+        () -> host.alarm != null && host.alarm.contains(MESSAGES + " held at the broker"));
+    long all = share.used.get();
+    long each = all / MESSAGES;
+    assertThat(each).isEqualTo("plant/a".length() + 4 + 1000 + MqttReadGate.HELD_EXTRA_BYTES);
+    var usedAfterAck = new java.util.concurrent.CopyOnWriteArrayList<Long>();
+    MqttShared.afterAck = () -> usedAfterAck.add(share.used.get()); // still in the line
+    try {
+      host.emitRefusal = null;
+      MqttNodesTest.awaitTrue("all acknowledged", () -> broker.pubacks.size() == MESSAGES);
+      MqttNodesTest.awaitTrue("each seen", () -> usedAfterAck.size() == MESSAGES);
+    } finally {
+      MqttShared.afterAck = null;
+    }
+    assertThat(usedAfterAck)
+        .isEqualTo(IntStream.rangeClosed(1, MESSAGES).mapToObj(i -> all - i * each).toList());
+  }
+
   /** The share full: closed unacknowledged and said, nothing acknowledged, nothing dropped. */
   @Test
   void aSmallMessageWithNoRoomOnAKeptSessionIsLeftWithTheBroker() throws Exception {
