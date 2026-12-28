@@ -250,7 +250,7 @@ One node, six operations (*Operation*) on the attachments of a message. It does 
 
 **Working memory.** `rename` makes one copy of the attachment and asks for that much working memory first; `remove`, `list` and `split` copy no attachment. `to-attachment` and `to-payload` ask for what they build: text up to 2 bytes a character (and as much again while it is made, unless it is plain ASCII), base64 about 1.33 times the data (twice over while it is made), a JSON value many times its text. When the server cannot give it, the message goes to the error output in words.
 
-On a server with a heap of 512 MB and little else running, `rename` takes an attachment of 60 MB, or two of 16 MB at once, and one of 100 MB goes to the error output. `to-payload` takes 16 MB as text or as base64, two at once; as JSON it takes a list of small records of 4 MB, two at once, and one of 16 MB goes to the error output.
+On a server where Java gives the server 512 MB for its data (`-Xmx512m`) and little else is running, `rename` takes an attachment of 60 MB, or two of 16 MB at once, and one of 100 MB goes to the error output. `to-payload` takes 16 MB as text or as base64, two at once; as JSON it takes a list of small records of 4 MB, two at once, and one of 16 MB goes to the error output.
 
 ## Template
 

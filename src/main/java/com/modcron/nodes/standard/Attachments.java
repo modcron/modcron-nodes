@@ -75,7 +75,8 @@ import tools.jackson.databind.node.ObjectNode;
         'rename' makes one copy of the attachment, so it needs as much working memory as the \
         attachment is large. 'remove', 'list' and 'split' copy no attachment.
 
-        On a server with a heap of 512 MB and little else running:
+        On a server where Java gives the server 512 MB for its data (`-Xmx512m`) and little else \
+        is running:
 
         - 'rename' takes an attachment of 60 MB, or two of 16 MB at once; one of 100 MB goes to \
         the error output.
