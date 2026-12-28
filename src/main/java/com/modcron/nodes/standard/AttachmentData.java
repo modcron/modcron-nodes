@@ -38,6 +38,7 @@ final class AttachmentData {
     try {
       return attach(in, lease, name, type, LargeText.encode(s, StandardCharsets.UTF_8, false, n));
     } catch (IOException never) {
+      lease.close();
       throw new UncheckedIOException(never); // counted above, written to an array
     } catch (RuntimeException e) {
       lease.close();
@@ -83,6 +84,7 @@ final class AttachmentData {
               : LargeText.build(Transform.utf8Reader(bytes), m);
       return write(in, target, s);
     } catch (IOException never) {
+      lease.close();
       throw new UncheckedIOException(never); // the same array, read again
     } catch (RuntimeException e) {
       lease.close();

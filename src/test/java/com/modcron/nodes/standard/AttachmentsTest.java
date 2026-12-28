@@ -190,13 +190,25 @@ class AttachmentsTest {
     assertThat(m.attachments()).containsOnlyKeys("a");
   }
 
-  @Test
-  void aNameEmptyForTheMessageBesideAStarRemovesNothing() {
+  /** The pattern would match more than its author meant: every report instead of one's. */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(strings = {"{{payload.no}}*", "report-{{payload.no}}*", "*{{payload.no}}", "{{payload.no}}"})
+  void aNameEmptyForTheMessageBesideAStarRemovesNothing(String name) {
     assertThat(
-            error("{}", names("a", "b"), "operation", "remove", "names", List.of("{{payload.no}}*")))
+            error("{}", names("report-1", "report-2"), "operation", "remove", "names", List.of(name)))
         .isEqualTo(
-            "The name '{{payload.no}}*' in Names has a part that is empty for this message: nothing"
-                + " was done.");
+            "The name '"
+                + name
+                + "' in Names has a part that is empty for this message: nothing was done.");
+  }
+
+  @Test
+  void aStarInAQuotedPathBelongsToThePathAndOneBesideItIsAWildcard() {
+    Message m =
+        run(
+            "{\"a*b\": \"x\"}", names("x1", "x2", "y"),
+            "operation", "remove", "names", List.of("{{payload[\"a*b\"]}}*"));
+    assertThat(m.attachments()).containsOnlyKeys("y");
   }
 
   @Test

@@ -357,21 +357,19 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     if (type.isEmpty()) type = a.contentType();
     boolean sameName = to.equals(a.name());
     if (sameName && type.equals(a.contentType())) return Outputs.to("out", in);
-    Attachment renamed = renamed(a, to, type, host);
-    Message out = sameName ? in : in.withoutAttachment(a.name());
-    return Outputs.to("out", out.withAttachment(renamed));
+    return Outputs.to("out", renamed(sameName ? in : in.withoutAttachment(a.name()), a, to, type, host));
   }
 
   /**
-   * The attachment's data under another name and content type. An attachment's name is fixed when it
+   * The message with the attachment's data under another name and content type. An attachment's name is fixed when it
    * is made and the Node API has no way to give the same data another, so this is a copy, counted in
    * working memory; the lease is left open for the engine to take back once the message is sent.
    */
-  private static Attachment renamed(
-      Attachment a, String name, String type, NodeHost<Config> host) throws NodeError {
+  private static Message renamed(
+      Message in, Attachment a, String name, String type, NodeHost<Config> host) throws NodeError {
     MemoryLease lease = reserve(host, "rename " + about(a), MemoryEstimate.bytes(a.size()));
     try {
-      return lease.attachment(name, type, a.copyBytes());
+      return in.withAttachment(lease.attachment(name, type, a.copyBytes()));
     } catch (RuntimeException e) {
       lease.close();
       throw e;
@@ -630,28 +628,46 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     }
   }
 
-  /**
-   * The names, split at their wildcards before the templates are filled in, so a {@code *} in a
-   * value from the message matches only itself.
-   */
   private static List<Pattern> patterns(Config c, Message in) throws NodeError {
     List<Pattern> out = new ArrayList<>();
     if (c.names() == null) return out;
-    for (String entry : c.names()) {
-      if (blank(entry)) continue;
-      String e = entry.strip();
-      List<String> pieces = new ArrayList<>();
-      for (String piece : e.split("\\*", -1)) {
-        String s = Path.render(piece, in);
-        // {{payload.name}}* with no name in the message would otherwise match everything
-        if (s.isEmpty() && !piece.isEmpty())
-          throw new NodeError(
-              "The name '" + e + "' in Names has a part that is empty for this message: nothing was done.");
-        pieces.add(s);
-      }
-      out.add(new Pattern(pieces, Paths.shown(e, in, String.join("*", pieces))));
-    }
+    for (String entry : c.names()) if (!blank(entry)) out.add(pattern(entry.strip(), in));
     return out;
+  }
+
+  /**
+   * One entry of Names for this message. Only a {@code *} written in the entry itself, outside its
+   * templates, is a wildcard: one in a value from the message matches only itself, and one in a
+   * path ({@code payload["a*b"]}) belongs to the path.
+   */
+  private static Pattern pattern(String entry, Message in) throws NodeError {
+    List<String> pieces = new ArrayList<>();
+    StringBuilder piece = new StringBuilder();
+    boolean nothing = false;
+    for (int i = 0; i < entry.length(); ) {
+      int end = i + 1;
+      if (entry.startsWith("\\{{", i)) end = i + 3;
+      else if (entry.startsWith("{{", i)) {
+        String close = entry.startsWith("{{{", i) ? "}}}" : "}}";
+        int at = entry.indexOf(close, i + close.length());
+        end = at < 0 ? entry.length() : at + close.length();
+      } else if (entry.charAt(i) == '*') {
+        pieces.add(piece.toString());
+        piece.setLength(0);
+        i++;
+        continue;
+      }
+      String text = Path.render(entry.substring(i, end), in);
+      nothing |= text.isEmpty();
+      piece.append(text);
+      i = end;
+    }
+    pieces.add(piece.toString());
+    // report-{{payload.id}}* with no id in the message would otherwise match every report
+    if (nothing && (pieces.size() > 1 || piece.isEmpty()))
+      throw new NodeError(
+          "The name '" + entry + "' in Names has a part that is empty for this message: nothing was done.");
+    return new Pattern(pieces, Paths.shown(entry, in, String.join("*", pieces)));
   }
 
   private static boolean matches(List<Pattern> patterns, String name) {
