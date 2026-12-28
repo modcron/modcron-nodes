@@ -231,10 +231,10 @@ public class Ping implements ProcessNode<Ping.Config> {
 
   /** Once per start at info, then at debug. The host is never named: it may come from a secret. */
   private void sayFallback(NodeHost<Config> host, String why, String name, String address) {
-    String reason =
-        why == null || why.contains(name) || why.contains(address)
-            ? "it gave no report"
-            : why.replaceAll("[.\\s]+$", ""); // a sentence follows
+    String reason = why == null ? "" : why.replaceAll("[.\\s]+$", ""); // a sentence follows
+    if (reason.isEmpty() || reason.contains(name) || reason.contains(address)) {
+      reason = "it gave no report";
+    }
     String text = "The system's ping could not be used: " + reason;
     if (fallbackSaid.getAndSet(true)) {
       host.log().debug(text);

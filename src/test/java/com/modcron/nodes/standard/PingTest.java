@@ -235,6 +235,14 @@ class PingTest {
     }
   }
 
+  @Test
+  void aReasonOfOnlyDotsCountsAsNoReport() throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    var host = new TestHost<>(new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null));
+    new Ping(fakePing("...\n", 2).toString()).onMessage(TestMessage.of("{}"), host);
+    assertThat(infoLines(host)).singleElement().asString().contains("used: it gave no report. This");
+  }
+
   private static java.util.List<String> infoLines(TestHost<?> host) {
     return host.logLines.stream().filter(l -> l.startsWith("info: ")).toList();
   }
