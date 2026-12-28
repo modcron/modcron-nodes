@@ -133,6 +133,8 @@ Where MQTT In can tell a message sent again from a new one, every case is right 
 
 **The broker no longer has the session.** No PUBREL comes for the QoS 2 messages it had released to us. They are handed over once from their files, under names of their own, since the broker may use their ids for new messages. One that was being handed over as the session went may be taken twice.
 
+**A message on disk may wait.** It is handed over once the server's connections memory has room for it. While messages waiting for the flow hold that room, no new one is read, so it gets the room soon. Room held by new QoS 2 messages that wait for their PUBREL does not stop the reading, since those PUBRELs would not be read either. So with more of them in flight than that memory holds, a large message on disk may wait longer. Measured with 8,000 bytes of memory, two messages of 5,000 bytes on disk and new ones of 1,000 bytes: up to 0.1 seconds with 2 to 8 new ones in flight and 2.3 seconds with 10, and once 15 seconds with 7. In the runs that counted them, all 16 messages on disk and all 826 new ones were handed over once.
+
 Two kinds of case are not exact:
 1. **QoS 1, a copy on a later connection after our acknowledgement.** MQTT 3.1.1 gives no signal to tell a message sent again from a new one, so it is handed over and may be taken twice.
 2. **The node started again.** Every record ends with the old connection:
