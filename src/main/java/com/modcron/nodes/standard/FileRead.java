@@ -45,7 +45,9 @@ import tools.jackson.databind.node.ObjectNode;
 
         - 'attachment' (the default) sends the whole file on as an attachment named after the \
         file, with `{area, path, size, modified}` as the payload.
-        - 'text' sends it as text in `payload.text`.
+        - 'text' sends it as text in `payload.text`, beside the same fields.
+        - Result path is where 'attachment' and 'text' write these fields. When it is set, the \
+        rest of the payload stays; when it is empty, they replace the payload.
         - 'lines' and 'chunks' read the file as one page: one message per line (`{line, number, \
         path}`) or per chunk of bytes (an attachment, with `{index, offset, size, last, path}`), \
         at most Limit of them, each marked as Split marks its parts (tags \
@@ -233,7 +235,47 @@ public class FileRead implements ProcessNode<FileRead.Config> {
                   """
                   - error: a missing file goes to the error output.
                   - skip: nothing is sent, and the node log says so.""")
-          String ifMissing) {}
+          String ifMissing,
+      @Field(
+              label = "Result path",
+              kind = FieldKind.PATH,
+              showWhen = "readAs=attachment|text",
+              help =
+                  """
+                  Where the file's details are written: its area, path, size and time modified, and \
+                  for text also the text itself. For example payload.document; the rest of the \
+                  payload stays. Must be under payload.
+
+                  Empty (the default): they replace the whole payload.""")
+          String resultPath) {
+    /** The settings of before the details could be written at a path. */
+    public Config(
+        String file,
+        String onlyInArea,
+        String readAs,
+        Integer sizeLimitMib,
+        String from,
+        Integer limit,
+        Integer lineLimit,
+        Integer chunkSize,
+        String encoding,
+        String contentType,
+        String ifMissing) {
+      this(
+          file,
+          onlyInArea,
+          readAs,
+          sizeLimitMib,
+          from,
+          limit,
+          lineLimit,
+          chunkSize,
+          encoding,
+          contentType,
+          ifMissing,
+          null);
+    }
+  }
 
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
@@ -313,7 +355,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
         c.contentType() == null || c.contentType().isBlank()
             ? FileNodes.contentType(f.path())
             : c.contentType().strip();
-    return in.withPayload(about(f, bytes.length, host))
+    return withResult(in, about(f, bytes.length, host), c)
         .withAttachment(lease.attachment(FileNodes.name(f), type, bytes));
   }
 
@@ -348,7 +390,17 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     ObjectNode p = about(f, read, host);
     p.put("text", text);
     p.put("replaced", replaced);
-    return in.withPayload(p);
+    return withResult(in, p, c);
+  }
+
+  /** The message with the file's details at Result path; empty: in place of the payload. */
+  private static Message withResult(Message in, ObjectNode details, Config c) throws NodeError {
+    if (c.resultPath() == null || c.resultPath().isBlank()) return in.withPayload(details);
+    try {
+      return com.modcron.node.Path.parse(c.resultPath().strip()).write(in, details);
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("Cannot write the file's details: " + Why.of(e), e);
+    }
   }
 
   /** The file's bytes, refused in words past the limit; counts them. */
@@ -925,6 +977,13 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     if (c.ifMissing() != null && !List.of("error", "skip").contains(c.ifMissing()))
       problems.add(Problem.error("ifMissing", "Choose error or skip."));
     Paging.check("from", c.from(), problems);
+    if (c.resultPath() != null && !c.resultPath().isBlank()) {
+      Paths.checkPath("resultPath", c.resultPath(), problems);
+      if (com.modcron.node.Path.isValid(c.resultPath())
+          && !com.modcron.node.Path.parse(c.resultPath()).root().equals("payload"))
+        problems.add(
+            Problem.error("resultPath", "The details can only be written under payload."));
+    }
     return problems;
   }
 
