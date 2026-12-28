@@ -16,12 +16,8 @@ import com.modcron.node.Overloaded;
 import com.modcron.node.Path;
 import com.modcron.node.Problem;
 import com.modcron.node.ProcessNode;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import tools.jackson.databind.JsonNode;
@@ -102,7 +98,7 @@ import tools.jackson.databind.node.ObjectNode;
         The message's history shows an attachment that was renamed, removed or replaced as removed \
         or replaced by this node, and no longer holds its data.
 
-        It is safe to simulate.""")
+        It can be simulated.""")
 public class Attachments implements ProcessNode<Attachments.Config> {
   static final List<String> OPERATIONS =
       List.of("rename", "remove", "to-attachment", "to-payload", "list", "split");
@@ -400,28 +396,15 @@ public class Attachments implements ProcessNode<Attachments.Config> {
             case "base64" -> FileNodes.contentType(name);
             default -> "text/plain; charset=utf-8";
           };
-    return switch (as) {
-      case "json" -> jsonToAttachment(in, value, at, name, type, host);
-      case "base64" -> base64ToAttachment(in, value.asString(), at, name, type, host);
-      default -> textToAttachment(in, value.asString(), at, name, type, host);
-    };
-  }
-
-  private static Outputs textToAttachment(
-      Message in, String s, String at, String name, String type, NodeHost<Config> host)
-      throws NodeError {
-    long n = Transform.utf8Length(s);
-    if (n > Transform.MAX_ARRAY) throw tooLong(at, n);
-    MemoryLease lease =
-        reserve(host, "make an attachment of " + text(at, s), MemoryEstimate.bytes(n));
+    if (as.equals("json")) return jsonToAttachment(in, value, at, name, type, host);
+    String s = value.asString();
+    AttachmentData.Room room = bytes -> reserve(host, "make an attachment of " + text(at, s), bytes);
+    if (as.equals("text"))
+      return Outputs.to("out", AttachmentData.fromText(in, s, name, type, room));
     try {
-      byte[] bytes = LargeText.encode(s, StandardCharsets.UTF_8, false, n);
-      return Outputs.to("out", Transform.withAttachment(in, lease, name, type, bytes));
-    } catch (IOException never) {
-      throw new UncheckedIOException(never); // counted above, written to an array
-    } catch (RuntimeException e) {
-      lease.close();
-      throw e;
+      return Outputs.to("out", AttachmentData.fromBase64(in, s, name, type, room));
+    } catch (IllegalArgumentException e) {
+      throw new NodeError("The text at " + at + " is not base64: " + Why.of(e), e);
     }
   }
 
@@ -441,28 +424,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     try {
       byte[] bytes = new byte[(int) n];
       Json.MAPPER.writeValue(new Transform.Filling(bytes), value);
-      return Outputs.to("out", Transform.withAttachment(in, lease, name, type, bytes));
-    } catch (RuntimeException e) {
-      lease.close();
-      throw e;
-    }
-  }
-
-  private static Outputs base64ToAttachment(
-      Message in, String s, String at, String name, String type, NodeHost<Config> host)
-      throws NodeError {
-    long chars = s.length() - Transform.whitespace(s);
-    MemoryLease lease =
-        reserve(
-            host,
-            "make an attachment of " + text(at, s),
-            MemoryEstimate.bytes(chars) + MemoryEstimate.bytes(Transform.decodedLength(chars)));
-    try {
-      byte[] bytes = Base64.getDecoder().decode(Transform.base64Bytes(s, (int) chars));
-      return Outputs.to("out", Transform.withAttachment(in, lease, name, type, bytes));
-    } catch (IllegalArgumentException e) {
-      lease.close();
-      throw new NodeError("The text at " + at + " is not base64: " + Why.of(e), e);
+      return Outputs.to("out", AttachmentData.attach(in, lease, name, type, bytes));
     } catch (RuntimeException e) {
       lease.close();
       throw e;
@@ -490,53 +452,41 @@ public class Attachments implements ProcessNode<Attachments.Config> {
               + ": raise Size limit (MB) (at most "
               + MAX_SIZE_MIB
               + "), or leave it as an attachment.");
-    Path into = Path.parse(blank(c.into()) ? DEFAULT_CONTENT_PATH : c.into().strip());
-    byte[] bytes = a.bytesDoNotModify();
-    return switch (as(c)) {
-      case "json" -> jsonToPayload(in, a, bytes, into, host);
-      case "base64" -> base64ToPayload(in, a, bytes, into, host);
-      default -> textToPayload(in, a, bytes, into, host);
-    };
-  }
-
-  private static Outputs textToPayload(
-      Message in, Attachment a, byte[] bytes, Path into, NodeHost<Config> host) throws NodeError {
-    boolean ascii = Transform.ascii(bytes);
-    LargeText.Measure m = ascii ? null : measure(a, bytes);
-    MemoryLease lease =
-        reserve(
-            host,
-            "put " + about(a) + " into the payload",
-            ascii ? Transform.latin1(bytes.length) : m.building());
+    String into = blank(c.into()) ? DEFAULT_CONTENT_PATH : c.into().strip();
     try {
-      String s = ascii ? new String(bytes, StandardCharsets.US_ASCII) : Transform.build(bytes, m);
-      return Outputs.to("out", into.write(in, host.json().stringNode(s)));
-    } catch (RuntimeException e) {
-      lease.close();
-      throw e;
-    }
-  }
-
-  private static Outputs base64ToPayload(
-      Message in, Attachment a, byte[] bytes, Path into, NodeHost<Config> host) throws NodeError {
-    long n = Transform.base64Length(bytes.length, false);
-    MemoryLease lease =
-        reserve(
-            host,
-            "put " + about(a) + " into the payload as base64",
-            MemoryEstimate.bytes(n) + Transform.latin1(n));
-    try {
-      String s = Base64.getEncoder().encodeToString(bytes);
-      return Outputs.to("out", into.write(in, host.json().stringNode(s)));
-    } catch (RuntimeException e) {
-      lease.close();
-      throw e;
+      return switch (as(c)) {
+        case "json" -> jsonToPayload(in, a, Path.parse(into), host);
+        case "base64" ->
+            Outputs.to(
+                "out",
+                AttachmentData.toBase64(
+                    in,
+                    a,
+                    into,
+                    bytes -> reserve(host, "put " + about(a) + " into the payload as base64", bytes)));
+        default ->
+            Outputs.to(
+                "out",
+                AttachmentData.toText(
+                    in,
+                    a,
+                    into,
+                    bytes -> reserve(host, "put " + about(a) + " into the payload", bytes)));
+      };
+    } catch (CharacterCodingException e) {
+      throw new NodeError(
+          "The attachment '"
+              + Unpacking.shown(a.name())
+              + "' is not UTF-8 text: choose As base64 to put any data into the payload.",
+          e);
     }
   }
 
   private static Outputs jsonToPayload(
-      Message in, Attachment a, byte[] bytes, Path into, NodeHost<Config> host) throws NodeError {
-    measure(a, bytes); // refuses what is not UTF-8, which the count below relies on
+      Message in, Attachment a, Path into, NodeHost<Config> host)
+      throws NodeError, CharacterCodingException {
+    byte[] bytes = a.bytesDoNotModify();
+    AttachmentData.measure(bytes); // refuses what is not UTF-8, which the count below relies on
     boolean mark =
         bytes.length >= 3
             && bytes[0] == (byte) 0xEF
@@ -574,20 +524,6 @@ public class Attachments implements ProcessNode<Attachments.Config> {
   private static NodeError notJson(Attachment a, String why, Throwable cause) {
     return new NodeError(
         "The attachment '" + Unpacking.shown(a.name()) + "' is not valid JSON: " + why, cause);
-  }
-
-  private static LargeText.Measure measure(Attachment a, byte[] bytes) throws NodeError {
-    try {
-      return LargeText.measure(Transform.utf8Reader(bytes));
-    } catch (CharacterCodingException e) {
-      throw new NodeError(
-          "The attachment '"
-              + Unpacking.shown(a.name())
-              + "' is not UTF-8 text: choose As base64 to put any data into the payload.",
-          e);
-    } catch (IOException e) {
-      throw new UncheckedIOException(e); // an array is read
-    }
   }
 
   // list

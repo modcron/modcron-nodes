@@ -265,9 +265,13 @@ public class Transform implements ProcessNode<Transform.Config> {
           throw new NodeError("An attachment name is required");
         }
         String type = blank(c.contentType()) ? "text/plain; charset=utf-8" : c.contentType();
-        return op.equals("text-to-attachment")
-            ? textToAttachment(in, host, s, source, c.attachmentName(), type)
-            : base64ToAttachment(in, host, s, source, c.attachmentName(), type);
+        AttachmentData.Room room =
+            room(host, op, "the text at " + source + " (" + Sizes.count(s.length()) + " characters)");
+        return Outputs.to(
+            "out",
+            op.equals("text-to-attachment")
+                ? AttachmentData.fromText(in, s, c.attachmentName(), type, room)
+                : AttachmentData.fromBase64(in, s, c.attachmentName(), type, room));
       }
       switch (op) {
         case "base64-encode", "base64url-encode" -> {
@@ -576,129 +580,41 @@ public class Transform implements ProcessNode<Transform.Config> {
     }
   }
 
-  /** Text to an attachment: the UTF-8 bytes in one array of the exact length, kept without a copy. */
-  private static Outputs textToAttachment(
-      Message in, NodeHost<Config> host, String s, String source, String name, String type)
-      throws NodeError {
-    long b = utf8Length(s);
-    MemoryLease lease =
-        reserve(
-            host,
-            "text-to-attachment",
-            "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
-            MemoryEstimate.bytes(b));
-    try {
-      byte[] bytes;
-      try {
-        bytes = LargeText.encode(s, StandardCharsets.UTF_8, false, b);
-      } catch (IOException never) {
-        throw new UncheckedIOException(never); // counted above, written to an array
-      }
-      return Outputs.to("out", withAttachment(in, lease, name, type, bytes));
-    } catch (RuntimeException ex) {
-      lease.close();
-      throw ex;
-    }
-  }
-
-  /** Base64 to an attachment: the base64 characters as bytes, and the decoded bytes, kept without a copy. */
-  private static Outputs base64ToAttachment(
-      Message in, NodeHost<Config> host, String s, String source, String name, String type)
-      throws NodeError {
-    long m = s.length() - whitespace(s);
-    MemoryLease lease =
-        reserve(
-            host,
-            "base64-to-attachment",
-            "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
-            MemoryEstimate.bytes(m) + MemoryEstimate.bytes(decodedLength(m)));
-    try {
-      byte[] bytes = Base64.getDecoder().decode(base64Bytes(s, (int) m));
-      return Outputs.to("out", withAttachment(in, lease, name, type, bytes));
-    } catch (RuntimeException ex) {
-      lease.close();
-      throw ex;
-    }
-  }
-
-  /** An attachment to base64: the encoded bytes and the string made from them (Latin-1). */
+  /** An attachment to base64: more than one text can hold is refused before anything is asked for. */
   private static Outputs attachmentToBase64(
       Message in, NodeHost<Config> host, Attachment a, String target) throws NodeError {
-    byte[] bytes = a.bytesDoNotModify();
-    long e = base64Length(bytes.length, false);
-    if (e > MAX_ARRAY) {
+    if (base64Length(a.size(), false) > MAX_ARRAY) {
       throw new NodeError(
           "Cannot attachment-to-base64: the attachment '"
               + a.name()
               + "' is "
-              + Sizes.words(bytes.length)
+              + Sizes.words(a.size())
               + ", more than one text can hold as base64");
     }
-    MemoryLease lease =
-        reserve(
-            host,
-            "attachment-to-base64",
-            "the attachment '" + a.name() + "' (" + Sizes.words(bytes.length) + ")",
-            MemoryEstimate.bytes(e) + latin1(e));
-    try {
-      return Outputs.to(
-          "out", Path.parse(target).write(in, text(Base64.getEncoder().encodeToString(bytes))));
-    } catch (RuntimeException ex) {
-      lease.close();
-      throw ex;
-    }
+    return Outputs.to(
+        "out", AttachmentData.toBase64(in, a, target, room(host, "attachment-to-base64", about(a))));
   }
 
-  /**
-   * An attachment to text: plain ASCII is one copy of the bytes; anything else is measured first
-   * (and checked as UTF-8), then built from pieces ({@link LargeText}), the pieces and the text at
-   * one or two bytes a character, reserved between the two reads.
-   */
   private static Outputs attachmentToText(
       Message in, NodeHost<Config> host, Attachment a, String target) throws NodeError {
-    byte[] bytes = a.bytesDoNotModify();
-    String op = "attachment-to-text";
-    String what = "the attachment '" + a.name() + "' (" + Sizes.words(bytes.length) + ")";
-    MemoryLease lease = null;
     try {
-      String t;
-      if (ascii(bytes)) {
-        lease = reserve(host, op, what, latin1(bytes.length));
-        t = new String(bytes, StandardCharsets.US_ASCII);
-      } else {
-        LargeText.Measure m = measure(bytes, "The attachment '" + a.name() + "'");
-        lease = reserve(host, op, what, m.building());
-        t = build(bytes, m);
-      }
-      return Outputs.to("out", Path.parse(target).write(in, text(t)));
-    } catch (RuntimeException | NodeError ex) {
-      if (lease != null) lease.close();
-      throw ex;
-    }
-  }
-
-  private static LargeText.Measure measure(byte[] bytes, String whose) throws NodeError {
-    try {
-      return LargeText.measure(utf8Reader(bytes));
+      return Outputs.to(
+          "out", AttachmentData.toText(in, a, target, room(host, "attachment-to-text", about(a))));
     } catch (CharacterCodingException e) {
       throw new NodeError(
-          whose + " is not UTF-8 text; to keep binary data use an attachment operation", e);
-    } catch (IOException e) {
-      throw new UncheckedIOException(e); // an array is read
+          "The attachment '"
+              + a.name()
+              + "' is not UTF-8 text; to keep binary data use an attachment operation",
+          e);
     }
   }
 
-  static String build(byte[] bytes, LargeText.Measure m) {
-    try {
-      return LargeText.build(utf8Reader(bytes), m);
-    } catch (IOException e) {
-      throw new UncheckedIOException(e); // the same array, read again
-    }
+  private static String about(Attachment a) {
+    return "the attachment '" + a.name() + "' (" + Sizes.words(a.size()) + ")";
   }
 
-  static boolean ascii(byte[] bytes) {
-    for (byte b : bytes) if (b < 0) return false;
-    return true;
+  private static AttachmentData.Room room(NodeHost<Config> host, String op, String what) {
+    return bytes -> reserve(host, op, what, bytes);
   }
 
   /** Reads UTF-8, failing at the first byte that is not. */
@@ -715,19 +631,6 @@ public class Transform implements ProcessNode<Transform.Config> {
             .onUnmappableCharacter(CodingErrorAction.REPORT));
   }
 
-  /**
-   * The message with the bytes as an attachment, without a copy: the engine counts them as held
-   * until the message is sent. On a host without a server (a hand-written test host) a plain one.
-   */
-  static Message withAttachment(
-      Message in, MemoryLease lease, String name, String type, byte[] bytes) {
-    try {
-      return in.withAttachment(lease.attachment(name, type, bytes));
-    } catch (UnsupportedOperationException noServer) {
-      return in.withAttachment(name, type, bytes);
-    }
-  }
-
   /** A string of this many Latin-1 characters (one byte each), such as base64. */
   static long latin1(long chars) {
     return MemoryEstimate.bytes(chars) + 24;
@@ -736,11 +639,6 @@ public class Transform implements ProcessNode<Transform.Config> {
   /** The length of base64 for this many bytes (no padding for base64url). */
   static long base64Length(long bytes, boolean url) {
     return url ? (4 * bytes + 2) / 3 : 4 * ((bytes + 2) / 3);
-  }
-
-  /** The most bytes this many base64 characters decode to. */
-  static long decodedLength(long chars) {
-    return 3 * ((chars + 3) / 4);
   }
 
   /** The length of a text in UTF-8, as {@code getBytes} writes it (a lone surrogate as '?'). */
@@ -752,31 +650,8 @@ public class Transform implements ProcessNode<Transform.Config> {
     }
   }
 
-  /** How many whitespace characters a text has (as \s matches them). */
-  static int whitespace(String s) {
-    int n = 0;
-    for (int i = 0; i < s.length(); i++) if (isSpace(s.charAt(i))) n++;
-    return n;
-  }
-
-  private static boolean isSpace(char c) {
+  static boolean isSpace(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == 0x0B || c == '\f' || c == '\r';
-  }
-
-  /**
-   * The base64 characters of a text as bytes, whitespace left out: one array, with no stripped
-   * copy of the text. A character that cannot be base64 is refused as the decoder would.
-   */
-  static byte[] base64Bytes(String s, int length) {
-    byte[] out = new byte[length];
-    int at = 0;
-    for (int i = 0; i < s.length(); i++) {
-      char c = s.charAt(i);
-      if (isSpace(c)) continue;
-      if (c > 0xFF) throw new IllegalArgumentException("Illegal base64 character " + Integer.toString(c, 16));
-      out[at++] = (byte) c;
-    }
-    return out;
   }
 
   private static Attachment attachment(Message in, Config c) throws NodeError {
