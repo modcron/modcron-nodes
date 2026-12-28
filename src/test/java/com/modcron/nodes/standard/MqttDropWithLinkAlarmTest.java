@@ -374,6 +374,23 @@ class MqttDropWithLinkAlarmTest {
     assertThat(h.registrationClosed).as("the timer has ended").isTrue();
   }
 
+  /** The timer comes while the other alarm still stands its ten seconds: it goes on, and says it later. */
+  @Test
+  void theTimerGoesOnWhileARefusedMessagesCountStillWaits() throws Exception {
+    quiet();
+    events().lostAtDrop("plant/a", 2);
+    h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
+    node.receive(h, null, message(0));
+    h.advance(MqttIn.DROP_KIND_STANDS.minusMillis(1));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertDropFirstThenNotConnected(LOST);
+    assertThat(h.registrationClosed).as("the timer goes on").isFalse();
+    h.advance(java.time.Duration.ofMinutes(1));
+    h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
+    assertDropFirstThenNotConnected(BUSY);
+    assertThat(h.registrationClosed).as("the timer has ended").isTrue();
+  }
+
   /** Held back in the same way, messages that can never be taken: the timer says that of them. */
   @Test
   void messagesNeverToBeTakenHeldBackAreSaidAsSuchByTheTimer() throws Exception {
