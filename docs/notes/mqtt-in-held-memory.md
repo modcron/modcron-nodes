@@ -1,6 +1,6 @@
 # What MQTT In counts for a held message
 
-A QoS 1 or 2 message the flow has not taken is held, and counts in the server's connections share (`modcron.connections.memory`) until it is acknowledged. The share is the only bound: how many messages come is the broker's in-flight window, up to 65,535 on one connection.
+A QoS 1 or 2 message the flow has not taken is held, and counts in the server's connections memory (`modcron.connections.memory`) until it is acknowledged. That memory is the only bound: how many messages come is the broker's in-flight window, up to 65,535 on one connection.
 
 A message counts for its length plus `MqttReadGate.HELD_EXTRA_BYTES`, for the objects around it: its place in line, the index by packet id, and the MQTT client's own records.
 
@@ -15,6 +15,6 @@ A message counts for its length plus `MqttReadGate.HELD_EXTRA_BYTES`, for the ob
 | 2 | 20,000 | 546 bytes |
 | 2 | 60,000 | 568 bytes |
 
-768 is the highest figure rounded up, with some left for what is held only while a message arrives. Before, a message counted for its length plus 16.
+768 bytes is the highest figure, rounded up, with some left for what is held only while a message arrives. Before, a message counted for its length plus 16 bytes.
 
 `MqttHeldCostSmallHeapTest` runs the same and fails when a message holds more than it counts for.

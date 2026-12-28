@@ -30,7 +30,7 @@ The states:
 - **Held:** arrived, not yet taken by every node.
 - **Taken:** every node took it; its PUBACK could not be queued (`acknowledge`, recorded in "taken, not acknowledged").
 - **Acknowledged:** its PUBACK was queued on connection N (`acknowledge`, recorded in "acknowledged on this connection").
-- **Dropped:** no room for it in the server's connections share (clean session only). Its PUBACK is queued and nothing is recorded (`arrived`, then `acknowledge` with taken false).
+- **Dropped:** no room for it in the server's connections memory (clean session only). Its PUBACK is queued and nothing is recorded (`arrived`, then `acknowledge` with taken false).
 - **Forgotten:** no record.
 
 | State | Connection made again (session kept) | Node started again | Closed for a message not read | Sent again on the same connection (DUP) | Id used again for a new message |

@@ -83,7 +83,9 @@ import tools.jackson.databind.node.ObjectNode;
         read: the connection closes and the broker sends the message again (below). With a clean \
         session, a message of up to 8 KB is acknowledged and dropped; the node log says so (one \
         line per 10 seconds at most, counting the ones in between) and the node's alarm says how \
-        many since when, until 10 minutes after the last such drop.
+        many since when, until 10 minutes after the last such drop. A larger message is not read \
+        and the connection closes (below); the broker then also drops what it still had queued \
+        for this clean session.
 
         A message is read only when this server can hold it. A QoS 1 or 2 message needs room \
         in the server's connections memory (the setting modcron.connections.memory) until the \
@@ -228,7 +230,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** The overflow log line is written at most this often; the ones in between are counted. */
   static final java.time.Duration OVERFLOW_LOG_EVERY = java.time.Duration.ofSeconds(10);
 
-  // Overflow drops (the connections share had no room to hold them), under busyLock: the busy alarm
+  // Overflow drops (the connections memory had no room to hold them), under busyLock: the busy alarm
   // says them, and stands until overflowStandsUntil; their own log line, with its own limit.
   private java.time.Instant overflowStandsUntil;
   private java.time.Instant overflowLoggedAt;
@@ -876,7 +878,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   }
 
   /**
-   * A QoS 1/2 message acknowledged and dropped because the connections share had no room to hold it
+   * A QoS 1/2 message acknowledged and dropped because the connections memory had no room to hold it
    * (a clean session): its own warn line (at most one per {@link #OVERFLOW_LOG_EVERY}, counting
    * the ones in between, never sharing the refusals' limit), and the drop alarm, which stands until
    * {@link #OVERFLOW_ALARM_STANDS} after the last such drop.
