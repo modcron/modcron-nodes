@@ -59,8 +59,10 @@ import tools.jackson.databind.node.ObjectNode;
         that answers a ping can show as not reachable, for example behind a firewall. Its times \
         include the node's own overhead.
 
-        In that case the node log says why the system's ping could not be used: one info line \
-        after each start of the node. The server needs a ping command that it is allowed to run. With Docker, no \
+        In that case the node log says why the system's ping could not be used: it could not be \
+        started, it is not allowed to open its socket, or it gave no report (with its exit \
+        code). That is one info line after each start of the node, and it does not quote what \
+        ping printed, which can name the host. The server needs a ping command that it is allowed to run. With Docker, no \
         setting is needed. In rootless podman, start the container with \
         --sysctl net.ipv4.ping_group_range="10001 10001": the range must include the group the \
         server runs as, which is 10001 in the Modcron image.

@@ -231,21 +231,49 @@ class PingTest {
 
   @Test
   void aRefusedSocketIsSaidInOurOwnWordsWithoutTheHost() throws Exception {
-    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
     for (String why :
         new String[] {
           "socket: Operation not permitted", "socket: Permission denied", "missing cap_net_raw+p"
         }) {
-      var host = new TestHost<>(new Ping.Config("127.0.0.1", 1, 1, 0.2, null, null));
-      new Ping(fakePing("ping: LOCALHOST: " + why + "\n", 2).toString())
-          .onMessage(TestMessage.of("{}"), host);
-      assertThat(infoLines(host))
-          .as(why)
-          .singleElement()
-          .asString()
-          .contains("used: it is not allowed to open its socket. This node")
-          .doesNotContainIgnoringCase("localhost");
+      assertSaidAtInfoAndDebug(
+          fakePing("ping: LOCALHOST: " + why + "\n", 2).toString(),
+          "it is not allowed to open its socket");
     }
+  }
+
+  @Test
+  void emptyAndLongOutputAreOnlySaidAsNoReport() throws Exception {
+    assertSaidAtInfoAndDebug(fakePing("", 1).toString(), "it gave no report (exit code 1)");
+    assertSaidAtInfoAndDebug(
+        fakePing("ping: localhost " + "y".repeat(5000) + "\n", 2).toString(),
+        "it gave no report (exit code 2)");
+  }
+
+  @Test
+  void aCommandThatCannotBeStartedIsNamedWithoutItsArguments() throws Exception {
+    assertSaidAtInfoAndDebug("modcron-no-such-ping-command", "modcron-no-such-ping-command");
+    java.nio.file.Path notExecutable = java.nio.file.Files.createTempFile("modcron-ping", "");
+    assertSaidAtInfoAndDebug(notExecutable.toString(), notExecutable.toString());
+  }
+
+  /** Two messages: the first line at info, the second at debug; neither names the host. */
+  private static void assertSaidAtInfoAndDebug(String command, String reason) throws Exception {
+    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
+    var host = new TestHost<>(new Ping.Config("localhost", 1, 1, 0.2, null, null));
+    var node = new Ping(command);
+    for (int i = 0; i < 2; i++) node.onMessage(TestMessage.of("{}"), host);
+    assertThat(host.logLines).as(reason).hasSize(2);
+    assertThat(host.logLines.get(0)).startsWith("info: ");
+    assertThat(host.logLines.get(1)).startsWith("debug: ");
+    assertThat(host.logLines)
+        .as(reason)
+        .allSatisfy(
+            l ->
+                assertThat(l)
+                    .contains("could not be used: ")
+                    .contains(reason)
+                    .doesNotContainIgnoringCase("localhost")
+                    .doesNotContain("127.0.0.1", "yyy"));
   }
 
   private static java.util.List<String> infoLines(TestHost<?> host) {
