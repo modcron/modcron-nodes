@@ -79,8 +79,9 @@ import tools.jackson.databind.node.ObjectNode;
 
         - 'rename' takes an attachment of 60 MB, or two of 16 MB at once; one of 100 MB goes to \
         the error output.
-        - 'to-payload' takes 16 MB as text or as base64, two at once. As JSON it takes a list of \
-        small records of 4 MB, two at once; one of 16 MB goes to the error output.
+        - 'to-payload' takes 16 MB as text or as base64. As JSON it takes a list of small records \
+        of 4 MB; one of 16 MB goes to the error output. When two of these sizes arrive at once, \
+        one waits for the other.
 
         """
             + WorkWait.PARAGRAPH

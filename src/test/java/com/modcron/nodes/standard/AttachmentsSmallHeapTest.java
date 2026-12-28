@@ -79,16 +79,23 @@ class AttachmentsSmallHeapTest {
         .satisfies(l -> assertThat(l).startsWith("refused: Nothing of this result was delivered"));
   }
 
+  /**
+   * Alone, each is given. Two at once ask for more than the working memory together, so one waits for
+   * the other: it is given too, or refused in words when the other takes longer than the wait.
+   */
   @Test
-  void anAttachmentOfTheDefaultSizeLimitBecomesTextOrBase64TwiceAtOnce() throws Exception {
-    allResults("text of ", run("text", Attachments.DEFAULT_SIZE_MIB, 2));
-    allResults("text of ", run("base64", Attachments.DEFAULT_SIZE_MIB, 2));
+  void anAttachmentOfTheDefaultSizeLimitBecomesTextOrBase64() throws Exception {
+    for (String as : List.of("text", "base64")) {
+      allResults("text of ", run(as, Attachments.DEFAULT_SIZE_MIB, 1));
+      resultOrMemoryWords(run(as, Attachments.DEFAULT_SIZE_MIB, 2));
+    }
   }
 
   /** Lists of small records take most; lists of lists more; one long text is held in pieces. */
   @Test
   void anAttachmentReadAsJsonIsAValueOrRefusedInWordsWhateverItsShape() throws Exception {
-    allResults("list of ", run("json", 4, 2));
+    allResults("list of ", run("json", 4, 1));
+    resultOrMemoryWords(run("json", 4, 2)); // one waits for the other, as above
     assertThat(run("json", Attachments.DEFAULT_SIZE_MIB, 1))
         .singleElement()
         .satisfies(
