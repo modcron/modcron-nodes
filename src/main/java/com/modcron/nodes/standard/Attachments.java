@@ -47,8 +47,7 @@ import tools.jackson.databind.node.ObjectNode;
         - 'remove' takes attachments off the message: the ones named, all of them, or all except \
         the ones named.
         - 'to-attachment' makes an attachment of the value at Value at: a text, any value as JSON, \
-        or the data that a base64 text stands for. The value stays in the payload. An attachment \
-        that already has the name is replaced.
+        or the data that a base64 text stands for. The value stays in the payload.
         - 'to-payload' writes an attachment into the payload as text, as the value its JSON holds, \
         or as base64 text. The attachment stays on the message.
         - 'list' writes a list of the attachments into the payload: `[{name, contentType, size, \
@@ -93,7 +92,9 @@ import tools.jackson.databind.node.ObjectNode;
         These leave by the error output, with the message unchanged:
 
         - the attachment to rename or to put into the payload is not there;
-        - the new name is empty, or another attachment has it and If To exists is error;
+        - the new name is empty, has a control character (such as a line break) or is longer than \
+        255 bytes in UTF-8;
+        - another attachment has the new name, and If the name exists is error;
         - a name in Names matches no attachment, if you choose that this is an error;
         - there is no value at the path, or it is not text where text is needed;
         - the data is not valid: bad base64, an attachment that is not UTF-8 text or not JSON;
@@ -102,6 +103,9 @@ import tools.jackson.databind.node.ObjectNode;
         - the server has no working memory for the work now (the words say how much it needs).
 
         ## Good to know
+
+        A new name may hold any other character, / and \\ included: they are part of the name, not \
+        folders. Before you use such a name as a file's name, check it.
 
         The message's history shows an attachment that was renamed, removed or replaced as removed \
         or replaced by this node, and no longer holds its data.
@@ -112,6 +116,10 @@ public class Attachments implements ProcessNode<Attachments.Config> {
       List.of("rename", "remove", "to-attachment", "to-payload", "list", "split");
   static final int DEFAULT_SIZE_MIB = 16;
   static final int MAX_SIZE_MIB = 256;
+
+  /** The longest new name, in UTF-8: what file systems take for one file's name. */
+  static final int MAX_NAME_BYTES = 255;
+
   static final String DEFAULT_CONTENT_PATH = "payload.content";
   static final String DEFAULT_LIST_PATH = "payload.attachments";
 
@@ -161,18 +169,18 @@ public class Attachments implements ProcessNode<Attachments.Config> {
                       + " as From: the name stays and only the content type changes.")
           String to,
       @Field(
-              label = "If To exists",
+              label = "If the name exists",
               kind = FieldKind.SELECT,
               options = {"error", "replace"},
               defaultValue = "\"error\"",
-              showWhen = "operation=rename",
+              showWhen = "operation=rename|to-attachment",
               help =
                   """
                   What happens when another attachment of the message already has the new name.
 
                   - error: the message goes to the error output, unchanged.
-                  - replace: the renamed attachment takes its place.""")
-          String ifToExists,
+                  - replace: the renamed or new attachment takes its place.""")
+          String ifNameExists,
       @Field(
               label = "Remove",
               kind = FieldKind.SELECT,
@@ -304,29 +312,51 @@ public class Attachments implements ProcessNode<Attachments.Config> {
 
   // rename
 
+  /**
+   * The name a renamed or new attachment gets: the field filled in for this message, checked, and
+   * free unless it may be replaced.
+   *
+   * @param own the name of the attachment being renamed, which it may keep; null for a new one
+   */
+  private static String newName(String field, Message in, String own, Config c) throws NodeError {
+    String given = Path.render(field, in);
+    String name = given.strip();
+    if (name.equals(own)) return own;
+    String shown = Unpacking.shown(Paths.shown(field, in, name));
+    // before the spaces around it are taken off, which takes a line break off too
+    String bad = badName(name.isEmpty() ? name : given);
+    if (bad != null)
+      throw new NodeError(
+          "The new name '" + shown + "' (from " + field.strip() + ") cannot be used: " + bad + ".");
+    if (in.attachments().containsKey(name) && !"replace".equals(c.ifNameExists()))
+      throw new NodeError(
+          "The message already has an attachment named '"
+              + shown
+              + "': set If the name exists to replace, or choose another name.");
+    return name;
+  }
+
+  /**
+   * Why a new attachment cannot have this name, or null when it can. The Node API states no rule for
+   * attachment names, so this node keeps its own; / and \ are plain characters in a name.
+   */
+  static String badName(String name) {
+    if (name.isEmpty()) return "it is empty";
+    if (name.chars().anyMatch(Character::isISOControl))
+      return "it has a control character, such as a line break";
+    long bytes = Transform.utf8Length(name);
+    if (bytes > MAX_NAME_BYTES)
+      return "it is " + Sizes.count(bytes) + " bytes in UTF-8, more than " + MAX_NAME_BYTES;
+    return null;
+  }
+
   private static Outputs rename(Message in, Config c, NodeHost<Config> host) throws NodeError {
     Attachment a = one(in, c.from(), "From", "rename");
-    String to = a.name();
-    String shown = to;
-    if (!blank(c.to())) {
-      to = Path.render(c.to(), in).strip();
-      if (to.isEmpty())
-        throw new NodeError(
-            "The new name is empty: To is '" + c.to().strip() + "', which gives nothing for this"
-                + " message.");
-      shown = Paths.shown(c.to(), in, to);
-    }
+    String to = blank(c.to()) ? a.name() : newName(c.to(), in, a.name(), c);
     String type = blank(c.contentType()) ? "" : Path.render(c.contentType(), in).strip();
     if (type.isEmpty()) type = a.contentType();
     boolean sameName = to.equals(a.name());
     if (sameName && type.equals(a.contentType())) return Outputs.to("out", in);
-    if (!sameName && in.attachments().containsKey(to) && !"replace".equals(c.ifToExists()))
-      throw new NodeError(
-          "The message already has an attachment named '"
-              + Unpacking.shown(shown)
-              + "', so '"
-              + Unpacking.shown(a.name())
-              + "' was not renamed: set If To exists to replace, or choose another name.");
     Attachment renamed = renamed(a, to, type, host);
     Message out = sameName ? in : in.withoutAttachment(a.name());
     return Outputs.to("out", out.withAttachment(renamed));
@@ -378,12 +408,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
   private static Outputs toAttachment(Message in, Config c, NodeHost<Config> host)
       throws NodeError {
     if (blank(c.name())) throw new NodeError("Attachment name is empty: the new attachment needs a name.");
-    String name = Path.render(c.name(), in).strip();
-    if (name.isEmpty())
-      throw new NodeError(
-          "The new attachment's name is empty: Attachment name is '"
-              + c.name().strip()
-              + "', which gives nothing for this message.");
+    String name = newName(c.name(), in, null, c);
     String at = blank(c.valueAt()) ? "payload" : c.valueAt().strip();
     JsonNode value = Path.parse(at).read(in);
     if (value == null || value.isMissingNode() || value.isNull())
@@ -727,7 +752,8 @@ public class Attachments implements ProcessNode<Attachments.Config> {
         template("from", c.from(), problems);
         template("to", c.to(), problems);
         template("contentType", c.contentType(), problems);
-        choice("ifToExists", c.ifToExists(), List.of("error", "replace"), problems);
+        fixedName("to", c.to(), problems);
+        choice("ifNameExists", c.ifNameExists(), List.of("error", "replace"), problems);
       }
       case "remove" -> {
         choice("which", c.which(), List.of("names", "all", "all-except"), problems);
@@ -738,6 +764,8 @@ public class Attachments implements ProcessNode<Attachments.Config> {
       case "to-attachment" -> {
         if (!blank(c.valueAt())) Paths.checkPath("valueAt", c.valueAt(), problems);
         if (blank(c.name())) problems.add(Problem.error("name", "The new attachment needs a name."));
+        fixedName("name", c.name(), problems);
+        choice("ifNameExists", c.ifNameExists(), List.of("error", "replace"), problems);
         template("name", c.name(), problems);
         template("contentType", c.contentType(), problems);
         choice("as", c.as(), List.of("text", "json", "base64"), problems);
@@ -775,6 +803,13 @@ public class Attachments implements ProcessNode<Attachments.Config> {
 
   private static void template(String field, String text, List<Problem> problems) {
     if (text != null) Paths.checkTemplate(field, text, problems);
+  }
+
+  /** A new name with no template is the same for every message, so it is checked here too. */
+  private static void fixedName(String field, String name, List<Problem> problems) {
+    if (blank(name) || name.contains("{{")) return;
+    String bad = badName(name);
+    if (bad != null) problems.add(Problem.error(field, "This name cannot be used: " + bad + "."));
   }
 
   private static void choice(String field, String value, List<String> allowed, List<Problem> problems) {

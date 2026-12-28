@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The Attachments node: each operation, what it refuses, and what the message's history shows. */
 class AttachmentsTest {
@@ -112,12 +113,12 @@ class AttachmentsTest {
   void renameToANameThatExistsIsAnErrorUnlessReplaceIsChosen() {
     assertThat(error("{}", names("a", "b"), "operation", "rename", "from", "a", "to", "b"))
         .isEqualTo(
-            "The message already has an attachment named 'b', so 'a' was not renamed: set If To"
-                + " exists to replace, or choose another name.");
+            "The message already has an attachment named 'b': set If the name exists to replace, or"
+                + " choose another name.");
     Message m =
         run(
             "{}", names("a", "b"),
-            "operation", "rename", "from", "a", "to", "b", "ifToExists", "replace");
+            "operation", "rename", "from", "a", "to", "b", "ifNameExists", "replace");
     assertThat(m.attachments()).containsOnlyKeys("b");
     assertThat(text(m, "b")).isEqualTo("a");
   }
@@ -149,8 +150,7 @@ class AttachmentsTest {
     assertThat(error("{}", names("a"), "operation", "rename", "from", "x", "to", "z"))
         .isEqualTo("The message has no attachment named 'x' (it has: a).");
     assertThat(error("{}", names("a"), "operation", "rename", "from", "a", "to", "{{payload.no}}"))
-        .contains("The new name is empty")
-        .contains("{{payload.no}}");
+        .isEqualTo("The new name '' (from {{payload.no}}) cannot be used: it is empty.");
   }
 
   // remove
@@ -248,6 +248,99 @@ class AttachmentsTest {
                 payload, names("keep"),
                 "operation", "to-attachment", "valueAt", "payload.v", "as", as, "name", "n"))
         .contains(words);
+  }
+
+  @Test
+  void toAttachmentWithANameThatExistsIsAnErrorUnlessReplaceIsChosen() {
+    String[] there = names("a", "b");
+    assertThat(
+            error(
+                "\"new\"", there,
+                "operation", "to-attachment", "name", "a"))
+        .isEqualTo(
+            "The message already has an attachment named 'a': set If the name exists to replace, or"
+                + " choose another name.");
+    Message m =
+        run(
+            "\"new\"", there,
+            "operation", "to-attachment", "name", "a", "ifNameExists", "replace");
+    assertThat(m.attachments()).containsOnlyKeys("a", "b");
+    assertThat(text(m, "a")).isEqualTo("new");
+  }
+
+  // new names
+
+  /** What the message says, run through both operations that give an attachment a name. */
+  static List<Message> named(String name) {
+    List<Message> out = new ArrayList<>();
+    for (String operation : List.of("rename", "to-attachment"))
+      try (var h =
+          harness(
+              "operation", operation, "from", "a", "to", "{{payload.n}}", "name", "{{payload.n}}",
+              "valueAt", "payload.v")) {
+        var payload = StreamFlows.JSON.createObjectNode().put("n", name).put("v", "x");
+        h.send(with(h, payload.toString(), "a"));
+        h.awaitHandled(1);
+        Message m = h.poll("error", Duration.ZERO);
+        out.add(m != null ? m : h.next("out"));
+      }
+    return out;
+  }
+
+  /** The name becomes a file's name, a header or a log line elsewhere: a line break would break those. */
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(ints = {'\n', '\r', 0, '\t', 0x1B, 0x7F, 0x85})
+  void aNewNameWithALineBreakOrAnotherControlCharacterIsRefusedInWords(int character) {
+    String c = Character.toString(character);
+    for (String name : List.of("a" + c + "b.txt", "b.txt" + c, c + "b.txt"))
+      for (Message m : named(name)) {
+        assertThat(m.error()).isNotNull();
+        assertThat(m.error().what())
+            .startsWith("The new name '")
+            .endsWith("cannot be used: it has a control character, such as a line break.");
+        if (character <= 0x7F) assertThat(m.error().what()).as("shown escaped").doesNotContain(c);
+        assertThat(m.attachments()).containsOnlyKeys("a");
+      }
+  }
+
+  @Test
+  void aNewNameThatIsEmptyIsRefusedInWords() {
+    for (String name : List.of("", "  "))
+      for (Message m : named(name))
+        assertThat(m.error().what())
+            .isEqualTo("The new name '' (from {{payload.n}}) cannot be used: it is empty.");
+  }
+
+  /** Counted in UTF-8, where a character takes up to four bytes. */
+  @Test
+  void aNewNameOf255BytesIsKeptAndOneOf256IsRefusedInWords() {
+    for (String name : List.of("x".repeat(255), "x" + "\u00e9".repeat(127), "\u20ac".repeat(85)))
+      for (Message m : named(name)) assertThat(m.attachments()).containsKey(name);
+    for (String name : List.of("x".repeat(256), "\u00e9".repeat(128), "x" + "\u20ac".repeat(85)))
+      for (Message m : named(name))
+        assertThat(m.error().what())
+            .endsWith("cannot be used: it is 256 bytes in UTF-8, more than 255.");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @ValueSource(
+      strings = {"in/a.txt", "/etc/x", "..", "../../x", "C:\\x", "\\\\host\\x", "a:b*?.txt", "\uD83D\uDE00"})
+  void slashesDotsAndOtherCharactersInANewNameAreKeptAsTheyAre(String name) {
+    for (Message m : named(name)) {
+      assertThat(m.error()).isNull();
+      assertThat(m.attachments()).containsKey(name);
+      assertThat(m.attachments().get(name).name()).isEqualTo(name);
+    }
+  }
+
+  /** An attachment that came with such a name can still get another content type, or a good name. */
+  @Test
+  void anAttachmentThatAlreadyHasABadNameKeepsItWhenOnlyTheContentTypeChanges() {
+    Message m =
+        run("{}", names("a\nb"), "operation", "rename", "contentType", "application/pdf");
+    assertThat(m.attachments().get("a\nb").contentType()).isEqualTo("application/pdf");
+    assertThat(run("{}", names("a\nb"), "operation", "rename", "to", "c").attachments())
+        .containsOnlyKeys("c");
   }
 
   // to-payload
@@ -406,7 +499,7 @@ class AttachmentsTest {
       f.node(
               "rename",
               "attachments",
-              Map.of("operation", "rename", "from", "a", "to", "b", "ifToExists", "replace"))
+              Map.of("operation", "rename", "from", "a", "to", "b", "ifNameExists", "replace"))
           .node("remove", "attachments", Map.of("operation", "remove", "names", List.of("c")))
           .sink("end")
           .wire("start", "out", "rename")
@@ -492,10 +585,13 @@ class AttachmentsTest {
       value = {
         "{\"operation\": \"rename\", \"from\": \"a\"}|to",
         "{\"operation\": \"rename\", \"to\": \"{{payload.}}\"}|to",
-        "{\"operation\": \"rename\", \"to\": \"b\", \"ifToExists\": \"no\"}|ifToExists",
+        "{\"operation\": \"rename\", \"to\": \"b\", \"ifNameExists\": \"no\"}|ifNameExists",
         "{\"operation\": \"remove\"}|names",
         "{\"operation\": \"remove\", \"which\": \"all-except\", \"names\": [\" \"]}|names",
         "{\"operation\": \"to-attachment\"}|name",
+        "{\"operation\": \"to-attachment\", \"name\": \"a\\nb\"}|name",
+        "{\"operation\": \"to-attachment\", \"name\": \"n\", \"ifNameExists\": \"no\"}|ifNameExists",
+        "{\"operation\": \"rename\", \"to\": \"a\\tb\"}|to",
         "{\"operation\": \"to-payload\", \"into\": \"tags\"}|into",
         "{\"operation\": \"to-payload\", \"sizeLimitMib\": 257}|sizeLimitMib",
         "{\"operation\": \"to-payload\", \"as\": \"xml\"}|as",
@@ -517,7 +613,7 @@ class AttachmentsTest {
   void aConfigWithNothingSetRenames() throws Exception {
     Attachments.Config c = Configs.build(Attachments.Config.class, Map.of());
     assertThat(c.operation()).isEqualTo("rename");
-    assertThat(c.ifToExists()).isEqualTo("error");
+    assertThat(c.ifNameExists()).isEqualTo("error");
     assertThat(c.ifMissing()).isEqualTo("ignore");
   }
 }
