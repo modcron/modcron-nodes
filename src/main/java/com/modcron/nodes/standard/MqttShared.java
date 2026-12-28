@@ -2869,8 +2869,7 @@ final class MqttShared {
               arrivals.wait(Math.max(1, left / 1_000_000));
             }
           } finally {
-            pausedNanos += System.nanoTime() - pauseBegan;
-            pausing = false;
+            endPause();
           }
           if (waits && !closed && gone == goneBefore) {
             rest(); // the flow takes nothing: the next message would wait as long for nothing
@@ -2879,6 +2878,14 @@ final class MqttShared {
         }
         if (over != null) {
           note(over);
+        }
+      }
+
+      /** Counts the pause going on, once: the deliverer may have counted it before it ends. */
+      private void endPause() {
+        if (pausing) {
+          pausedNanos += System.nanoTime() - pauseBegan;
+          pausing = false;
         }
       }
 
@@ -2921,7 +2928,8 @@ final class MqttShared {
 
       /** What to say of the pauses for one message, once per connection; null: nothing. */
       private String over(boolean found) {
-        long paused = pausedNanos + (pausing ? System.nanoTime() - pauseBegan : 0);
+        endPause();
+        long paused = pausedNanos;
         pausedNanos = 0;
         if (paused == 0 || said == generation) {
           return null;
