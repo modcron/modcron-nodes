@@ -66,6 +66,44 @@ class WebSocketRefusedTest {
   }
 
   @Test
+  void anAlarmShortOfRoomForTheReasonNeverStartsItInTheMiddleOfAWord() throws Exception {
+    // each longer tail moves the cut one character further into the reason
+    for (int extra = 1; extra <= 20; extra++) {
+      String reason = REASON + " " + "y".repeat(extra);
+      var h = new TestHost<>(connect(true));
+      h.recordFailures = true;
+      var node = new WebSocketIn();
+      node.waitUnitMillis = 1;
+      node.start(h);
+      h.wsHandler.closed(
+          TestHost.connection("c1", "wss://example.test/feed"),
+          WebSocketHandler.REFUSED_BY_SERVER,
+          reason);
+      String alarm = h.alarms.getFirst();
+      node.stop(h);
+
+      String shown = alarm.substring(alarm.indexOf("Reason: \u2026") + "Reason: \u2026".length());
+      assertThat(alarm).hasSizeLessThanOrEqualTo(200).contains("modcron.connections.memory");
+      assertThat(reason).as("cut with %s more", extra).endsWith(" " + shown);
+    }
+  }
+
+  @Test
+  void aLastWordLongerThanTheRoomIsShownCutRatherThanDropped() throws Exception {
+    var h = new TestHost<>(connect(true));
+    h.recordFailures = true;
+    var node = new WebSocketIn();
+    node.waitUnitMillis = 1;
+    node.start(h);
+    h.wsHandler.closed(
+        TestHost.connection("c1", "wss://example.test/feed"),
+        WebSocketHandler.REFUSED_BY_SERVER,
+        REASON + " " + "y".repeat(300));
+    assertThat(h.alarms.getFirst()).hasSize(200).contains("Reason: \u2026yyy").endsWith("yyy");
+    node.stop(h);
+  }
+
+  @Test
   void theBackOffGrowsToFiveMinutesAndStaysThereWithAnAlarmEachTime() throws Exception {
     var h = new TestHost<>(connect(false));
     h.recordFailures = true;

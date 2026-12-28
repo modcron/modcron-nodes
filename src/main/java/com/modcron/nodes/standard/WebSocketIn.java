@@ -646,13 +646,27 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
             .replaceFirst(FRAMES_SUFFIX, "")
             .strip();
     int room = Math.max(1, ALARM_MAX - lead.length());
-    String r =
-        shown.length() > room ? "\u2026" + shown.substring(shown.length() - room + 1) : shown;
+    String r = shown.length() > room ? "\u2026" + lastWords(shown, room - 1) : shown;
     try {
       host.alarm(lead + r);
     } catch (TriggerDisabled e) {
       // A stale host refuses alarms; the node was replaced.
     }
+  }
+
+  /**
+   * The end of a text in at most {@code max} characters, starting at a word. A last word longer
+   * than that is cut.
+   */
+  private static String lastWords(String text, int max) {
+    int from = text.length() - max;
+    if (text.charAt(from - 1) != ' ') {
+      int space = text.indexOf(' ', from);
+      if (space >= 0) {
+        from = space + 1;
+      }
+    }
+    return text.substring(from);
   }
 
   /** Whether this node's not-connected alarm is up (it stands until a connection stays open). */
