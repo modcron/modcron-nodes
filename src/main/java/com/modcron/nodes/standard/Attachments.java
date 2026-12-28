@@ -92,8 +92,9 @@ import tools.jackson.databind.node.ObjectNode;
         These leave by the error output, with the message unchanged:
 
         - the attachment to rename or to put into the payload is not there;
-        - the new name is empty, has a control character (such as a line break) or is longer than \
-        255 bytes in UTF-8;
+        - the new name is empty, has a control character (such as a line break, also at its end) \
+        or is longer than 255 bytes in UTF-8;
+        - a {{path}} template in Names gives nothing for this message;
         - another attachment has the new name, and If the name exists is error;
         - a name in Names matches no attachment, if you choose that this is an error;
         - there is no value at the path, or it is not text where text is needed;
@@ -202,7 +203,8 @@ public class Attachments implements ProcessNode<Attachments.Config> {
                   """
                   Names of attachments. * stands for any characters, so *.wav is every name that \
                   ends in .wav; upper and lower case are different. A name may contain {{path}} \
-                  templates; a * that comes from the message is an ordinary character.
+                  templates; a * that comes from the message is an ordinary character. When a \
+                  template gives nothing, the message goes to the error output.
 
                   For split, empty means every attachment.""")
           List<String> names,
@@ -638,7 +640,8 @@ public class Attachments implements ProcessNode<Attachments.Config> {
   /**
    * One entry of Names for this message. Only a {@code *} written in the entry itself, outside its
    * templates, is a wildcard: one in a value from the message matches only itself, and one in a
-   * path ({@code payload["a*b"]}) belongs to the path.
+   * path ({@code payload["a*b"]}) belongs to the path. A template ends where {@link Path#render}
+   * ends it, at the first closing braces.
    */
   private static Pattern pattern(String entry, Message in) throws NodeError {
     List<String> pieces = new ArrayList<>();
@@ -663,8 +666,9 @@ public class Attachments implements ProcessNode<Attachments.Config> {
       i = end;
     }
     pieces.add(piece.toString());
-    // report-{{payload.id}}* with no id in the message would otherwise match every report
-    if (nothing && (pieces.size() > 1 || piece.isEmpty()))
+    // with no id in the message, report-{{payload.id}}* would match every report, and a name to
+    // keep would match none
+    if (nothing)
       throw new NodeError(
           "The name '" + entry + "' in Names has a part that is empty for this message: nothing was done.");
     return new Pattern(pieces, Paths.shown(entry, in, String.join("*", pieces)));

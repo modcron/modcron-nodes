@@ -192,11 +192,14 @@ class AttachmentsTest {
 
   /** The pattern would match more than its author meant: every report instead of one's. */
   @ParameterizedTest(name = "{0}")
-  @ValueSource(strings = {"{{payload.no}}*", "report-{{payload.no}}*", "*{{payload.no}}", "{{payload.no}}"})
-  void aNameEmptyForTheMessageBesideAStarRemovesNothing(String name) {
-    assertThat(
-            error("{}", names("report-1", "report-2"), "operation", "remove", "names", List.of(name)))
-        .isEqualTo(
+  @ValueSource(strings = {"{{payload.no}}*", "report-{{payload.no}}*", "*{{payload.no}}", "{{payload.no}}", "report-{{payload.no}}"})
+  void aTemplateInNamesThatGivesNothingRemovesNothing(String name) {
+    for (String which : List.of("names", "all-except"))
+      assertThat(
+              error(
+                  "{}", names("report-1", "report-2"),
+                  "operation", "remove", "which", which, "names", List.of(name)))
+          .isEqualTo(
             "The name '"
                 + name
                 + "' in Names has a part that is empty for this message: nothing was done.");
