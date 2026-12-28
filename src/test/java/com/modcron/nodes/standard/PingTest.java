@@ -164,42 +164,6 @@ class PingTest {
   }
 
   @Test
-  void aResetEndsTheCommandAtOnceInsteadOfWaitingOutCountTimesInterval() throws Exception {
-    assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
-    java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("modcron-ping");
-    java.nio.file.Path script = dir.resolve("ping");
-    java.nio.file.Files.writeString(
-        script, "#!/bin/sh\necho $$ > \"" + dir + "/pid\"\nexec sleep 60\n");
-    script.toFile().setExecutable(true);
-    var c = new Ping.Config("127.0.0.1", 10, 2, 5.0, null, null);
-    var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-    var host =
-        new TestHost<>(c) {
-          @Override
-          public void sleep(java.time.Duration time) {
-            // the engine ends the wait: reset, deploy or stop
-            if (java.nio.file.Files.exists(dir.resolve("pid"))) {
-              cancelled.set(true);
-              throw new com.modcron.node.WaitCancelled("reset");
-            }
-          }
-        };
-    long start = System.nanoTime();
-    assertThatThrownBy(() -> new Ping(script.toString()).onMessage(TestMessage.of("{}"), host))
-        .isInstanceOf(com.modcron.node.WaitCancelled.class);
-    assertThat(cancelled).isTrue();
-    assertThat(java.time.Duration.ofNanos(System.nanoTime() - start))
-        .isLessThan(java.time.Duration.ofSeconds(5));
-    long pid = Long.parseLong(java.nio.file.Files.readString(dir.resolve("pid")).strip());
-    for (int i = 0;
-        i < 50 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
-        i++) {
-      Thread.sleep(100);
-    }
-    assertThat(ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
-  }
-
-  @Test
   void aCommandThatGivesNoReportFallsBack() throws Exception {
     assumeTrue(System.getProperty("os.name").toLowerCase().contains("linux"));
     java.nio.file.Path script = fakePing("ping: socket: Operation not permitted\n", 2);

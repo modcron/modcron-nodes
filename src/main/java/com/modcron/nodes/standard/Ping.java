@@ -169,7 +169,7 @@ public class Ping implements ProcessNode<Ping.Config> {
     String method = "system-ping";
     Report report = null;
     try {
-      report = runSystemPing(address, count, timeout, interval, () -> host.sleep(Duration.ZERO));
+      report = runSystemPing(address, count, timeout, interval);
     } catch (IOException e) {
       host.log().debug("The system ping could not be used: " + e.getMessage());
     }
@@ -219,8 +219,7 @@ public class Ping implements ProcessNode<Ping.Config> {
    * Runs the system's ping. Returns null if it cannot be used (not found, or its report cannot be
    * read, as when it is not allowed to open a raw socket and says so).
    */
-  Report runSystemPing(
-      InetAddress address, int count, int timeout, double interval, Runnable checkCancelled)
+  Report runSystemPing(InetAddress address, int count, int timeout, double interval)
       throws NodeError, IOException {
     List<String> args = command(address, count, timeout, interval);
     if (args == null) {
@@ -241,16 +240,11 @@ public class Ping implements ProcessNode<Ping.Config> {
               // The process was stopped; what was read is enough.
             }
           });
-      // Wait in short slices and ask the engine between them: a reset, deploy or stop ends the
-      // handler with WaitCancelled (host.sleep(ZERO) throws it), and the finally below kills the
-      // command, so nothing waits out count x interval.
-      long end = System.nanoTime() + limit * 1_000_000_000L;
-      while (!process.waitFor(100, TimeUnit.MILLISECONDS)) {
-        checkCancelled.run();
-        if (System.nanoTime() - end >= 0) {
-          process.destroyForcibly();
-          throw new NodeError("The ping command did not finish within " + limit + " seconds");
-        }
+      // Not asked of the engine whether a stop has begun: a ping that ends within the stop wait
+      // keeps its result. A reset, or a stop past that wait, interrupts this wait.
+      if (!process.waitFor(limit, TimeUnit.SECONDS)) {
+        process.destroyForcibly();
+        throw new NodeError("The ping command did not finish within " + limit + " seconds");
       }
       reader.join(2000);
       output = buffer.toByteArray();
@@ -260,7 +254,7 @@ public class Ping implements ProcessNode<Ping.Config> {
       Thread.currentThread().interrupt();
       throw new NodeError("The ping was interrupted", e);
     } finally {
-      process.destroyForcibly(); // also when WaitCancelled or any other throw ends the handler
+      process.destroyForcibly(); // whatever ends the handler, the command ends with it
     }
   }
 
