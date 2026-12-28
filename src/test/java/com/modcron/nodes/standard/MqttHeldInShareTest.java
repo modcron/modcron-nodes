@@ -192,4 +192,42 @@ class MqttHeldInShareTest {
     assertThat(host.emitted).hasSize(1);
     share.used.set(0);
   }
+
+  /**
+   * QoS 2 messages take their room when they are read and are handed over at their PUBREL, which
+   * comes behind the messages the broker sent meanwhile. With the share filled by them alone and a
+   * flow that takes everything, reading goes on: waiting for that room could only end with the
+   * connection closed, for the PUBRELs that free it could not be read.
+   */
+  @Test
+  void qos2MessagesWaitingForTheirReleaseDoNotStopTheConnection() throws Exception {
+    MqttReadGate.ownRoomWaitMillis = 2_000;
+    int messages = 10;
+    share = new MqttNotReadLossTest.CountedShare(4 * 1900);
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    var all = new ByteArrayOutputStream();
+    for (int id = 1; id <= messages; id++) {
+      byte[] m = MqttReadGateTest.publish("plant/a", 2, 1000);
+      m[m.length - 1000 - 2] = 0;
+      m[m.length - 1000 - 1] = (byte) id;
+      all.writeBytes(m);
+    }
+    broker.script = n -> n == 1 ? List.of(all.toByteArray()) : List.of();
+    host =
+        new TestHost<>(new MqttIn.Config("b", "plant/#", 2, "text", 0)) {
+          @Override
+          public com.modcron.node.NodeConnections connections() {
+            return share;
+          }
+        };
+    host.services.put("b", new MqttBroker(broker.url(), "held-rel", null, null, null, null, true));
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue(
+        "all taken, or closed", () -> host.emitted.size() == messages || broker.levels.size() > 1);
+    assertThat(broker.levels).as("one connection: " + host.logLines).hasSize(1);
+    MqttNodesTest.awaitTrue("all acknowledged", () -> broker.pubcomps.size() == messages);
+    assertThat(host.emitted).hasSize(messages);
+    MqttNodesTest.awaitTrue("the share is given back", () -> share.used.get() == 0);
+  }
 }

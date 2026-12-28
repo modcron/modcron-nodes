@@ -1404,6 +1404,12 @@ final class MqttShared {
               awaitAcksSent(made);
             };
         gate.countsSmallHeld = settings.keepWhileAway();
+        gate.nothingWaitsForFlow =
+            () -> {
+              synchronized (arrivals) {
+                return arrivals.isEmpty();
+              }
+            };
         gate.ownHeld = this::ownHeldBytes;
         gate.waitsForOwnRoom = this::waitsForOwnRoom;
         MqttReadGate.register(client, gate);
@@ -2165,7 +2171,8 @@ final class MqttShared {
      * in-flight window says how many messages come. {@code pre}: the room taken for it before it was
      * read (null: none). False if the share has no room, only with a clean session. A kept one's
      * messages had their room before they were read; one that has none now (a QoS 2 message released
-     * on a later connection than it came on: its room went back with that one) is in memory already
+     * on a later connection than it came on, its room given back with that one, or read without room
+     * while others waited for their PUBREL) is in memory already
      * and is held uncounted, for acknowledging it would lose it.
      */
     private boolean hold(Arrival a, MqttReadGate.HeldRoom pre) {

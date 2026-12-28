@@ -108,9 +108,10 @@ The states:
 - **Acknowledged, id used again:**
   - `aNewMessageWithTheSameIdAfterOurAcknowledgementIsHandedOver`
   - `aMessageNotReadWhoseIdTheBrokerUsedAgainIsHandedOverWhenItComesAgain`
-- **Dropped:**
+- **Dropped (clean session):**
   - `aCopyOfAMessageDroppedForWantOfRoomIsHandedOverWhenThereIsRoom`
-  - `aMessageDroppedForWantOfRoomWhoseAcknowledgementWasLostIsHandedOverWhenSentAgain`
+- **Not read for want of room (kept session):**
+  - `aSmallMessageNotReadForWantOfRoomIsHandedOverOnceThereIsRoom`
 - **Forgotten, sent again:**
   - `aMessageWithTheDupFlagWithoutTheSessionIsHandedOver`
   - `withACleanSessionAMessageWithTheDupFlagIsHandedOver`

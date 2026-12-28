@@ -18,3 +18,7 @@ A message counts for its length plus `MqttReadGate.HELD_EXTRA_BYTES`, for the ob
 768 bytes is the highest figure, rounded up, with some left for what is held only while a message arrives. Before, a message counted for its length plus 16 bytes.
 
 `MqttHeldCostSmallHeapTest` runs the same and fails when a message holds more than it counts for.
+
+## QoS 2 messages waiting for their PUBREL
+
+With *Keep messages while away* a message takes its room before it is read. A QoS 2 message is handed over only at the broker's PUBREL, which comes behind the messages sent meanwhile on the same connection. If such messages alone fill the room, not reading on would hold it until the connection closes. So while no message of the connection waits for the flow, messages of up to 8 KB are read without room of their own, together at most the 64 KB the client's own place in the connections memory counts for. They take their room when they are handed over.

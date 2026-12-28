@@ -122,7 +122,10 @@ public final class MqttReadGate {
         }
       };
 
-  /** The held room a packet read and not yet handed to the nodes took. */
+  /**
+   * The held room a packet read and not yet handed to the nodes took; {@code share} null: {@code
+   * shareBytes} were read without room taken for them (0: a QoS 0 message, with its working memory).
+   */
   private record Room(ConnectionLease share, long shareBytes, MemoryLease work) {
     Room(ConnectionLease share, long shareBytes) {
       this(share, shareBytes, null);
@@ -273,7 +276,7 @@ public final class MqttReadGate {
   HeldRoom heldRoom(Object message) {
     synchronized (held) {
       Room r = held.remove(message);
-      return r == null ? null : new HeldRoom(r.share(), r.shareBytes());
+      return r == null || r.share() == null ? null : new HeldRoom(r.share(), r.shareBytes());
     }
   }
 
@@ -396,7 +399,12 @@ public final class MqttReadGate {
     long bytes = remaining + HELD_EXTRA_BYTES;
     try {
       ownWaited = false;
-      if (!place.take(bytes) && !takeOwnRoom(place, bytes)) {
+      Own got = place.take(bytes) ? Own.TAKEN : takeOwnRoom(place, bytes, small);
+      if (got == Own.UNCOUNTED) {
+        reading = new Room(null, bytes);
+        return null;
+      }
+      if (got == Own.NONE) {
         return new Refusal(
             ownWaited ? Room0.NOW_HELD : Room0.UNKNOWN,
             "this server's connections have no room to hold it until the flow takes it ("
@@ -453,6 +461,45 @@ public final class MqttReadGate {
     return n;
   }
 
+  /** What an ask for the connection's own room came to. */
+  private enum Own {
+    /** No room. */
+    NONE,
+    /** The room was taken from the share. */
+    TAKEN,
+    /** No room, and read all the same: see {@link #mayReadUncounted}. */
+    UNCOUNTED
+  }
+
+  /** Whether no message of this connection waits for the flow (null: not known). */
+  volatile java.util.function.BooleanSupplier nothingWaitsForFlow;
+
+  /**
+   * Whether a small message is read without room of its own: when the connection's room is held only
+   * by messages not handed over yet, none by one waiting for the flow. Those are QoS 2 messages
+   * waiting for their PUBREL, which comes behind this message on the same connection: not reading on
+   * would hold that room until the connection is closed. The messages read so take room when they are
+   * handed over; before that they fit, together, in the place the client itself holds in the share.
+   */
+  private boolean mayReadUncounted(long bytes, boolean small) {
+    var idle = nothingWaitsForFlow;
+    if (!small || idle == null || !idle.getAsBoolean()) {
+      return false;
+    }
+    long uncounted = 0;
+    boolean counted = false;
+    synchronized (held) {
+      for (Room r : held.values()) {
+        if (r.share() != null) {
+          counted = true;
+        } else {
+          uncounted += r.shareBytes();
+        }
+      }
+    }
+    return (counted || uncounted > 0) && uncounted + bytes <= MqttShared.CLIENT_BYTES;
+  }
+
   /** The bytes this connection's held arrivals hold in the share now (null: not known). */
   volatile java.util.function.LongSupplier ownHeld;
 
@@ -464,13 +511,17 @@ public final class MqttReadGate {
    * flow will take them and give it back), waits for room instead of not reading the message at
    * once: not reading it ends the connection, and the next connection would meet the same messages
    * holding the same room, again and again. Stops waiting, with no room, once its own messages
-   * hold none, or after {@link #ownRoomWaitMillis} (at most half the keepalive).
+   * hold none, or after {@link #ownRoomWaitMillis} (at most half the keepalive). Does not wait where
+   * {@link #mayReadUncounted}.
    */
-  private boolean takeOwnRoom(ConnectionLease place, long bytes)
+  private Own takeOwnRoom(ConnectionLease place, long bytes, boolean small)
       throws java.io.InterruptedIOException {
     java.util.function.LongSupplier arrivals = ownHeld;
     if (arrivals == null) {
-      return false;
+      return Own.NONE;
+    }
+    if (mayReadUncounted(bytes, small)) {
+      return Own.UNCOUNTED;
     }
     // this connection's own: what messages read and not yet handed over hold, then its arrivals'
     // room. In that order: a message's room passes from the first to the second under the
@@ -479,7 +530,7 @@ public final class MqttReadGate {
     if (own.getAsLong() <= 0) {
       // other connections hold the room: not read. Unless its own was given back just
       // now, after the caller's take and before this look: then the room is there
-      return place.take(bytes);
+      return place.take(bytes) ? Own.TAKEN : Own.NONE;
     }
     ownWaited = true;
     long most = Math.min(ownRoomWaitMillis, MqttShared.keepAliveSeconds * 1000L / 2);
@@ -503,14 +554,17 @@ public final class MqttReadGate {
           throw new java.io.InterruptedIOException("closed while a message waited for room");
         }
         if (place.take(bytes)) {
-          return true;
+          return Own.TAKEN;
+        }
+        if (mayReadUncounted(bytes, small)) {
+          return Own.UNCOUNTED;
         }
         if (own.getAsLong() <= 0) {
           // its own room may have been given back between the take and this look: once more
-          return place.take(bytes);
+          return place.take(bytes) ? Own.TAKEN : Own.NONE;
         }
       }
-      return false;
+      return Own.NONE;
     } finally {
       ownWaitDone += System.nanoTime() - began;
       ownWaitSince = 0;

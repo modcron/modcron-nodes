@@ -1533,41 +1533,32 @@ class MqttConnectNotReadTest {
   }
 
   /**
-   * A message acknowledged and dropped because the connection could hold no more, whose
-   * acknowledgement could not go (the connection lost): it was not taken, so the broker's resend
-   * on the next connection is handed over, not acknowledged as one taken.
+   * With a kept session a small message that finds no room is not read, at any number of connects,
+   * and never acknowledged: once there is room the broker's resend is handed over, once.
    */
   @Test
-  void aMessageDroppedForWantOfRoomWhoseAcknowledgementWasLostIsHandedOverWhenSentAgain()
-      throws Exception {
+  void aSmallMessageNotReadForWantOfRoomIsHandedOverOnceThereIsRoom() throws Exception {
     broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
     broker.script =
         n -> {
           try {
-            return List.of(AtOnceBroker.publish("plant/s", 8, n > 1, 8));
+            return broker.pubacks.isEmpty()
+                ? List.of(AtOnceBroker.publish("plant/s", 8, n > 1, 8))
+                : List.of();
           } catch (IOException e) {
             throw new java.io.UncheckedIOException(e);
           }
         };
     share = new MqttNotReadLossTest.CountedShare(64 * 1024);
-    share.used.set(64 * 1024); // no room: the first one is dropped
+    share.used.set(64 * 1024); // other connections hold it all
     host = hostWith(share, 0);
-    MqttShared.unitMillis = 200;
-    var first = new java.util.concurrent.atomic.AtomicBoolean();
-    MqttShared.beforeAck =
-        () -> {
-          if (first.compareAndSet(false, true)) {
-            broker.cut(); // the drop's acknowledgement cannot go
-            waitFor(this::pahoDisconnected, 5_000);
-            share.used.set(0); // room again
-          }
-        };
     node = new MqttIn();
     node.start(host);
-    waitFor(() -> host.emitted.size() >= 1, 15_000);
-    Thread.sleep(300);
-    assertThat(first.get()).as("dropped first: " + seen()).isTrue();
-    assertThat(host.emitted).as("the resend handed over: " + seen()).hasSize(1);
+    assertThat(waitFor(() -> broker.levels.size() >= 3, 15_000)).as(seen()).isTrue();
+    assertThat(broker.pubacks).as("not acknowledged: " + seen()).isEmpty();
+    share.used.set(0);
+    assertThat(waitFor(() -> broker.pubacks.size() == 1, 15_000)).as(seen()).isTrue();
+    assertThat(host.emitted).as("handed over once: " + seen()).hasSize(1);
   }
 
   /** Whether a PUBACK waits in the one connection's Paho queue of flows now. */
