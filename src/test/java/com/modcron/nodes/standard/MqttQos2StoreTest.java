@@ -584,6 +584,28 @@ class MqttQos2StoreTest {
   }
 
   /** Counted with the new ones, it would have them dropped although the bounds hold them. */
+  @Test
+  void theAlarmOfMessagesNotWrittenWaitsBehindOneOfMessagesDropped() throws Exception {
+    startNode(false, true);
+    broker.withholdsPubrel = true;
+    node.overflowed(host, "plant/a");
+    String drop = host.alarm;
+    assertThat(drop).startsWith("1 message on plant/# dropped since");
+    MqttQos2Store.beforeWrite =
+        file -> {
+          throw new FileSystemException("x", null, "No space left on device");
+        };
+
+    broker.publish(1, "plant/1", new byte[10]);
+
+    MqttNodesTest.awaitTrue("said", () -> said("No space left on device"));
+    MqttNodesTest.awaitTrue("received", () -> broker.pubrecs.contains("1:1"));
+    assertThat(host.alarms).noneMatch(a -> a.startsWith("QoS 2 messages cannot be written"));
+    host.advance(MqttIn.OVERFLOW_ALARM_STANDS);
+    node.overflowTick(host);
+    assertThat(host.alarm).as("then").startsWith("QoS 2 messages cannot be written to disk");
+  }
+
   /** Small new messages at QoS 1, {@code flight} of them unacknowledged at any time. */
   private final class NewMessages {
     final int flight;
@@ -807,6 +829,82 @@ class MqttQos2StoreTest {
     end.countDown();
     stopping.join();
     node = null;
+  }
+
+  /** The time of the pauses of an earlier connection is not in it. */
+  @Test
+  void theLineOnAPauseTellsTheTimeOfItsOwnConnection() throws Exception {
+    leaveOnDisk(2, 5000);
+    share = new MqttNotReadLossTest.CountedShare(8_000);
+    broker.silentAtConnect = true;
+    startNode(false, true);
+
+    pauseFor(1, 1_500);
+    MqttNodesTest.awaitTrue("said", () -> saidOften(PAUSED) == 1);
+    broker.cut();
+    MqttNodesTest.awaitTrue("connected again", () -> said("Connected again"));
+    pauseFor(2, 200);
+    MqttNodesTest.awaitTrue("said again", () -> saidOften(PAUSED) == 2);
+
+    List<Long> millis =
+        host.logLines.stream()
+            .filter(l -> l.contains(PAUSED))
+            .map(l -> Long.parseLong(l.replaceAll(".* for (\\d+) milliseconds.*", "$1")))
+            .toList();
+    assertThat(millis.get(0)).isGreaterThanOrEqualTo(1_500);
+    assertThat(millis.get(1)).isBetween(200L, 1_400L);
+  }
+
+  /** The reading is paused so long for this message on disk, which then gets its room. */
+  private void pauseFor(int onDisk, long millis) throws Exception {
+    share.used.addAndGet(3_000); // held by others
+    long waits = saidOften("waits there until");
+    broker.sendPubrel(onDisk);
+    MqttNodesTest.awaitTrue("waits on disk", () -> saidOften("waits there until") > waits);
+    var end = new CountDownLatch(1);
+    holdUpTheFlow(end);
+    broker.sendAtQos1(52, "plant/paused");
+    MqttNodesTest.awaitTrue("a pause", () -> pausedThreads() == 1);
+    Thread.sleep(millis);
+    share.used.addAndGet(-3_000);
+    end.countDown();
+    MqttNodesTest.awaitTrue(
+        "handed over", () -> broker.pubcomps.stream().anyMatch(p -> p.endsWith(":" + onDisk)));
+  }
+
+  /** It holds no room that the flow could give back. */
+  @Test
+  void aMessageInLineWithoutRoomOfItsOwnIsNoReasonForAPause() throws Exception {
+    leaveOnDisk(1, 5000);
+    share = new MqttNotReadLossTest.CountedShare(8_000);
+    share.used.set(6_000); // held by others
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
+    broker.withholdsPubrel = true;
+    broker.publish(11, "plant/11", new byte[1000]);
+    MqttNodesTest.awaitTrue("with room", () -> broker.pubrecs.contains("2:11"));
+    broker.publish(12, "plant/12", new byte[100]);
+    broker.publish(13, "plant/13", new byte[100]);
+    MqttNodesTest.awaitTrue("without", () -> broker.pubrecs.contains("2:13"));
+    long before = share.used.get();
+    var both = new CountDownLatch(1);
+    var end = new CountDownLatch(1);
+    var offered = new AtomicInteger();
+    duringEmit = () -> await(offered.incrementAndGet() == 1 ? both : end);
+    broker.sendPubrel(12);
+    broker.sendPubrel(13);
+    Thread.sleep(300); // both in line
+    both.countDown();
+    MqttNodesTest.awaitTrue("the second offered", () -> offered.get() > 1);
+    assertThat(share.used.get()).as("no room taken for them").isEqualTo(before);
+    share.used.addAndGet(-1_000); // for the next one, not enough for the one on disk
+    long began = System.nanoTime();
+
+    broker.publish(14, "plant/14", new byte[100]);
+
+    MqttNodesTest.awaitTrue("read", () -> broker.pubrecs.contains("2:14"));
+    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(2_000);
+    end.countDown();
   }
 
   /** The reading threads that wait for a message on disk. */
