@@ -101,6 +101,38 @@ class MqttReadGateTest {
     return body;
   }
 
+  /** A subscribe waiting for its answer does not count that time against the broker. */
+  @Test
+  void thePauseForAMessageOnDiskCountsAsWaitedOnlyForQos1And2AndNotPastHalfTheKeepalive()
+      throws Exception {
+    Place p = new Place(8 << 20);
+    MqttReadGate gate = new MqttReadGate(() -> p);
+    gate.countsSmallHeld = true;
+    var millis = new java.util.ArrayList<Long>();
+    gate.diskFirst =
+        new MqttReadGate.DiskFirst() {
+          @Override
+          public boolean waits() {
+            return true;
+          }
+
+          @Override
+          public void await(long end) throws InterruptedException {
+            millis.add((end - System.nanoTime()) / 1_000_000);
+            Thread.sleep(50);
+          }
+        };
+
+    readPacket(gate.watch(new ByteArrayInputStream(publish("plant/a", 0, 100))));
+    assertThat(millis).as("QoS 0 is not held").isEmpty();
+    readPacket(gate.watch(new ByteArrayInputStream(publish("plant/a", 1, 100))));
+
+    assertThat(gate.ownWaitNanos()).isGreaterThanOrEqualTo(49_000_000L);
+    long both = millis.get(0) + MqttReadGate.ownRoomWaitMillis;
+    assertThat(both).as("with the wait for its own room").isBetween(14_000L, 15_000L);
+    assertThat(MqttShared.keepAliveSeconds).isEqualTo(30);
+  }
+
   @Test
   void aQos1MessageTakesItsHeldRoomBeforeItsBodyIsReadAndTheRoomPassesToTheMessage()
       throws Exception {

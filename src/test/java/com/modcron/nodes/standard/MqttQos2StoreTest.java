@@ -310,6 +310,7 @@ class MqttQos2StoreTest {
     MqttShared.beforeAck = null;
     MqttShared.betweenStopSteps = null;
     MqttShared.beforeSessionForget = null;
+    MqttShared.diskFirstRestMillis = 60_000;
     if (node != null) {
       node.stop(host);
     }
@@ -583,6 +584,237 @@ class MqttQos2StoreTest {
   }
 
   /** Counted with the new ones, it would have them dropped although the bounds hold them. */
+  /** Small new messages at QoS 1, {@code flight} of them unacknowledged at any time. */
+  private final class NewMessages {
+    final int flight;
+    int sent;
+
+    NewMessages(int flight) {
+      this.flight = flight;
+    }
+
+    long done() {
+      return broker.pubacks.size();
+    }
+
+    /** Sends on until {@code until} says so; false: it did not within {@code seconds}. */
+    boolean sendUntil(int seconds, java.util.function.BooleanSupplier until) throws Exception {
+      long end = System.nanoTime() + seconds * 1_000_000_000L;
+      while (!until.getAsBoolean()) {
+        if (System.nanoTime() > end) {
+          return false;
+        }
+        if (sent - done() < flight) {
+          byte[] p = SessionBroker.publishPacket(100 + sent, "plant/new", new byte[1000]);
+          p[0] = 0x32;
+          broker.send(p);
+          sent++;
+        } else {
+          Thread.sleep(1);
+        }
+      }
+      return true;
+    }
+  }
+
+  private static void sleep(long millis) {
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private List<String> handedOverOf(String prefix) {
+    return topics(host).stream().filter(t -> t.matches(prefix)).toList();
+  }
+
+  private long saidOften(String words) {
+    return host.logLines.stream().filter(l -> l.contains(words)).count();
+  }
+
+  static final String PAUSED = "New QoS 1 and 2 messages were not read for";
+
+  /** Each of the new ones took the room the one before it gave back, for good. */
+  @Test
+  void largeMessagesOnDiskGetRoomWhileSmallNewOnesKeepComing() throws Exception {
+    leaveOnDisk(4, 5000);
+    share = new MqttNotReadLossTest.CountedShare(8_000);
+    duringEmit = () -> sleep(10);
+    broker.silentAtConnect = true;
+    startNode(false, true);
+    var fresh = new NewMessages(4);
+    assertThat(fresh.sendUntil(20, () -> fresh.done() >= 20)).isTrue();
+    int before = host.emitted.size();
+    for (int i = 1; i <= 4; i++) {
+      broker.sendPubrel(i);
+    }
+
+    boolean all = fresh.sendUntil(40, () -> broker.pubcomps.size() == 4);
+
+    assertThat(all).as("all from disk handed over, not only %s", broker.pubcomps).isTrue();
+    assertThat(handedOverOf("plant/[1-4]")).isEqualTo(plant(1, 4));
+    int last = topics(host).lastIndexOf("plant/4");
+    assertThat(last - before - 3).as("new ones before the last from disk").isLessThan(30);
+    long soFar = fresh.done();
+    assertThat(fresh.sendUntil(20, () -> fresh.done() >= soFar + 50))
+        .as("and the new ones go on")
+        .isTrue();
+    assertThat(broker.connects()).as("one connection throughout").isEqualTo(2);
+    MqttNodesTest.awaitTrue("said", () -> said(PAUSED));
+    assertThat(saidOften(PAUSED)).as("once, start and end in one line").isEqualTo(1);
+    assertThat(host.logLines.stream().filter(l -> l.contains(PAUSED)).findFirst().orElseThrow())
+        .startsWith("info")
+        .endsWith("could get room in this server's connections memory. It has the room now.");
+  }
+
+  /** Waiting for the line to empty again and again would not bring that room back. */
+  @Test
+  void roomHeldByOtherConnectionsDoesNotKeepNewMessagesFromBeingRead() throws Exception {
+    MqttShared.diskFirstRestMillis = 2_000;
+    leaveOnDisk(1, 5000);
+    share = new MqttNotReadLossTest.CountedShare(8_000);
+    share.used.set(4_000); // held by others: never enough for the one on disk
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
+    var fresh = new NewMessages(2);
+    duringEmit = () -> sleep(5);
+    long began = System.nanoTime();
+
+    assertThat(fresh.sendUntil(30, () -> fresh.done() >= 100)).isTrue();
+
+    long millis = (System.nanoTime() - began) / 1_000_000;
+    assertThat(millis).as("100 new ones of 5 ms each").isLessThan(4_000);
+    assertThat(broker.connects()).isEqualTo(2);
+    assertThat(files()).as("still on disk").hasSize(1);
+    assertThat(host.logLines.stream().filter(l -> l.contains(PAUSED)).toList())
+        .singleElement()
+        .asString()
+        .endsWith("It did not get the room and stays on disk; new messages are read again.");
+
+    duringEmit = () -> sleep(50);
+    var more = new NewMessages(4);
+    more.sent = fresh.sent;
+    long soFar = fresh.done();
+    assertThat(more.sendUntil(20, () -> more.done() >= soFar + 6)).isTrue();
+    share.used.addAndGet(-4_000); // which the new ones fill at once: without a pause none is left
+    assertThat(more.sendUntil(20, () -> broker.pubcomps.size() == 1))
+        .as("handed over once the others give room back")
+        .isTrue();
+  }
+
+  /** A pause for each message would hold up the answers to pings and to what MQTT Out sends. */
+  @Test
+  void aFlowThatTakesNothingCostsOnePauseNotOneForEachMessage() throws Exception {
+    long saved = MqttReadGate.ownRoomWaitMillis;
+    MqttReadGate.ownRoomWaitMillis = 1_000;
+    try {
+      leaveOnDisk(1, 50_000);
+      share = new MqttNotReadLossTest.CountedShare(60_000);
+      share.used.set(20_000); // held by others
+      var first = new CountDownLatch(1);
+      var offered = new AtomicInteger();
+      duringEmit =
+          () -> {
+            if (offered.incrementAndGet() > 1) {
+              throw new Overloaded(MqttWithoutLossTest.REASON);
+            }
+            await(first);
+          };
+      startNode(false, true);
+      MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
+      broker.withholdsPubrel = true;
+      broker.sendAtQos1(50, "plant/line");
+      broker.sendAtQos1(51, "plant/line");
+      MqttNodesTest.awaitTrue("both in line", () -> share.used.get() > 21_500);
+      first.countDown();
+      MqttNodesTest.awaitTrue("the second refused", () -> offered.get() > 1);
+      long began = System.nanoTime();
+      for (int i = 60; i < 70; i++) {
+        broker.publish(i, "plant/new", new byte[100]);
+      }
+
+      MqttNodesTest.awaitTrue(
+          "all ten read", () -> broker.pubrecs.stream().filter(p -> p.startsWith("2:6")).count() == 10);
+
+      long millis = (System.nanoTime() - began) / 1_000_000;
+      assertThat(millis).as("one pause of half a second").isBetween(400L, 2_000L);
+      assertThat(host.logLines.stream().filter(l -> l.contains(PAUSED)).findFirst().orElseThrow())
+          .endsWith("It did not get the room and stays on disk; new messages are read again.");
+      assertThat(broker.connects()).as("not closed for it").isEqualTo(2);
+    } finally {
+      MqttReadGate.ownRoomWaitMillis = saved;
+    }
+  }
+
+  /** Their PUBRELs come behind them: a pause that waited for these would stop them itself. */
+  @Test
+  void tenNewQos2MessagesAtOnceWhileOneOnDiskWaitsForRoomAreAllHandedOverOnce() throws Exception {
+    leaveOnDisk(1, 5000);
+    share = new MqttNotReadLossTest.CountedShare(8_000);
+    duringEmit = () -> sleep(5);
+    broker.silentAtConnect = true;
+    startNode(false, true);
+    long began = System.nanoTime();
+    for (int i = 11; i <= 20; i++) {
+      broker.publish(i, "plant/" + i, new byte[1000]);
+      if (i == 13) {
+        broker.sendPubrel(1);
+      }
+    }
+
+    MqttNodesTest.awaitTrue("all completed", () -> broker.pubcomps.size() == 11);
+
+    assertThat((System.nanoTime() - began) / 1_000_000).as("no wait to its end").isLessThan(4_000);
+    assertThat(broker.connects()).isEqualTo(2);
+    var expected = new ArrayList<>(plant(11, 20));
+    expected.add("plant/1");
+    assertThat(topics(host)).containsExactlyInAnyOrderElementsOf(expected);
+  }
+
+  /** Its PUBREL comes behind the next message, which must be read for it. */
+  @Test
+  void roomHeldByAMessageWaitingForItsPubrelDoesNotStopTheReading() throws Exception {
+    leaveOnDisk(1, 5000);
+    share = new MqttNotReadLossTest.CountedShare(8_000);
+    share.used.set(4_000); // held by others
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
+    broker.withholdsPubrel = true;
+    broker.publish(11, "plant/11", new byte[1000]);
+    MqttNodesTest.awaitTrue("the first read", () -> broker.pubrecs.contains("2:11"));
+    Thread.sleep(300); // some looks at the disk with that room held
+    long began = System.nanoTime();
+
+    broker.publish(12, "plant/12", new byte[100]);
+
+    MqttNodesTest.awaitTrue("the second read", () -> broker.pubrecs.contains("2:12"));
+    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(2_000);
+  }
+
+  /** A pause that ended by the clock, but in which the flow took something, was not in vain. */
+  @Test
+  void aSlowFlowLetsAMessageOnDiskGetItsRoomOverSeveralPauses() throws Exception {
+    long saved = MqttReadGate.ownRoomWaitMillis;
+    MqttReadGate.ownRoomWaitMillis = 1_000; // a pause of 500 ms
+    try {
+      leaveOnDisk(1, 5000);
+      share = new MqttNotReadLossTest.CountedShare(8_000);
+      duringEmit = () -> sleep(300);
+      broker.silentAtConnect = true;
+      startNode(false, true);
+      var fresh = new NewMessages(4);
+      assertThat(fresh.sendUntil(20, () -> fresh.done() >= 2)).isTrue();
+      broker.sendPubrel(1);
+
+      assertThat(fresh.sendUntil(15, () -> broker.pubcomps.size() == 1)).isTrue();
+
+      assertThat(broker.connects()).as("not closed for it").isEqualTo(2);
+    } finally {
+      MqttReadGate.ownRoomWaitMillis = saved;
+    }
+  }
+
   /** Dropped, or left until the next connection, it would be lost or late. */
   @Test
   void withoutRoomAMessageStaysOnDiskUnansweredUntilThereIsRoomOnTheSameConnection()

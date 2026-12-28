@@ -428,6 +428,7 @@ public final class MqttReadGate {
     long bytes = remaining + HELD_EXTRA_BYTES;
     try {
       ownWaited = false;
+      letDiskFirst();
       Own got = place.take(bytes) ? Own.TAKEN : takeOwnRoom(place, bytes, small);
       if (got == Own.UNCOUNTED) {
         reading = new Room(null, bytes);
@@ -536,6 +537,43 @@ public final class MqttReadGate {
 
   /** Told once when a message starts to wait for its connection's own room: its size, the wait. */
   volatile java.util.function.BiConsumer<Long, Long> waitsForOwnRoom;
+
+  /** Lets a message kept on disk have the room the flow gives back, before a new one takes it. */
+  interface DiskFirst {
+    /** Whether a message on disk waits for room that messages waiting for the flow hold. */
+    boolean waits();
+
+    /** Waits while {@link #waits}, at most until {@code end} ({@link System#nanoTime}). */
+    void await(long end) throws InterruptedException;
+  }
+
+  /** Null: no message is kept on disk. */
+  volatile DiskFirst diskFirst;
+
+  /**
+   * Small new messages would each take the room the one before them gave back, and a large one on
+   * disk would never get its own. When the time is over the new message is read all the same. The
+   * wait for its own room may follow, with all its time (the message from disk may hold that room by
+   * then); both together last at most half the keepalive of 30 seconds.
+   */
+  private void letDiskFirst() throws java.io.InterruptedIOException {
+    DiskFirst d = diskFirst;
+    if (d == null || !d.waits()) {
+      return;
+    }
+    long most = Math.min(ownRoomWaitMillis, MqttShared.keepAliveSeconds * 1000L / 2) / 2;
+    long began = System.nanoTime();
+    ownWaitSince = began;
+    try {
+      d.await(began + most * 1_000_000);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new java.io.InterruptedIOException("closed while a message on disk waited for room");
+    } finally {
+      ownWaitDone += System.nanoTime() - began;
+      ownWaitSince = 0;
+    }
+  }
 
   /**
    * When the share has no room for a message and this connection's own messages hold room (the

@@ -354,6 +354,12 @@ final class MqttShared {
   /** Tests: {@link SubscribeHook}; null in use. */
   static volatile SubscribeHook beforeSubscribe = null;
 
+  /** How often the line may empty for a message on disk without room before that is given up. */
+  static final int DISK_FIRST_TRIES = 3;
+
+  /** How long new messages are then read without a pause for the one on disk. */
+  static volatile long diskFirstRestMillis = 60_000;
+
   /** The longest {@link #awaitAcksSent} waits. */
   static final long ACKS_SENT_WAIT_MILLIS = 1_000;
 
@@ -1481,6 +1487,7 @@ final class MqttShared {
         if (persistence != null) {
           store.tidy();
           gate.onReleased = this::releasedOnDisk;
+          gate.diskFirst = diskFirst;
         }
         gate.countsSmallHeld = settings.keepWhileAway();
         gate.nothingWaitsForFlow =
@@ -2362,6 +2369,10 @@ final class MqttShared {
           changes = restoreChanges;
         }
         Arrival fromDisk = nextFromDisk();
+        String pauseOver = diskFirst.looked(fromDisk != null);
+        if (pauseOver != null) {
+          note(pauseOver);
+        }
         Arrival a;
         synchronized (arrivals) {
           while (fromDisk == null && arrivals.isEmpty() && !closed && restoreChanges == changes) {
@@ -2411,6 +2422,7 @@ final class MqttShared {
           arrivals.remove(a);
           forgetId(a);
           release(a);
+          diskFirst.gone++;
           arrivals.notifyAll();
         }
         if (done && a.targets.isEmpty() && settings.keepWhileAway()) {
@@ -2806,8 +2818,130 @@ final class MqttShared {
     /** The connection it was last said for that a message on disk waits for room or is unreadable. */
     private long diskWaitSaid = -1;
 
+    /** The size of a message on disk that found no room at the last look (the deliverer's), or 0. */
+    private long diskNeeds;
+
+    /**
+     * Holds back the reading of new QoS 1/2 messages while one on disk waits for room and messages
+     * in line hold some: the flow gives that back. Never for room that messages waiting for their
+     * PUBREL hold: the pause would stop those PUBRELs. All of it under the arrivals' lock.
+     */
+    private final class DiskBeforeNew implements MqttReadGate.DiskFirst {
+      private volatile boolean waits;
+
+      /** How many arrivals have left the line. */
+      long gone;
+
+      /** How often the line was empty and there was still no room: others hold it. */
+      private int inVain;
+
+      private boolean resting;
+
+      /** When the reading may be held back again, while {@link #resting}. */
+      private long restsUntil;
+
+      /** How long the reading was held back for the message that waits now. */
+      private long pausedNanos;
+
+      /** When the pause going on now began, while {@link #pausing}. */
+      private long pauseBegan;
+
+      private boolean pausing;
+
+      /** The connection a pause was last said for. */
+      private long said = -1;
+
+      @Override
+      public boolean waits() {
+        return waits;
+      }
+
+      @Override
+      public void await(long end) throws InterruptedException {
+        String over = null;
+        synchronized (arrivals) {
+          long goneBefore = gone;
+          pausing = true;
+          pauseBegan = System.nanoTime();
+          try {
+            long left;
+            while (waits && !closed && (left = end - System.nanoTime()) > 0) {
+              arrivals.wait(Math.max(1, left / 1_000_000));
+            }
+          } finally {
+            pausedNanos += System.nanoTime() - pauseBegan;
+            pausing = false;
+          }
+          if (waits && !closed && gone == goneBefore) {
+            rest(); // the flow takes nothing: the next message would wait as long for nothing
+            over = over(false);
+          }
+        }
+        if (over != null) {
+          note(over);
+        }
+      }
+
+      private void rest() {
+        waits = false;
+        inVain = 0;
+        resting = true;
+        restsUntil = System.nanoTime() + diskFirstRestMillis * 1_000_000;
+      }
+
+      /**
+       * The deliverer has looked at the disk. {@code found}: a message had room. Gives what to say
+       * of a pause that is over, or null.
+       */
+      String looked(boolean found) {
+        synchronized (arrivals) {
+          boolean before = waits;
+          if (resting && System.nanoTime() - restsUntil >= 0) {
+            resting = false;
+          }
+          if (found || diskNeeds == 0) {
+            waits = false;
+            inVain = 0;
+          } else if (resting) {
+            waits = false;
+          } else if (ownHeldBytes() > 0) {
+            waits = true;
+          } else {
+            waits = false;
+            if (before && ++inVain >= DISK_FIRST_TRIES) {
+              rest();
+            }
+          }
+          if (before && !waits) {
+            arrivals.notifyAll();
+          }
+          return found || resting ? over(found) : null;
+        }
+      }
+
+      /** What to say of the pauses for one message, once per connection; null: nothing. */
+      private String over(boolean found) {
+        long paused = pausedNanos + (pausing ? System.nanoTime() - pauseBegan : 0);
+        pausedNanos = 0;
+        if (paused == 0 || said == generation) {
+          return null;
+        }
+        said = generation;
+        return "New QoS 1 and 2 messages were not read for "
+            + Math.max(1, paused / 1_000_000)
+            + " milliseconds, so that a QoS 2 message kept on disk could get room in this server's"
+            + " connections memory. "
+            + (found
+                ? "It has the room now."
+                : "It did not get the room and stays on disk; new messages are read again.");
+      }
+    }
+
+    private final DiskBeforeNew diskFirst = new DiskBeforeNew();
+
     /** The next message on disk to hand over, read, with its room taken; null: none now. */
     private Arrival nextFromDisk() {
+      diskNeeds = 0;
       if (restore == null || restore.isEmpty() || closed) {
         return null;
       }
@@ -2840,6 +2974,7 @@ final class MqttShared {
           (f.broken().size() == 1 ? "its file was " : "their files were ")
               + f.why()
               + " and cannot be read");
+      diskNeeds = f.noRoom();
       if ((f.noRoom() > 0 || f.unreadable() != null) && diskWaitSaid != on) {
         diskWaitSaid = on;
         note(
