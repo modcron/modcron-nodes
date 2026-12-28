@@ -343,7 +343,8 @@ class WorkWaitTest {
     var refused = GOT.computeIfAbsent("error", k -> new LinkedBlockingQueue<>());
     long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
     while (read.isEmpty() && refused.isEmpty() && System.nanoTime() < end) Thread.sleep(20);
-    Thread.sleep(2000); // for a second copy to show
+    // Bounds how late a second copy is still caught; it does not prove that none comes later.
+    Thread.sleep(2000);
     assertThat(read.size() + refused.size()).as("times the page left").isEqualTo(1);
     assertThat(refused).allSatisfy(m -> assertThat(m.error().what()).isNotBlank());
   }
