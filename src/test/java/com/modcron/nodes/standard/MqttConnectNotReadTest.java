@@ -124,6 +124,10 @@ class MqttConnectNotReadTest {
     volatile long readDelayMillis;
     /** Whether a PUBACK that reaches connect number n is lost (not counted as read): a broker that never got it. */
     volatile java.util.function.IntPredicate pubackLostAt = n -> false;
+    /** Whether a PUBREC on connect number n is answered with its PUBREL. */
+    volatile java.util.function.IntPredicate pubrelAt = n -> true;
+    /** Each PUBREC received, as "connect number:packet id". */
+    final List<String> pubrecs = new CopyOnWriteArrayList<>();
     /** Written once, as the answer to the first PUBCOMP received (null: nothing). */
     volatile byte[] afterFirstPubcomp;
     /**
@@ -348,8 +352,11 @@ class MqttConnectNotReadTest {
               pubacks.add(number + ":" + ((b[0] & 0xff) << 8 | b[1] & 0xff));
             }
           } else if (type == 5) { // PUBREC: the PUBREL
-            out.write(new byte[] {0x62, 0x02, b[0], b[1]});
-            out.flush();
+            pubrecs.add(number + ":" + ((b[0] & 0xff) << 8 | b[1] & 0xff));
+            if (pubrelAt.test(number)) {
+              out.write(new byte[] {0x62, 0x02, b[0], b[1]});
+              out.flush();
+            }
           } else if (type == 7) { // PUBCOMP
             pubcomps.add(number + ":" + ((b[0] & 0xff) << 8 | b[1] & 0xff));
             byte[] next = afterFirstPubcomp;

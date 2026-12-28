@@ -2163,9 +2163,10 @@ final class MqttShared {
     /**
      * Holds the arrival in the server's connections share, the only bound there is: the broker's own
      * in-flight window says how many messages come. {@code pre}: the room taken for it before it was
-     * read (null: none). False if the share has no room, only with a clean session: a kept one's
-     * messages had their room before they were read, and one read without (its connection was
-     * ending) is held uncounted, for acknowledging it would lose it.
+     * read (null: none). False if the share has no room, only with a clean session. A kept one's
+     * messages had their room before they were read; one that has none now (a QoS 2 message released
+     * on a later connection than it came on: its room went back with that one) is in memory already
+     * and is held uncounted, for acknowledging it would lose it.
      */
     private boolean hold(Arrival a, MqttReadGate.HeldRoom pre) {
       if (pre != null) {

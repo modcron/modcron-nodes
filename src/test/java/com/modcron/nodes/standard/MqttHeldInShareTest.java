@@ -149,4 +149,47 @@ class MqttHeldInShareTest {
     host.emitRefusal = null;
     MqttNodesTest.awaitTrue("the held ones taken", () -> host.emitted.size() == MESSAGES - dropped);
   }
+
+  /**
+   * A QoS 2 message whose PUBREL comes only on the next connection of a kept session gave its room
+   * back with the first one, and the MQTT client hands it over without asking for room again. With
+   * the share full by then it is held all the same: acknowledged and dropped, it would be lost.
+   */
+  @Test
+  void aQos2MessageReleasedOnTheNextConnectionIsKeptThoughTheShareIsFull() throws Exception {
+    share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    broker.pubrelAt = n -> n > 1;
+    byte[] message = MqttReadGateTest.publish("plant/a", 2, 8);
+    message[message.length - 8 - 2] = 0;
+    message[message.length - 8 - 1] = 9; // packet id 9
+    broker.script =
+        n -> List.of(n == 1 ? message : n == 2 ? new byte[] {0x62, 0x02, 0x00, 0x09} : new byte[0]);
+    host =
+        new TestHost<>(new MqttIn.Config("b", "plant/#", 2, "text", 0)) {
+          @Override
+          public com.modcron.node.NodeConnections connections() {
+            return share;
+          }
+        };
+    host.emitRefusal = new Overloaded(MqttNotReadLossTest.REASON);
+    host.services.put("b", new MqttBroker(broker.url(), "held-q2", null, null, null, null, true));
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue("received", () -> broker.pubrecs.contains("1:9"));
+    broker.cut();
+    MqttNodesTest.awaitTrue("its room given back", () -> share.used.get() == 0);
+    share.used.set(share.capacity); // other connections hold it all
+    MqttNodesTest.awaitTrue(
+        "offered to the flow, or dropped",
+        () ->
+            node.refusedTotal.get() > 0
+                || host.logLines.stream().anyMatch(l -> l.contains("the flow is backed up")));
+    assertThat(node.refusedTotal.get()).as("dropped: " + host.logLines).isZero();
+    assertThat(broker.pubcomps).as("not acknowledged before the flow took it").isEmpty();
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("acknowledged once taken", () -> broker.pubcomps.contains("2:9"));
+    assertThat(host.emitted).hasSize(1);
+    share.used.set(0);
+  }
 }
