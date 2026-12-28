@@ -133,6 +133,8 @@ class MqttConnectNotReadTest {
     volatile java.util.function.BiFunction<Integer, byte[], byte[]> subackInstead = (n, id) -> null;
     /** Each SUBSCRIBE received, as the connect number it came on. */
     final List<Integer> subscribes = new CopyOnWriteArrayList<>();
+    /** The topic filter of each UNSUBSCRIBE received. */
+    final List<String> unsubscribes = new CopyOnWriteArrayList<>();
     /** The sockets open now. */
     final List<Socket> open = new CopyOnWriteArrayList<>();
 
@@ -333,6 +335,11 @@ class MqttConnectNotReadTest {
               out.write(new byte[] {(byte) 0x90, 0x03, b[0], b[1], 0x01});
               out.flush();
             }
+          } else if (type == 10) { // UNSUBSCRIBE of one filter
+            unsubscribes.add(
+                new String(b, 4, b.length - 4, java.nio.charset.StandardCharsets.UTF_8));
+            out.write(new byte[] {(byte) 0xb0, 0x02, b[0], b[1]});
+            out.flush();
           } else if (type == 12) { // PINGREQ
             out.write(new byte[] {(byte) 0xd0, 0x00});
             out.flush();

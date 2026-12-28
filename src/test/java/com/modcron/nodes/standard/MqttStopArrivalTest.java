@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 class MqttStopArrivalTest {
 
   AtOnceBroker broker;
+  /** Stops every node a test started (again, if it did): one left would keep later tests waiting. */
+  final java.util.List<Runnable> stops = new java.util.ArrayList<>();
 
   @BeforeEach
   void start() throws Exception {
@@ -25,24 +27,32 @@ class MqttStopArrivalTest {
   @AfterEach
   void stop() throws Exception {
     MqttShared.betweenStopSteps = null;
+    MqttShared.onArrived = null;
+    MqttShared.slowDisconnectMillis = 0;
+    stops.forEach(Runnable::run);
     MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
     broker.close();
   }
 
   private TestHost<MqttIn.Config> host() {
+    return host("plant/#", true);
+  }
+
+  private TestHost<MqttIn.Config> host(String filter, boolean keep) {
     TestHost<MqttIn.Config> h =
-        new TestHost<>(new MqttIn.Config("b", "plant/#", 2, "text", 0)) {
+        new TestHost<>(new MqttIn.Config("b", filter, 2, "text", 0)) {
           @Override
           public com.modcron.node.NodeConnections connections() {
             return new MqttNotReadLossTest.CountedShare(1 << 20);
           }
         };
-    h.services.put("b", new MqttBroker(broker.url(), "stops", null, null, null, null, true));
+    h.services.put("b", new MqttBroker(broker.url(), "stops", null, null, null, null, keep));
     return h;
   }
 
-  private static MqttIn started(TestHost<MqttIn.Config> host) throws Exception {
+  private MqttIn started(TestHost<MqttIn.Config> host) throws Exception {
     MqttIn node = new MqttIn();
+    stops.add(() -> node.stop(host));
     node.start(host);
     MqttNodesTest.awaitTrue(
         "connected", () -> host.logLines.stream().anyMatch(l -> l.contains("Connected to ")));
@@ -59,24 +69,27 @@ class MqttStopArrivalTest {
   private TestHost<MqttIn.Config> stopWhileArrives(byte[] packet) throws Exception {
     var host = host();
     MqttIn node = started(host);
+    var arrived = new java.util.concurrent.CountDownLatch(1);
+    var sent = new java.util.concurrent.atomic.AtomicBoolean();
+    MqttShared.onArrived = m -> arrived.countDown();
+    MqttShared.slowDisconnectMillis = 2_000; // the client is still connected meanwhile
     MqttShared.betweenStopSteps =
         () -> {
           try {
             send(packet);
-          } catch (IOException e) {
-            // the connection is closed already: the message never leaves the broker
-          }
-          long end = System.nanoTime() + 1_000_000_000L;
-          while (broker.pubacks.isEmpty() && broker.pubcomps.isEmpty() && System.nanoTime() < end) {
-            try {
-              Thread.sleep(10);
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-              return;
+            sent.set(true);
+            // it may arrive or, once the connection has given its room back, be left unread
+            if (arrived.await(1, java.util.concurrent.TimeUnit.SECONDS)) {
+              Thread.sleep(300); // time for its acknowledgement, were there one
             }
+          } catch (IOException e) {
+            throw new IllegalStateException(e);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
           }
         };
     node.stop(host);
+    assertThat(sent.get()).as("sent between the two steps of the stop").isTrue();
     return host;
   }
 
@@ -94,6 +107,23 @@ class MqttStopArrivalTest {
     var host = stopWhileArrives(p);
     assertThat(host.emitted).as("not taken").isEmpty();
     assertThat(broker.pubcomps).as("not completed: " + host.logLines).isEmpty();
+  }
+
+  /**
+   * Two nodes on one connection with a clean session: the filter of the one that stops is
+   * unsubscribed, the other's is not.
+   */
+  @Test
+  void aNodeThatStopsOnASharedConnectionTakesItsSubscriptionWithIt() throws Exception {
+    var firstHost = host("plant/#", false);
+    var secondHost = host("other/#", false);
+    MqttIn first = started(firstHost);
+    MqttIn second = started(secondHost);
+    first.stop(firstHost);
+    MqttNodesTest.awaitTrue("unsubscribed", () -> !broker.unsubscribes.isEmpty());
+    assertThat(broker.unsubscribes).containsExactly("plant/#");
+    assertThat(broker.levels).as("one connection").hasSize(1);
+    second.stop(secondHost);
   }
 
   /** Two nodes on one connection: it stays for the second when the first stops, and ends with it. */

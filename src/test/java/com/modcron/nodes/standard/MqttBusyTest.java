@@ -18,7 +18,11 @@ class MqttBusyTest {
   }
 
   static TestHost<MqttIn.Config> host() {
-    var h = new TestHost<>(new MqttIn.Config("b", "plant/#", 0, "auto", 0));
+    return host(0);
+  }
+
+  private static TestHost<MqttIn.Config> host(int qos) {
+    var h = new TestHost<>(new MqttIn.Config("b", "plant/#", qos, "auto", 0));
     h.clock =
         java.time.Clock.fixed(
             java.time.Instant.parse("2026-12-05T12:34:56Z"), java.time.ZoneOffset.UTC);
@@ -67,6 +71,71 @@ class MqttBusyTest {
     h.emitRefusal = new Overloaded(REASON);
     in.receive(h, null, msg());
     assertThat(h.alarm).contains("1 message on plant/#");
+  }
+
+  /** Two drops at the same moment: the alarm never stays at the older count. */
+  @Test
+  void twoDropsAtOnceLeaveTheAlarmAtTheHigherCount() throws Exception {
+    var inFirst = new java.util.concurrent.CountDownLatch(1);
+    var h =
+        new TestHost<>(new MqttIn.Config("b", "plant/#", 0, "auto", 0)) {
+          @Override
+          public void alarm(String text) {
+            if (text.contains(" 1 message ")) {
+              inFirst.countDown();
+              try {
+                Thread.sleep(500); // the second drop comes while the first is being said
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+            }
+            super.alarm(text);
+          }
+        };
+    h.emitRefusal = new Overloaded(REASON);
+    var in = new MqttIn();
+    Thread first = Thread.ofVirtual().start(() -> in.receive(h, null, msg()));
+    assertThat(inFirst.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    in.receive(h, null, msg());
+    first.join();
+    assertThat(h.alarm).startsWith("the flow is backed up: 2 messages on plant/#");
+  }
+
+  private static void waiting(MqttIn in, TestHost<MqttIn.Config> h) throws Exception {
+    var hold =
+        MqttIn.class.getDeclaredMethod("hold", com.modcron.node.TriggerHost.class, String.class);
+    hold.setAccessible(true);
+    hold.invoke(in, h, MqttIn.waitingAlarm(1));
+  }
+
+  /** A drop is said over the waiting alarm; once the drop's has ended, the waiting one is said again. */
+  @Test
+  void theWaitingAlarmIsSaidAgainAfterADropAlarmThatEnded() throws Exception {
+    var h = host();
+    var in = new MqttIn();
+    waiting(in, h);
+    assertThat(h.alarm).isEqualTo(MqttIn.waitingAlarm(1));
+    in.overflowed(h, "plant/a");
+    assertThat(h.alarm).startsWith("1 message on plant/# dropped since ");
+    h.advance(MqttIn.OVERFLOW_ALARM_STANDS);
+    in.overflowTick(h);
+    assertThat(h.alarm).isNull();
+    waiting(in, h);
+    assertThat(h.alarm).isEqualTo(MqttIn.waitingAlarm(1));
+  }
+
+  /** The same after a message that can never be taken. */
+  @Test
+  void theWaitingAlarmIsSaidAgainAfterAMessageThatCanNeverBeTaken() throws Exception {
+    var h = host(1);
+    var in = new MqttIn();
+    waiting(in, h);
+    h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
+    in.receive(
+        h, null, new MqttShared.Incoming("plant/a", "{\"t\":1}".getBytes(), 1, false, false));
+    assertThat(h.alarm).startsWith("1 message on plant/# can never be taken");
+    waiting(in, h);
+    assertThat(h.alarm).isEqualTo(MqttIn.waitingAlarm(1));
   }
 
   @Test
