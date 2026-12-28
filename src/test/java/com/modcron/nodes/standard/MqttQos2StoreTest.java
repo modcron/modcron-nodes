@@ -49,6 +49,9 @@ class MqttQos2StoreTest {
     final ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
     /** Each PUBCOMP received, as "connect number:packet id". */
     final List<String> pubcomps = new CopyOnWriteArrayList<>();
+    /** The packet id of each PUBACK received. */
+    final List<Integer> pubacks = new CopyOnWriteArrayList<>();
+
     /** Each PUBREC received, as "connect number:packet id". */
     final List<String> pubrecs = new CopyOnWriteArrayList<>();
     private final Map<Integer, Sent> session = new LinkedHashMap<>();
@@ -104,6 +107,12 @@ class MqttQos2StoreTest {
 
     /** Sends nothing of the session at a connect: {@link #sendPubrel} does. */
     volatile boolean silentAtConnect;
+
+    synchronized void sendAtQos1(int id, String topic) throws IOException {
+      byte[] p = publishPacket(id, topic, new byte[10]);
+      p[0] = 0x32;
+      send(p);
+    }
 
     synchronized void sendPubrel(int id) throws IOException {
       send(ack(0x62, id));
@@ -176,6 +185,7 @@ class MqttQos2StoreTest {
                           : publishPacket(e.getKey(), m.topic(), m.payload()));
                 }
               }
+              case 4 -> pubacks.add(id(body));
               case 5 -> {
                 pubrecs.add(number + ":" + id(body));
                 session.computeIfPresent(
@@ -292,6 +302,7 @@ class MqttQos2StoreTest {
   void stop() throws Exception {
     MqttQos2Store.beforeWrite = null;
     MqttShared.beforeAck = null;
+    MqttShared.betweenStopSteps = null;
     if (node != null) {
       node.stop(host);
     }
@@ -1015,6 +1026,63 @@ class MqttQos2StoreTest {
     MqttNodesTest.awaitTrue("nothing left on disk", this::noFolder);
     assertThat(broker.pubrecs).containsExactly("1:1", "2:1");
     assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  /**
+   * With its node gone and its connection still open, a message was for no node: acknowledged,
+   * dropped without a word, and never sent again.
+   */
+  @Test
+  void aMessageThatArrivesWhileTheLastNodeStopsIsNotAcknowledged() throws Exception {
+    startNode(false, true);
+    broker.withholdsPubrel = true;
+    broker.publish(1, "plant/1", "a".getBytes());
+    MqttNodesTest.awaitTrue("received", () -> broker.released() == 1);
+    MqttShared.betweenStopSteps =
+        () -> {
+          try {
+            broker.sendPubrel(1);
+            broker.sendAtQos1(2, "plant/2");
+            Thread.sleep(300); // time for both to be acknowledged, were they to be
+          } catch (Exception e) {
+            throw new IllegalStateException(e);
+          }
+        };
+
+    stopNode();
+
+    assertThat(host.emitted).isEmpty();
+    assertThat(broker.pubacks).as("at QoS 1").isEmpty();
+    assertThat(broker.pubcomps).as("at QoS 2").isEmpty();
+    assertThat(files()).as("kept for the next start").hasSize(1);
+    MqttShared.betweenStopSteps = null;
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:1"));
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  @Test
+  void stoppingOneOfTwoNodesKeepsTheirConnectionForTheOther() throws Exception {
+    startNode(false, true);
+    var otherHost = host(new MqttIn.Config("b", "other/#", 2, "text", 0), true);
+    var other = new MqttIn();
+    other.start(otherHost);
+    try {
+      MqttNodesTest.awaitTrue(
+          "both connected",
+          () -> otherHost.logLines.stream().anyMatch(l -> l.contains("Connected to")));
+
+      node.stop(host);
+      node = null;
+      broker.publish(1, "other/1", "a".getBytes());
+
+      MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("1:1"));
+      assertThat(topics(otherHost)).containsExactly("other/1");
+      assertThat(broker.connects()).as("one connection, never made again").isEqualTo(1);
+      assertThat(MqttShared.openConnections()).isEqualTo(1);
+    } finally {
+      other.stop(otherHost);
+    }
   }
 
   /** An older version kept nothing on disk, and may have left a message at the broker. */
