@@ -6,8 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.modcron.node.Attachment;
 import com.modcron.node.Configs;
+import com.modcron.node.MemoryLease;
 import com.modcron.node.Message;
 import com.modcron.node.NodeError;
+import com.modcron.node.NodeMemory;
 import com.modcron.node.Problem;
 import com.modcron.testing.NodeHarness;
 import java.nio.charset.StandardCharsets;
@@ -605,6 +607,75 @@ class AttachmentsTest {
         .hasMessageStartingWith("Attachments cannot " + work + " now: it needs ")
         .hasMessageContaining("No room now. A smaller attachment asks for less.");
     assertThat(none.asked).containsExactly("waiting");
+  }
+
+  /** A server with room, whose leases cannot make an attachment and note that they were closed. */
+  static final class Failing implements NodeMemory {
+    int given;
+    int closed;
+
+    @Override
+    public MemoryLease reserve(long bytes) {
+      given++;
+      return new MemoryLease() {
+        @Override
+        public long bytes() {
+          return bytes;
+        }
+
+        @Override
+        public void grow(long more) {}
+
+        @Override
+        public Attachment attachment(String name, String contentType, byte[] data) {
+          throw new IllegalStateException("no attachment");
+        }
+
+        @Override
+        public void close() {
+          closed++;
+        }
+      };
+    }
+
+    @Override
+    public MemoryLease reserve(long bytes, Duration wait) {
+      return reserve(bytes);
+    }
+  }
+
+  /**
+   * What was reserved is given back when the work fails after that: the attachment cannot be made, the
+   * result cannot be written at its path (there is no tenth item), or the data is not JSON.
+   */
+  @ParameterizedTest(name = "{0} of {1}")
+  @CsvSource(
+      delimiter = '|',
+      quoteCharacter = '\'',
+      value = {
+        "{\"operation\": \"rename\", \"to\": \"b\"}|1",
+        "{\"operation\": \"to-attachment\", \"valueAt\": \"payload.t\", \"name\": \"n\"}|1",
+        "{\"operation\": \"to-attachment\", \"valueAt\": \"payload.t\", \"as\": \"base64\", \"name\": \"n\"}|1",
+        "{\"operation\": \"to-attachment\", \"as\": \"json\", \"name\": \"n\"}|1",
+        "{\"operation\": \"to-payload\", \"into\": \"payload.l[9]\"}|1",
+        "{\"operation\": \"to-payload\", \"as\": \"base64\", \"into\": \"payload.l[9]\"}|1",
+        "{\"operation\": \"to-payload\", \"as\": \"json\", \"into\": \"payload.l[9]\"}|1",
+        "{\"operation\": \"to-payload\", \"as\": \"json\"}|{",
+        "{\"operation\": \"to-payload\", \"as\": \"json\"}|' '",
+        "{\"operation\": \"list\", \"into\": \"payload.l[9]\"}|1",
+      })
+  void memoryIsGivenBackWhenTheWorkFailsAfterItWasReserved(String config, String data)
+      throws Exception {
+    Attachments.Config c = FactsTest.JSON.readValue(config, Attachments.Config.class);
+    Message in =
+        TestMessage.of("{\"t\": \"abcd\", \"l\": []}")
+            .withAttachment("a", "text/plain", bytes(data));
+    Failing memory = new Failing();
+    assertThatThrownBy(
+            () -> new Attachments().onMessage(in, AttachmentFromLeaseTest.host(c, memory)))
+        .isInstanceOf(Exception.class);
+    assertThat(memory.given).as("reserved").isEqualTo(1);
+    assertThat(memory.closed).as("given back").isEqualTo(1);
   }
 
   // simulate and the draft check
