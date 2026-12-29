@@ -833,17 +833,19 @@ class MqttQos2StoreTest {
 
   /** The time of the pauses of an earlier connection is not in it. */
   @Test
-  void theLineOnAPauseTellsTheTimeOfItsOwnConnection() throws Exception {
-    leaveOnDisk(2, 5000);
+  void theLineOnAPauseIsSaidOncePerConnectionWithTheTimeOfThatOne() throws Exception {
+    leaveOnDisk(3, 5000);
     share = new MqttNotReadLossTest.CountedShare(8_000);
     broker.silentAtConnect = true;
     startNode(false, true);
 
     pauseFor(1, 1_500);
     MqttNodesTest.awaitTrue("said", () -> saidOften(PAUSED) == 1);
+    pauseFor(2, 1_500);
+    assertThat(saidOften(PAUSED)).as("not again for the next one").isEqualTo(1);
     broker.cut();
     MqttNodesTest.awaitTrue("connected again", () -> said("Connected again"));
-    pauseFor(2, 200);
+    pauseFor(3, 200);
     MqttNodesTest.awaitTrue("said again", () -> saidOften(PAUSED) == 2);
 
     List<Long> millis =
@@ -858,9 +860,7 @@ class MqttQos2StoreTest {
   /** The reading is paused so long for this message on disk, which then gets its room. */
   private void pauseFor(int onDisk, long millis) throws Exception {
     share.used.addAndGet(3_000); // held by others
-    long waits = saidOften("waits there until");
     broker.sendPubrel(onDisk);
-    MqttNodesTest.awaitTrue("waits on disk", () -> saidOften("waits there until") > waits);
     var end = new CountDownLatch(1);
     holdUpTheFlow(end);
     broker.sendAtQos1(52, "plant/paused");
