@@ -1,9 +1,9 @@
 # Three GraalJS classes, modified
 
-The standard plugin carries three classes of GraalJS (Graal.js) **25.0.1** in a modified form. They
+The standard plugin carries three classes of GraalJS (Graal.js) **25.0.5.1** in a modified form. They
 replace the originals in the plugin's jar. Everything else of GraalJS is used as released.
 
-- Upstream: https://github.com/oracle/graaljs, tag [`vm-25.0.1`](https://github.com/oracle/graaljs/tree/vm-25.0.1),
+- Upstream: https://github.com/oracle/graaljs, tag [`vm-25.0.5.1`](https://github.com/oracle/graaljs/tree/vm-25.0.5.1),
   under `graal-js/src/com.oracle.truffle.js/src/`.
 - Licence: the Universal Permissive License 1.0, as upstream ([UPL-1.0.txt](UPL-1.0.txt)). Oracle's
   header is kept exactly as it is. A second comment below it says what was modified and why.
@@ -32,11 +32,11 @@ would not see many of them fill the heap.
 
 ## The diff
 
-[`graaljs-vm-25.0.1.diff`](graaljs-vm-25.0.1.diff) is the whole change against the tag. To check it:
+[`graaljs-vm-25.0.5.1.diff`](graaljs-vm-25.0.5.1.diff) is the whole change against the tag. To check it:
 
 ```
-git clone --depth 1 --branch vm-25.0.1 https://github.com/oracle/graaljs
-cd graaljs && git apply --check /path/to/graaljs-vm-25.0.1.diff
+git clone --depth 1 --branch vm-25.0.5.1 https://github.com/oracle/graaljs
+cd graaljs && git apply --check /path/to/graaljs-vm-25.0.5.1.diff
 ```
 
 ## How it is built

@@ -77,7 +77,7 @@ public final class JSArrayBuffer extends JSAbstractBuffer implements JSConstruct
     }
 
     /** Modcron: present only in the modified copy; a test reads it to tell that the copy is in use. */
-    public static final String MODCRON_PATCH = "buffer asked first, graaljs 25.0.1";
+    public static final String MODCRON_PATCH = "buffer asked first, graaljs 25.0.5.1";
 
     /** Modcron: a buffer of 1 MB or more is asked of the running script's working memory first. */
     private static byte[] modcronBytes(int length) {

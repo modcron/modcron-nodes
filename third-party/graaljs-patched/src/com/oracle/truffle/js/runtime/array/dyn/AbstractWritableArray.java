@@ -91,7 +91,7 @@ import com.oracle.truffle.js.runtime.util.InlinedProfileBag;
  */
 public abstract class AbstractWritableArray extends DynamicArray {
     /** Modcron: present only in the modified copy; a test reads it to tell that the copy is in use. */
-    public static final String MODCRON_PATCH = "growth step asked first, graaljs 25.0.1";
+    public static final String MODCRON_PATCH = "growth step asked first, graaljs 25.0.5.1";
 
     /** Modcron: a growth step of 1 MB or more is asked of the running script's working memory. */
     @TruffleBoundary

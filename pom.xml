@@ -24,7 +24,7 @@
     <modcron.version>0.3.0-SNAPSHOT</modcron.version>
     <!-- The Node API this plugin compiles against: its own version, set in its own repository. -->
     <modcron.node-api.version>0.24.0</modcron.node-api.version>
-    <graalvm.version>25.0.1</graalvm.version>
+    <graalvm.version>25.0.5.1</graalvm.version>
     <jackson.version>3.3.1</jackson.version>
     <dnsjava.version>3.7.1</dnsjava.version>
     <snakeyaml-engine.version>3.0.1</snakeyaml-engine.version>

@@ -5,23 +5,23 @@ This product is a plugin for Modcron and is licensed under the Apache License, V
 
 Third-party software bundled in the plugin jar (shaded in; each is under its own licence, texts in META-INF/LICENSES/):
 
-  GraalVM JavaScript and Truffle 25.0.1 (org.graalvm.js:js-language, org.graalvm.polyglot:polyglot,
+  GraalVM JavaScript and Truffle 25.0.5.1 (org.graalvm.js:js-language, org.graalvm.polyglot:polyglot,
   org.graalvm.truffle:*, org.graalvm.regex:regex, org.graalvm.sdk:*)
     Copyright (c) Oracle and/or its affiliates. Universal Permissive License 1.0 (UPL-1.0), as declared in the artifacts'
-    poms (js-language also lists MIT). Texts: LICENSES/UPL-1.0-GraalVM.txt (Graal.js LICENSE at tag vm-25.0.1) and
-    LICENSES/GraalJS-third-party-licenses.txt (Graal.js 3rd_party_licenses.txt at tag vm-25.0.1, which names its
+    poms (js-language also lists MIT). Texts: LICENSES/UPL-1.0-GraalVM.txt (Graal.js LICENSE at tag vm-25.0.5.1) and
+    LICENSES/GraalJS-third-party-licenses.txt (Graal.js 3rd_party_licenses.txt at tag vm-25.0.5.1, which names its
     third-party parts and their licences). https://github.com/oracle/graaljs
     Three classes are modified and replace the originals in this jar:
     com.oracle.truffle.js.builtins.ArrayBufferPrototypeBuiltins,
     com.oracle.truffle.js.runtime.array.dyn.AbstractWritableArray and
     com.oracle.truffle.js.runtime.builtins.JSArrayBuffer: Oracle and/or its affiliates, UPL-1.0, modified by Luumo
     Factory Limited. Modified sources in third-party/graaljs-patched/ of the source repository (with the diff
-    against tag vm-25.0.1).
-  ICU4J as shadowed by GraalVM (org.graalvm.shadowed:icu4j 25.0.1)
+    against tag vm-25.0.5.1).
+  ICU4J as shadowed by GraalVM (org.graalvm.shadowed:icu4j 25.0.5.1)
     GraalVM's own third-party list names ICU4J 69.1 under the ICU licence (Unicode, Inc. and others). Text:
     LICENSES/ICU4J-69.1-licence-from-GraalVM-THIRD_PARTY_LICENSE.txt, the entry of oracle/graal THIRD_PARTY_LICENSE.txt
     at tag vm-25.0.1. https://github.com/unicode-org/icu
-  XZ for Java as shadowed by GraalVM (org.graalvm.shadowed:xz 25.0.1)
+  XZ for Java as shadowed by GraalVM (org.graalvm.shadowed:xz 25.0.5.1)
     GraalVM's pom declares it under UPL-1.0. The upstream project (https://tukaani.org/xz/java.html) is in the public
     domain (0BSD in newer releases). GraalVM's third-party list at vm-25.0.1 has no separate entry for it.
   dnsjava 3.7.1 (dnsjava:dnsjava)
