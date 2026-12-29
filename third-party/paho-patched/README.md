@@ -13,8 +13,8 @@ form. They replace the originals in the plugin's jar. Everything else of Paho is
 
 | File | What changes |
 |---|---|
-| `internal/CommsReceiver.java` | `start()` no longer waits for ever when the thread it started has already ended (Paho issue #850). The socket stream is read through the client's read gate (`com.modcron.nodes.standard.MqttReadGate`), so a packet's body is read only once the server has room for it. The gate is asked first about each PUBREL: one for a QoS 2 message that MQTT In kept on disk from before a restart is not passed on, and MQTT In answers it once the flow has taken the message. The gate is told whether a CONNACK says the session is present, before the next packet is read: Paho's connect token learns it later, on another thread. |
-| `internal/CommsSender.java` | `start()` no longer waits for ever when the thread it started has already ended (Paho issue #850). |
+| `internal/CommsReceiver.java` | `start()` no longer waits for ever when the thread it started has already ended (Paho's issue 850). The socket stream is read through the client's read gate (`com.modcron.nodes.standard.MqttReadGate`), so a packet's body is read only once the server has room for it. The gate is asked first about each PUBREL: one for a QoS 2 message that MQTT In kept on disk from before a restart is not passed on, and MQTT In answers it once the flow has taken the message. The gate is told whether a CONNACK says the session is present, before the next packet is read: Paho's connect token learns it later, on another thread. |
+| `internal/CommsSender.java` | `start()` no longer waits for ever when the thread it started has already ended (Paho's issue 850). |
 | `internal/CommsCallback.java` | The same. |
 | `internal/wire/MqttInputStream.java` | A PUBLISH is read in parts: its topic and message id into a small array, then its payload straight into an array of its own. No packet array is kept once a packet is decoded. |
 | `internal/wire/MqttPublish.java` | A constructor from those parts, which takes the payload array without a copy. |

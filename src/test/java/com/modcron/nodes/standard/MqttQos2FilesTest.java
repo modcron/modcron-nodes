@@ -91,7 +91,7 @@ class MqttQos2FilesTest {
 
   // The files
 
-  /** From 2 MiB on, the packet's length takes four bytes. */
+  /** From 2,097,152 bytes on, the packet's length takes four bytes. */
   @Test
   void aMessageOfThreeMegabytesIsReadAsItWasWritten() throws Exception {
     byte[] payload = random(3_000_000);
