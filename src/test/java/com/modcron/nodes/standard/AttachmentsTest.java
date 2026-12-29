@@ -373,6 +373,27 @@ class AttachmentsTest {
         .isEqualTo("The message has no attachment named 'x' (it has: a⏎b).");
     assertThat(errorOf("{}", config("operation", "to-payload", "as", "json"), "a\nb"))
         .startsWith("The attachment 'a⏎b' is not valid JSON: ");
+    assertThat(errorOf("{\"n\": \"x\\ny\"}", config("operation", "rename", "from", "{{payload.n}}", "to", "z"), "a"))
+        .isEqualTo("The message has no attachment named 'x⏎y' (it has: a).");
+
+    byte[] large = new byte[(int) Sizes.MIB + 1];
+    large[0] = (byte) 0xFF; // not UTF-8
+    Message in = TestMessage.of("{}").withAttachment("a\nb", "text/plain", large);
+    assertThat(refused(in, new AttachmentFromLeaseTest.Giving(), "operation", "to-payload", "sizeLimitMib", 1))
+        .startsWith("The attachment 'a⏎b' is ")
+        .contains("over this node's size limit");
+    assertThat(refused(in, new AttachmentFromLeaseTest.Giving(), "operation", "to-payload"))
+        .startsWith("The attachment 'a⏎b' is not UTF-8 text: ");
+    assertThat(refused(in, new AttachmentFromLeaseTest.Counting(true), "operation", "rename", "to", "c"))
+        .startsWith("Attachments cannot rename 'a⏎b' (");
+  }
+
+  static String refused(Message in, NodeMemory memory, Object... kv) {
+    Attachments.Config c = Configs.build(Attachments.Config.class, config(kv));
+    return org.assertj.core.api.Assertions.catchThrowableOfType(
+            NodeError.class,
+            () -> new Attachments().onMessage(in, AttachmentFromLeaseTest.host(c, memory)))
+        .getMessage();
   }
 
   /** The byte count says what is wrong; 250 characters of the name before it would bury it. */

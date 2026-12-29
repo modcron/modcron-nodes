@@ -357,7 +357,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     return name.chars().anyMatch(Character::isISOControl);
   }
 
-  /** The start of a name that is too long: its length is said beside it. */
+  /** The start of a name that is too long; the error goes on to say how many bytes it is. */
   private static String start(String shown) {
     if (shown.codePointCount(0, shown.length()) <= NAME_START) return shown;
     return shown.substring(0, shown.offsetByCodePoints(0, NAME_START)) + "…";
