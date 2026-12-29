@@ -8,7 +8,7 @@ import java.util.Map;
 
 /**
  * Run in a JVM of its own by {@link AttachmentsSmallHeapTest}, on the shares a server with that
- * heap has: {@code <mode> <MiB> <n>}, {@code n} Attachments nodes given an attachment of that size
+ * heap has: {@code <mode> <MB> <n>}, {@code n} Attachments nodes given an attachment of that size
  * at once. It prints the working memory share ({@code share: …}), then for each message what
  * came of it, {@code result: …} or {@code refused: <words>}.
  */
