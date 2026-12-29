@@ -33,7 +33,7 @@
     <paho.version>1.2.5</paho.version>
     <moquette.version>0.17</moquette.version>
     <asm.version>9.11.1</asm.version>
-    <pmd.version>7.30.0</pmd.version>
+    <pmd.version>7.31.0</pmd.version>
   </properties>
 
   <dependencies>
