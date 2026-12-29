@@ -216,8 +216,8 @@ import tools.jackson.databind.node.ObjectNode;
 
         Each worker keeps its JavaScript globals and built-ins from message to message, and \
         makes them anew after the time limit, a failure that is not the script's own error, \
-        10,000 messages, or when the server's heap is three quarters full after a garbage \
-        collection. They are frozen, so nothing one message does is left for the next:
+        10,000 messages, or when the memory Java gives the server for its data is three quarters \
+        full after Java has freed what it can. They are frozen, so nothing one message does is left for the next:
 
         - a name assigned without let, const or var (`total = 0`) is an error that names it, as \
         is setting a new global, and the draft check warns about such a name;
