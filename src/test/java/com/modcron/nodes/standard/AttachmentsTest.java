@@ -214,6 +214,35 @@ class AttachmentsTest {
     assertThat(m.attachments()).containsOnlyKeys("y");
   }
 
+  /** abcd has a, bc and cd, but the bc and the cd share their c. */
+  @Test
+  void whatStandsBetweenTwoWildcardsDoesNotOverlapTheEnd() {
+    Message m =
+        run(
+            "{}", names("abcd", "abccd", "abcxcd"),
+            "operation", "remove", "names", List.of("a*bc*cd"));
+    assertThat(m.attachments()).containsOnlyKeys("abcd");
+  }
+
+  /** After the escaped braces the rest is ordinary text, so the * in it is a wildcard. */
+  @Test
+  void escapedBracesInNamesAreTextAndAStarAfterThemIsAWildcard() {
+    Message m =
+        run(
+            "{}", names("{{x}}.wav", "{{yz}}.wav", "x.wav"),
+            "operation", "remove", "names", List.of("\\{{*}}.wav"));
+    assertThat(m.attachments()).containsOnlyKeys("x.wav");
+  }
+
+  @Test
+  void aTemplateInTripleBracesInNamesEndsAtItsThirdBrace() {
+    Message m =
+        run(
+            "{\"id\": \"7\"}", names("7-a", "7-b", "8-a"),
+            "operation", "remove", "names", List.of("{{{payload.id}}}-*"));
+    assertThat(m.attachments()).containsOnlyKeys("8-a");
+  }
+
   @Test
   void aMissingNameIsAnErrorWhenAskedFor() {
     assertThat(

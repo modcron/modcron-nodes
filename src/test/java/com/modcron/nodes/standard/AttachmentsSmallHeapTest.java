@@ -64,16 +64,21 @@ class AttachmentsSmallHeapTest {
   }
 
   /**
-   * 135 MB: the heap has no room for the copy, so the node refuses before it makes one. 100 MB, the
-   * figure in the help: the server refuses the result of any node that sends such a message on,
-   * because it counts the message and the result together.
+   * 135 MB: as a rule the heap has no room for the copy, so the node refuses before it makes one. When
+   * the heap happens to have the room, the server refuses the result, as it does at 100 MB, the figure
+   * in the help: it refuses the result of any node that sends such a message on, because it counts the
+   * message and the result together.
    */
   @Test
   void renameWithNoRoomIsRefusedInWordsByTheNodeOrByTheServer() throws Exception {
     assertThat(run("rename", 135, 1))
         .singleElement()
         .satisfies(
-            l -> assertThat(l).startsWith("refused: Attachments cannot rename 'in.bin' (135 MB) now: "));
+            l ->
+                assertThat(l)
+                    .matches(
+                        "refused: (Attachments cannot rename 'in\\.bin' \\(135 MB\\) now: "
+                            + "|Nothing of this result was delivered).*"));
     assertThat(run("rename", 100, 1))
         .singleElement()
         .satisfies(l -> assertThat(l).startsWith("refused: Nothing of this result was delivered"));
