@@ -328,13 +328,15 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     String given = Path.render(field, in);
     String name = given.strip();
     if (name.equals(own)) return own;
-    String shown = shownName(Paths.shown(field, in, name));
+    // shown as it was given, or a line break at its end would be refused but not seen
+    boolean control = !name.isEmpty() && hasControl(given);
+    String shown = shownName(Paths.shown(field, in, control ? given : name));
     // before the spaces around it are taken off, which takes a line break off too
     String bad = badName(name.isEmpty() ? name : given);
     if (bad != null)
       throw new NodeError(
           "The new name '"
-              + (hasControl(given) ? shown : start(shown))
+              + (control ? shown : start(shown))
               + "' (from "
               + field.strip()
               + ") cannot be used: "

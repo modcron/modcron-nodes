@@ -425,6 +425,42 @@ class AttachmentsTest {
         .startsWith("The new name '" + "x".repeat(60) + "⏎y' (from ");
   }
 
+  /** Text read from a file often ends with a line break: the error must show it there too. */
+  @ParameterizedTest(name = "{0}")
+  @CsvSource(
+      delimiter = '|',
+      value = {"report\\n|report⏎", "\\r\\nreport|⏎report", "report\\t|report\\u0009"})
+  void aLineBreakAtAnEndOfARefusedNameIsShown(String json, String shown) {
+    assertThat(renamedTo(json))
+        .isEqualTo(
+            "The new name '"
+                + shown
+                + "' (from {{payload.n}}) cannot be used: it has a control character, such as a line break.");
+  }
+
+  /** Shown to its end when it is long too; past 200 characters the sign for more stands there. */
+  @Test
+  void aLineBreakAtTheEndOfALongNameIsShown() {
+    assertThat(renamedTo("x".repeat(60) + "\\n"))
+        .startsWith("The new name '" + "x".repeat(60) + "⏎' (from ");
+    assertThat(renamedTo("x".repeat(300) + "\\n"))
+        .startsWith("The new name '" + "x".repeat(200) + "…' (from ")
+        .endsWith("cannot be used: it has a control character, such as a line break.");
+  }
+
+  @Test
+  void aNewNameOfOnlyALineBreakIsCalledEmpty() {
+    assertThat(renamedTo("\\n"))
+        .isEqualTo("The new name '' (from {{payload.n}}) cannot be used: it is empty.");
+  }
+
+  static String renamedTo(String json) {
+    return errorOf(
+        "{\"n\": \"" + json + "\"}",
+        config("operation", "rename", "from", "a", "to", "{{payload.n}}"),
+        "a");
+  }
+
   /** Two long names can start the same: cut to its start, the error would not say which is meant. */
   @Test
   void aLongNameThatIsTakenIsShownInFull() {
