@@ -131,6 +131,9 @@ public class Attachments implements ProcessNode<Attachments.Config> {
   /** What one entry of the list takes beside its name and type, with the copies made as it is sent. */
   private static final long LIST_ENTRY_BYTES = 1_000;
 
+  /** How many characters an error shows of a new name that is too long. */
+  private static final int NAME_START = 40;
+
   /** The most names an error lists. */
   private static final int NAMES_SHOWN = 10;
 
@@ -170,19 +173,6 @@ public class Attachments implements ProcessNode<Attachments.Config> {
                   "The new name, such as {{payload.fileName}} or invoice.pdf. Empty, or the same"
                       + " as From: the name stays and only the content type changes.")
           String to,
-      @Field(
-              label = "If the name exists",
-              kind = FieldKind.SELECT,
-              options = {"error", "replace"},
-              defaultValue = "\"error\"",
-              showWhen = "operation=rename|to-attachment",
-              help =
-                  """
-                  What happens when another attachment of the message already has the new name.
-
-                  - error: the message goes to the error output, unchanged.
-                  - replace: the renamed or new attachment takes its place.""")
-          String ifNameExists,
       @Field(
               label = "Remove",
               kind = FieldKind.SELECT,
@@ -273,6 +263,19 @@ public class Attachments implements ProcessNode<Attachments.Config> {
                   for base64 the type that goes with the name's extension.""")
           String contentType,
       @Field(
+              label = "If the name exists",
+              kind = FieldKind.SELECT,
+              options = {"error", "replace"},
+              defaultValue = "\"error\"",
+              showWhen = "operation=rename|to-attachment",
+              help =
+                  """
+                  What happens when another attachment of the message already has the new name.
+
+                  - error: the message goes to the error output, unchanged.
+                  - replace: the renamed or new attachment takes its place.""")
+          String ifNameExists,
+      @Field(
               label = "Into",
               kind = FieldKind.PATH,
               showWhen = "operation=to-payload|list",
@@ -325,12 +328,18 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     String given = Path.render(field, in);
     String name = given.strip();
     if (name.equals(own)) return own;
-    String shown = Unpacking.shown(Paths.shown(field, in, name));
+    String shown = shownName(Paths.shown(field, in, name));
     // before the spaces around it are taken off, which takes a line break off too
     String bad = badName(name.isEmpty() ? name : given);
     if (bad != null)
       throw new NodeError(
-          "The new name '" + shown + "' (from " + field.strip() + ") cannot be used: " + bad + ".");
+          "The new name '"
+              + (hasControl(given) ? shown : start(shown))
+              + "' (from "
+              + field.strip()
+              + ") cannot be used: "
+              + bad
+              + ".");
     if (in.attachments().containsKey(name) && !"replace".equals(c.ifNameExists()))
       throw new NodeError(
           "The message already has an attachment named '"
@@ -339,13 +348,28 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     return name;
   }
 
+  /** A name as this node's words show it: a line break as one sign, not as its code. */
+  private static String shownName(String name) {
+    return Unpacking.shown(name.replaceAll("\\r\\n|\\r|\\n", "⏎"));
+  }
+
+  private static boolean hasControl(String name) {
+    return name.chars().anyMatch(Character::isISOControl);
+  }
+
+  /** The start of a name that is too long: its length is said beside it. */
+  private static String start(String shown) {
+    if (shown.codePointCount(0, shown.length()) <= NAME_START) return shown;
+    return shown.substring(0, shown.offsetByCodePoints(0, NAME_START)) + "…";
+  }
+
   /**
    * Why a new attachment cannot have this name, or null when it can. The Node API states no rule for
    * attachment names, so this node keeps its own; / and \ are plain characters in a name.
    */
   static String badName(String name) {
     if (name.isEmpty()) return "it is empty";
-    if (name.chars().anyMatch(Character::isISOControl))
+    if (hasControl(name))
       return "it has a control character, such as a line break";
     long bytes = Transform.utf8Length(name);
     if (bytes > MAX_NAME_BYTES)
@@ -478,7 +502,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     if (a.size() > limit)
       throw new NodeError(
           "The attachment '"
-              + Unpacking.shown(a.name())
+              + shownName(a.name())
               + "' is "
               + Sizes.words(a.size())
               + ", over this node's size limit of "
@@ -510,7 +534,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     } catch (CharacterCodingException e) {
       throw new NodeError(
           "The attachment '"
-              + Unpacking.shown(a.name())
+              + shownName(a.name())
               + "' is not UTF-8 text: choose As base64 to put any data into the payload.",
           e);
     }
@@ -557,7 +581,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
 
   private static NodeError notJson(Attachment a, String why, Throwable cause) {
     return new NodeError(
-        "The attachment '" + Unpacking.shown(a.name()) + "' is not valid JSON: " + why, cause);
+        "The attachment '" + shownName(a.name()) + "' is not valid JSON: " + why, cause);
   }
 
   // list
@@ -713,14 +737,14 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     Map<String, Attachment> all = in.attachments();
     return new NodeError(
         "The message has no attachment named '"
-            + Unpacking.shown(name)
+            + shownName(name)
             + "' ("
             + (all.isEmpty() ? "it has none" : "it has: " + names(all))
             + ").");
   }
 
   private static String names(Map<String, Attachment> all) {
-    List<String> shown = all.keySet().stream().limit(NAMES_SHOWN).map(Unpacking::shown).toList();
+    List<String> shown = all.keySet().stream().limit(NAMES_SHOWN).map(Attachments::shownName).toList();
     int more = all.size() - shown.size();
     return String.join(", ", shown) + (more > 0 ? " and " + Sizes.count(more) + " more" : "");
   }
@@ -745,7 +769,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
   }
 
   private static String about(Attachment a) {
-    return "'" + Unpacking.shown(a.name()) + "' (" + Sizes.words(a.size()) + ")";
+    return "'" + shownName(a.name()) + "' (" + Sizes.words(a.size()) + ")";
   }
 
   private static String text(String at, String s) {

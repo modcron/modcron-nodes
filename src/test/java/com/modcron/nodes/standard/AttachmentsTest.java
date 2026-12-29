@@ -349,6 +349,85 @@ class AttachmentsTest {
       }
   }
 
+  /** The code of a line break says nothing to most people. Other control characters keep theirs. */
+  @ParameterizedTest(name = "{1}")
+  @CsvSource(
+      delimiter = '|',
+      value = {"line\\nbreak|line⏎break", "line\\r\\nbreak|line⏎break", "line\\rbreak|line⏎break", "a\\tb|a\\u0009b"})
+  void aLineBreakInARefusedNameIsShownAsOneSign(String json, String shown) {
+    for (Map<String, Object> c :
+        List.of(
+            config("operation", "rename", "from", "a", "to", "{{payload.n}}"),
+            config("operation", "to-attachment", "valueAt", "payload.n", "name", "{{payload.n}}")))
+      assertThat(errorOf("{\"n\": \"" + json + "\"}", c, "a"))
+          .isEqualTo(
+              "The new name '"
+                  + shown
+                  + "' (from {{payload.n}}) cannot be used: it has a control character, such as a line break.");
+  }
+
+  /** An attachment may come with a line break in its name: every error of the node shows it so. */
+  @Test
+  void aLineBreakInTheNameOfAnAttachmentTheMessageHasIsShownAsOneSign() {
+    assertThat(errorOf("{}", config("operation", "rename", "from", "x", "to", "y"), "a\nb"))
+        .isEqualTo("The message has no attachment named 'x' (it has: a⏎b).");
+    assertThat(errorOf("{}", config("operation", "to-payload", "as", "json"), "a\nb"))
+        .startsWith("The attachment 'a⏎b' is not valid JSON: ");
+  }
+
+  /** The byte count says what is wrong; 250 characters of the name before it would bury it. */
+  @Test
+  void aNewNameThatIsTooLongIsShownByItsStart() {
+    String smile = "\uD83D\uDE00"; // one character in two chars: the cut must not halve it
+    for (String c : List.of("x", smile))
+      assertThat(
+              errorOf(
+                  "{\"n\": \"" + c.repeat(300) + "\"}",
+                  config("operation", "rename", "from", "a", "to", "{{payload.n}}"),
+                  "a"))
+          .isEqualTo(
+              "The new name '"
+                  + c.repeat(40)
+                  + "…' (from {{payload.n}}) cannot be used: it is "
+                  + (c.equals("x") ? "300" : "1,200")
+                  + " bytes in UTF-8, more than 255.");
+  }
+
+  /** Cut, the control character the error is about would not be seen. */
+  @Test
+  void aLongNameWithALineBreakIsShownWithTheLineBreak() {
+    assertThat(
+            errorOf(
+                "{\"n\": \"" + "x".repeat(60) + "\\ny\"}",
+                config("operation", "rename", "from", "a", "to", "{{payload.n}}"),
+                "a"))
+        .startsWith("The new name '" + "x".repeat(60) + "⏎y' (from ");
+  }
+
+  /** Two long names can start the same: cut to its start, the error would not say which is meant. */
+  @Test
+  void aLongNameThatIsTakenIsShownInFull() {
+    String name = "report-".repeat(12) + "7";
+    assertThat(errorOf("{}", config("operation", "rename", "from", "a", "to", name), "a", name))
+        .startsWith("The message already has an attachment named '" + name + "': ");
+  }
+
+  /** In the form the choice stands below the name and the content type of the attachment it is about. */
+  @Test
+  void ifTheNameExistsComesAfterTheNameAndTheContentTypeInTheForm() {
+    assertThat(
+            java.util.Arrays.stream(Attachments.Config.class.getRecordComponents())
+                .map(java.lang.reflect.RecordComponent::getName))
+        .containsSubsequence("to", "name", "contentType", "ifNameExists");
+  }
+
+  static String errorOf(String payload, Map<String, Object> config, String... names) {
+    try (var h = NodeHarness.of(Attachments.class).config(config).start()) {
+      h.send(with(h, payload, names));
+      return h.nextError().error().what();
+    }
+  }
+
   @Test
   void aNewNameThatIsEmptyIsRefusedInWords() {
     for (String name : List.of("", "  "))
