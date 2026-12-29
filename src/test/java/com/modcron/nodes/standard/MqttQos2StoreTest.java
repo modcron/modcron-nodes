@@ -1357,7 +1357,9 @@ class MqttQos2StoreTest {
     Path file = files().get(0);
     byte[] content = Files.readAllBytes(file);
     Files.delete(file);
+    Path inside = file.resolve("not empty"); // on some file systems an empty folder has size 0
     Files.createDirectory(file); // opens, and cannot be read
+    Files.createFile(inside);
     String words = "A QoS 2 message kept on disk cannot be read now and is tried again: ";
 
     startNode(false, true);
@@ -1369,6 +1371,7 @@ class MqttQos2StoreTest {
         "said for the next connection",
         () -> host.logLines.stream().filter(l -> l.contains(words)).count() == 2);
     assertThat(broker.pubcomps).isEmpty();
+    Files.delete(inside);
     Files.delete(file);
     Files.write(file, content);
 
