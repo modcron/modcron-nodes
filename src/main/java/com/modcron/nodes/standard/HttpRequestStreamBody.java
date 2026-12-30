@@ -100,7 +100,7 @@ final class HttpRequestStreamBody {
         byte[] bytes =
             Bytes.upTo(
                 body,
-                response.headers().firstValueAsLong("content-length").orElse(-1),
+                HttpRequestNode.declaredLength(p.method(), response),
                 HttpRequestNode.MAX_BODY_BYTES + 1);
         if (bytes.length > HttpRequestNode.MAX_BODY_BYTES) {
           throw new NodeError(

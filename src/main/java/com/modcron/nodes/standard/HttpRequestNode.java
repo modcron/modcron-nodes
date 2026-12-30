@@ -507,7 +507,7 @@ public class HttpRequestNode
    * What the help says a list of small records takes as a value, from records numbered as they come
    * to the same values repeated (a test checks both ends).
    */
-  static final String LARGEST_JSON_COST_TEXT = "about 37 to 46 times its size in memory";
+  static final String LARGEST_JSON_COST_TEXT = "about 37 to 47 times its size in memory";
 
   /** Whether a JSON answer is read into a value (the tickbox, on when not set). */
   static boolean jsonAsValue(Config c) {
@@ -910,7 +910,7 @@ public class HttpRequestNode
       try (java.io.InputStream in2 = response.body()) {
         byte[] bytes =
             Bytes.upTo(
-                in2, response.headers().firstValueAsLong("content-length").orElse(-1), MAX_BODY_BYTES + 1);
+                in2, declaredLength(method, response), MAX_BODY_BYTES + 1);
         if (bytes.length > MAX_BODY_BYTES) {
           throw new NodeError(
               "The answer is larger than the limit of " + MAX_BODY_BYTES / (1024 * 1024) + " MB");
@@ -953,6 +953,17 @@ public class HttpRequestNode
       return Outputs.error(out, "The server answered " + response.statusCode());
     }
     return Outputs.to("out", out);
+  }
+
+  /**
+   * The body's length as the answer declares it; -1 if not, or for an answer that has no body
+   * whatever the header says (to a HEAD; 204 and 304).
+   */
+  static long declaredLength(String method, HttpResponse<?> response) {
+    if (method.equals("HEAD") || response.statusCode() == 204 || response.statusCode() == 304) {
+      return -1;
+    }
+    return response.headers().firstValueAsLong("content-length").orElse(-1);
   }
 
   /**

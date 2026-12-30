@@ -433,7 +433,7 @@ final class Json {
 
   /** What the help says a value takes, as {@link #treeEstimate(String)} counts it. */
   static final String SIZES_HELP =
-      "about 20 times the text for a list of texts, 37 to 46 for a list of small records and up to 100"
+      "about 20 times the text for a list of texts, 37 to 47 for a list of small records and up to 100"
           + " for lists of empty lists or objects (the value, and the server's copies of its lists"
           + " and objects as the message moves on), counted from the text, before the value is"
           + " built";

@@ -109,7 +109,7 @@ class HttpRequestJsonSettingsTest {
   /** Both ends of the range the help gives for a list of small records. */
   @Test
   void theHelpsRangeForSmallRecordsHoldsNumberedAndRepeatedOnes() {
-    assertThat(HttpRequestNode.LARGEST_JSON_COST_TEXT).isEqualTo("about 37 to 46 times its size in memory");
+    assertThat(HttpRequestNode.LARGEST_JSON_COST_TEXT).isEqualTo("about 37 to 47 times its size in memory");
     for (String records :
         new String[] {
           TransformSmallHeapMain.json(1_000_000),
