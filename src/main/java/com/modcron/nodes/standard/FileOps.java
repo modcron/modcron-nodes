@@ -113,7 +113,12 @@ public class FileOps implements ProcessNode<FileOps.Config> {
 
                   The path may contain {{path}} templates, such as files:in/{{payload.name}}; it \
                   is checked when it is used, and one leading out of the area goes to the error \
-                  output.""")
+                  output.
+
+                  Refused: a value from the message that brings a .. into the path, or, except \
+                  for list, that leaves the end of the path empty. {{vars.x}} and {{secrets.x}} \
+                  are not checked. A value such as C:/a or //host/a after other text stays inside \
+                  the folder.""")
           String file,
       @Field(
               intoMessage = true,
@@ -126,7 +131,9 @@ public class FileOps implements ProcessNode<FileOps.Config> {
                   Where it goes, the whole new name: files:archive/a.csv.
 
                   To rename a file, give the same folder and a new name. A file may go to another \
-                  area this flow may use. It must name a file, not a folder.""")
+                  area this flow may use. It must name a file, not a folder.
+
+                  Values from the message are checked as in File.""")
           String to,
       @Field(
               label = "If the target exists",
@@ -181,7 +188,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config c = host.config();
     String op = c.operation() == null ? "move" : c.operation();
-    FileRef src = FileNodes.file(host, c.file(), in);
+    FileRef src = FileNodes.file(host, "File", c.file(), in, null, "list".equals(op));
     return switch (op) {
       case "list" -> list(in, host, c, src);
       case "delete" -> delete(in, host, src);
@@ -229,7 +236,7 @@ public class FileOps implements ProcessNode<FileOps.Config> {
       throw new NodeError("The area " + src.area() + " itself is not " + verb + (move ? "d." : "ied."));
     if (c.to() == null || c.to().isBlank())
       throw new NodeError("No target given: To names where the file " + verb + "s to.");
-    FileRef to = FileNodes.file(host, c.to(), in);
+    FileRef to = FileNodes.file(host, "To", c.to(), in);
     if (to.path().isEmpty())
       throw new NodeError("To names the area " + to.area() + " itself: name a file in it.");
     if (!src.exists()) throw new NodeError("There is no file " + src.text() + " to " + verb + ".");

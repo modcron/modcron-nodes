@@ -23,6 +23,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -134,6 +136,23 @@ class FileStreamTest {
     f.fire(Map.of("from", "part.txt"));
     StreamFlows.await("out", Duration.ofSeconds(20));
     assertThat(Files.readString(area.resolve("log.txt"))).isEqualTo("first\nsecond\n");
+  }
+
+  /** A name from the message led the stream to another folder, or to a file called as the folder. */
+  @ParameterizedTest(name = "with ''{0}''")
+  @CsvSource({
+    "../out.txt, brings a \"..\" into the path",
+    "'', leaves the end of the path empty",
+  })
+  void aNameThatBringsDotsOrIsEmptyIsRefusedAndNothingIsWritten(String name, String words) throws Exception {
+    Files.writeString(area.resolve("in.txt"), "hello");
+    f = copyFlow("replace", "files:copy/{{payload.name}}");
+    f.deploy();
+    f.fire(Map.of("from", "in.txt", "name", name));
+    assertThat(StreamFlows.await("error", Duration.ofSeconds(20)).error().what())
+        .startsWith("File is refused: the value of {{payload.name}} in the message ")
+        .contains(words);
+    assertThat(otherFiles("in.txt")).isEmpty();
   }
 
   @Test

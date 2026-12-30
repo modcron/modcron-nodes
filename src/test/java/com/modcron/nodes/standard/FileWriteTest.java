@@ -130,8 +130,18 @@ class FileWriteTest {
   void aPathLeadingOutIsRefused() {
     try (var h = harness(config("file", "files:{{payload.p}}", "contentFrom", "payload-text"))) {
       h.send("{\"p\": \"../x.txt\"}");
-      assertThat(h.nextError().error().what()).isEqualTo("'files:../x.txt' leads out of the file area files.");
+      assertThat(h.nextError().error().what()).startsWith("File is refused: the value of {{payload.p}} in the message brings a \"..\" into the path");
     }
+  }
+
+  /** With an empty name the text was written to a file called as the folder. */
+  @Test
+  void anEmptyNameIsRefused() {
+    try (var h = harness(config("file", "files:out/{{payload.p}}", "contentFrom", "payload-text"))) {
+      h.send("{\"p\": \"\"}");
+      assertThat(h.nextError().error().what()).startsWith("File is refused: ").contains("leaves the end of the path empty");
+    }
+    assertThat(area.resolve("out")).doesNotExist();
   }
 
   /** A whole-file replace is put in place in one step: a reader sees the old or the new, never half. */

@@ -15,16 +15,24 @@ import tools.jackson.databind.node.ObjectNode;
 final class FileNodes {
   private FileNodes() {}
 
-  /** The file the field names for this message, its {{path}} templates filled in and checked. */
-  static FileRef file(NodeHost<?> host, String template, Message in) throws NodeError {
-    return file(host, template, in, null);
+  /**
+   * The file the setting names for this message, its {{path}} templates filled in and checked.
+   *
+   * @param field the setting's label, for words
+   */
+  static FileRef file(NodeHost<?> host, String field, String template, Message in)
+      throws NodeError {
+    return file(host, field, template, in, null, false);
   }
 
   /**
-   * As {@link #file(NodeHost, String, Message)}, but when {@code onlyArea} is set, a file in any
+   * As {@link #file(NodeHost, String, String, Message)}, but when {@code onlyArea} is set, a file in any
    * other area is refused in words, before the area is looked up.
+   *
+   * @param folder whether the setting may name a folder
    */
-  static FileRef file(NodeHost<?> host, String template, Message in, String onlyArea)
+  static FileRef file(
+      NodeHost<?> host, String field, String template, Message in, String onlyArea, boolean folder)
       throws NodeError {
     if (template == null || template.isBlank())
       throw new NodeError("No file given: write it as area:path, such as files:in/a.csv.");
@@ -32,8 +40,9 @@ final class FileNodes {
     try {
       text = Path.render(template, in);
     } catch (IllegalArgumentException e) {
-      throw new NodeError("File: " + e.getMessage(), e);
+      throw new NodeError(field + ": " + e.getMessage(), e);
     }
+    MessagePath.check(field, template, in, folder);
     String shown = Paths.shown(template, in, text); // for words: a secret as ‹secret name›
     if (onlyArea != null && !onlyArea.isBlank() && wholePath(text))
       throw new NodeError(

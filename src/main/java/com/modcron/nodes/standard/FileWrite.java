@@ -128,7 +128,11 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
 
                   A path from the message is checked when it is written: one leading out of the \
                   area (or, where the server does not allow any path, a whole path) goes to the \
-                  error output.""")
+                  error output.
+
+                  Refused: a value from the message that brings a .. into the path, or that leaves \
+                  the end of the path empty. {{vars.x}} and {{secrets.x}} are not checked. A value \
+                  such as C:/a or //host/a after other text stays inside the folder.""")
           String file,
       @Field(
               label = "Write",
@@ -200,7 +204,7 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config c = host.config();
-    FileRef f = FileNodes.file(host, c.file(), in);
+    FileRef f = FileNodes.file(host, "File", c.file(), in);
     if (f.path().isEmpty())
       throw new NodeError("File names the area " + f.area() + " itself: name a file in it.");
     String mode = c.write() == null ? "replace" : c.write();
@@ -251,7 +255,7 @@ public class FileWrite implements ProcessNode<FileWrite.Config>, StreamNode<File
   public void onStream(StreamIn in, StreamOuts outs, StreamHost<Config> host) throws Exception {
     Config c = host.config();
     Message origin = in.origin();
-    FileRef f = FileNodes.file(host, c.file(), origin);
+    FileRef f = FileNodes.file(host, "File", c.file(), origin);
     if (f.path().isEmpty())
       throw new NodeError("File names the area " + f.area() + " itself: name a file in it.");
     String mode = c.write() == null ? "replace" : c.write();

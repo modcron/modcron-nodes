@@ -74,9 +74,9 @@ class SecretWordsTest {
   @Test
   void fileNames() {
     var host = new TestHost<>(null);
-    NodeError area = catchThrowableOfType(NodeError.class, () -> FileNodes.file(host, "{{secrets.k}}:a.csv", message(), "in"));
+    NodeError area = catchThrowableOfType(NodeError.class, () -> FileNodes.file(host, "File", "{{secrets.k}}:a.csv", message(), "in", false));
     assertThat(area.getMessage()).startsWith("The file '" + SHOWN + ":a.csv' is not in the area 'in'");
-    NodeError whole = catchThrowableOfType(NodeError.class, () -> FileNodes.file(host, "/mnt/{{secrets.k}}", message(), "in"));
+    NodeError whole = catchThrowableOfType(NodeError.class, () -> FileNodes.file(host, "File", "/mnt/{{secrets.k}}", message(), "in", false));
     assertThat(whole.getMessage()).startsWith("The file '/mnt/" + SHOWN + "' is a whole path");
   }
 

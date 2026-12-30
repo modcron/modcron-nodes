@@ -221,6 +221,10 @@ class FileOpsTest {
       h.send("{\"f\": \"gone\"}");
       assertThat(h.nextError().error().what()).isEqualTo("There is no file files:gone to delete.");
       h.send("{\"f\": \"\"}");
+      assertThat(h.nextError().error().what()).contains("leaves the end of the path empty");
+    }
+    try (var h = harness(config("operation", "delete", "file", "{{payload.f}}"))) {
+      h.send("{\"f\": \"files:\"}"); // the whole place from the message: it names the area
       assertThat(h.nextError().error().what()).isEqualTo("The area files itself is not deleted.");
     }
     assertThat(area.resolve("a.txt")).doesNotExist();
@@ -232,27 +236,84 @@ class FileOpsTest {
 
   @Test
   void pathsLeadingOutAreRefusedInWords() throws Exception {
-    put(area, "a.txt", "1");
-    Files.createSymbolicLink(area.resolve("link"), other);
+    // the folder above the area is the test's own: a file another process has there would be found
+    Path inner = Files.createDirectory(area.resolve("inner"));
+    put(inner, "a.txt", "1");
+    put(area, "x.txt", "outside");
+    put(other, "x.txt", "outside");
+    Files.createSymbolicLink(inner.resolve("link"), other);
     for (String bad :
-        List.of("files:../x.txt", "files:/etc/passwd", "files:link/x.txt", "files:a/../../x")) {
-      try (var h = harness(config("operation", "delete", "file", "{{payload.f}}"))) {
+        List.of("files:../x.txt", "files:/etc/passwd", "files:link/x.txt", "files:a/../../x.txt")) {
+      try (var h = in(inner, config("operation", "delete", "file", "{{payload.f}}"))) {
         h.send("{\"f\": \"" + bad + "\"}");
         String what = h.nextError().error().what();
         assertThat(what).as(bad).isNotBlank().doesNotContain("Exception");
       }
-      try (var h = harness(config("file", "files:a.txt", "to", "{{payload.f}}"))) {
+      try (var h = in(inner, config("file", "files:a.txt", "to", "{{payload.f}}", "ifExists", "replace"))) {
         h.send("{\"f\": \"" + bad + "\"}");
         assertThat(h.nextError().error().what()).as(bad).isNotBlank().doesNotContain("Exception");
       }
     }
-    try (var h = harness(config("file", "{{payload.f}}", "to", "files:b"))) {
+    try (var h = in(inner, config("file", "{{payload.f}}", "to", "files:b"))) {
       h.send("{\"f\": \"nowhere:a.txt\"}");
       assertThat(h.nextError().error().what()).isNotBlank();
     }
-    assertThat(area.resolve("a.txt")).exists();
-    assertThat(area.getParent().resolve("x.txt")).doesNotExist();
-    assertThat(other.resolve("x.txt")).doesNotExist();
+    assertThat(inner.resolve("a.txt")).exists();
+    assertThat(area.resolve("x.txt")).hasContent("outside");
+    assertThat(other.resolve("x.txt")).hasContent("outside");
+  }
+
+  private NodeHarness in(Path folder, Map<String, ?> config) {
+    return NodeHarness.of(FileOps.class).fileArea("files", folder).config(config).start();
+  }
+
+  /** A name from the message led the file to another folder of the area. */
+  @Test
+  void aValueThatBringsDotsIsRefusedInFileAndInTo() throws Exception {
+    put(area, "in/a.txt", "1");
+    put(area, "b.txt", "2");
+    try (var h = harness(config("operation", "delete", "file", "files:in/{{payload.f}}"))) {
+      h.send("{\"f\": \"../b.txt\"}");
+      assertThat(h.nextError().error().what()).startsWith("File is refused: the value of {{payload.f}} ");
+    }
+    try (var h = harness(config("file", "files:in/a.txt", "to", "files:in/{{payload.f}}"))) {
+      h.send("{\"f\": \"../c.txt\"}");
+      assertThat(h.nextError().error().what()).startsWith("To is refused: the value of {{payload.f}} ");
+    }
+    assertThat(area.resolve("in/a.txt")).exists();
+    assertThat(area.resolve("b.txt")).exists();
+    assertThat(area.resolve("c.txt")).doesNotExist();
+  }
+
+  @Test
+  void anEmptyNameIsRefusedButListsTheFolder() throws Exception {
+    put(area, "a.txt", "1");
+    put(area, "in/b.txt", "2");
+    try (var h = harness(config("operation", "copy", "file", "files:a.txt", "to", "files:out/{{payload.f}}"))) {
+      h.send("{\"f\": \"\"}");
+      assertThat(h.nextError().error().what()).startsWith("To is refused: ").contains("leaves the end of the path empty");
+    }
+    assertThat(area.resolve("out")).doesNotExist();
+    try (var h = harness(config("operation", "list", "file", "files:in/{{payload.f}}"))) {
+      h.send("{\"f\": \"\"}");
+      assertThat(h.next("out").payload().get("list").toString()).contains("b.txt");
+    }
+  }
+
+  /** The server's operator sets a variable, not the sender of the message. */
+  @Test
+  void dotsFromAVariableAreTaken() throws Exception {
+    put(area, "b.txt", "2");
+    try (var h =
+        NodeHarness.of(FileOps.class)
+            .fileArea("files", area)
+            .variable("up", "..")
+            .config(config("operation", "delete", "file", "files:in/{{vars.up}}/{{payload.f}}"))
+            .start()) {
+      h.send("{\"f\": \"b.txt\"}");
+      assertThat(h.next("out").payload().get("file").get("operation").asString()).isEqualTo("deleted");
+    }
+    assertThat(area.resolve("b.txt")).doesNotExist();
   }
 
   // list

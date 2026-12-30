@@ -130,7 +130,11 @@ public class FileRead implements ProcessNode<FileRead.Config> {
 
                   A path from the message is checked when it is read: one leading out of the area,\
                    or in an area this namespace may not use, or (where the server does not allow \
-                  any path) a whole path, goes to the error output.""")
+                  any path) a whole path, goes to the error output.
+
+                  Refused: a value from the message that brings a .. into the path, or that leaves \
+                  the end of the path empty. {{vars.x}} and {{secrets.x}} are not checked. A value \
+                  such as C:/a or //host/a after other text stays inside the folder.""")
           String file,
       @Field(
               label = "Only in area",
@@ -280,7 +284,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config c = host.config();
-    FileRef f = FileNodes.file(host, c.file(), in, c.onlyInArea());
+    FileRef f = FileNodes.file(host, "File", c.file(), in, c.onlyInArea(), false);
     if (!f.exists()) {
       if ("skip".equals(c.ifMissing())) {
         host.log().info("There is no file " + f.text() + "; nothing sent (If missing: skip).");

@@ -81,7 +81,10 @@ class FileReadTest {
       assertThat(h.next("out").payload().get("text").asString()).isEqualTo("hello");
       h.send("{\"name\": \"../../etc/passwd\"}");
       assertThat(h.nextError().error().what())
-          .isEqualTo("'files:in/../../etc/passwd' leads out of the file area files.");
+          .startsWith("File is refused: the value of {{payload.name}} in the message brings a \"..\" into the path");
+      h.send("{\"name\": \"\"}");
+      assertThat(h.nextError().error().what())
+          .startsWith("File is refused: the value of {{payload.name}} in the message leaves the end of the path empty");
     }
   }
 
