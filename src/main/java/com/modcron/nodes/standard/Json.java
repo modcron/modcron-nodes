@@ -411,6 +411,12 @@ final class Json {
     return e.tree() + parseTransient(e);
   }
 
+  /** {@link #treeNeed} for a node that reserves whatever the text's length. */
+  static long parseNeed(String text) {
+    Estimate e = estimate(text);
+    return e.tree() + parseTransient(e);
+  }
+
   /**
    * What a list of small records ({@code [{"i":1,"v":"ab"},…]}) of this many characters takes as
    * {@link #treeEstimate(String)} counts it, at most: what a node sets aside for JSON it has not

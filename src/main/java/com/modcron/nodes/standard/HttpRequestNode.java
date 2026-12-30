@@ -1235,7 +1235,7 @@ public class HttpRequestNode
 
   /**
    * The message with the whole answer (status, headers, body) at the result path. A JSON body is
-   * parsed into a value with its memory reserved first ({@link Json#treeEstimate}); the lease is
+   * parsed into a value with its memory reserved first ({@link Json#parseNeed}); the lease is
    * left open for the engine to give back once the message is sent. With no room, or nested too
    * deeply to read, the answer is kept as text and {@code why} says which: the request has been
    * carried out, so its answer is never dropped.
@@ -1263,7 +1263,7 @@ public class HttpRequestNode
     if (asValue) {
       // counted from the answer's text; the request has been carried out, so with no room the
       // answer is kept as text (by the error output), never refused
-      lease = reserveValue(host, Json.treeEstimate(responseBody), mayWait);
+      lease = reserveValue(host, Json.parseNeed(responseBody), mayWait);
       if (lease == null) {
         asValue = false;
         why[0] = AsText.NO_ROOM;
@@ -1343,7 +1343,7 @@ public class HttpRequestNode
 
   /** The words for a JSON answer kept as text for want of working memory, after it was sent. */
   static String noRoomWords(HttpResponse<?> response, String text, long bytes, String method) {
-    long needs = Json.treeEstimate(text);
+    long needs = Json.parseNeed(text);
     return "The server answered "
         + response.statusCode()
         + " with "

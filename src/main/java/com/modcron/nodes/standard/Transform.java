@@ -343,7 +343,7 @@ public class Transform implements ProcessNode<Transform.Config> {
             host,
             "json-parse",
             "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
-            Json.treeEstimate(s));
+            Json.parseNeed(s));
     try {
       return JSON.readTree(s);
     } catch (RuntimeException e) {
