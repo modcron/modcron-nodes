@@ -138,6 +138,40 @@ class MqttQos2FilesTest {
     assertThat(store.folder()).doesNotExist();
   }
 
+  /** One that is not whole comes too: left behind, nobody would hear of it. */
+  @Test
+  void anotherSessionsMessagesAreSetAsideHereAndItsFolderIsGone() throws Exception {
+    write(1, random(10));
+    write(2, random(10));
+    write(3, random(10));
+    Files.write(store.folder().resolve("2.publish"), new byte[] {0x34, 100, 0});
+    Files.write(store.folder().resolve("4.part"), new byte[10]);
+    var other = new MqttQos2Store(serverFolder, "tcp://broker:1883", "other");
+    String from = store.folder().getFileName().toString();
+
+    assertThat(other.takeOver(serverFolder, from, "elsewhere"::equals))
+        .as("only the one that is not whole: nobody wants the others")
+        .isEqualTo(1);
+    assertThat(store.ids()).containsExactly(1, 3);
+    assertThat(other.takeOver(serverFolder, from, "plant/1"::equals)).isEqualTo(2);
+
+    assertThat(other.aside()).hasSize(3);
+    assertThat(store.folder()).doesNotExist();
+  }
+
+  /** The name comes from the node's context, which a flow may write. */
+  @Test
+  void onlyAFolderNamedAsASessionsIsTakenOver() throws Exception {
+    write(1, random(10));
+    java.nio.file.Path elsewhere = Files.createDirectory(serverFolder.resolve("elsewhere"));
+    Files.copy(store.folder().resolve("1.publish"), elsewhere.resolve("1.publish"));
+
+    assertThat(store.takeOver(serverFolder, "../elsewhere", t -> true)).isZero();
+
+    assertThat(elsewhere.resolve("1.publish")).exists();
+    assertThat(store.aside()).isEmpty();
+  }
+
   @Test
   void anAddressAndAClientIdThatReadTheSameTogetherHaveTheirOwnFolders() {
     assertThat(new MqttQos2Store(serverFolder, "ab", "c").folder())

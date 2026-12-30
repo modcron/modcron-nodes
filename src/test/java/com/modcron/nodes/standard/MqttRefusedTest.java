@@ -24,8 +24,14 @@ import org.junit.jupiter.api.Test;
  */
 class MqttRefusedTest {
 
-  /** Answers each CONNECT with the code its script gives; grants what is asked after a 0. */
+  /**
+   * Answers each CONNECT with the code its script gives; grants what is asked after a 0. {@link
+   * #CLOSED}: closes the connection without an answer; {@link #DROPPED}: accepts, then closes it.
+   */
   static final class AnsweringBroker implements AutoCloseable {
+    static final int CLOSED = -1;
+    static final int DROPPED = -2;
+
     final ServerSocket server = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress());
 
     /** The protocol level of each CONNECT received: 4 is MQTT 3.1.1, 3 is 3.1. */
@@ -84,7 +90,10 @@ class MqttRefusedTest {
           number = levels.size();
         }
         int answer = code.applyAsInt(number, level);
-        out.write(new byte[] {0x20, 0x02, 0x00, (byte) answer});
+        if (answer == CLOSED) {
+          return;
+        }
+        out.write(new byte[] {0x20, 0x02, 0x00, (byte) Math.max(0, answer)});
         out.flush();
         if (answer != 0) {
           return;
@@ -182,6 +191,68 @@ class MqttRefusedTest {
     assertThat(broker.levels.stream().filter(l -> l == 4)).as(what()).hasSize(5);
     assertThat(host.alarms.getFirst()).contains("that this user may connect");
     assertThat(host.alarm).contains("allow the user at the broker").hasSizeLessThanOrEqualTo(200);
+  }
+
+  /** Some brokers close the connection on a version they do not have: that hides an answer too. */
+  @Test
+  void aSignInRefusedByABrokerThatClosesOnMqtt31StopsTheNodeAfterFive() throws Exception {
+    broker = new AnsweringBroker((n, level) -> level == 4 ? 4 : AnsweringBroker.CLOSED);
+    start(broker.url());
+    awaitStopped();
+    assertThat(broker.levels.stream().filter(l -> l == 4)).as(what()).hasSize(5);
+  }
+
+  /** The connection of a node that stays is used on: its count must start again. */
+  @Test
+  void aNodeThatJoinsAStoppedConnectionGetsFiveSignInsOfItsOwn() throws Exception {
+    broker = new AnsweringBroker((n, level) -> 4);
+    start(broker.url());
+    awaitStopped();
+    var second = new TestHost<>(new MqttIn.Config("b", "other/#", 1, "text", 0));
+    second.services.putAll(host.services);
+    var joining = new MqttIn();
+    joining.start(second);
+    try {
+      MqttNodesTest.awaitTrue(
+          "stopped again",
+          () -> second.alarm != null && second.alarm.startsWith("Not trying again: "));
+      assertThat(broker.levels).as(what()).hasSize(10);
+    } finally {
+      joining.stop(second);
+    }
+  }
+
+  /** Drops before it must not hide what to change behind the alarm of a broker that drops. */
+  @Test
+  void aRefusalAfterDropsIsSaidWithItsCause() throws Exception {
+    broker = new AnsweringBroker((n, level) -> n <= 2 ? AnsweringBroker.DROPPED : 2);
+    start(broker.url());
+    MqttNodesTest.awaitTrue(
+        "the cause said",
+        () -> host.alarm != null && host.alarm.contains(MqttShared.CAUSE_CLIENT_ID));
+  }
+
+  @Test
+  void whatMustBeChangedIsTriedMoreSlowlyThanAnOutage() throws Exception {
+    broker = new AnsweringBroker((n, level) -> 2);
+    var waits = new CopyOnWriteArrayList<Long>();
+    var link =
+        MqttShared.open(
+            new MqttShared.Settings(broker.url(), "refused", null, null),
+            0,
+            new MqttShared.Events() {
+              @Override
+              public void retrying(MqttShared.Retry retry) {
+                waits.add(retry.waitMillis());
+              }
+            });
+    try {
+      long longestOfAnOutage = MqttShared.MAX_BACKOFF_SECONDS * MqttShared.unitMillis;
+      MqttNodesTest.awaitTrue(
+          "a longer wait", () -> waits.stream().anyMatch(w -> w > longestOfAnOutage));
+    } finally {
+      link.close();
+    }
   }
 
   @Test
@@ -290,6 +361,24 @@ class MqttRefusedTest {
         .hasSizeLessThanOrEqualTo(200)
         .contains("change the topic")
         .endsWith("Trying again in 300 seconds.");
+  }
+
+  /** A refused client id says the version is taken; a refused version is asked for at both. */
+  @Test
+  void theVersionToAskForNextFollowsWhatWasRefused() {
+    int both = org.eclipse.paho.client.mqttv3.MqttConnectOptions.MQTT_VERSION_DEFAULT;
+    int only311 = org.eclipse.paho.client.mqttv3.MqttConnectOptions.MQTT_VERSION_3_1_1;
+    var clientId = new MqttRefusals();
+    assertThat(clientId.version()).isEqualTo(both);
+    assertThat(clientId.failed(2)).isEqualTo(MqttRefusals.Kind.ASK_AGAIN);
+    assertThat(clientId.version()).isEqualTo(only311);
+    assertThat(clientId.failed(2)).isEqualTo(MqttRefusals.Kind.MUST_CHANGE);
+    assertThat(clientId.version()).isEqualTo(only311);
+    var version = new MqttRefusals();
+    assertThat(version.failed(1)).isEqualTo(MqttRefusals.Kind.ASK_AGAIN);
+    assertThat(version.version()).isEqualTo(only311);
+    assertThat(version.failed(1)).isEqualTo(MqttRefusals.Kind.MUST_CHANGE);
+    assertThat(version.version()).isEqualTo(both);
   }
 
   /** An outage between two refused sign-ins must not start the count again. */
