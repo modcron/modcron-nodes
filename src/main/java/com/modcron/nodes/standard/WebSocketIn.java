@@ -328,7 +328,10 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
 
   private volatile Registration registration;
   private volatile boolean stopped;
-  private volatile ScheduledThreadPoolExecutor timer;
+
+  /** The timer of this node's tries, null while it is stopped (tests put their own here). */
+  volatile ScheduledThreadPoolExecutor timer;
+
   private volatile int attempt;
 
   /** Refusals by this server in a row, since a connection last stayed open {@link #STABLE_SECONDS} seconds. */
@@ -411,6 +414,13 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
   static final java.time.Duration BUSY_ALARM_EVERY = java.time.Duration.ofSeconds(10);
 
   private volatile ScheduledFuture<?> pending;
+
+  /**
+   * Held while a try is planned and kept in {@link #pending}. The try may run, fail and plan the
+   * next one before the thread that planned it goes on: without this, that thread took the next
+   * try for the old one and cancelled it, and the node never tried again.
+   */
+  private final Object planning = new Object();
 
   /**
    * Milliseconds in one second of waiting for nodes made from now on: 1000. Tests against the real
@@ -570,22 +580,24 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
       return; // stopped just now
     }
     try {
-      ScheduledFuture<?> f =
-          t.schedule(
-              () -> {
-                if (!stopped) {
-                  connect(host);
-                }
-              },
-              waitMillis,
-              TimeUnit.MILLISECONDS);
-      ScheduledFuture<?> old = pending;
-      pending = f;
-      if (old != null) {
-        old.cancel(false);
-      }
-      if (stopped) {
-        f.cancel(false); // stop() came in between
+      synchronized (planning) {
+        ScheduledFuture<?> f =
+            t.schedule(
+                () -> {
+                  if (!stopped) {
+                    connect(host);
+                  }
+                },
+                waitMillis,
+                TimeUnit.MILLISECONDS);
+        ScheduledFuture<?> old = pending;
+        pending = f;
+        if (old != null) {
+          old.cancel(false);
+        }
+        if (stopped) {
+          f.cancel(false); // stop() came in between
+        }
       }
     } catch (java.util.concurrent.RejectedExecutionException e) {
       // The node was stopped between the check and now: nothing to reconnect.
