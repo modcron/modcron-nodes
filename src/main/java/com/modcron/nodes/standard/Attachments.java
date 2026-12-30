@@ -122,6 +122,9 @@ public class Attachments implements ProcessNode<Attachments.Config> {
   /** The longest new name, in UTF-8: what file systems take for one file's name. */
   static final int MAX_NAME_BYTES = 255;
 
+  private static final String CONTROL_CHARACTER =
+      "it has a control character, such as a line break";
+
   static final String DEFAULT_CONTENT_PATH = "payload.content";
   static final String DEFAULT_LIST_PATH = "payload.attachments";
 
@@ -331,8 +334,9 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     // shown as it was given, or a line break at its end would be refused but not seen
     boolean control = !name.isEmpty() && hasControl(given);
     String shown = shownName(Paths.shown(field, in, control ? given : name));
-    // before the spaces around it are taken off, which takes a line break off too
-    String bad = badName(name.isEmpty() ? name : given);
+    // a control character is looked for in the name as given: taking the spaces off takes a line
+    // break off too; the length is that of the name the attachment gets
+    String bad = control ? CONTROL_CHARACTER : badName(name);
     if (bad != null)
       throw new NodeError(
           "The new name '"
@@ -371,8 +375,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
    */
   static String badName(String name) {
     if (name.isEmpty()) return "it is empty";
-    if (hasControl(name))
-      return "it has a control character, such as a line break";
+    if (hasControl(name)) return CONTROL_CHARACTER;
     long bytes = Transform.utf8Length(name);
     if (bytes > MAX_NAME_BYTES)
       return "it is " + Sizes.count(bytes) + " bytes in UTF-8, more than " + MAX_NAME_BYTES;

@@ -504,6 +504,16 @@ class AttachmentsTest {
             .endsWith("cannot be used: it is 256 bytes in UTF-8, more than 255.");
   }
 
+  /** The spaces around a name were counted, so a name that fits was refused. */
+  @Test
+  void theSpacesAroundANewNameAreNotCountedInItsLength() {
+    for (String name : List.of("x".repeat(255) + " ", "  " + "\u20ac".repeat(85)))
+      for (Message m : named(name)) assertThat(m.attachments()).containsKey(name.strip());
+    for (Message m : named(" " + "x".repeat(256) + " "))
+      assertThat(m.error().what())
+          .endsWith("cannot be used: it is 256 bytes in UTF-8, more than 255.");
+  }
+
   @ParameterizedTest(name = "{0}")
   @ValueSource(
       strings = {"in/a.txt", "/etc/x", "..", "../../x", "C:\\x", "\\\\host\\x", "a:b*?.txt", "\uD83D\uDE00"})
