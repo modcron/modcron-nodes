@@ -23,6 +23,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.function.Predicate;
 import org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish;
 
 /**
@@ -47,14 +48,12 @@ final class MqttQos2Store {
   }
 
   /**
-   * The folder for a node's broker settings, asked for while the node starts; null without a fixed
-   * client id (nothing outlives a generated one) or if the server gives none, which is said in the
-   * node log when messages should have been kept there.
+   * The plugin's folder for the whole server, asked for while the node starts; null if the server
+   * gives none, which is said in the node log when messages should have been kept there. Without a
+   * fixed client id nothing is kept there, but what the node's settings before kept may be handed
+   * over from it ({@link #takeOver}).
    */
   static Path serverFolder(NodeHost<?> host, MqttShared.Settings settings) {
-    if (settings.clientId() == null || settings.clientId().isBlank()) {
-      return null;
-    }
     try {
       return host.serverPluginData();
     } catch (NodeError | RuntimeException e) {
@@ -92,7 +91,21 @@ final class MqttQos2Store {
   private final Path folder;
 
   MqttQos2Store(Path serverFolder, String address, String clientId) {
-    this.folder = serverFolder.resolve("mqtt").resolve(hash(address + "\n" + clientId));
+    this(serverFolder, folderName(address, clientId));
+  }
+
+  private MqttQos2Store(Path serverFolder, String folderName) {
+    this.folder = serverFolder.resolve("mqtt").resolve(folderName);
+  }
+
+  /** The name of the folder of a session: safe to keep, it holds no address and no id. */
+  static String folderName(String address, String clientId) {
+    return hash(address + "\n" + clientId);
+  }
+
+  /** The name a node without a fixed client id has for {@link #folderName}: no id has a line break. */
+  static String withoutClientId(String username) {
+    return "\n" + (username == null ? "" : username);
   }
 
   private static String hash(String s) {
@@ -235,6 +248,43 @@ final class MqttQos2Store {
         StandardCopyOption.ATOMIC_MOVE);
   }
 
+  /**
+   * Sets aside, in this folder, the messages another folder holds for these topics; how many. A
+   * file that is not whole comes too: it is then dropped in words, not left behind. Nothing else
+   * may use that folder meanwhile.
+   *
+   * @param folderName as {@link #folderName} gave it
+   */
+  synchronized int takeOver(Path serverFolder, String folderName, Predicate<String> topics)
+      throws IOException {
+    if (!folderName.matches("[0-9a-f]{64}")) {
+      return 0; // no folder of ours
+    }
+    var earlier = new MqttQos2Store(serverFolder, folderName);
+    int moved = 0;
+    for (String name : earlier.names()) {
+      if (!name.endsWith(MESSAGE)) {
+        continue;
+      }
+      boolean wanted;
+      try {
+        wanted = topics.test(earlier.head(name).topic());
+      } catch (NotWhole e) {
+        wanted = true;
+      }
+      if (wanted) {
+        makeFolder();
+        Files.move(
+            earlier.folder.resolve(name),
+            folder.resolve(ASIDE + java.util.UUID.randomUUID() + MESSAGE),
+            StandardCopyOption.ATOMIC_MOVE);
+        moved++;
+      }
+    }
+    earlier.tidy();
+    return moved;
+  }
+
   /** The files of the messages set aside. */
   List<String> aside() {
     return names().stream().filter(n -> n.startsWith(ASIDE) && n.endsWith(MESSAGE)).toList();
@@ -261,6 +311,18 @@ final class MqttQos2Store {
       }
     }
     removeIfEmpty();
+    return messages;
+  }
+
+  /** Deletes the messages of the session, not those set aside; how many there were. */
+  synchronized int clearSession() {
+    int messages = 0;
+    for (int id : ids()) {
+      if (deleteQuietly(folder.resolve(name(id)))) {
+        messages++;
+      }
+    }
+    tidy();
     return messages;
   }
 

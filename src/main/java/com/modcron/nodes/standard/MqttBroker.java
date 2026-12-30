@@ -58,7 +58,18 @@ public record MqttBroker(
                 + "this service leaves it empty, so give the copy its own id or "
                 + "leave it empty.\n\n"
                 + "Required with 'Keep messages while away': the broker keeps the "
-                + "messages for this id.")
+                + "messages for this id.\n\n"
+                + "With 'Keep messages while away', another client id or broker address "
+                + "starts a new session at the broker. QoS 2 messages an MQTT In still "
+                + "has on disk from the session before are handed over to the flow. If "
+                + "you change that node's topic in the same deploy, the ones the new "
+                + "topic does not cover are dropped, and the node log says so: deploy "
+                + "the two changes one after the other. The "
+                + "old session stays at the broker, which goes on keeping messages for "
+                + "it: going back to the old id later delivers those too, also the ones "
+                + "that arrived with the new id meanwhile. To end the old session, "
+                + "remove it at the broker, or connect once with the old id and a clean "
+                + "session.")
         String clientId,
     @Field(
             label = "User name",

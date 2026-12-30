@@ -921,6 +921,65 @@ final class MqttShared {
       connection.wakeDeliverer(); // a message on disk may be for it
     }
 
+    /**
+     * Hands over the QoS 2 messages for this filter that an earlier session of the node, at another
+     * address or with another client id, has left on disk: the node goes on without that session, so
+     * no PUBREL will ask for them. Waits while a connection still uses that session.
+     *
+     * @param folder the session's {@link MqttQos2Store#folderName}
+     * @param done runs once nothing is left there for the filter
+     */
+    void takeOver(String folder, String filter, Runnable done) {
+      Connection to = connection;
+      if (to.store == null) {
+        return;
+      }
+      Thread.ofVirtual()
+          .name("mqtt-take-over")
+          .start(
+              () -> {
+                boolean said = false;
+                while (!closed) {
+                  try {
+                    boolean free;
+                    synchronized (CONNECTIONS) { // none may start on that folder meanwhile
+                      free = !closed && !uses(folder);
+                      if (free) {
+                        to.store.takeOver(to.serverFolder, folder, t -> matches(filter, t));
+                      }
+                    }
+                    if (free) {
+                      to.handOverAside();
+                      safely(done);
+                      return;
+                    }
+                  } catch (java.io.IOException | RuntimeException e) {
+                    if (!said) {
+                      said = true;
+                      String words =
+                          "QoS 2 messages kept on disk for the client id or broker address used"
+                              + " before cannot be taken from there now; tried again: "
+                              + Why.of(e);
+                      safely(() -> events.note(words));
+                    }
+                  }
+                  try {
+                    Thread.sleep(Math.max(1, unitMillis));
+                  } catch (InterruptedException e) {
+                    return;
+                  }
+                }
+              });
+    }
+
+    /** Whether a connection, open or still ending, keeps its messages in this folder. */
+    private static boolean uses(String folder) {
+      return java.util.stream.Stream.concat(
+              CONNECTIONS.values().stream(), ENDING.values().stream())
+          .anyMatch(
+              c -> c.store != null && c.store.folder().getFileName().toString().equals(folder));
+    }
+
     boolean connected() {
       return connection.connected;
     }
@@ -1136,8 +1195,13 @@ final class MqttShared {
      */
     private volatile String untrusted;
 
-    /** The QoS 2 messages on disk; null: none are kept there. */
+    /**
+     * The QoS 2 messages on disk; null: the server gives no folder. Without a kept session only
+     * messages set aside are in it, which the nodes' settings before had kept.
+     */
     private final MqttQos2Store store;
+
+    private final java.nio.file.Path serverFolder;
 
     /** What the client keeps, with those messages; null without {@link #store} or a kept session. */
     private final MqttQos2Persistence persistence;
@@ -1164,12 +1228,18 @@ final class MqttShared {
               ? "modcron-" + UUID.randomUUID().toString().substring(0, 12)
               : settings.clientId();
       this.store =
-          serverFolder == null || !hasFixedClientId()
+          serverFolder == null
               ? null
-              : new MqttQos2Store(serverFolder, settings.address(), clientId);
-      boolean keeps = store != null && settings.keepWhileAway();
+              : new MqttQos2Store(
+                  serverFolder,
+                  settings.address(),
+                  hasFixedClientId()
+                      ? clientId
+                      : MqttQos2Store.withoutClientId(settings.username()));
+      this.serverFolder = serverFolder;
+      boolean keeps = store != null && settings.keepWhileAway() && hasFixedClientId();
       this.persistence = keeps ? new MqttQos2Persistence(store, new DiskEvents()) : null;
-      this.restore = keeps ? new MqttQos2Restore(store) : null;
+      this.restore = store != null ? new MqttQos2Restore(store) : null;
     }
 
     synchronized void start() {
@@ -2954,7 +3024,8 @@ final class MqttShared {
         return;
       }
       if (!settings.keepWhileAway()) {
-        int n = store.clear();
+        int n = store.clearSession();
+        handOverAside();
         if (n > 0) {
           note(
               qos2Messages(n)
@@ -2971,12 +3042,17 @@ final class MqttShared {
           && !t.getSessionPresent()) {
         persistence.sessionGone();
       }
+      handOverAside();
+    }
+
+    /** Hands over the messages set aside that do not wait for it yet. */
+    private void handOverAside() {
       int n = restore.addAside();
       if (n > 0) {
         note(
             qos2Messages(n)
-                + " kept on disk from an earlier session, which the broker no longer has: handed over"
-                + " now. Any the flow took before may arrive twice.");
+                + " kept on disk from an earlier session: handed over now. Any the flow took before"
+                + " may arrive twice.");
         synchronized (arrivals) {
           restoreChanges++;
           arrivals.notifyAll();

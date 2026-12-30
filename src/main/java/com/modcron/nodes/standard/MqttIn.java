@@ -967,6 +967,77 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
             MqttShared.tlsFactory(host, settings),
             MqttQos2Store.serverFolder(host, settings));
     link.receive(c.topic(), qos, incoming -> receive(host, c.payloadAs(), incoming));
+    try {
+      takeOverEarlierSessions(host, settings, qos);
+    } catch (RuntimeException e) {
+      host.log().warn("The node cannot note where its QoS 2 messages are kept: " + Why.of(e));
+    }
+  }
+
+  /** The sessions this node had QoS 2 messages kept for: a list of folder and topic. */
+  static final String SESSIONS_KEY = "mqttSessions";
+
+  /**
+   * Hands over what sessions before this one left on disk: with another client id or address the
+   * node would never look there again. A session stays noted until its messages have been taken
+   * over, over restarts too.
+   */
+  private void takeOverEarlierSessions(
+      TriggerHost<Config> host, MqttShared.Settings settings, int qos) {
+    String topic = host.config().topic();
+    boolean keeps =
+        qos == 2
+            && settings.keepWhileAway()
+            && settings.clientId() != null
+            && !settings.clientId().isBlank();
+    String now =
+        settings.clientId() == null
+            ? ""
+            : MqttQos2Store.folderName(settings.address(), settings.clientId());
+    var context = host.context(com.modcron.node.Context.Level.NODE);
+    JsonNode noted = context.get(SESSIONS_KEY);
+    if (noted == null && !keeps) {
+      return;
+    }
+    context.update(
+        SESSIONS_KEY,
+        before -> {
+          var after = withoutSession(host, before, now);
+          if (keeps) {
+            after.addObject().put("folder", now).put("topic", topic);
+          }
+          return after.isEmpty() ? null : after;
+        });
+    if (noted != null) {
+      for (JsonNode s : noted) {
+        String folder = s.path("folder").asString();
+        if (!folder.equals(now)) {
+          link.takeOver(
+              folder,
+              s.path("topic").asString(),
+              () ->
+                  context.update(
+                      SESSIONS_KEY,
+                      before -> {
+                        var after = withoutSession(host, before, folder);
+                        return after.isEmpty() ? null : after;
+                      }));
+        }
+      }
+    }
+  }
+
+  private static tools.jackson.databind.node.ArrayNode withoutSession(
+      TriggerHost<Config> host, JsonNode sessions, String folder) {
+    var left = host.json().arrayNode();
+    if (sessions != null) {
+      for (JsonNode s : sessions) {
+        if (!folder.equals(s.path("folder").asString())) {
+          left.add(s);
+        }
+      }
+    }
+    return left;
   }
 
   /**
