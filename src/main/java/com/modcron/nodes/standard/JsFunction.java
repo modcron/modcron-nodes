@@ -451,6 +451,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               });
       watchdog.setRemoveOnCancelPolicy(true);
       withoutShutdownHook();
+      withoutSecondLoaderNotice();
       // Nothing the engine or a script writes may reach the server's own stdout or stderr
       //: the engine's output, error output and log go nowhere. A script writes
       // only through its node's log (see the prelude).
@@ -463,6 +464,18 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               .logHandler(OutputStream.nullOutputStream())
               .build();
       return new Scripting(engine, watchdog, new MemoryWatch(watchdog));
+    }
+
+    /**
+     * After an update on a running server the old plugin's loader still holds the library's native
+     * part, which the JVM gives to one loader only, and the library prints that its optimised
+     * runtime is unavailable. Scripts run in the interpreter either way on a JDK without JVMCI
+     * (docs/GRAALVM-CHECK.md). The property is for the whole JVM and also silences a failure to
+     * load at a first start: look again if a runtime with a compiler is ever used.
+     */
+    private static void withoutSecondLoaderNotice() {
+      String action = "polyglotimpl.AttachLibraryFailureAction";
+      if (System.getProperty(action) == null) System.setProperty(action, "ignore");
     }
 
     /**
