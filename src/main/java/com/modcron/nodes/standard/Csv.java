@@ -269,7 +269,7 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + "- numbers-and-booleans: unquoted 42, -3.5, 1e3, true and false "
                   + "become numbers and booleans; numbers with leading zeros (007, "
                   + "postcodes) stay text. A number too large for a decimal "
-                  + "value (such as 1e400) is kept as text, with a line in the log; "
+                  + "value (such as 1e400) is kept as text, with a line in the log (at most one a minute); "
                   + "one too small for it (such as 1e-400) is read as 0.")
           String types,
       @Field(
@@ -554,11 +554,9 @@ public class Csv implements ProcessNode<Csv.Config> {
     String firstKept;
   }
 
-  /** One line a message, however many numbers. */
-  private static void logKeptAsText(NodeHost<Config> host, Counts counts) {
+  private void logKeptAsText(NodeHost<Config> host, Counts counts) {
     if (counts.keptAsText > 0)
-      host.log()
-          .warn(NumberText.keptAsText(counts.keptAsText, counts.firstKept));
+      keptLog.note(host.log(), host.now(), counts.keptAsText, counts.firstKept);
   }
 
   private Outputs parse(Message in, Config c, NodeHost<Config> host)
@@ -781,6 +779,8 @@ public class Csv implements ProcessNode<Csv.Config> {
   static final String LINE_IN_ROW_OUT = "line-in-row-out";
 
   /** The streams whose header this instance has read, by trace: the newest 1,000. */
+  private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
+
   private final Map<String, List<String>> headers =
       new java.util.LinkedHashMap<>(16, 0.75f, true) {
         @Override

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.modcron.nodes.standard;
 
+import com.modcron.node.Logger;
 import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -26,7 +29,41 @@ final class NumberText {
   }
 
   /**
-   * The log line for numbers kept as text, one a message.
+   * A node's limit on that log line, so a feed with such a number in every message does not flood
+   * the log: at most one a minute, the next one counting the numbers left out. Each node holds its
+   * own.
+   */
+  static final class KeptLog {
+    private static final Duration EVERY = Duration.ofMinutes(1);
+
+    private Instant written;
+    private long unlogged;
+
+    /**
+     * @param now the host's clock
+     * @param count the numbers one message kept as text, at least 1
+     */
+    void note(Logger log, Instant now, long count, String first) {
+      String line;
+      synchronized (this) {
+        if (written != null && !now.isBefore(written) && now.isBefore(written.plus(EVERY))) {
+          unlogged += count;
+          return;
+        }
+        line =
+            keptAsText(count, first)
+                + (unlogged == 0
+                    ? ""
+                    : " (and " + Sizes.count(unlogged) + " more since the last line)");
+        written = now;
+        unlogged = 0;
+      }
+      log.warn(line);
+    }
+  }
+
+  /**
+   * The log line for numbers kept as text; {@link KeptLog} limits how often it is written.
    *
    * @param first the first of them, shortened here: it may be as long as the message
    */

@@ -51,6 +51,31 @@ class NumberTextTest {
     assertThat(NumberText.keptAsText(1, digits)).endsWith(": 1 number, " + "1".repeat(40) + "...");
   }
 
+  @Test
+  void aNumberKeptInEveryMessageGivesOneLogLineAMinuteThatCountsTheRest() {
+    try (var h =
+        NodeHarness.of(Csv.class)
+            .config(Map.of("types", "numbers-and-booleans", "emit", "all-rows"))
+            .start()) {
+      var csv =
+          h.message("{}")
+              .withAttachment("data.csv", "text/csv", "a\n1e400\n".getBytes(StandardCharsets.UTF_8));
+      for (int i = 0; i < 100; i++) {
+        h.send(csv);
+        h.next("out");
+      }
+      assertThat(h.log().stream().filter(l -> l.contains("Kept as text"))).hasSize(1);
+      h.advance(java.time.Duration.ofSeconds(61));
+      h.send(csv);
+      h.next("out");
+      assertThat(h.log().stream().filter(l -> l.contains("Kept as text")))
+          .hasSize(2)
+          .last()
+          .asString()
+          .contains("1 number, 1e400 (and 99 more since the last line)");
+    }
+  }
+
   static Message payload(NodeHarness h, ObjectNode p) {
     return h.message("{}").withPayload(p);
   }
