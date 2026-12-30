@@ -90,7 +90,7 @@ import tools.jackson.databind.node.ObjectNode;
         - List is not in the message or is not a list (the words name the path and what was \
         found);
         - a field that is not valid;
-        - sum or average of a value that is not a number, or is one too large or too small to \
+        - sum or average of a value that is not a number, or is one too large to \
         add up (naming the field and the element);
         - a result over 1,000,000 elements or a concatenated text over 1 MB;
         - a Result path or Count path that cannot be written;
@@ -567,7 +567,7 @@ public class ListNode implements ProcessNode<ListNode.Config> {
                   + label(fg.field)
                   + ", but element "
                   + i
-                  + " (counted from 0) holds a number too large or too small to add up.");
+                  + " (counted from 0) holds a number too large to add up.");
         if (fg.operation.equals("concatenate")) {
           textChars +=
               (v.isString() ? v.asString().length() : JsonSize.of(v).chars()) + sep.length();

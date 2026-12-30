@@ -55,7 +55,7 @@ import tools.jackson.databind.JsonNode;
 
         - there is no value at the value path;
         - in 'more-than' mode, the new or the last value is not a number, or the new one is too \
-        large or too small a number to compare;
+        large a number to compare;
         - the node's context is full, so the value cannot be kept (the message is then \
         neither passed nor blocked, and goes unchanged with the words 'Context is full').
 
@@ -194,7 +194,7 @@ public class Filter implements ProcessNode<Filter.Config> {
           throw new NodeError(
               "The value at "
                   + valuePath
-                  + " is a number too large or too small to compare by its size");
+                  + " is a number too large to compare by its size");
         }
         if (last == null) {
           keep(context, contextKey, value);

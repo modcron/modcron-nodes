@@ -22,7 +22,7 @@ class NumberTextTest {
   static final JsonNodeFactory F = JsonNodeFactory.instance;
 
   @Test
-  void csvKeepsNumbersOutsideADoublesRangeAsTextAndSaysSoOnce() {
+  void csvKeepsTooLargeNumbersAsTextSaysSoOnceAndReadsTooSmallOnesAsZero() {
     String csv = "a,b,c,d,e,f,g\n1e400,-1e99999999,1e-99999999,1e9999999999,0e9999999999,1e308,3.5\n";
     try (var h =
         NodeHarness.of(Csv.class)
@@ -33,12 +33,12 @@ class NumberTextTest {
               .withAttachment("data.csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8)));
       assertThat(h.next("out").payload().get(0).toString())
           .isEqualTo(
-              "{\"a\":\"1e400\",\"b\":\"-1e99999999\",\"c\":\"1e-99999999\","
+              "{\"a\":\"1e400\",\"b\":\"-1e99999999\",\"c\":0.0,"
                   + "\"d\":\"1e9999999999\",\"e\":0.0,\"f\":1.0E308,\"g\":3.5}");
       assertThat(h.log().stream().filter(l -> l.contains("Kept as text")))
           .singleElement()
           .asString()
-          .contains("4 numbers, the first 1e400");
+          .contains("3 numbers, the first 1e400");
     }
   }
 
@@ -47,7 +47,7 @@ class NumberTextTest {
     String digits = "1".repeat(1_000_000);
     assertThat(NumberText.fitsDouble(digits)).isFalse();
     assertThat(NumberText.fitsDouble("0." + digits)).isTrue();
-    assertThat(NumberText.fitsDouble("0." + "0".repeat(1_000_000) + "1")).isFalse();
+    assertThat(NumberText.fitsDouble("0." + "0".repeat(1_000_000) + "1")).isTrue();
     assertThat(NumberText.keptAsText(1, digits)).endsWith(": 1 number, " + "1".repeat(40) + "...");
   }
 
@@ -67,10 +67,10 @@ class NumberTextTest {
             .start()) {
       h.send(payload(h, value("1")));
       assertThat(h.next("out").payload().get("v").intValue()).isEqualTo(1);
-      h.send(payload(h, value("1e-99999999")));
-      assertThat(h.nextError().error().what()).contains("too large or too small");
+      h.send(payload(h, value("1e99999999")));
+      assertThat(h.nextError().error().what()).contains("too large to compare");
       h.send(payload(h, F.objectNode().put("v", Double.POSITIVE_INFINITY)));
-      assertThat(h.nextError().error().what()).contains("too large or too small");
+      assertThat(h.nextError().error().what()).contains("too large to compare");
       h.send(payload(h, value("2")));
       assertThat(h.next("out").payload().get("v").intValue()).isEqualTo(2);
     }
@@ -87,7 +87,30 @@ class NumberTextTest {
             .start()) {
       h.send(h.message("{}").withPayload(F.arrayNode().add(value("1")).add(value("1e99999999"))));
       assertThat(h.nextError().error().what())
-          .contains("element 1", "too large or too small to add up");
+          .contains("element 1", "too large to add up");
+    }
+  }
+
+  @Test
+  void filterAndListTakeADecimalTooSmallForADoubleAsZero() {
+    try (var h =
+        NodeHarness.of(Filter.class)
+            .config(Map.of("mode", "more-than", "valuePath", "payload.v", "amount", 0.5))
+            .start()) {
+      h.send(payload(h, value("1")));
+      h.next("out");
+      h.send(payload(h, value("1e-99999999")));
+      assertThat(h.next("out").payload().has("v")).isTrue();
+    }
+    try (var h =
+        NodeHarness.of(ListNode.class)
+            .config(
+                Map.of(
+                    "operation", "summarize",
+                    "summaries", List.of(Map.of("field", "v", "operation", "sum", "name", "s"))))
+            .start()) {
+      h.send(h.message("{}").withPayload(F.arrayNode().add(value("1")).add(value("1e-99999999"))));
+      assertThat(h.next("out").payload().get("s").intValue()).isEqualTo(1);
     }
   }
 
