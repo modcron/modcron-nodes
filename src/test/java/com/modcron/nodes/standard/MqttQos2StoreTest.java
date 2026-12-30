@@ -1237,6 +1237,47 @@ class MqttQos2StoreTest {
   }
 
   /** Taken for one still waiting, it would never be answered. */
+  private List<String> releasedUnknown() {
+    return host.logLines.stream().filter(l -> l.contains("The broker finished sending")).toList();
+  }
+
+  /** The node answered the broker and said nothing: messages went missing without a word. */
+  @Test
+  void messagesTheBrokerReleasesThatTheNodeDoesNotHaveAreSaidInOneLine() throws Exception {
+    for (int id = 1; id <= 3; id++) {
+      broker.alreadyReleased(id);
+    }
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("all answered", () -> broker.pubcomps.size() == 3);
+    MqttNodesTest.awaitTrue("said", () -> !releasedUnknown().isEmpty());
+    Thread.sleep(500);
+    assertThat(releasedUnknown())
+        .containsExactly(
+            "warn: The broker finished sending 3 QoS 2 messages that this node does not have: they are not handed to"
+                + " the flow now. If the flow did not take them before, they are lost.");
+    assertThat(host.emitted).isEmpty();
+    assertThat(host.alarm).isNull();
+  }
+
+  @Test
+  void aPubrelThatComesAgainForAMessageTheFlowTookIsNotSaidAsUnknown() throws Exception {
+    startNode(false, true);
+    broker.publish(1, "plant/1", "a".getBytes());
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.size() == 1);
+
+    broker.sendPubrel(1);
+    MqttNodesTest.awaitTrue("answered", () -> broker.pubcomps.size() == 2);
+    broker.cut(); // our PUBCOMP lost: the PUBREL comes on the next connection
+    MqttNodesTest.awaitTrue("connected again", () -> said("Connected again to"));
+    broker.sendPubrel(1);
+
+    MqttNodesTest.awaitTrue("answered there", () -> broker.pubcomps.contains("2:1"));
+    Thread.sleep(500); // twice as long as unknown ones are counted
+    assertThat(releasedUnknown()).isEmpty();
+  }
+
   @Test
   void aPubrelSentAgainAfterTheAcknowledgementIsAnswered() throws Exception {
     leaveOnDisk(1, 10);

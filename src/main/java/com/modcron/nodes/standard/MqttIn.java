@@ -847,6 +847,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               }
 
               @Override
+              public void warned(String line) {
+                host.log().warn(line);
+              }
+
+              @Override
               public void note(String line) {
                 host.log().info(line);
               }

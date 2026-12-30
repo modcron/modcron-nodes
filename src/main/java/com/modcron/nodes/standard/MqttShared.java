@@ -54,6 +54,9 @@ final class MqttShared {
   /** The most seconds between two tries of what the broker refuses until something is changed. */
   static final int MAX_REFUSAL_BACKOFF_SECONDS = 300;
 
+  /** How long the PUBRELs for messages a node does not have are counted before they are said. */
+  static final int UNKNOWN_RELEASED_UNITS = 5;
+
   /** How long a connection must stay up before the wait starts again from 1 s. */
   static final long STABLE_SECONDS = 30;
 
@@ -646,6 +649,9 @@ final class MqttShared {
 
     /** The broker refused this node's subscription; it is asked for again after this wait. */
     default void subscriptionRefused(String filter, String why, long waitMillis) {}
+
+    /** A warning for the node log. */
+    default void warned(String line) {}
 
     /** A subscription refused before is granted. */
     default void subscriptionGranted(String filter) {}
@@ -2365,6 +2371,7 @@ final class MqttShared {
                   byTopic.forEach((t, n) -> safely(() -> l.events.lostAtDrop(t, n))));
         }
       }
+      sayUnknownReleased();
       lostWhy = why;
       if (!notRead) { // a message not read: its own words say the connection was closed
         for (Link l : links) {
@@ -2802,6 +2809,7 @@ final class MqttShared {
       if (!sessionPresent()) {
         synchronized (arrivals) {
           takenNotAcked.clear();
+          completed.clear();
           // not what was acknowledged on this connection already: a broker may send right after
           // the CONNACK, before the connect returns here, and send a message again before our PUBACK
           ackedAgain.values().removeIf(on -> on != generation);
@@ -2988,6 +2996,9 @@ final class MqttShared {
         // its room is given back now, or that message could find none and be dropped or not read
         // although nothing waits
         a.acknowledged = true;
+        if (a.qos == 2) {
+          completed.set(a.id);
+        }
         release(a);
       }
     }
@@ -3014,6 +3025,7 @@ final class MqttShared {
       }
       synchronized (arrivals) {
         if (takenNotAcked.remove(id)) {
+          completed.set(id);
           return false; // taken before, its file gone
         }
         for (Arrival h : arrivals) {
@@ -3025,12 +3037,65 @@ final class MqttShared {
           }
         }
         if (!store.has(id)) {
+          if (!completed.get(id)) {
+            releasedUnknown();
+          }
           return false;
         }
         restore.released(id, generation);
         restoreChanges++;
         arrivals.notifyAll();
         return true;
+      }
+    }
+
+    /**
+     * The packet ids of the QoS 2 messages this connection has finished: a PUBREL for one comes
+     * again when our PUBCOMP was lost, and that message is no unknown one. Under the arrivals' lock.
+     */
+    private final java.util.BitSet completed = new java.util.BitSet();
+
+    /** The PUBRELs for messages nobody here has, not said yet. Under the arrivals' lock. */
+    private int unknownReleased;
+
+    /** The connection a line about them was last begun for. Under the arrivals' lock. */
+    private long unknownSaidFor = -1;
+
+    /** They come together, right after a connect: said in one line a little later. */
+    private void releasedUnknown() {
+      unknownReleased++;
+      if (unknownSaidFor == generation) {
+        return; // said with the others, or as the connection ends
+      }
+      unknownSaidFor = generation;
+      Thread.ofVirtual()
+          .name("mqtt-released-" + clientId)
+          .start(
+              () -> {
+                try {
+                  Thread.sleep(UNKNOWN_RELEASED_UNITS * unitMillis);
+                } catch (InterruptedException e) {
+                  return;
+                }
+                sayUnknownReleased();
+              });
+    }
+
+    private void sayUnknownReleased() {
+      int n;
+      synchronized (arrivals) {
+        n = unknownReleased;
+        unknownReleased = 0;
+      }
+      if (n > 0) {
+        String line =
+            "The broker finished sending "
+                + (n == 1 ? "a QoS 2 message" : qos2Messages(n))
+                + " that this node does not have: "
+                + (n == 1 ? "it is" : "they are")
+                + " not handed to the flow now. If the flow did not"
+                + (n == 1 ? " take it before, it is lost." : " take them before, they are lost.");
+        tellOne(l -> l.events.warned(line));
       }
     }
 

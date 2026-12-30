@@ -175,6 +175,11 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               }
 
               @Override
+              public void warned(String line) {
+                host.log().warn(line);
+              }
+
+              @Override
               public void note(String line) {
                 host.log().info(line);
               }
