@@ -188,7 +188,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   + "arrive twice after a stop (at least once into the flow, also at "
                   + "2). 0: a message the flow has no room for is dropped. A message "
                   + "this server can never take is dropped with an alarm; at QoS 1 and "
-                  + "2 it is acknowledged, so the broker does not send it again.")
+                  + "2 it is acknowledged, so the broker does not send it again.\n\n"
+                  + "With *Keep messages while away* off, the messages the broker still "
+                  + "holds for this node are lost whenever the connection closes. With "
+                  + "a slow flow that can be most of them: turn it on if none may be "
+                  + "lost.")
           Integer qos,
       @Field(
               label = "Payload as",
@@ -721,6 +725,12 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     Config c = host.config();
     MqttShared.Settings settings = MqttBroker.of(host, c.broker()).settings();
     int qos = c.qos() == null ? 0 : c.qos();
+    if (qos > 0 && !settings.keepWhileAway()) {
+      host.log()
+          .info(
+              "Messages the broker holds for this node are lost whenever the connection closes. To"
+                  + " keep them, turn on 'Keep messages while away' in the broker's service.");
+    }
     long giveUp = c.giveUpMinutes() == null ? 0 : Math.max(0, c.giveUpMinutes()) * 60_000L;
     link =
         MqttShared.open(
@@ -857,6 +867,23 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                         + " clean session does not get them again";
                 host.log().warn(text + ". 'Keep messages while away' on the service keeps them.");
                 saidLost(host, text);
+              }
+
+              @Override
+              public void closedWhileHeld(int count) {
+                String text =
+                    "The broker connection closed while "
+                        + count
+                        + (count == 1 ? " message" : " messages")
+                        + " waited here for the flow. Any others the broker held are lost: turn on"
+                        + " 'Keep messages while away' in the service";
+                host.log().warn(text + ". The ones that waited here are still handed over.");
+                saidLost(host, text);
+                synchronized (busyLock) {
+                  // the messages that waited are taken next, which must not end this alarm at once
+                  overflowStandsUntil = host.now().plus(OVERFLOW_ALARM_STANDS);
+                }
+                startDropTimer(host);
               }
 
               @Override

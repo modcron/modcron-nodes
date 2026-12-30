@@ -689,6 +689,12 @@ final class MqttShared {
      */
     default void lostAtDrop(String topic, int count) {}
 
+    /**
+     * A clean session's connection was lost while this many QoS 1/2 messages for this node waited
+     * for its flow. They are still handed over; what the broker had not sent yet is gone.
+     */
+    default void closedWhileHeld(int count) {}
+
     /** Something worth one info line in the node log (told to one node of the connection). */
     default void note(String line) {}
 
@@ -2329,6 +2335,16 @@ final class MqttShared {
         // Paho has stopped its callback thread and clears what it still holds at the next
         // connect; a clean session means the broker never sends those again: say so per node.
         // (A kept session: the broker sends them again, unacknowledged as they are.)
+        Map<Link, Integer> waiting = new java.util.LinkedHashMap<>();
+        synchronized (arrivals) {
+          for (Arrival a : arrivals) {
+            for (int i = a.qos > 0 ? a.next : a.targets.size(); i < a.targets.size(); i++) {
+              waiting.merge(a.targets.get(i).link(), 1, Integer::sum);
+            }
+          }
+        }
+        // before the messages lost here: the alarm then says those
+        waiting.forEach((l, n) -> safely(() -> l.events.closedWhileHeld(n)));
         MqttAsyncClient c = client;
         if (c != null) {
           Map<Link, Map<String, Integer>> stranded = new java.util.LinkedHashMap<>();
