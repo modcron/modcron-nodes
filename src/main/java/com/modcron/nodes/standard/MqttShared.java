@@ -57,6 +57,9 @@ final class MqttShared {
   /** How long the PUBRELs for messages a node does not have are counted before they are said. */
   static final int UNKNOWN_RELEASED_UNITS = 5;
 
+  /** The seconds between two looks for a corrected sign-in while the broker refuses it. */
+  static final int SIGN_IN_LOOK_UNITS = 5;
+
   /** How long a connection must stay up before the wait starts again from 1 s. */
   static final long STABLE_SECONDS = 30;
 
@@ -471,9 +474,10 @@ final class MqttShared {
             && m.getReasonCode() == MqttException.REASON_CODE_NOT_AUTHORIZED;
     return "Not trying again: the broker refused the sign-in "
         + MqttRefusals.GIVE_UP_AFTER
-        + " times. Correct the service's user name or password"
-        + (notAllowed ? " (or allow the user at the broker)" : "")
-        + " and deploy, or reset this node. More tries may lock the account.";
+        + " times. Correct the password in the service (the node then goes on by itself), or "
+        + (notAllowed
+            ? "allow the user at the broker and reset the node."
+            : "the user name and deploy. If both are right, reset the node.");
   }
 
   /** The alarm while the broker refuses a subscription. */
@@ -655,6 +659,15 @@ final class MqttShared {
 
     /** A subscription refused before is granted. */
     default void subscriptionGranted(String filter) {}
+
+    /**
+     * Asked every few seconds while the broker refuses the sign-in, and once it is not tried any
+     * more: whether this node's service has another sign-in by now. If so the node closes this link
+     * soon, by itself and on another thread, and opens one with that sign-in.
+     */
+    default boolean signInChanged() {
+      return false;
+    }
 
     /** The link's give-up time has passed. */
     default void failed(String why, Throwable cause) {}
@@ -1619,6 +1632,7 @@ final class MqttShared {
       boolean again = false;
       boolean serverRefused = false; // the last attempt was refused by this server
       boolean mustChange = false; // the last attempt was refused until something is changed
+      boolean signInRefused = false; // the last attempt was a refused sign-in
       try {
         client = 
             new MqttAsyncClient(
@@ -1803,6 +1817,7 @@ final class MqttShared {
             continue;
           }
           mustChange = refusal == MqttRefusals.Kind.MUST_CHANGE;
+          signInRefused = refusal == MqttRefusals.Kind.SIGN_IN;
           refusedCause =
               refusal == MqttRefusals.Kind.NONE ? null : shortCause(e, settings.uri());
           if (refusal != MqttRefusals.Kind.NONE) {
@@ -1820,12 +1835,20 @@ final class MqttShared {
               safely(() -> l.events.signInStopped(e));
             }
             try {
-              retry.acquire();
+              // until a node starts, or a service has another sign-in
+              while (!closed
+                  && !retry.tryAcquire(SIGN_IN_LOOK_UNITS * unitMillis, TimeUnit.MILLISECONDS)) {
+                letGoOfChangedSignIns();
+              }
             } catch (InterruptedException ie) {
+              return;
+            }
+            if (closed) {
               return;
             }
             refusals.clear();
             refusedCause = null;
+            signInRefused = false;
             attempt = 0;
             tries = 0;
             since = null;
@@ -1867,15 +1890,66 @@ final class MqttShared {
         if (closed) {
           return;
         }
-        long wait = mustChange ? refusalBackoffMillis(attempt++) : backoffMillis(attempt++);
+        // Refused sign-ins end by themselves, after five. "Give up after" fails the node, and each
+        // start by the engine after that would sign in again.
+        boolean giveUpCounts = !signInRefused;
+        long wait;
+        if (signInRefused) {
+          wait = signInWaitMillis(refusals.signInWaitSeconds());
+        } else {
+          wait = mustChange ? refusalBackoffMillis(attempt++) : backoffMillis(attempt++);
+        }
         mustChange = false;
+        signInRefused = false;
         var retryNow = new Retry(drops, wait, lastWhy, tries, since, false, lastCause);
         for (Link l : links) {
           safely(() -> l.events.retrying(retryNow));
         }
-        if (!sleepUntil(System.nanoTime() + wait * 1_000_000, true)) {
+        long until = System.nanoTime() + wait * 1_000_000;
+        try {
+          while (refusals.signInRefused() && !closed) {
+            letGoOfChangedSignIns();
+            long look = System.nanoTime() + SIGN_IN_LOOK_UNITS * unitMillis * 1_000_000;
+            if (look >= until) {
+              break;
+            }
+            if (!sleepUntil(look, giveUpCounts)) {
+              return;
+            }
+          }
+        } catch (InterruptedException e) {
           return;
         }
+        if (!sleepUntil(until, giveUpCounts)) {
+          return;
+        }
+        if (refusals.signInRefused()) {
+          try {
+            letGoOfChangedSignIns(); // the last look before the refused one is tried again
+          } catch (InterruptedException e) {
+            return;
+          }
+        }
+      }
+    }
+
+    /**
+     * Lets the nodes go whose service has another sign-in by now, so the refused one is not tried
+     * for them again: they open a connection with the new one. The nodes that stay go on with this
+     * one.
+     */
+    private void letGoOfChangedSignIns() throws InterruptedException {
+      List<Link> leaving = new java.util.ArrayList<>();
+      for (Link l : links) {
+        safely(
+            () -> {
+              if (l.events.signInChanged()) {
+                leaving.add(l);
+              }
+            });
+      }
+      while (!closed && links.stream().anyMatch(leaving::contains)) {
+        Thread.sleep(Math.max(1, Math.min(20, unitMillis)));
       }
     }
 
@@ -3684,6 +3758,11 @@ final class MqttShared {
   static long refusalBackoffMillis(int attempt) {
     long base = Math.min(MAX_REFUSAL_BACKOFF_SECONDS, 1L << Math.min(attempt, 20)) * unitMillis;
     return Math.max(1, Math.round(base * jitter.getAsDouble()));
+  }
+
+  /** So many seconds, up to 20 % later at random and never earlier. */
+  static long signInWaitMillis(int seconds) {
+    return Math.round(seconds * unitMillis * Math.max(1, jitter.getAsDouble()));
   }
 
   /** 1, 2, 4 ... 60 seconds, each 20 % earlier or later at random. */

@@ -123,4 +123,32 @@ class MqttInQosHelpTest {
             "Turning this off deletes the QoS 2 messages that are kept on disk for this session and"
                 + " still wait for the flow. Let the flow handle them first.");
   }
+
+  /** A corrected password is no change to deploy: the help must not send anyone to a deploy. */
+  @Test
+  void theWordsForARefusedSignInSayWhatStartsEachNodeAgain() {
+    assertThat(MqttIn.class.getAnnotation(com.modcron.node.NodeType.class).description())
+        .contains(
+            "Correct the password in the service: the node goes on by itself after that, without a"
+                + " deploy. If you correct the user name, deploy. If both are right, reset the"
+                + " node;")
+        .contains(
+            "At a broker that speaks only MQTT 3.1 the node can already stop trying after fewer"
+                + " than "
+                + MqttRefusals.GIVE_UP_AFTER
+                + " refused sign-ins.");
+    assertThat(MqttOut.class.getAnnotation(com.modcron.node.NodeType.class).description())
+        .contains(
+            "Correct the password in the service: the node goes on by itself after that, without a"
+                + " deploy. If you correct the user name, deploy. If both are right, reset the"
+                + " node.");
+    assertThat(
+            MqttShared.signInStoppedAlarm(
+                new org.eclipse.paho.client.mqttv3.MqttException(
+                    org.eclipse.paho.client.mqttv3.MqttException.REASON_CODE_NOT_AUTHORIZED)))
+        .contains(
+            "Correct the password in the service (the node then goes on by itself), or allow the"
+                + " user at the broker and reset the node.")
+        .hasSizeLessThanOrEqualTo(200);
+  }
 }

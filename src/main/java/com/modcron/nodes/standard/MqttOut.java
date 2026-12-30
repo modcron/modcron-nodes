@@ -45,8 +45,10 @@ import tools.jackson.databind.JsonNode;
         connection, a certificate this server does not trust), or that refuses the sign-in, \
         the client id or the protocol version, raises one alarm from the first failed try, \
         naming the cause in short (the node log has it whole); it ends at the next connection. \
-        After 5 refused sign-ins the node stops trying, because more could lock the account: \
-        correct the service and deploy, or reset the node.
+        If the sign-in is refused, the node tries 5 times, over about 6 minutes. After 5 refused \
+        sign-ins the node stops trying, because more could lock the account. Correct the password \
+        in the service: the node goes on by itself after that, without a deploy. If you correct the user name, \
+        deploy. If both are right, reset the node.
 
         If the connection is not there the node waits for it up to the time limit.
 
@@ -124,13 +126,42 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               help = "How long to wait for the connection and for the broker's acknowledgement.")
           Integer timeoutSeconds) {}
 
-  private MqttShared.Link link;
+  private volatile MqttShared.Link link;
+
+  /** Guards a link opened again against the stop: none is opened after it. */
+  final Object startLock = new Object();
+
+  private boolean stopped;
 
   /** Whether the not-connected alarm (the broker not reached, or the sign-in refused) is up. */
   private volatile boolean notConnectedUp;
 
   @Override
   public void start(NodeHost<Config> host) throws Exception {
+    synchronized (startLock) {
+      openLink(host);
+    }
+  }
+
+  /** Leaves the connection whose sign-in was refused for one with what the service has now. */
+  private void openAgain(NodeHost<Config> host) {
+    synchronized (startLock) {
+      if (stopped) {
+        return; // the stop closes the link
+      }
+      host.log().info("The broker service's sign-in has changed: connecting again with the new one.");
+      link.close();
+      try {
+        openLink(host);
+      } catch (Exception e) {
+        host.log().error("Cannot connect with the changed broker service: " + Why.of(e), e);
+        host.alarm("Not connected to the broker: correct the MQTT broker service, then reset this"
+            + " node (see the node log).");
+      }
+    }
+  }
+
+  private void openLink(NodeHost<Config> host) throws Exception {
     Config c = host.config();
     MqttShared.Settings settings = MqttBroker.of(host, c.broker()).settings();
     link =
@@ -196,6 +227,15 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               }
 
               @Override
+              public boolean signInChanged() {
+                if (!MqttBroker.changed(host, c.broker(), settings)) {
+                  return false;
+                }
+                Thread.ofVirtual().name("mqtt-sign-in").start(() -> openAgain(host));
+                return true;
+              }
+
+              @Override
               public void signInStopped(Throwable refusal) {
                 String text = MqttShared.signInStoppedAlarm(refusal);
                 host.log().error(text, refusal);
@@ -230,9 +270,14 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
 
   @Override
   public void stop(NodeHost<Config> host) {
-    if (link != null) {
-      link.close();
+    MqttShared.Link open;
+    synchronized (startLock) {
+      stopped = true;
+      open = link;
       link = null;
+    }
+    if (open != null) {
+      open.close();
     }
   }
 

@@ -297,6 +297,8 @@ class MqttNodesTest {
 
   @Test
   void aBrokerThatRefusesTheSignInStopsTheTriggerWithAnAlarm() throws Exception {
+    MqttShared.unitMillis = 10; // the waits between refused sign-ins add up to 362 of them
+    cleanups.add(() -> MqttShared.unitMillis = 1000);
     broker.close();
     broker =
         new EmbeddedBroker(

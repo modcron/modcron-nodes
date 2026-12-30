@@ -184,7 +184,10 @@ class MqttRefusedTest {
     assertThat(host.alarms.getFirst())
         .startsWith("Not connected to the broker since ")
         .contains(MqttShared.CAUSE_SIGN_IN);
-    assertThat(host.alarm).contains("reset this node").hasSizeLessThanOrEqualTo(200);
+    assertThat(host.alarm)
+        .contains("Correct the password in the service (the node then goes on by itself), or the")
+        .endsWith("If both are right, reset the node.")
+        .hasSizeLessThanOrEqualTo(200);
   }
 
   /** The second answer, to Paho's own try at MQTT 3.1, must not hide the refused password. */
@@ -204,7 +207,9 @@ class MqttRefusedTest {
     broker = new AnsweringBroker((n, level) -> level == 4 ? 4 : AnsweringBroker.CLOSED);
     start(broker.url());
     awaitStopped();
-    assertThat(broker.levels.stream().filter(l -> l == 4)).as(what()).hasSize(5);
+    // six if a connect failed on this side in between: both versions are asked for again then, and
+    // of the two refusals hidden by the close one is counted
+    assertThat(broker.levels.stream().filter(l -> l == 4)).as(what()).hasSizeBetween(5, 6);
   }
 
   /** The connection of a node that stays is used on: its count must start again. */
@@ -402,5 +407,290 @@ class MqttRefusedTest {
     assertThat(r.givenUp()).isTrue();
     r.clear();
     assertThat(r.givenUp()).isFalse();
+  }
+
+  private MqttShared.Link open(List<Long> waits, List<String> ends, long giveUpMillis) {
+    return MqttShared.open(
+        new MqttShared.Settings(broker.url(), "refused", "someone", "wrong"),
+        giveUpMillis,
+        new MqttShared.Events() {
+          @Override
+          public void retrying(MqttShared.Retry retry) {
+            waits.add(retry.waitMillis());
+          }
+
+          @Override
+          public void signInStopped(Throwable refusal) {
+            ends.add("stopped");
+          }
+
+          @Override
+          public void failed(String why, Throwable cause) {
+            ends.add("failed: " + why);
+          }
+        });
+  }
+
+  /** The engine's restarts used to sign in at 0, 2 and 32 seconds and after 5 1/2 minutes. */
+  @Test
+  void theFiveSignInsAreSpreadOverMoreThanFiveAndAHalfMinutes() throws Exception {
+    broker = new AnsweringBroker((n, level) -> 4);
+    MqttShared.jitter = () -> 0.8; // never earlier
+    var waits = new CopyOnWriteArrayList<Long>();
+    var ends = new CopyOnWriteArrayList<String>();
+    var link = open(waits, ends, 0);
+    try {
+      MqttNodesTest.awaitTrue("stopped", () -> !ends.isEmpty());
+      // the first connect signs in twice: at MQTT 3.1.1 and at 3.1
+      assertThat(waits).containsExactly(20L, 300L, 3300L);
+      assertThat(broker.levels).hasSize(5);
+    } finally {
+      link.close();
+    }
+  }
+
+  /** A broker of MQTT 3.1 only costs two sign-ins a connect: its last wait is as long. */
+  @Test
+  void theLastWaitIsTheLongOneHoweverManySignInsAConnectCosts() {
+    var r = new MqttRefusals();
+    r.failed(4);
+    assertThat(r.signInWaitSeconds()).isEqualTo(2);
+    assertThat(r.failed(1)).isEqualTo(MqttRefusals.Kind.ASK_AGAIN);
+    r.failed(4);
+    assertThat(r.givenUp()).isFalse();
+    assertThat(r.signInWaitSeconds()).isEqualTo(330);
+  }
+
+  /** A failed node is started again by the engine three times, with four sign-ins each time. */
+  @Test
+  void giveUpAfterDoesNotFailTheNodeWhileItsSignInIsRefused() throws Exception {
+    broker = new AnsweringBroker((n, level) -> 4);
+    var ends = new CopyOnWriteArrayList<String>();
+    var link = open(new CopyOnWriteArrayList<>(), ends, 200);
+    try {
+      MqttNodesTest.awaitTrue("an end", () -> !ends.isEmpty());
+      assertThat(ends).containsExactly("stopped");
+    } finally {
+      link.close();
+    }
+  }
+
+  /** Some brokers refuse every sign-in while they start. */
+  @Test
+  void aBrokerThatRefusesForAWhileIsConnectedToOnceItAccepts() throws Exception {
+    // Within the long wait of 3.3 s, and after five sign-ins with short waits: a refused connect
+    // alone takes up to 0.3 s.
+    long accepts = System.nanoTime() + 3_000_000_000L;
+    broker = new AnsweringBroker((n, level) -> System.nanoTime() < accepts ? 4 : 0);
+    start(broker.url());
+    MqttNodesTest.awaitTrue(
+        "connected", () -> host.logLines.stream().anyMatch(l -> l.contains("Connected to ")));
+    assertThat(host.alarm).as(what()).isNull();
+    assertThat(host.failures).as(what()).isEmpty();
+  }
+
+  /** Both nodes of the service move, to one connection, and the old password is not tried again. */
+  @Test
+  void aPasswordCorrectedBetweenTheSignInsIsUsedForTheNextOne() throws Exception {
+    var tried = new CopyOnWriteArrayList<String>();
+    try (var checking =
+        new EmbeddedBroker(
+            (client, user, password) -> {
+              tried.add(new String(password));
+              return "right".equals(new String(password));
+            })) {
+      start(checking.url());
+      var second = new TestHost<>(new MqttIn.Config("b", "other/#", 1, "text", 0));
+      second.services.putAll(host.services);
+      var other = new MqttIn();
+      other.start(second);
+      try {
+        MqttNodesTest.awaitTrue("the long wait", () -> tried.size() == 4);
+        var corrected =
+            new MqttBroker(checking.url(), "refused", "someone", "right", false, false, false);
+        long at = System.nanoTime();
+        host.services.put("b", corrected);
+        second.services.put("b", corrected);
+        for (var h : List.of(host, second)) {
+          MqttNodesTest.awaitTrue(
+              "connected", () -> h.logLines.stream().anyMatch(l -> l.contains("Connected to ")));
+          assertThat(h.alarm).isNull();
+        }
+        assertThat(System.nanoTime() - at).as("not after the long wait").isLessThan(3_000_000_000L);
+        assertThat(tried).containsExactly("wrong", "wrong", "wrong", "wrong", "right");
+        assertThat(MqttShared.openConnections()).isEqualTo(1);
+        assertThat(host.failures).isEmpty();
+      } finally {
+        other.stop(second);
+      }
+      node.stop(host);
+      node = null;
+    }
+  }
+
+  /** The node was stopped in the long wait: the corrected password must not start it again. */
+  @Test
+  void aNodeStoppedBetweenTheSignInsDoesNotSignInLater() throws Exception {
+    broker = new AnsweringBroker((n, level) -> 4);
+    start(broker.url());
+    MqttNodesTest.awaitTrue("the long wait", () -> broker.levels.size() == 4);
+    node.stop(host);
+    host.services.put(
+        "b", new MqttBroker(broker.url(), "refused", "someone", "right", false, false, false));
+    Thread.sleep(4500); // past the long wait of 3.3 s
+    assertThat(broker.levels).hasSize(4);
+  }
+
+  /** Stopped: no sign-in with what was refused; another password gets five of its own. */
+  @Test
+  void aStoppedNodeSignsInAgainOnlyWithAnotherPassword() throws Exception {
+    var tried = new CopyOnWriteArrayList<String>();
+    try (var checking =
+        new EmbeddedBroker(
+            (client, user, password) -> {
+              tried.add(new String(password));
+              return "right".equals(new String(password));
+            })) {
+      start(checking.url());
+      java.util.function.BooleanSupplier stopped =
+          () -> host.alarm != null && host.alarm.startsWith("Not trying again: ");
+      MqttNodesTest.awaitTrue("stopped", stopped);
+      Thread.sleep(500); // ten looks at the service
+      assertThat(tried).containsOnly("wrong").hasSize(5);
+      host.services.put(
+          "b", new MqttBroker(checking.url(), "refused", "someone", "new", false, false, false));
+      MqttNodesTest.awaitTrue("tried", () -> tried.contains("new"));
+      MqttNodesTest.awaitTrue("stopped again", () -> tried.size() == 10 && stopped.getAsBoolean());
+      Thread.sleep(500);
+      assertThat(tried.subList(5, tried.size())).containsOnly("new").hasSize(5);
+      host.services.put(
+          "b", new MqttBroker(checking.url(), "refused", "someone", "right", false, false, false));
+      MqttNodesTest.awaitTrue(
+          "connected", () -> host.logLines.stream().anyMatch(l -> l.contains("Connected to ")));
+      assertThat(host.alarm).isNull();
+      assertThat(host.failures).isEmpty();
+      assertThat(tried).hasSize(11);
+      node.stop(host);
+      node = null;
+    }
+  }
+
+  /** MQTT In and MQTT Out of one service: five sign-ins for both, and both go on by themselves. */
+  @Test
+  void mqttOutStopsAndGoesOnLikeMqttInOnTheSameConnection() throws Exception {
+    var tried = new CopyOnWriteArrayList<String>();
+    try (var checking =
+        new EmbeddedBroker(
+            (client, user, password) -> {
+              tried.add(new String(password));
+              return "right".equals(new String(password));
+            })) {
+      start(checking.url());
+      var outHost = new TestHost<>(new MqttOut.Config("b", "plant/x", 0, false, null, null, 5));
+      outHost.services.putAll(host.services);
+      var out = new MqttOut();
+      out.start(outHost);
+      try {
+        for (var h : List.of(host, outHost)) {
+          MqttNodesTest.awaitTrue(
+              "stopped", () -> h.alarm != null && h.alarm.startsWith("Not trying again: "));
+        }
+        assertThat(tried).containsOnly("wrong").hasSize(5);
+        var corrected =
+            new MqttBroker(checking.url(), "refused", "someone", "right", false, false, false);
+        host.services.put("b", corrected);
+        outHost.services.put("b", corrected);
+        MqttNodesTest.awaitTrue("connected", () -> host.alarm == null && outHost.alarm == null);
+        out.onMessage(TestMessage.of("\"on\""), outHost);
+        MqttNodesTest.awaitTrue("received", () -> !host.emitted.isEmpty());
+        assertThat(tried).hasSize(6);
+        assertThat(MqttShared.openConnections()).isEqualTo(1);
+      } finally {
+        out.stop(outHost);
+      }
+      node.stop(host);
+      node = null;
+    }
+  }
+
+  /** A node may take a while to leave: what was refused is not tried again for it meanwhile. */
+  @Test
+  void theRefusedSignInWaitsForTheNodesThatLeave() throws Exception {
+    broker = new AnsweringBroker((n, level) -> 4);
+    var link = new java.util.concurrent.atomic.AtomicReference<MqttShared.Link>();
+    var opened = new java.util.concurrent.CountDownLatch(1);
+    link.set(
+        MqttShared.open(
+            new MqttShared.Settings(broker.url(), "refused", "someone", "wrong"),
+            0,
+            new MqttShared.Events() {
+              @Override
+              public boolean signInChanged() {
+                Thread.ofVirtual()
+                    .start(
+                        () -> {
+                          try {
+                            opened.await();
+                            Thread.sleep(1500); // the next try would come after 20 ms
+                          } catch (InterruptedException e) {
+                            return;
+                          }
+                          link.get().close();
+                        });
+                return true;
+              }
+            }));
+    opened.countDown();
+    MqttNodesTest.awaitTrue("left", () -> link.get().ended());
+    assertThat(broker.levels).as("the first connect's two sign-ins alone").hasSize(2);
+  }
+
+  /** A service that cannot be read is no other sign-in: the node waits for one that can. */
+  @Test
+  void aStoppedNodeStaysStoppedWhileItsServiceCannotBeRead() throws Exception {
+    broker = new AnsweringBroker((n, level) -> 4);
+    start(broker.url());
+    awaitStopped();
+    host.services.remove("b");
+    Thread.sleep(500); // ten looks at the service
+    assertThat(host.logLines).noneMatch(l -> l.contains("sign-in has changed"));
+    assertThat(host.alarm).startsWith("Not trying again: ");
+    broker.code = (n, level) -> 0;
+    host.services.put(
+        "b", new MqttBroker(broker.url(), "refused", "someone", "right", false, false, false));
+    MqttNodesTest.awaitTrue("connected", () -> host.alarm == null);
+  }
+
+  /** Stopped between the look that saw the new password and the connection with it. */
+  @Test
+  void aNodeStoppedWhileItsSignInChangesOpensNoConnection() throws Exception {
+    broker = new AnsweringBroker((n, level) -> 4);
+    start(broker.url());
+    awaitStopped();
+    var outHost = new TestHost<>(new MqttOut.Config("b", "plant/x", 0, false, null, null, 5));
+    outHost.services.putAll(host.services);
+    var out = new MqttOut();
+    out.start(outHost);
+    MqttNodesTest.awaitTrue(
+        "MQTT Out stopped too",
+        () -> outHost.alarm != null && outHost.alarm.startsWith("Not trying again: "));
+    int tried = broker.levels.size();
+    var corrected =
+        new MqttBroker(broker.url(), "refused", "someone", "right", false, false, false);
+    synchronized (node.startLock) {
+      synchronized (out.startLock) {
+        host.services.put("b", corrected);
+        outHost.services.put("b", corrected);
+        Thread.sleep(500); // both looks have seen it and wait for these locks
+        node.stop(host);
+        out.stop(outHost);
+      }
+    }
+    node = null;
+    Thread.sleep(500);
+    assertThat(broker.levels).hasSize(tried);
+    assertThat(MqttShared.openConnections()).isZero();
+    assertThat(host.logLines).noneMatch(l -> l.contains("sign-in has changed"));
+    assertThat(outHost.logLines).noneMatch(l -> l.contains("sign-in has changed"));
   }
 }

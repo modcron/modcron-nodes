@@ -21,6 +21,13 @@ final class MqttRefusals {
   /** How many refused sign-ins in a row stop the connection. */
   static final int GIVE_UP_AFTER = 5;
 
+  /**
+   * The seconds to wait after the first, second … refused sign-in. The last wait alone is five and a
+   * half minutes: a broker that refuses while it starts, or a password corrected meanwhile, is met
+   * by a try before the last one is spent, however many of them one connect has cost.
+   */
+  private static final int[] SIGN_IN_WAITS = {1, 2, 30, 330};
+
   enum Kind {
     /** The user name or password is refused, or the user may not connect. */
     SIGN_IN,
@@ -53,6 +60,16 @@ final class MqttRefusals {
     only311 = false;
     unseen = false;
     askedAgain = false;
+  }
+
+  /** Whether a sign-in was refused since the last connection or start. */
+  boolean signInRefused() {
+    return signIns > 0;
+  }
+
+  /** The seconds to wait before the next sign-in, after one that was refused. */
+  int signInWaitSeconds() {
+    return SIGN_IN_WAITS[Math.clamp(signIns, 1, SIGN_IN_WAITS.length) - 1];
   }
 
   /** Whether the sign-in has been refused too often to try again. */

@@ -182,6 +182,15 @@ public record MqttBroker(
         Boolean.TRUE.equals(keepWhileAway));
   }
 
+  /** Whether the service signs in, or connects, in another way than a link was opened with. */
+  static boolean changed(NodeHost<?> host, String name, MqttShared.Settings opened) {
+    try {
+      return !of(host, name).settings().key().equals(opened.key());
+    } catch (NodeError | RuntimeException e) {
+      return false; // no sign-in to be had there: the one it has stays
+    }
+  }
+
   /** The service a node names. */
   static MqttBroker of(NodeHost<?> host, String name) throws NodeError {
     if (name == null || name.isBlank()) {

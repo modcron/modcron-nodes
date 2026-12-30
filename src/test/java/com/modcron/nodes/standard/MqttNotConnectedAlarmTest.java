@@ -118,13 +118,15 @@ class MqttNotConnectedAlarmTest {
 
   @Test
   void aRefusedSignInIsNamedOnBothUntilTheyStop() throws Exception {
+    MqttShared.unitMillis = 10; // the waits between refused sign-ins add up to 362 of them
     broker = new EmbeddedBroker((client, user, password) -> false);
     var service = new MqttBroker(broker.url(), "nc-sign-in", "someone", null, false, false);
     h = out(service);
     assertThat(h.awaitAlarm().text())
         .startsWith("Not connected to the broker since ")
         .contains(MqttShared.CAUSE_SIGN_IN);
-    awaitTrue("MQTT Out stopped", () -> h.alarm().text().startsWith("Not trying again: "));
+    MqttNodesTest.awaitTrue(
+        "MQTT Out stopped", () -> h.alarm().text().startsWith("Not trying again: "));
     h.close();
     h = in(new MqttBroker(broker.url(), "nc-sign-in-2", "someone", null, false, false));
     awaitTrue(

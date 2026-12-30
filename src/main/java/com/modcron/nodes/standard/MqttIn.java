@@ -144,12 +144,13 @@ import tools.jackson.databind.node.ObjectNode;
         failed try, naming the cause in short (the node log has it whole), and it ends at the \
         next connection.
 
-        A broker that refuses the sign-in raises the same alarm. After 5 refused sign-ins in a \
-        row the node stops trying, because more could lock the account, and the alarm stays: \
-        correct the user name or password in the service and deploy, or reset the node. A \
-        restart of the server tries again too. Deploying with nothing changed does not. A broker \
-        may also refuse a user who is not allowed to connect in this way. At a broker that speaks \
-        only MQTT 3.1 the node can already stop trying after fewer than 5 refused sign-ins.
+        A broker that refuses the sign-in raises the same alarm. The node tries 5 times, over \
+        about 6 minutes. After 5 refused sign-ins the node stops trying, because more could lock \
+        the account, and the alarm stays. Correct the password in the service: the node goes on by \
+        itself after that, without a deploy. If you correct the user name, deploy. If both are \
+        right, reset the node; a restart of the server tries again too. A broker may also refuse \
+        a user who is not allowed to connect in this way. At a broker that speaks only MQTT 3.1 \
+        the node can already stop trying after fewer than 5 refused sign-ins.
 
         A broker that refuses the client id, the protocol version or the subscription raises an \
         alarm that says what to change, and so do broker settings that cannot be used. The node \
@@ -668,7 +669,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   }
 
   /** Guards the start, its later tries and the stop: none opens a link after the stop. */
-  private final Object startLock = new Object();
+  final Object startLock = new Object();
 
   private boolean stopped;
 
@@ -726,6 +727,24 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
           wait = MqttShared.refusalBackoffMillis(tries++);
         }
       }
+    }
+  }
+
+  /** Leaves the connection whose sign-in was refused for one with what the service has now. */
+  private void openAgain(TriggerHost<Config> host) {
+    try {
+      synchronized (startLock) {
+        if (stopped) {
+          return; // the stop closes the link
+        }
+        host.log().info("The broker service's sign-in has changed: connecting again with the new one.");
+        link.close();
+        openLink(host);
+      }
+    } catch (TriggerDisabled e) {
+      // A stale host; the node was replaced.
+    } catch (Exception e) {
+      sayUnusable(host, e, MqttShared.refusalBackoffMillis(0));
     }
   }
 
@@ -803,6 +822,15 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                     host.alarm(linkAlarm);
                   }
                 }
+              }
+
+              @Override
+              public boolean signInChanged() {
+                if (!MqttBroker.changed(host, c.broker(), settings)) {
+                  return false;
+                }
+                Thread.ofVirtual().name("mqtt-sign-in").start(() -> openAgain(host));
+                return true;
               }
 
               @Override
