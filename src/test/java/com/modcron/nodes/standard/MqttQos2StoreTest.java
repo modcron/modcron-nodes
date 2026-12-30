@@ -509,6 +509,10 @@ class MqttQos2StoreTest {
     startNode(false, false);
 
     MqttNodesTest.awaitTrue("said", () -> said("2 QoS 2 messages kept on disk"));
+    assertThat(host.logLines)
+        .contains(
+            "info: 2 QoS 2 messages kept on disk for client id qos2-store were deleted: 'Keep"
+                + " messages while away' is off now, so the broker's session ended.");
     assertThat(folders()).isEmpty();
     assertThat(host.emitted).isEmpty();
   }
@@ -1219,6 +1223,27 @@ class MqttQos2StoreTest {
     broker.publish(2, "plant/2", "b".getBytes());
     MqttNodesTest.awaitTrue("the next one completed", () -> broker.pubcomps.contains("2:2"));
     assertThat(topics(host)).containsExactly("plant/1", "plant/2");
+    assertAPubrelSentAgainIsNotSaidAsUnknown("2:1");
+  }
+
+  /** The broker sends the PUBREL of message 1 again, on the connection that answered it once. */
+  private void assertAPubrelSentAgainIsNotSaidAsUnknown(String pubcomp) throws Exception {
+    broker.sendPubrel(1);
+    MqttNodesTest.awaitTrue(
+        "answered again",
+        () -> broker.pubcomps.stream().filter(pubcomp::equals).count() == 2);
+    Thread.sleep(500); // twice as long as unknown ones are counted
+    assertThat(releasedUnknown()).isEmpty();
+  }
+
+  @Test
+  void aPubrelThatComesAgainForAMessageFromDiskTheFlowTookIsNotSaidAsUnknown() throws Exception {
+    leaveOnDisk(1, 10);
+    loseTheNextAcknowledgement();
+    startNode(false, true);
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("3:1"));
+
+    assertAPubrelSentAgainIsNotSaidAsUnknown("3:1");
   }
 
   /** Still remembered as taken, the new message would be answered and lost. */

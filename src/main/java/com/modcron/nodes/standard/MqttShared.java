@@ -2939,6 +2939,9 @@ final class MqttShared {
       }
       try {
         c.messageArrivedComplete(a.id, a.qos);
+        if (a.qos == 2) {
+          completed.set(a.id);
+        }
       } catch (MqttException | RuntimeException e) {
         takenNotAcked.add(a.id);
       }
