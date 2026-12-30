@@ -140,7 +140,9 @@ import tools.jackson.databind.node.ObjectNode;
         it has, the scripts that were already running are not stopped on its account; after 200 \
         milliseconds they are judged again. Four cases are not caught. One is one very large \
         text made in one step (`'x'.repeat(n)`, `join` of a long list, a long text doubled): \
-        the server can run out of memory and exit. The second \
+        the server can run out of memory and exit. Instead of one large text, send large data on \
+        in smaller messages, or keep it out of the script and let nodes that work a piece at a \
+        time handle it (Stream Buffer, File Write). The second \
         is a script that keeps growing while other work already holds 60% or more of the \
         memory: the server can run out of memory before the script has taken a fifth of it, and \
         then exits. The third is several scripts that keep growing at the same time on a small \
