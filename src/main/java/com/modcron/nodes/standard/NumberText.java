@@ -40,8 +40,7 @@ final class NumberText {
    */
   static String keptAsText(long count, String first) {
     return "Kept as text, too large or too small for a decimal value: "
-        + Sizes.count(count)
-        + " number(s), the first "
+        + (count == 1 ? "1 number, " : Sizes.count(count) + " numbers, the first ")
         + (first.length() <= SHOWN ? first : first.substring(0, SHOWN) + "...");
   }
 

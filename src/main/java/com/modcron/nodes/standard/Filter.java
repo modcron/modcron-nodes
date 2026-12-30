@@ -194,7 +194,7 @@ public class Filter implements ProcessNode<Filter.Config> {
           throw new NodeError(
               "The value at "
                   + valuePath
-                  + " is a number too large or too small to compare by an amount");
+                  + " is a number too large or too small to compare by its size");
         }
         if (last == null) {
           keep(context, contextKey, value);

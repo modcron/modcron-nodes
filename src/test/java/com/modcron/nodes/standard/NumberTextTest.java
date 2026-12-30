@@ -38,7 +38,7 @@ class NumberTextTest {
       assertThat(h.log().stream().filter(l -> l.contains("Kept as text")))
           .singleElement()
           .asString()
-          .contains("4 number(s), the first 1e400");
+          .contains("4 numbers, the first 1e400");
     }
   }
 
@@ -48,7 +48,7 @@ class NumberTextTest {
     assertThat(NumberText.fitsDouble(digits)).isFalse();
     assertThat(NumberText.fitsDouble("0." + digits)).isTrue();
     assertThat(NumberText.fitsDouble("0." + "0".repeat(1_000_000) + "1")).isFalse();
-    assertThat(NumberText.keptAsText(1, digits)).endsWith(" the first " + "1".repeat(40) + "...");
+    assertThat(NumberText.keptAsText(1, digits)).endsWith(": 1 number, " + "1".repeat(40) + "...");
   }
 
   static Message payload(NodeHarness h, ObjectNode p) {
