@@ -108,6 +108,11 @@ class MqttQos2StoreTest {
 
     final AtomicInteger triesWhileAway = new AtomicInteger();
 
+    /** Refuses each sign-in, as one with the wrong password. */
+    volatile boolean refusesSignIn;
+
+    final AtomicInteger refused = new AtomicInteger();
+
     /** Answers no PUBREC: a message stays received and not released. */
     volatile boolean withholdsPubrel;
 
@@ -173,6 +178,11 @@ class MqttQos2StoreTest {
           synchronized (this) {
             switch (first >> 4) {
               case 1 -> {
+                if (refusesSignIn) {
+                  s.getOutputStream().write(new byte[] {0x20, 2, 0, 4});
+                  refused.incrementAndGet();
+                  return;
+                }
                 number = ++connects;
                 current = s;
                 boolean clean = (body[7] & 2) != 0;
@@ -2087,6 +2097,172 @@ class MqttQos2StoreTest {
         letGo.invoke(lock);
       }
       classes.close();
+    }
+  }
+
+  // Two connections of one session: the flow still has a message of the one before
+
+  private MqttBroker withPassword(String password) {
+    return new MqttBroker(broker.url(), "qos2-store", "anna", password, null, null, true);
+  }
+
+  private static boolean connected(TestHost<?> h, int times) {
+    return h.logLines.stream().filter(l -> l.contains("Connected to")).count() >= times;
+  }
+
+  /** The flow holds on to message 1 until {@code goOn}. */
+  private void theFlowHoldsMessage1(CountDownLatch goOn) throws Exception {
+    startNode(false, true);
+    var offered = new CountDownLatch(1);
+    duringEmit =
+        () -> {
+          duringEmit = null;
+          offered.countDown();
+          await(goOn);
+        };
+    broker.publish(1, "plant/1", "a".getBytes());
+    await(offered);
+  }
+
+  /** Stops the node while its flow holds message 1, and starts it again: not awaited. */
+  private TestHost<MqttIn.Config> startAgainWhileTheFlowHoldsMessage1(
+      CountDownLatch goOn, String how) throws Exception {
+    theFlowHoldsMessage1(goOn);
+    var first = host;
+    if (how.endsWith("not connected at the stop")) {
+      broker.away = true;
+      broker.cut();
+      MqttNodesTest.awaitTrue("lost", () -> said("No connection to"));
+    }
+    stopNode();
+    broker.away = false;
+    host = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), true);
+    if (how.startsWith("another password")) {
+      host.services.put("b", withPassword("changed"));
+    }
+    node = new MqttIn();
+    node.start(host);
+    return first;
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "the same settings",
+        "another password",
+        "another password, not connected at the stop"
+      })
+  void theNextConnectionWaitsForTheMessageTheFlowStillHas(String how) throws Exception {
+    var goOn = new CountDownLatch(1);
+    try {
+      var first = startAgainWhileTheFlowHoldsMessage1(goOn, how);
+      Thread.sleep(2000); // past the second that the end of a connection waits for its flow
+      assertThat(broker.connects()).as("no new connection yet").isEqualTo(1);
+      assertThat(said("Not connected yet: the flow still has a QoS 2 message")).isTrue();
+
+      goOn.countDown();
+
+      MqttNodesTest.awaitTrue("connected", () -> connected(host, 1));
+      MqttNodesTest.awaitTrue("1 completed", () -> !broker.pubcomps.isEmpty());
+      host.emitRefusal = new Overloaded(MqttWithoutLossTest.REASON);
+      broker.publish(1, "plant/new", "b".getBytes());
+      MqttNodesTest.awaitTrue("the new 1 received", () -> broker.released() == 1);
+      Thread.sleep(500);
+      assertThat(files()).as("the new 1 is on disk").hasSize(1);
+      host.emitRefusal = null;
+      MqttNodesTest.awaitTrue("handed over", () -> !host.emitted.isEmpty());
+      assertThat(topics(first)).containsExactly("plant/1");
+      assertThat(topics(host)).containsExactly("plant/new");
+    } finally {
+      goOn.countDown();
+    }
+  }
+
+  @Test
+  void aStopEndsTheWaitForTheMessageTheFlowStillHas() throws Exception {
+    var goOn = new CountDownLatch(1);
+    try {
+      startAgainWhileTheFlowHoldsMessage1(goOn, "another password");
+      Thread.sleep(300);
+      long from = System.nanoTime();
+      stopNode();
+      assertThat(System.nanoTime() - from).isLessThan(3_000_000_000L);
+      goOn.countDown();
+      Thread.sleep(500);
+      assertThat(broker.connects()).isEqualTo(1);
+    } finally {
+      goOn.countDown();
+    }
+  }
+
+  /** The nodes leave the refused connection one after the other; the first must wait as well. */
+  @Test
+  void twoNodesThatTakeUpACorrectedPasswordWaitForTheMessageTheFlowStillHas() throws Exception {
+    var goOn = new CountDownLatch(1);
+    var second = host(new MqttIn.Config("b", "other/#", 2, "text", 0), true);
+    var other = new MqttIn();
+    try {
+      theFlowHoldsMessage1(goOn);
+      other.start(second);
+      MqttNodesTest.awaitTrue("both connected", () -> connected(second, 1));
+      broker.refusesSignIn = true;
+      broker.cut();
+      MqttNodesTest.awaitTrue("the long wait", () -> broker.refused.get() == 4);
+      broker.refusesSignIn = false;
+      second.services.put("b", withPassword("changed"));
+      MqttNodesTest.awaitTrue(
+          "the first taken up",
+          () -> second.logLines.stream().anyMatch(l -> l.contains("sign-in has changed")));
+      host.services.put("b", withPassword("changed")); // seen at the next look
+      MqttNodesTest.awaitTrue("taken up", () -> said("sign-in has changed"));
+      Thread.sleep(2000);
+      assertThat(broker.connects()).as("no new connection yet").isEqualTo(1);
+
+      goOn.countDown();
+
+      MqttNodesTest.awaitTrue("connected", () -> connected(host, 2) && connected(second, 2));
+      MqttNodesTest.awaitTrue("1 completed", () -> !broker.pubcomps.isEmpty());
+      Thread.sleep(500);
+      assertThat(topics(host)).containsExactly("plant/1");
+      assertThat(broker.connects()).isEqualTo(2);
+    } finally {
+      goOn.countDown();
+      other.stop(second);
+    }
+  }
+
+  /** Two services with the same settings, one corrected: the node of the other stays. */
+  @Test
+  void aNodeThatTookUpACorrectedPasswordDoesNotWaitForOneThatStays() throws Exception {
+    startNode(false, true);
+    var second = host(new MqttIn.Config("b", "other/#", 2, "text", 0), true);
+    var other = new MqttIn();
+    other.start(second);
+    try {
+      MqttNodesTest.awaitTrue("both connected", () -> connected(second, 1));
+      broker.refusesSignIn = true;
+      broker.cut();
+      MqttNodesTest.awaitTrue("the long wait", () -> broker.refused.get() == 4);
+      second.services.put("b", withPassword("changed"));
+      broker.refusesSignIn = false;
+      MqttNodesTest.awaitTrue("connected again", () -> connected(second, 2));
+    } finally {
+      other.stop(second);
+    }
+  }
+
+  /** Two services with one client id: a mistake, but neither may wait for the other for ever. */
+  @Test
+  void aConnectionDoesNotWaitForOneOfTheSameSessionThatStaysOpen() throws Exception {
+    startNode(false, true);
+    var second = host(new MqttIn.Config("b", "other/#", 2, "text", 0), true);
+    second.services.put("b", withPassword("of another service"));
+    var other = new MqttIn();
+    other.start(second);
+    try {
+      MqttNodesTest.awaitTrue("connected", () -> connected(second, 1));
+    } finally {
+      other.stop(second);
     }
   }
 }

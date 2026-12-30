@@ -57,6 +57,9 @@ final class MqttShared {
   /** How long the PUBRELs for messages a node does not have are counted before they are said. */
   static final int UNKNOWN_RELEASED_UNITS = 5;
 
+  /** The seconds a connection waits for one before it until the node log says so. */
+  static final int SAY_WAIT_UNITS = 5;
+
   /** The seconds between two looks for a corrected sign-in while the broker refuses it. */
   static final int SIGN_IN_LOOK_UNITS = 5;
 
@@ -838,6 +841,13 @@ final class MqttShared {
   private static final Map<Key, Connection> ENDING = new java.util.concurrent.ConcurrentHashMap<>();
 
   /**
+   * The connections that may still change QoS 2 messages on disk, closed ones included: a flow can
+   * hold on to a message long after its connection has ended, whose file is deleted only then.
+   */
+  private static final java.util.Set<Connection> USE_STORE =
+      java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+  /**
    * How long a stop lets a connect in flight resolve (CONNACK or failure) before forcing the client
    * closed: covers a broker's answer over a slow network; a broker that never answers costs a stop
    * this much once (stops run in parallel).
@@ -1007,10 +1017,8 @@ final class MqttShared {
 
     /** Whether a connection, open or still ending, keeps its messages in this folder. */
     private static boolean uses(String folder) {
-      return java.util.stream.Stream.concat(
-              CONNECTIONS.values().stream(), ENDING.values().stream())
-          .anyMatch(
-              c -> c.store != null && c.store.folder().getFileName().toString().equals(folder));
+      return USE_STORE.stream()
+          .anyMatch(c -> c.store.folder().getFileName().toString().equals(folder));
     }
 
     boolean connected() {
@@ -1253,6 +1261,26 @@ final class MqttShared {
 
     private final Object storeUse = new Object();
 
+    /** Its nodes are closing it, for another sign-in. */
+    private volatile boolean leaving;
+
+    /**
+     * Until when the others may still follow (nanoseconds; counts while {@link #left}): nodes of
+     * one service see its new sign-in at different looks. Not for ever: a node of another service
+     * with the same settings stays.
+     */
+    private volatile long leftUntil;
+
+    private volatile boolean left;
+
+    /** Whether a connection made after this one must wait for what this one has on disk. */
+    private boolean ends() {
+      return closed || leaving || left && leftUntil - System.nanoTime() > 0;
+    }
+
+    /** Those made before this one that may still change the messages of the same session. */
+    private final List<Connection> earlier;
+
     /** Counts what {@link #restore} was given, under the arrivals' lock. */
     private long restoreChanges;
 
@@ -1284,6 +1312,13 @@ final class MqttShared {
       boolean keeps = store != null && settings.keepWhileAway() && hasFixedClientId();
       this.persistence = keeps ? new MqttQos2Persistence(store, new DiskEvents()) : null;
       this.restore = store != null ? new MqttQos2Restore(store) : null;
+      this.earlier =
+          keeps
+              ? USE_STORE.stream().filter(c -> c.store.folder().equals(store.folder())).toList()
+              : List.of();
+      if (store != null) {
+        USE_STORE.add(this);
+      }
     }
 
     synchronized void start() {
@@ -1521,6 +1556,9 @@ final class MqttShared {
           // resolved (or forced closed) first, so the broker cannot take its CONNECT, and the id,
           // from this connection later. A generated id differs: nothing to take over
           predecessor.awaitEnd(END_WAIT_MILLIS);
+        }
+        if (!awaitEarlier()) {
+          return;
         }
         do {
           setupFailed = false;
@@ -1939,17 +1977,26 @@ final class MqttShared {
      * one.
      */
     private void letGoOfChangedSignIns() throws InterruptedException {
-      List<Link> leaving = new java.util.ArrayList<>();
-      for (Link l : links) {
-        safely(
-            () -> {
-              if (l.events.signInChanged()) {
-                leaving.add(l);
-              }
-            });
-      }
-      while (!closed && links.stream().anyMatch(leaving::contains)) {
-        Thread.sleep(Math.max(1, Math.min(20, unitMillis)));
+      List<Link> changed = new java.util.ArrayList<>();
+      leaving = true; // before the first node opens its new connection
+      try {
+        for (Link l : links) {
+          safely(
+              () -> {
+                if (l.events.signInChanged()) {
+                  changed.add(l);
+                }
+              });
+        }
+        while (!closed && links.stream().anyMatch(changed::contains)) {
+          Thread.sleep(Math.max(1, Math.min(20, unitMillis)));
+        }
+        if (!changed.isEmpty()) {
+          leftUntil = System.nanoTime() + 2 * SIGN_IN_LOOK_UNITS * unitMillis * 1_000_000;
+          left = true;
+        }
+      } finally {
+        leaving = false;
       }
     }
 
@@ -3578,6 +3625,36 @@ final class MqttShared {
     }
 
     /**
+     * Waits until the connections before this one are done with the messages of the same session.
+     * Otherwise one their flow still has is handed over here too, and its end deletes the file of a
+     * new message that has the same id by then. The broker keeps the others meanwhile. The engine
+     * bounds this: it refuses a message that has waited too long for room.
+     *
+     * <p>Not for one that stays open: two services may have the same client id.
+     *
+     * @return false if this connection was closed meanwhile
+     */
+    private boolean awaitEarlier() {
+      long say = System.nanoTime() + SAY_WAIT_UNITS * unitMillis * 1_000_000;
+      boolean said = false;
+      while (!closed && earlier.stream().anyMatch(c -> c.ends() && USE_STORE.contains(c))) {
+        if (!said && System.nanoTime() - say >= 0) {
+          said = true;
+          note(
+              "Not connected yet: the flow still has a QoS 2 message of the connection before this"
+                  + " one. The node connects once the flow has taken or refused it.");
+        }
+        try {
+          Thread.sleep(Math.max(1, Math.min(20, unitMillis)));
+        } catch (InterruptedException e) {
+          return false;
+        }
+      }
+      downSince = System.nanoTime(); // the broker was not asked: nothing for "Give up after"
+      return !closed;
+    }
+
+    /**
      * Tells other versions of the plugin that this connection uses the messages on disk. Without the
      * lock it goes on, and asks again at the next connect: messages kept unlocked are better than
      * messages in memory only.
@@ -3602,10 +3679,14 @@ final class MqttShared {
      */
     private void leaveStore() {
       synchronized (storeUse) {
-        if (--storeUsers == 0 && storeLock != null) {
+        if (--storeUsers > 0) {
+          return;
+        }
+        if (storeLock != null) {
           storeLock.letGo();
           storeLock = null;
         }
+        USE_STORE.remove(this);
       }
     }
 

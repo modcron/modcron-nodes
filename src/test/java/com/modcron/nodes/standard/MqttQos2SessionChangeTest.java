@@ -31,13 +31,26 @@ class MqttQos2SessionChangeTest {
     TestHost<MqttIn.Config> host;
     MqttIn node;
 
+    /** Runs while the node hands a message to its flow. */
+    volatile Runnable duringEmit;
+
     Deployed(String topic) {
       this.topic = topic;
     }
 
     void start(MqttBroker service, boolean busy) throws Exception {
       var before = host;
-      host = new TestHost<>(new MqttIn.Config("b", topic, 2, "text", 0));
+      host =
+          new TestHost<>(new MqttIn.Config("b", topic, 2, "text", 0)) {
+            @Override
+            public void emit(String output, Message message) {
+              Runnable hook = duringEmit;
+              if (hook != null) {
+                hook.run();
+              }
+              super.emit(output, message);
+            }
+          };
       if (before != null) {
         host.contexts.putAll(before.contexts);
       }
@@ -243,6 +256,47 @@ class MqttQos2SessionChangeTest {
     MqttNodesTest.awaitTrue("taken over", () -> !Files.exists(before));
     try (var another = new MqttQos2StoreTest.OtherVersion()) {
       assertThat(another.take(serverFolder)).isFalse();
+    }
+  }
+
+  /** The connection has ended, its message has not: taken over, the flow got it twice. */
+  @Test
+  void aMessageTheFlowStillHasIsNotTakenOverForAnotherClientId() throws Exception {
+    var goOn = new java.util.concurrent.CountDownLatch(1);
+    var offered = new java.util.concurrent.CountDownLatch(1);
+    var in = new Deployed("plant/#");
+    try {
+      in.start(service(broker.url(), "first", true), false);
+      MqttNodesTest.awaitTrue("connected", () -> in.said("Connected to"));
+      in.duringEmit =
+          () -> {
+            in.duringEmit = null;
+            offered.countDown();
+            try {
+              goOn.await();
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+          };
+      broker.publish(1, "plant/1", new byte[10]);
+      offered.await();
+      var first = in.host;
+      in.stop();
+      allGone();
+      broker.forgetSession();
+
+      in.start(service(broker.url(), "second", true), false);
+      MqttNodesTest.awaitTrue("connected", () -> in.said("Connected to"));
+      Thread.sleep(2000); // past the second that the end of a connection waits for its flow
+      goOn.countDown();
+
+      MqttNodesTest.awaitTrue("the flow took it", () -> !first.emitted.isEmpty());
+      Thread.sleep(500);
+      assertThat(first.emitted).hasSize(1);
+      assertThat(in.topics()).as("not again").isEmpty();
+      assertThat(files()).isEmpty();
+    } finally {
+      goOn.countDown();
     }
   }
 }
