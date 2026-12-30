@@ -58,7 +58,9 @@ import tools.jackson.databind.node.ObjectNode;
 
         - in `headers`, `Set-Cookie` is always a list of its values; every other header is text \
         (repeats joined with a comma and a space);
-        - the body is parsed as JSON when it is JSON.
+        - the body is parsed as JSON when it is JSON; a number in it that is too large for a \
+        decimal value, such as 1e400, stays text, and the node's log says so; one too small for it \
+        is read as 0.
 
         With Callers need a key on, the payload also holds `caller`: the value of the record whose \
         key the caller sent, and the header that carried the key is left out of `headers`.
@@ -280,6 +282,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   private Registration registration;
   private final FlowBusy busy = new FlowBusy();
+  private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
   private final CallerKeys.Alarm keysAlarm = new CallerKeys.Alarm();
 
   @Override
@@ -326,7 +329,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     // message is made; from there until an inbox takes it the tree is not counted (a short step:
     // straight to the emit)
     try (MemoryLease parse = parseLease(host, request, text)) {
-      JsonNode payload = describe(request, text);
+      JsonNode payload = describe(request, text, keptLog, host.log(), host::now);
       CallerKeys.onMessage((ObjectNode) payload, keys, caller);
       message = host.newMessage(payload);
     } catch (Json.TooDeepException e) {
@@ -503,7 +506,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
 
   /** The payload of the message for one request. */
   static JsonNode describe(HttpRequest request) {
-    return describe(request, request.bodyText());
+    return describe(request, request.bodyText(), null, null, null);
   }
 
   /**
@@ -528,7 +531,12 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
   }
 
   /** The payload of the message for one request whose body is {@code text}. */
-  static JsonNode describe(HttpRequest request, String text) {
+  static JsonNode describe(
+      HttpRequest request,
+      String text,
+      NumberText.KeptLog keptLog,
+      Logger log,
+      java.time.InstantSource clock) {
     ObjectNode payload = JSON.createObjectNode();
     payload.put("method", request.method());
     payload.put("path", request.path());
@@ -548,7 +556,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
     JsonNode body = null;
     if (json) {
       try {
-        body = JSON.readTree(text);
+        body = JsonNumbers.logged(keptLog, log, clock, () -> JSON.readTree(text));
       } catch (RuntimeException e) {
         if (Json.isTooDeep(e)) {
           throw new Json.TooDeepException(e);

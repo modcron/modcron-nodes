@@ -748,6 +748,8 @@ public class HttpRequestNode
     return Boolean.TRUE.equals(c.skipTlsChecks()) ? TlsTrust.UNVERIFIED : TlsTrust.VERIFIED;
   }
 
+  private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
+
   @Override
   public boolean skipsTlsChecks(Config c, ServiceView services) {
     return trust(c) == TlsTrust.UNVERIFIED;
@@ -1253,7 +1255,7 @@ public class HttpRequestNode
    * deeply to read, the answer is kept as text and {@code why} says which: the request has been
    * carried out, so its answer is never dropped.
    */
-  static Message result(
+  Message result(
       Message in,
       HttpResponse<?> response,
       String responseBody,
@@ -1284,7 +1286,7 @@ public class HttpRequestNode
     }
     if (asValue) {
       try {
-        parsed = JSON.readTree(responseBody);
+        parsed = JsonNumbers.logged(keptLog, host.log(), host::now, () -> JSON.readTree(responseBody));
       } catch (RuntimeException e) {
         lease.close(); // kept as text: nothing large was built
         if (Json.isTooDeep(e)) {
@@ -1384,7 +1386,7 @@ public class HttpRequestNode
    */
   @Override
   public void onStream(StreamIn in, StreamOuts outs, StreamHost<Config> host) throws Exception {
-    HttpRequestStreamBody.send(in, outs, host);
+    HttpRequestStreamBody.send(this, in, outs, host);
   }
 
   /** The message with the answer's status and headers at the result path (no body). */

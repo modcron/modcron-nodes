@@ -35,7 +35,9 @@ final class HttpRequestStreamBody {
   static final String SENT_ONCE =
       " The request was not sent again: a body from a stream is sent once.";
 
-  static void send(StreamIn in, StreamOuts outs, StreamHost<HttpRequestNode.Config> host)
+  /** {@code node}: whose request it is. */
+  static void send(
+      HttpRequestNode node, StreamIn in, StreamOuts outs, StreamHost<HttpRequestNode.Config> host)
       throws Exception {
     HttpRequestNode.Config config = host.config();
     Message origin = in.origin();
@@ -115,8 +117,7 @@ final class HttpRequestStreamBody {
       HttpRequestNode.AsText[] why = {null};
       // at once, never waiting: the stream this handler reads holds its pipe's lease meanwhile
       Message out =
-          HttpRequestNode.result(
-              origin, response, text, config, host, p.method(), over, false, why);
+          node.result(origin, response, text, config, host, p.method(), over, false, why);
       if (why[0] != null && normal) {
         // the stream was sent once: it fails, in words that say the request was carried out
         throw new NodeError(

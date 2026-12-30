@@ -208,7 +208,7 @@ final class Json {
     java.util.Set<String> names = new java.util.HashSet<>();
     long nameChars = 0;
     long stringAt = -1; // a text value's opening quote, its end not yet known
-    try (tools.jackson.core.JsonParser p = parser) {
+    try (tools.jackson.core.JsonParser p = JsonNumbers.plain(parser)) {
       for (tools.jackson.core.JsonToken t; (t = p.nextToken()) != null; ) {
         if (stringAt >= 0) {
           long to = at(p, bytes);
@@ -252,7 +252,8 @@ final class Json {
           }
           case VALUE_NUMBER_FLOAT -> {
             c.item();
-            values += 24; // a double (the mapper reads no BigDecimal)
+            // a double (the mapper reads no BigDecimal), or the text of a number none can hold
+            values += JsonNumbers.staysText(p) ? 16 + text(p.getString()) : 24;
           }
           default -> c.item(); // true, false, null: one shared node each
         }
@@ -557,12 +558,15 @@ final class Json {
     }
   }
 
+  /** Reads a number that no 64-bit float can hold as the text of its digits ({@link JsonNumbers}). */
   static final JsonMapper MAPPER =
       JsonMapper.builder(
-              JsonFactory.builder()
-                  .streamReadConstraints(
-                      StreamReadConstraints.builder().maxNestingDepth(MAX_NESTING_DEPTH).build())
-                  .build())
+              new JsonNumbers(
+                  JsonFactory.builder()
+                      .streamReadConstraints(
+                          StreamReadConstraints.builder()
+                              .maxNestingDepth(MAX_NESTING_DEPTH)
+                              .build())))
           .build();
 
   /**

@@ -303,6 +303,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
 
   private Registration registration;
   private final FlowBusy busy = new FlowBusy();
+  private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
   private final CallerKeys.Alarm keysAlarm = new CallerKeys.Alarm();
 
   /**
@@ -354,7 +355,9 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
     String text = request.bodyText();
     // a JSON body is parsed as HTTP In parses it, with the same reserve while the message is made
     try (com.modcron.node.MemoryLease parse = HttpIn.parseLease(host, request, text)) {
-      var payload = (tools.jackson.databind.node.ObjectNode) HttpIn.describe(request, text);
+      var payload =
+          (tools.jackson.databind.node.ObjectNode)
+              HttpIn.describe(request, text, keptLog, host.log(), host::now);
       CallerKeys.onMessage(payload, config.keys(), in.caller());
       message = host.newMessage(payload);
     } catch (Json.TooDeepException e) {

@@ -401,6 +401,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
       () -> 0.8 + 0.4 * java.util.concurrent.ThreadLocalRandom.current().nextDouble();
 
   private final FlowBusy busy = new FlowBusy();
+  private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
 
   // The busy alarm of connect mode: frames the remote sent that the flow refused.
   private final Object busyLock = new Object();
@@ -993,19 +994,15 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
     return as.equals("json") ? !read.isEmpty() : read.startsWith("{") || read.startsWith("[");
   }
 
-  static JsonNode parse(TriggerHost<?> host, String text, String mode) {
-    return parse(host, text, readText(text, mode), mode);
-  }
-
   /** The payload for a text message, read from {@code t} ({@link #readText} of {@code text}). */
-  static JsonNode parse(TriggerHost<?> host, String text, String t, String mode) {
+  private JsonNode parse(TriggerHost<?> host, String text, String t, String mode) {
     String as = mode == null || mode.isBlank() ? "auto" : mode;
     if (as.equals("text")) {
       return JSON.getNodeFactory().stringNode(text);
     }
     if (as.equals("json")) {
       try {
-        return JSON.readTree(t);
+        return JsonNumbers.logged(keptLog, host.log(), host::now, () -> JSON.readTree(t));
       } catch (RuntimeException e) {
         if (Json.isTooDeep(e)) {
           throw new Json.TooDeepException(e);
@@ -1016,7 +1013,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
     }
     if (t.startsWith("{") || t.startsWith("[")) {
       try {
-        return JSON.readTree(t);
+        return JsonNumbers.logged(keptLog, host.log(), host::now, () -> JSON.readTree(t));
       } catch (RuntimeException e) {
         if (Json.isTooDeep(e)) {
           throw new Json.TooDeepException(e);

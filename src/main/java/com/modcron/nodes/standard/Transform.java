@@ -233,6 +233,8 @@ public class Transform implements ProcessNode<Transform.Config> {
           "trim",
           "markdown-to-html");
 
+  private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
+
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config c = host.config();
@@ -337,7 +339,7 @@ public class Transform implements ProcessNode<Transform.Config> {
    * JSON text to a value, with the value's memory reserved first. The lease is left open: the
    * engine gives it back once the message is sent. Closed here when the text is not JSON.
    */
-  private static JsonNode parse(NodeHost<Config> host, String s, String source) throws NodeError {
+  private JsonNode parse(NodeHost<Config> host, String s, String source) throws NodeError {
     MemoryLease lease =
         reserve(
             host,
@@ -345,7 +347,7 @@ public class Transform implements ProcessNode<Transform.Config> {
             "the text at " + source + " (" + Sizes.count(s.length()) + " characters)",
             Json.parseNeed(s));
     try {
-      return JSON.readTree(s);
+      return JsonNumbers.logged(keptLog, host.log(), host::now, () -> JSON.readTree(s));
     } catch (RuntimeException e) {
       lease.close();
       throw e;

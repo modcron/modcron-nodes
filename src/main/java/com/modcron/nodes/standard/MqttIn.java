@@ -232,6 +232,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private MqttShared.Link link;
 
   private final FlowBusy busy = new FlowBusy();
+  private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
 
   // Messages the flow refused, and the alarm that says so.
   private final Object busyLock = new Object();
@@ -1090,7 +1091,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     boolean waits = incoming.qos() > 0 && asked != null && asked > 0;
     com.modcron.node.MemoryLease[] leases = new com.modcron.node.MemoryLease[2];
     try {
-      m = build(host, incoming, payloadAs, leases);
+      m = build(host, incoming, payloadAs, leases, keptLog);
     } catch (NoRoomForValue e) {
       if (waits && e.never) {
         // it can never be made into a value: acknowledged and dropped. Closed unacknowledged, a
@@ -1363,7 +1364,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   static Message build(TriggerHost<Config> host, MqttShared.Incoming in, String payloadAs) {
     com.modcron.node.MemoryLease[] leases = new com.modcron.node.MemoryLease[2];
-    Message m = build(host, in, payloadAs, leases);
+    Message m = build(host, in, payloadAs, leases, null);
     close(leases);
     return m;
   }
@@ -1392,9 +1393,10 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       TriggerHost<Config> host,
       MqttShared.Incoming in,
       String payloadAs,
-      com.modcron.node.MemoryLease[] leases) {
+      com.modcron.node.MemoryLease[] leases,
+      NumberText.KeptLog keptLog) {
     try {
-      return built(host, in, payloadAs, leases);
+      return built(host, in, payloadAs, leases, keptLog);
     } catch (RuntimeException e) {
       close(leases);
       throw e;
@@ -1405,7 +1407,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       TriggerHost<Config> host,
       MqttShared.Incoming in,
       String payloadAs,
-      com.modcron.node.MemoryLease[] leases) {
+      com.modcron.node.MemoryLease[] leases,
+      NumberText.KeptLog keptLog) {
     String mode = payloadAs == null || payloadAs.isBlank() ? "auto" : payloadAs;
     ObjectNode payload = JSON.createObjectNode();
     payload.put("topic", in.topic());
@@ -1413,7 +1416,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     payload.put("retain", in.retained());
     payload.put("duplicate", in.duplicate());
     // a large body read as JSON is parsed from its bytes, the text made only if it stays text
-    Parsed fromBytes = mode.equals("json") || mode.equals("auto") ? parseBytes(host, in, mode, leases) : null;
+    Parsed fromBytes = mode.equals("json") || mode.equals("auto") ? parseBytes(host, in, mode, leases, keptLog) : null;
     String text =
         mode.equals("binary") || (fromBytes != null && fromBytes.value() != null)
             ? null
@@ -1427,7 +1430,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         case "json" -> {
           try {
             if (fromBytes != null) throw fromBytes.failed();
-            body = parseCounted(host, in, text, leases);
+            body = parseCounted(host, in, text, leases, keptLog);
           } catch (NoRoomForValue e) {
             throw e;
           } catch (RuntimeException e) {
@@ -1445,7 +1448,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
             // parsed from the bytes already and not JSON after all: stays text
           } else if (t.startsWith("{") || t.startsWith("[")) {
             try {
-              body = parseCounted(host, in, t, leases);
+              body = parseCounted(host, in, t, leases, keptLog);
             } catch (NoRoomForValue e) {
               throw e;
             } catch (RuntimeException e) {
@@ -1482,9 +1485,10 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       TriggerHost<Config> host,
       MqttShared.Incoming in,
       String text,
-      com.modcron.node.MemoryLease[] leases) {
+      com.modcron.node.MemoryLease[] leases,
+      NumberText.KeptLog keptLog) {
     if (text.length() < Json.RESERVE_FROM || !startsAsJson(text)) {
-      return JSON.readTree(text); // small, or not JSON: fails at once and stays text
+      return JsonNumbers.logged(keptLog, host.log(), host::now, () -> JSON.readTree(text)); // small, or not JSON: fails at once and stays text
     }
     // the value and what the parser holds while it reads a long text (Json.treeNeed), the shared
     // rule of the triggers that parse JSON they receive; the read's reservation, when this node
@@ -1497,7 +1501,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       throw NoRoomForValue.json(in, text.length(), Json.treeNeed(text), e);
     }
     try {
-      JsonNode value = JSON.readTree(text);
+      JsonNode value = JsonNumbers.logged(keptLog, host.log(), host::now, () -> JSON.readTree(text));
       leases[0] = lease;
       return value;
     } catch (RuntimeException e) {
@@ -1522,7 +1526,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       TriggerHost<Config> host,
       MqttShared.Incoming in,
       String mode,
-      com.modcron.node.MemoryLease[] leases) {
+      com.modcron.node.MemoryLease[] leases,
+      NumberText.KeptLog keptLog) {
     byte[] b = in.payload();
     if (b.length < Json.RESERVE_FROM || !validUtf8(b)) {
       return null;
@@ -1564,7 +1569,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       throw NoRoomForValue.json(in, chars, Math.max(0, held != null ? needs - b.length : needs), e);
     }
     try {
-      JsonNode value = JSON.readTree(b, from, to - from);
+      int at = from, length = to - from;
+      JsonNode value = JsonNumbers.logged(keptLog, host.log(), host::now, () -> JSON.readTree(b, at, length));
       leases[0] = lease;
       return new Parsed(value, null);
     } catch (RuntimeException e) {

@@ -300,6 +300,8 @@ public class Attachments implements ProcessNode<Attachments.Config> {
                       + " larger one goes to the error output.")
           Integer sizeLimitMib) {}
 
+  private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
+
   @Override
   public Outputs onMessage(Message in, NodeHost<Config> host) throws NodeError {
     Config c = host.config();
@@ -501,7 +503,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
 
   // to-payload
 
-  private static Outputs toPayload(Message in, Config c, NodeHost<Config> host) throws NodeError {
+  private Outputs toPayload(Message in, Config c, NodeHost<Config> host) throws NodeError {
     Attachment a = one(in, c.name(), "Attachment name", "put into the payload");
     long limit = (c.sizeLimitMib() == null ? DEFAULT_SIZE_MIB : c.sizeLimitMib()) * Sizes.MIB;
     if (a.size() > limit)
@@ -545,7 +547,7 @@ public class Attachments implements ProcessNode<Attachments.Config> {
     }
   }
 
-  private static Outputs jsonToPayload(
+  private Outputs jsonToPayload(
       Message in, Attachment a, Path into, NodeHost<Config> host)
       throws NodeError, CharacterCodingException {
     byte[] bytes = a.bytesDoNotModify();
@@ -569,7 +571,8 @@ public class Attachments implements ProcessNode<Attachments.Config> {
             "put " + about(a) + " into the payload as a JSON value",
             e.tree() + Json.parseTransient(e));
     try {
-      JsonNode value = Json.MAPPER.readTree(bytes, from, length);
+      JsonNode value =
+          JsonNumbers.logged(keptLog, host.log(), host::now, () -> Json.MAPPER.readTree(bytes, from, length));
       if (value == null || value.isMissingNode()) {
         lease.close();
         throw notJson(a, "it is empty", null);

@@ -72,7 +72,7 @@ class ParseNeedWiringTest {
                 HttpResponse.class.getClassLoader(),
                 new Class<?>[] {HttpResponse.class},
                 (proxy, method, args) -> method.getName().equals("headers") ? headers : 200);
-    HttpRequestNode.result(
+    new HttpRequestNode().result(
         TestMessage.of("{}"), response, JSON, config, host(config), "GET", false, true,
         new HttpRequestNode.AsText[] {null});
     assertThat(asked).containsExactly(need());
@@ -91,7 +91,7 @@ class ParseNeedWiringTest {
                 HttpResponse.class.getClassLoader(),
                 new Class<?>[] {HttpResponse.class},
                 (proxy, method, args) -> method.getName().equals("headers") ? headers : 200);
-    HttpRequestNode.result(
+    new HttpRequestNode().result(
         TestMessage.of("{}"), response, JSON, config, host(config), "POST", false, false,
         new HttpRequestNode.AsText[] {null});
     assertThat(asked).containsExactly(Json.treeEstimate(JSON));
@@ -129,7 +129,7 @@ class ParseNeedWiringTest {
         };
     HttpRequestNode.AsText[] why = {null};
     var out =
-        HttpRequestNode.result(
+        new HttpRequestNode().result(
             TestMessage.of("{}"), response, JSON, config, full, "POST", false, false, why);
     assertThat(why[0]).isEqualTo(HttpRequestNode.AsText.NO_ROOM_AT_ONCE);
     assertThat(out.payload().get("body").asString()).isEqualTo(JSON);
