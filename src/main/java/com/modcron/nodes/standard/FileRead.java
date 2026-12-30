@@ -329,7 +329,7 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     long size = f.size();
     if (size > limit) throw tooLarge(f, size, limit, instead);
     try (InputStream s = f.read()) {
-      byte[] b = s.readNBytes((int) limit + 1);
+      byte[] b = Bytes.upTo(s, size, (int) limit + 1);
       if (b.length > limit) throw tooLarge(f, Math.max(b.length, f.size()), limit, instead);
       return b;
     }
@@ -878,7 +878,8 @@ public class FileRead implements ProcessNode<FileRead.Config> {
     try (InputStream s = f.read()) {
       s.skipNBytes(from);
       while (parts.size() < limit && at < end) {
-        byte[] b = s.readNBytes((int) Math.min(chunk, end - at));
+        int want = (int) Math.min(chunk, end - at);
+        byte[] b = Bytes.upTo(s, want, want);
         if (b.length < Math.min(chunk, end - at)) throw shrank(f);
         ObjectNode p = host.json().objectNode();
         p.put("index", parts.size());

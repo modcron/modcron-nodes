@@ -908,7 +908,9 @@ public class HttpRequestNode
         bounded = closeAfter(response.body(), seconds); // an error answer read whole, in time
       }
       try (java.io.InputStream in2 = response.body()) {
-        byte[] bytes = in2.readNBytes(MAX_BODY_BYTES + 1);
+        byte[] bytes =
+            Bytes.upTo(
+                in2, response.headers().firstValueAsLong("content-length").orElse(-1), MAX_BODY_BYTES + 1);
         if (bytes.length > MAX_BODY_BYTES) {
           throw new NodeError(
               "The answer is larger than the limit of " + MAX_BODY_BYTES / (1024 * 1024) + " MB");

@@ -97,7 +97,11 @@ final class HttpRequestStreamBody {
       String text;
       long answerBytes;
       try (InputStream body = response.body()) {
-        byte[] bytes = body.readNBytes(HttpRequestNode.MAX_BODY_BYTES + 1);
+        byte[] bytes =
+            Bytes.upTo(
+                body,
+                response.headers().firstValueAsLong("content-length").orElse(-1),
+                HttpRequestNode.MAX_BODY_BYTES + 1);
         if (bytes.length > HttpRequestNode.MAX_BODY_BYTES) {
           throw new NodeError(
               "The answer is larger than the limit of "
