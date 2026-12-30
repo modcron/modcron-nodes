@@ -33,8 +33,8 @@ class MqttJsonBytesTest {
 
   /**
    * A byte-order mark before the JSON, read as 'json': the parser would skip it in the bytes but
-   * refuses it in a text, so the body is not JSON and is passed on as text, as before. The mark is
-   * beyond Latin-1, so room for the text is asked for, and none for a value.
+   * refuses it in a text, so the body is not JSON and is passed on as text, as before, with nothing
+   * asked for a value.
    */
   @Test
   void aByteOrderMarkBeforeJsonIsPassedAsTextAsBefore() {
@@ -45,10 +45,7 @@ class MqttJsonBytesTest {
     assertThat(payload(h).isString()).isTrue();
     assertThat(payload(h).asString()).isEqualTo(text);
     assertThat(String.join("\n", h.logLines)).contains("is not JSON; passed as text");
-    assertThat(memory.asked)
-        .as("the text counted, no value")
-        .containsExactly(new LargeText.Measure(text.length(), true).building());
-    assertThat(memory.givenBack).isEqualTo(memory.asked);
+    assertThat(memory.asked).as("no value counted").isEmpty();
   }
 
   /**

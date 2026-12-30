@@ -133,13 +133,7 @@ class JsonCountedAsParsedTest {
         var host = MqttJsonValueRoomTest.host(as, 0, memory);
         new MqttIn().receive(host, as, MqttJsonValueRoomTest.incoming(a + RECORDS + a, 0));
         JsonNode made = last(host, "payload");
-        List<Long> asked = new ArrayList<>(memory.asked);
-        if (made.isString()) {
-          // a large text that is not all ASCII has its own room asked for (MqttTextRoomTest)
-          String text = made.asString();
-          asked.remove((Long) new LargeText.Measure(text.length(), LargeText.wide(text)).building());
-        }
-        assertCountedAsParsed("MQTT In, as " + as, a, asked, made);
+        assertCountedAsParsed("MQTT In, as " + as, a, memory.asked, made);
         if (!made.isString()) values++;
       }
       // auto strips the message first, as WebSocket In does; json parses it as it came

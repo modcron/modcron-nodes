@@ -119,9 +119,9 @@ import tools.jackson.databind.node.ObjectNode;
         the message is dropped (at QoS 1 and 2 acknowledged, so the broker does not send it \
         again), with an error line in the node log and an alarm that stays.
 
-        A large body that has any character other than plain English letters, digits and signs (an \
-        accented letter is enough) needs working memory for its text too: up to 5 times the \
-        message's size, the message itself included. Without room for it the message is dropped, \
+        A body of 4 MB or more that has any character other than plain English letters, digits and \
+        signs (an accented letter is enough) needs working memory for its text too: up to 5 times \
+        the message's size, the message itself included. Without room for it the message is dropped, \
         or waits at the broker, as one with a large JSON value is. With 'Payload as' set to \
         'binary' it needs twice its size.
 
@@ -1459,10 +1459,17 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   }
 
   /**
-   * The body as text, or null if it is not valid UTF-8. A large one that is not all ASCII is
-   * measured, reserved for and then built from pieces ({@link LargeText}): the JDK's own way holds
-   * up to five times the bytes beside them, where the read's reservation has room for one copy.
-   * The lease, open, in {@code leases}; none when the read's own grew. Without waiting, as {@link
+   * From this many bytes a body that is not all ASCII has its text's memory asked for before the
+   * text is made. A smaller one is only built the way that holds less: asked for, it would be
+   * refused on a busy server for one character with an accent.
+   */
+  static final int TEXT_RESERVE_FROM = 4 * 1024 * 1024;
+
+  /**
+   * The body as text, or null if it is not valid UTF-8. One that is not all ASCII is built from
+   * pieces ({@link LargeText}), a large one reserved for first: the JDK's own way holds up to five
+   * times the bytes beside them, where the read's reservation has room for one copy. The lease,
+   * open, in {@code leases}; none when the read's own grew. Without waiting, as {@link
    * #parseCounted}.
    */
   private static String text(
@@ -1473,13 +1480,15 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     }
     try {
       LargeText.Measure m = AttachmentData.measure(b);
-      com.modcron.node.MemoryLease work = in.work();
-      // what the read's reservation holds beside the payload is there for the text
-      long needs = m.building() - (work == null ? 0 : Math.max(0, work.bytes() - b.length));
-      try {
-        leases[1] = Json.reserve(host.memory(), work, needs, false, null);
-      } catch (Overloaded e) {
-        throw NoRoomForValue.text(in, m.chars(), needs, e);
+      if (b.length >= TEXT_RESERVE_FROM) {
+        com.modcron.node.MemoryLease work = in.work();
+        // what the read's reservation holds beside the payload is there for the text
+        long needs = m.building() - (work == null ? 0 : Math.max(0, work.bytes() - b.length));
+        try {
+          leases[1] = Json.reserve(host.memory(), work, needs, false, null);
+        } catch (Overloaded e) {
+          throw NoRoomForValue.text(in, m.chars(), needs, e);
+        }
       }
       return LargeText.build(Transform.utf8Reader(b), m);
     } catch (java.io.IOException never) {

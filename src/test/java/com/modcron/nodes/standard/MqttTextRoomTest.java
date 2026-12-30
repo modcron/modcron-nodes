@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Test;
  * when it is not all ASCII: Java holds a text with one character beyond Latin-1 at two bytes a
  * character, more than the read's reservation has room for. With no room nothing is built: a QoS 0
  * message is dropped in words, a QoS 1/2 one waits at the broker or, if it can never fit, is
- * acknowledged and dropped. All ASCII, or small: nothing is asked for.
+ * acknowledged and dropped. All ASCII, or under {@link MqttIn#TEXT_RESERVE_FROM}: nothing is asked for,
+ * so no server is too busy for it.
  */
 class MqttTextRoomTest {
 
@@ -53,7 +54,7 @@ class MqttTextRoomTest {
     public void close() {}
   }
 
-  static final String PLAIN = "x".repeat(100_000);
+  static final String PLAIN = "x".repeat(MqttIn.TEXT_RESERVE_FROM);
 
   static byte[] utf8(String s) {
     return s.getBytes(StandardCharsets.UTF_8);
@@ -68,6 +69,11 @@ class MqttTextRoomTest {
     return ((Message) h.emitted.get(0)[1]).payload().get("payload").asString();
   }
 
+  /** Not isEqualTo: its failure would print the texts, some MB each. */
+  static void same(TestHost<MqttIn.Config> h, String text) {
+    assertThat(text(h).equals(text)).as("the text as it was sent").isTrue();
+  }
+
   @Test
   void aTextWithACharacterBeyondLatin1GrowsTheReadsReservationToTheTextsPeak() {
     for (String text : new String[] {"\u6f22" + PLAIN, PLAIN + "\u6f22", PLAIN + "\ud83d\ude00"}) {
@@ -77,7 +83,7 @@ class MqttTextRoomTest {
         var memory = new Memory();
         var h = host(as, 0, memory);
         assertThat(new MqttIn().receive(h, as, incoming(b, 0, read))).as(as).isEqualTo(MqttShared.Delivery.TAKEN);
-        assertThat(text(h)).as(as).isEqualTo(text);
+        same(h, text);
         // the payload, the pieces and the text, at two bytes a character each
         assertThat(read.held).as(as).isGreaterThanOrEqualTo(b.length + 4L * text.length());
         assertThat(read.held).as(as + ": not more than that").isLessThan(b.length + 4L * text.length() + 1_000);
@@ -95,19 +101,19 @@ class MqttTextRoomTest {
     var read = new Read(2L * b.length);
     var h = host("text", 0, new Memory());
     assertThat(new MqttIn().receive(h, "text", incoming(b, 0, read))).isEqualTo(MqttShared.Delivery.TAKEN);
-    assertThat(text(h)).isEqualTo(text);
+    same(h, text);
     assertThat(read.held).isBetween(b.length + 2L * text.length(), b.length + 2L * text.length() + 1_000);
   }
 
   @Test
   void anAsciiTextAndASmallOneAskForNothing() {
-    for (String text : new String[] {PLAIN, "\u6f22" + "x".repeat(1_000)}) {
+    for (String text : new String[] {PLAIN, "\u6f22" + "x".repeat(1_000), "\u6f22" + "x".repeat(100_000)}) {
       byte[] b = utf8(text);
       var read = new Read(2L * b.length);
       var memory = new Memory();
       var h = host("text", 0, memory);
       assertThat(new MqttIn().receive(h, "text", incoming(b, 0, read))).isEqualTo(MqttShared.Delivery.TAKEN);
-      assertThat(text(h)).isEqualTo(text);
+      same(h, text);
       assertThat(read.grown).isEmpty();
       assertThat(memory.asked).isEmpty();
     }
@@ -133,7 +139,7 @@ class MqttTextRoomTest {
           }
         };
     assertThat(new MqttIn().receive(h, "text", incoming(utf8(text), 1, null))).isEqualTo(MqttShared.Delivery.TAKEN);
-    assertThat(text(h)).isEqualTo(text);
+    same(h, text);
     assertThat(memory.asked).containsExactly(new LargeText.Measure(text.length(), true).building());
     assertThat(before).as("none given back when it was handed on").containsExactly(0);
     assertThat(memory.givenBack).isEqualTo(memory.asked);
@@ -149,12 +155,38 @@ class MqttTextRoomTest {
     assertThat(new MqttIn().receive(h, "text", incoming(b, 0, read))).isEqualTo(MqttShared.Delivery.DROPPED);
     assertThat(h.emitted).isEmpty();
     assertThat(String.join("\n", h.logLines))
-        .contains("on plant/a was dropped: its text (100,001 characters) needs ")
+        .contains("on plant/a was dropped: its text (4,194,305 characters) needs ")
         .contains("of working memory the server has no room for now.")
         .contains("A QoS 0 message is not sent again.")
         .contains("With 'Payload as' set to 'binary' it is passed on as an attachment, which needs less.")
         .doesNotContain("JSON");
     assertThat(h.alarms).anyMatch(a -> a.contains("on plant/a was dropped: its text"));
+  }
+
+  /** The limit itself: one byte under it, a server with no room at all takes the text. */
+  @Test
+  void aTextUnderTheLimitIsTakenThoughThereIsNoRoomAndOneAtItIsNot() {
+    String under = "\u6f22" + "x".repeat(MqttIn.TEXT_RESERVE_FROM - 4);
+    for (int qos : new int[] {0, 1}) {
+      for (String text : new String[] {under, under + "x"}) {
+        byte[] b = utf8(text);
+        var read = new Read(2L * b.length);
+        read.refuse = true;
+        var memory = new Memory();
+        memory.refuse = true;
+        var h = host("text", qos, memory);
+        var d = new MqttIn().receive(h, "text", incoming(b, qos, qos == 0 ? read : null));
+        if (b.length < MqttIn.TEXT_RESERVE_FROM) {
+          assertThat(d).as("QoS " + qos).isEqualTo(MqttShared.Delivery.TAKEN);
+          same(h, text);
+        } else {
+          assertThat(d)
+              .as("QoS " + qos)
+              .isEqualTo(qos == 0 ? MqttShared.Delivery.DROPPED : MqttShared.Delivery.REFUSED);
+          assertThat(h.emitted).isEmpty();
+        }
+      }
+    }
   }
 
   @Test
@@ -191,12 +223,12 @@ class MqttTextRoomTest {
   /** Not JSON after its value was counted: what the reservation grew by is there for the text. */
   @Test
   void whatAFailedParseGrewTheReservationByIsUsedForTheText() {
-    String text = "{\"a\":[" + "[],".repeat(40_000) + "\"\u6f22";
+    String text = "{\"a\":\"" + PLAIN + "\u6f22\",\"b\":";
     byte[] b = utf8(text);
     var read = new Read(2L * b.length);
     var h = host("json", 0, new Memory());
     assertThat(new MqttIn().receive(h, "json", incoming(b, 0, read))).isEqualTo(MqttShared.Delivery.TAKEN);
-    assertThat(text(h)).isEqualTo(text);
+    same(h, text);
     assertThat(read.grown).as("the value's ask alone").hasSize(1);
   }
 }
