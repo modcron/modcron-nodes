@@ -9,6 +9,9 @@ import java.util.Arrays;
 final class Bytes {
   private Bytes() {}
 
+  /** Tests: the reads that filled one array of the known size. */
+  static final java.util.concurrent.atomic.LongAdder IN_ONE = new java.util.concurrent.atomic.LongAdder();
+
   /**
    * As {@code in.readNBytes(most)}. With the size known ({@code expected}, -1 if not) one array of
    * that size is filled; {@code readNBytes} holds its chunks and then the array they are joined in.
@@ -18,6 +21,7 @@ final class Bytes {
     if (expected < 0 || expected > most) return in.readNBytes(most);
     byte[] all = new byte[(int) expected];
     int n = in.readNBytes(all, 0, all.length);
+    IN_ONE.increment();
     if (n < all.length) return Arrays.copyOf(all, n);
     int next = n < most ? in.read() : -1;
     if (next < 0) return all;

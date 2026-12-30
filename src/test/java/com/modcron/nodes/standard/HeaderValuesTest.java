@@ -36,6 +36,19 @@ class HeaderValuesTest {
         .isEqualTo("a=\"x\"; b=\"");
   }
 
+  /** A quote that opens no parameter (not after '='), as in JSON in a header: left as it was. */
+  @Test
+  void aQuotedTextThatIsNoParameterIsLeftAsItIs() {
+    assertThat(HeaderValues.render("{\"a\":\"{{payload.name}}\"}", named("x\"y")))
+        .isEqualTo("{\"a\":\"x\"y\"}");
+  }
+
+  @Test
+  void anEscapedQuoteInTheTemplateDoesNotEndTheQuotedPart() {
+    assertThat(HeaderValues.render("a=\"x\\\"y {{payload.name}}\"", named("q\"")))
+        .isEqualTo("a=\"x\\\"y q\\\"\"");
+  }
+
   @Test
   void answerHeadersUseTheSameRule() throws Exception {
     assertThat(
