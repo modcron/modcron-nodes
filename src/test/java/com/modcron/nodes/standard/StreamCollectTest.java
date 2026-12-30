@@ -265,10 +265,12 @@ class StreamCollectTest {
       throws Exception {
     StreamCollect.writerStartWait = Duration.ofMillis(500);
     // room for one stream connection only: the share's reserve, and one connection's charge
+    var connections =
+        new Connections(4 * Connections.STREAM_OPEN_BYTES + Connections.PIPE_EDGE_BYTES, Connections.DEFAULT_THREADS);
     f =
         new StreamFlows(
                 area,
-                b -> b.connections(new Connections(4 * Connections.STREAM_OPEN_BYTES + Connections.PIPE_EDGE_BYTES, Connections.DEFAULT_THREADS)))
+                b -> b.connections(connections))
             .node("collect", "stream", collect("textPath", "payload.t", "keepApartBy", "value", "keepApartValue", "{{payload.d}}"))
             .node("write", "file-write", Map.of("file", "files:out-{{payload.d}}.txt"))
             .sink("out")
@@ -279,6 +281,7 @@ class StreamCollectTest {
             .wire("collect", "error", "error")
             .wire("write", "error", "error");
     f.deploy();
+    long noStream = connections.used();
     var host = StreamFlows.Start.HOST.get();
     f.fire(Map.of("d", "x", "t", "x1"));
     f.fire(Map.of("d", "y", "t", "y1"));
@@ -295,6 +298,10 @@ class StreamCollectTest {
     StreamFlows.await("out", Duration.ofSeconds(20));
     assertThat(Files.readString(area.resolve("out-x.txt"))).isEqualTo("x1\nx2\nx3");
     assertThat(area.resolve("out-y.txt")).doesNotExist();
+    // the writer's message can be out before x's stream has given its room back
+    long end = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+    while (connections.used() > noStream && System.nanoTime() < end) Thread.sleep(5);
+    assertThat(connections.used()).as("x's room is given back").isEqualTo(noStream);
     // the refused group's end tag ends it: the next message of y opens a stream now there is room
     host.emit("out", host.newMessage(StreamFlows.JSON.valueToTree(Map.of("d", "y"))).withTags(java.util.Set.of("end-of-stream")));
     StreamFlows.await("error", Duration.ofSeconds(20));
