@@ -143,7 +143,7 @@ import tools.jackson.databind.node.ObjectNode;
         setting is Java's, not this node's). POST, PUT, PATCH, DELETE and OPTIONS are never sent \
         again by anything in this node, and a failure after one was sent says it may or may not \
         have been carried out. A GET whose connection drops may be sent again by Java's HTTP \
-        client: don't use GET for something that mustn't happen twice (a trigger link, a device \
+        client: do not use GET for something that mustn't happen twice (a trigger link, a device \
         toggle).
 
         ## Good to know
