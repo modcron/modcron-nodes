@@ -269,7 +269,7 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + "- numbers-and-booleans: unquoted 42, -3.5, 1e3, true and false "
                   + "become numbers and booleans; numbers with leading zeros (007, "
                   + "postcodes) stay text. A number too large for a decimal "
-                  + "value (such as 1e400) is kept as text, with a line in the log (at most one a minute); "
+                  + "value (such as 1e400) is kept as text, with a line in the log (at most one line a minute); "
                   + "one too small for it (such as 1e-400) is read as 0.")
           String types,
       @Field(
