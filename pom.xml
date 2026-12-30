@@ -372,7 +372,8 @@
         </plugins>
       </build>
     </profile>
-    <!-- A class named with -Dtest runs even when tagged slow: in a quick run a named slow class would
+    <!-- A class named with -Dtest runs even when tagged slow (not below-floor: a run in parts names
+         its classes too): in a quick run a named slow class would
          run nothing and pass. Declared after "quick", so it wins. -->
     <profile>
       <id>quick-but-named</id>
@@ -387,7 +388,7 @@
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-surefire-plugin</artifactId>
             <configuration>
-              <excludedGroups>none</excludedGroups>
+              <excludedGroups>below-floor</excludedGroups>
             </configuration>
           </plugin>
         </plugins>
