@@ -420,7 +420,8 @@ final class Json {
   /**
    * What a list of small records ({@code [{"i":1,"v":"ab"},…]}) of this many characters takes as
    * {@link #treeEstimate(String)} counts it when the records are numbered as they come: the same
-   * values repeated count more (see {@link #SIZES_HELP}), so this is no upper bound. Lists of texts or numbers take less; lists of lists or empty objects up to about
+   * values repeated count more (see {@link #SIZES_HELP}), so this is no upper bound. Lists of texts
+   * or numbers take less; lists of lists or empty objects up to about
    * three times as much.
    */
   static long typical(long chars) {
