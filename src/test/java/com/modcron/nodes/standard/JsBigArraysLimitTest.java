@@ -202,7 +202,13 @@ class JsBigArraysLimitTest {
     } else {
       assertThat(saved).contains("This node's limit for big arrays and buffers is " + JsFunction.BIG_ARRAYS_UNSET_MB + ".0 MB");
     }
-    var field = JsFunction.Config.class.getRecordComponents()[4].getAnnotation(com.modcron.node.Field.class);
+    // by name: a field added before it moves its place among the record's components
+    var field =
+        java.util.Arrays.stream(JsFunction.Config.class.getRecordComponents())
+            .filter(c -> c.getName().equals("bigArraysMb"))
+            .findFirst()
+            .orElseThrow()
+            .getAnnotation(com.modcron.node.Field.class);
     assertThat(field.newNodeValue()).isEqualTo("" + JsFunction.BIG_ARRAYS_NEW_NODE_MB);
     assertThat(field.defaultValue()).isEqualTo("" + JsFunction.BIG_ARRAYS_UNSET_MB);
   }
