@@ -96,4 +96,45 @@ class ParseNeedWiringTest {
         new HttpRequestNode.AsText[] {null});
     assertThat(asked).containsExactly(Json.treeEstimate(JSON));
   }
+
+  /** With no room at once the answer stays text, and the node says so with the figure it asked for. */
+  @Test
+  void httpRequestThatCannotWaitAndHasNoRoomSaysTheAnswerIsText() throws Exception {
+    var config =
+        Configs.build(HttpRequestNode.Config.class, Map.of("method", "GET", "url", "http://localhost/"));
+    HttpHeaders headers =
+        HttpHeaders.of(Map.of("content-type", List.of("application/json")), (a, b) -> true);
+    HttpResponse<?> response =
+        (HttpResponse<?>)
+            java.lang.reflect.Proxy.newProxyInstance(
+                HttpResponse.class.getClassLoader(),
+                new Class<?>[] {HttpResponse.class},
+                (proxy, method, args) -> method.getName().equals("headers") ? headers : 200);
+    var full =
+        new TestHost<>(config) {
+          @Override
+          public NodeMemory memory() {
+            return new NodeMemory() {
+              @Override
+              public MemoryLease reserve(long bytes) {
+                throw new com.modcron.node.Overloaded("No room now.");
+              }
+
+              @Override
+              public MemoryLease reserve(long bytes, Duration wait) {
+                return reserve(bytes);
+              }
+            };
+          }
+        };
+    HttpRequestNode.AsText[] why = {null};
+    var out =
+        HttpRequestNode.result(
+            TestMessage.of("{}"), response, JSON, config, full, "POST", false, false, why);
+    assertThat(why[0]).isEqualTo(HttpRequestNode.AsText.NO_ROOM_AT_ONCE);
+    assertThat(out.payload().get("body").asString()).isEqualTo(JSON);
+    assertThat(why[0].words(response, JSON, JSON.length(), "POST"))
+        .contains("as a value needs " + Sizes.words(Json.treeEstimate(JSON)) + " of working memory");
+    assertThat(Sizes.words(Json.treeEstimate(JSON))).isNotEqualTo(Sizes.words(Json.parseNeed(JSON)));
+  }
 }
