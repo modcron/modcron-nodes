@@ -49,7 +49,7 @@ class RoomAllowsFlowTest {
       String words = RoomAllowsRun.got("error").getFirst().error().what();
       int sent = Integer.parseInt(words.substring(0, words.indexOf(' ')).replace(",", ""));
       assertThat(sent).isPositive().isLessThan(5_000);
-      assertThat(words).contains(" of 5000 messages were sent; the rest were not, as ").contains("no room");
+      assertThat(words).containsPattern(" of 5,?000 messages were sent; the rest were not, as ").contains("no room");
       RoomAllowsRun.gate("behind").release(100_000);
       Thread.sleep(500);
       assertThat(RoomAllowsRun.got("error")).hasSize(1);
@@ -76,7 +76,7 @@ class RoomAllowsFlowTest {
       RoomAllowsRun.await(() -> !RoomAllowsRun.got("error").isEmpty(), "ended in words", LONG);
       String words = RoomAllowsRun.got("error").getFirst().error().what();
       int sent = Integer.parseInt(words.substring(0, words.indexOf(' ')).replace(",", ""));
-      assertThat(words).contains(" of 5000 messages were sent; the rest were not, as ").contains("stopped, reset or replaced");
+      assertThat(words).containsPattern(" of 5,?000 messages were sent; the rest were not, as ").contains("stopped, reset or replaced");
       RoomAllowsRun.gate("behind").release(100_000);
       RoomAllowsRun.await(() -> RoomAllowsRun.got("out").size() >= sent, "the ones sent", LONG);
       Thread.sleep(500);
