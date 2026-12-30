@@ -16,7 +16,7 @@ The words the node types use are in [GLOSSARY.md](GLOSSARY.md).
 | Compare Lists | `compare-lists` | processing node | Compares two lists on a key field: what is in both, only in A, only in B, or different |
 | Combine Lists | `combine-lists` | processing node | Combines two lists into one: one after the other, element by element, or by a key field |
 | Router | `router` | processing node | Sends a message down one of several outputs by a value or a tag |
-| JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit; it can use the stores its Stores field lists |
+| JS Function | `js-function` | processing node | Runs your JavaScript on each message in a sandbox with a time limit; it can use the stores its Stores field lists and write to the logs its Logs field lists |
 | Transform | `transform` | processing node | Encodes or decodes a value (base64, hex, URL and so on), or turns Markdown into HTML |
 | Attachments | `attachments` | processing node | Renames, removes, lists or splits a message's attachments, or moves data between an attachment and the payload |
 | Hash | `hash` | processing node | Hashes text or an attachment, computes or checks an HMAC, signs and verifies JSON Web Tokens (HS256/384/512, RS256, ES256), with the key from a Secret key service |
@@ -166,6 +166,43 @@ return message;
 **Memory.** What `find` and `get` (and `record` and `update`) return is charged to the node's working memory like message data; a result too large for it is refused in words, never an exit. Each value counts about 4 bytes a character of its JSON plus a little for each value inside it, for as long as the message is handled. A read with no room left throws an `Error` named `NotEnoughMemory` (catchable, like the others) and hands the script nothing; uncaught, the message goes to the error output in words. It never takes the server down. How much that is depends on the server's memory: a `find` of 12 records of 200 KB each needs about 9 MB, so on a small server two such finds at once mostly end in `NotEnoughMemory`. Read what you need, and narrow a `find` with `prefix`, `where` and `limit`. Stores are for a few thousand records each; bigger collections belong in a database.
 
 **Simulate.** In a simulated run, writes go to a scratch copy of the store that is thrown away afterwards; reads see the copy over the real store.
+
+## JS Function: logs
+
+A **log** is your own record of what flows did ("Order 1042 received", "User signup completed"), entry after entry, kept by the server and shared by every flow that names it. It is not the node log (`log` in a script), which is what a node says about its own work.
+
+A script may write to the logs its **Logs** field lists, and to no others: `flowLog('signups')` for a log of the flow's namespace, `flowLog('server/signups')` for one of the server (picked as `Server › signups` in the field). Typing a new name in the field makes a JSON log in the namespace when the flow is deployed. The draft check warns about a `flowLog('x')` in the code that the field does not list; at run time that call throws `FlowLogUnavailable`: "Add log 'x' to this node's Logs list (it is not in it)". A script can write to a log, not read it.
+
+**One entry per signup** (Logs: `signups`). The server gives the entry its time and its number, and notes which node wrote it:
+
+```js
+flowLog('signups').write({ email: message.payload.email, plan: message.payload.plan });
+return message;
+```
+
+- It takes an object to a **JSON log**; to a **Text log**, text as it is, or any other value as one line of JSON.
+- An entry is at most **256 KB** of JSON. `write` returns nothing; for a log whose Writes setting is Safe it returns once the entry is on disk. Safe keeps an entry through a crash or power cut; not when its files are deleted or the disk is taken away under the running server: the log says so within 30 seconds.
+- A message handled again after the server ended without a stop can write its entry twice.
+
+**When the log says no**, `write` throws an ordinary JavaScript `Error` a script can catch, and nothing of the entry is written; uncaught, the message goes to the error output with the same words:
+
+| `e.name` | When |
+|---|---|
+| `EntryRefused` | the entry is over 256 KB of JSON, or is not an object for a JSON log |
+| `FlowLogNotWritten` | the server's disk or memory has no room for it now, or the disk refused it; a later write may succeed |
+| `FlowLogUnavailable` | the log is not in the Logs list, or is not there now (deleted, or could not be opened) |
+
+```js
+try {
+  flowLog('signups').write({ email: message.payload.email });
+} catch (e) {
+  if (e.name !== 'FlowLogNotWritten') throw e;
+  log.warn('signups did not take the entry: ' + e.message);
+}
+return message;
+```
+
+**Simulate.** A simulated run writes no entries.
 
 ## Watchdog
 

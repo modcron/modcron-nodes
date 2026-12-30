@@ -66,6 +66,7 @@ import tools.jackson.databind.node.ObjectNode;
         update.
         - `log`: debug, info, warn, error.
         - `store(name)`: a store the Stores field lists (see Stores).
+        - `flowLog(name)`: a log the Logs field lists, to write entries to (see Logs).
         - `vars`: the variables of this node's namespace (Settings › Variables), as \
         deployed: `vars.threshold`, `vars.room`: always text; for a number write `Number(vars.limit)`, for JSON \
         `JSON.parse(vars.cfg)`; never secret (an API key goes in a secret). Read-only: \
@@ -126,6 +127,23 @@ import tools.jackson.databind.node.ObjectNode;
          `!=`, `<`, `<=`, `>`, `>=`, `contains` and `exists`; `text` finds records with that \
         text anywhere in the value.
 
+        ## Logs
+
+        `flowLog(name).write(entry)` adds one entry to a log the Logs field lists (`signups` \
+        for the namespace's, `server/signups` for the server's): what flows did, entry after \
+        entry, kept by the server and shared by every flow that names the log. It is not the \
+        node log (`log`). It takes an object to a JSON log; to a Text log, text as it is, or \
+        any other value as one line of JSON. The server gives each entry its time and its \
+        number, and notes which node wrote it. A script can write to a log, not read it; \
+        `write` returns nothing; for a log whose Writes setting is Safe it returns once the \
+        entry is on disk. Safe keeps an entry through a crash or power cut; not when its files \
+        are deleted or the disk is taken away under the running server: the log says so within \
+        30 seconds. Example: `flowLog('signups').write({ email: message.payload.email });`
+
+        A message handled again after the server ended without a stop can write its entry twice. \
+        A new name in the Logs field makes a JSON log in the namespace at deploy; a script that \
+        writes text writes to a Text log made in Settings.
+
         ## Limits
 
         - Memory: while a script runs, the server's memory is checked every few \
@@ -173,6 +191,7 @@ import tools.jackson.databind.node.ObjectNode;
         error output, and a value near the cap takes up to about 4 times its size in memory.
         - Store keys and values: a key may be at most 256 characters and a value at most 256 KB \
         of JSON.
+        - Log entries: an entry may be at most 256 KB of JSON.
 
         A server that runs out of memory exits, stopping every flow, and starts again only if \
         something restarts it (systemd, Docker); messages waiting in inboxes are lost, except for \
@@ -203,6 +222,11 @@ import tools.jackson.databind.node.ObjectNode;
         - `ValueRefused`: a key or value the store refuses (empty, a key over 256 characters, a \
         value over 256 KB of JSON).
         - `VersionConflict`: a record that changed (`ifVersion`, or `update` after 5 tries).
+        - `EntryRefused`: too large, or not what the log's Type takes.
+        - `FlowLogNotWritten`: the server's disk or memory has no room for it now, or the disk \
+        refused it.
+        - `FlowLogUnavailable`: not in the Logs list, or the log is closed or missing (the words \
+        say which). An error the script does not catch sends the message to the error output.
         - `NotEnoughMemory`: a read whose result is too large for the node's working memory.
         - `PayloadNotKept`: reading the payload of an older hop that lost it.
 
@@ -241,8 +265,9 @@ import tools.jackson.databind.node.ObjectNode;
         - The script may change context, so this node is not safe to simulate.
         - With several workers, scripts updating node context must use `update`, not get then set.
         - The draft check warns about a `store('x')` in the code that the Stores list does not \
-        have.
-        - In a simulated run, store writes go to a scratch copy that is thrown away.""")
+        have, and about a `flowLog('x')` that the Logs list does not have.
+        - In a simulated run, store writes go to a scratch copy that is thrown away, and log \
+        entries are not written; a write a log would refuse is refused there too.""")
 public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   /**
@@ -391,7 +416,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                   """
                   The logs this script may write to with `flowLog('name')`.
 
-                  A new name makes a namespace JSON log at deploy. A server log is \
+                  A new name makes a namespace JSON log at deploy. A log of the server is \
                   `Server › name` here and `flowLog('server/name')` in code.""")
           List<String> flowLogs,
       @Field(
@@ -1444,6 +1469,47 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           });
         };
 
+        // flowLog(name): the logs the node's Logs field lists, write only, through the bridge of
+        // the message being handled. The entry crosses as JSON text (a text as itself); a refusal
+        // comes back as the message's mark, the error's name and its words, as for stores. A
+        // script's own flowLog (let, const, var, function) is declared in the function's body and
+        // so wins over this one, as it did before the name was taken.
+        var __fl = null;
+        var __flowLogCall = function(name, entry){
+          if (__fl === null) {
+            throw __fail('FlowLogUnavailable', 'Write to a log only while the script handles a message.');
+          }
+          var r = __fl(name, entry);
+          if (typeof r === 'string' && r.indexOf(__mark) === 0) {
+            var rest = r.substring(__mark.length);
+            var i = rest.indexOf(':');
+            var name2 = rest.substring(0, i), words = rest.substring(i + 1);
+            throw name2 === 'TypeError' ? new __TypeError(words) : __fail(name2, words);
+          }
+        };
+        globalThis.flowLog = function(name){
+          if (typeof name !== 'string' || name === '') {
+            throw new __TypeError("flowLog(name) needs a log's name as text, such as flowLog('signups') or flowLog('server/signups')");
+          }
+          __flowLogCall(name, null);
+          return __frozen({
+            name: name,
+            write: function(entry){
+              if (entry === undefined) {
+                throw new __TypeError('write needs an entry, such as an object or a text');
+              }
+              // only what JSON cannot hold at all is the script's mistake here; any other value
+              // goes to the log, which takes it or refuses it by its Type
+              var kind = typeof entry;
+              if (kind === 'function' || kind === 'symbol' || kind === 'bigint') {
+                throw new __TypeError('write takes a JSON value, not a ' + kind);
+              }
+              var text = __stringify([entry]);
+              __flowLogCall(name, text);
+            }
+          });
+        };
+
         // vars: the namespace variables (Node API 0.18, path root vars), read-only. Fetched from the
         // message being handled at its first use in that message only, so a script that does not
         // use them pays nothing. Frozen and wrapped in a proxy that refuses a
@@ -1499,9 +1565,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
         var BIG = 65536; // JsFunction.APART_FROM
         var MAX = 16000000; // JsFunction.MAX_JSON_CHARS
-        var run = function(__fn, __msg, __hop, __ctx, __log, __refusal, __names, __store){
+        var run = function(__fn, __msg, __hop, __ctx, __log, __refusal, __names, __store, __flowLogs){
           __sink = __log;
           __st = __store === undefined ? null : __store;
+          __fl = __flowLogs === undefined ? null : __flowLogs;
           __mark = __refusal;
           __hopNow = __hop;
           __varsNow = undefined;
@@ -2838,6 +2905,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     ProxyExecutable ctx = args -> contextCall(host, args, refusal);
     ScriptStores stores = new ScriptStores(host, lease, refusal);
     ProxyExecutable st = stores::call;
+    ScriptFlowLogs flowLogs = new ScriptFlowLogs(host, refusal);
+    ProxyExecutable fl = flowLogs::call;
     ScriptOutput output = new ScriptOutput(host.log());
     ProxyExecutable log =
         args -> {
@@ -2911,7 +2980,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       long bigArrays = bigArraysBytes(host.config());
       if (bigArrays > 0) LargeBlocks.LIMIT.set(bigArrays);
       try {
-        back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st), refusal);
+        back = returned(r.run.execute(function, msg, hop, ctx, log, refusal, shape, st, fl), refusal);
       } catch (PolyglotException e) {
         // a stop or reset ended the wait for room of a big block: the server's to handle. Not when
         // the memory watch or the time limit ended the script during that wait: closing the realm
@@ -3581,9 +3650,45 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         + " StoreUnavailable when it runs.";
   }
 
-  /** The draft check's warnings for logs the code names that the Logs field does not list. */
+  /**
+   * The draft check's warnings for each log the code names in a literal {@code flowLog('x')} that
+   * the Logs field does not list: a warning, as for stores, since the deploy may go ahead.
+   */
   static List<Problem> unlistedFlowLogs(String code, List<String> listed) {
-    return List.of();
+    Set<String> have = new java.util.HashSet<>();
+    if (listed != null) {
+      for (String s : listed) {
+        if (s != null) have.add(s.strip());
+      }
+    }
+    List<String> missing = new ArrayList<>();
+    for (String name : UndeclaredAssignments.callLiterals(code, "flowLog")) {
+      if (!have.contains(name)) missing.add(name);
+    }
+    List<Problem> out = new ArrayList<>();
+    for (int k = 0; k < missing.size(); k++) {
+      if (k == MAX_UNDECLARED_WARNINGS) {
+        int more = missing.size() - k;
+        out.add(
+            Problem.warning(
+                "flowLogs",
+                more
+                    + (more == 1 ? " more log" : " more logs")
+                    + " the code names that the Logs list does not have."));
+        break;
+      }
+      out.add(Problem.warning("flowLogs", unlistedFlowLogWords(missing.get(k))));
+    }
+    return out;
+  }
+
+  /** The draft check's words for a log the code names that the Logs list does not have. */
+  static String unlistedFlowLogWords(String name) {
+    return "Add log '"
+        + name
+        + "' to this node's Logs list: the code uses flowLog('"
+        + name
+        + "'), or the script gets FlowLogUnavailable when it runs.";
   }
 
   /** At most this many names are warned about, then one warning counts the rest. */
@@ -3674,13 +3779,15 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             .getMember("Function")
             .newInstance("message", "context", "log", config.code());
         problems.addAll(unlistedStores(config.code(), config.stores()));
+        problems.addAll(unlistedFlowLogs(config.code(), config.flowLogs()));
         if (FREEZE) {
           Set<String> globals = new java.util.HashSet<>();
           Value names = js.eval("js", "Object.getOwnPropertyNames(globalThis)");
           for (long i = 0; i < names.getArraySize(); i++) {
             globals.add(names.getArrayElement(i).asString());
           }
-          globals.addAll(Set.of("console", "print", "printErr", "store", "vars", "secrets"));
+          globals.addAll(
+              Set.of("console", "print", "printErr", "store", "flowLog", "vars", "secrets"));
           problems.addAll(
               undeclared(
                   UndeclaredAssignments.in(config.code(), globals),

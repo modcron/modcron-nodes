@@ -177,19 +177,28 @@ final class UndeclaredAssignments {
    * own anywhere (a function, a variable or a parameter of that name).
    */
   static List<String> storeLiterals(String code) {
+    return callLiterals(code, "store");
+  }
+
+  /**
+   * The names given as a plain literal to a call of the global {@code function} ({@code
+   * flowLog('signups')}), in order and once each; none when the code declares a name of its own
+   * for it.
+   */
+  static List<String> callLiterals(String code, String function) {
     List<Token> tokens;
     try {
       tokens = tokens(code);
     } catch (IllegalArgumentException e) {
       return List.of();
     }
-    if (declared(tokens).contains("store")) return List.of();
+    if (declared(tokens).contains(function)) return List.of();
     Set<String> found = new LinkedHashSet<>();
     for (int i = 0; i + 3 < tokens.size(); i++) {
       Token t = tokens.get(i);
       Token lit = tokens.get(i + 2);
       if (t.kind() == Kind.NAME
-          && t.text().equals("store")
+          && t.text().equals(function)
           && (i == 0 || !(is(tokens.get(i - 1), ".") || is(tokens.get(i - 1), "?.")))
           && is(tokens.get(i + 1), "(")
           && lit.kind() == Kind.OTHER

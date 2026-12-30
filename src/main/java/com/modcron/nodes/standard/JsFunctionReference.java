@@ -18,6 +18,7 @@ final class JsFunctionReference {
       - `context.node` and `context.flow`: get, set, delete, keys and update.
       - `log`: debug, info, warn, error.
       - `store(name)`: a store the Stores field lists.
+      - `flowLog(name).write(entry)` adds one entry to a log the Logs field lists: an object to a JSON log; to a Text log, text as it is, or any other value as one line of JSON. The log gives it the time and the next entry number, and notes which node wrote it. A script can write to a log, not read it. An entry is at most 256 KB. A message handled again after the server ended without a stop can write its entry twice. A simulated run writes nothing.
 
       ## Return
 
