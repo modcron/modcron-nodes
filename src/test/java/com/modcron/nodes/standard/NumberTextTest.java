@@ -76,6 +76,22 @@ class NumberTextTest {
     }
   }
 
+  @Test
+  void csvReadingALineAtATimeSaysItKeptANumberAsText() {
+    try (var h =
+        NodeHarness.of(Csv.class)
+            .config(
+                Map.of(
+                    "types", "numbers-and-booleans",
+                    "emit", "line-in-row-out",
+                    "header", false))
+            .start()) {
+      h.send("{\"text\":\"1e400\",\"index\":0}");
+      assertThat(h.next("out").payload().get("row").toString()).isEqualTo("[\"1e400\"]");
+      assertThat(h.log().stream().filter(l -> l.contains("Kept as text"))).hasSize(1);
+    }
+  }
+
   static Message payload(NodeHarness h, ObjectNode p) {
     return h.message("{}").withPayload(p);
   }

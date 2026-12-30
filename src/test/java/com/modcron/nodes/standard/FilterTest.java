@@ -127,4 +127,15 @@ class FilterTest {
     assertThat(r.error()).isNull();
     assertThat(r.outputs()).hasSize(1);
   }
+
+  /** A value kept by an earlier version may be one that cannot be subtracted. */
+  @Test
+  void moreThanReplacesAKeptValueItCannotSubtract() throws Exception {
+    var earlier = new TestHost<>(config("changes", null, null, null));
+    assertThat(passes(earlier, "{\"v\":1e999}")).isTrue();
+    var host = new TestHost<>(config("more-than", 2.0, "absolute", null));
+    host.contexts.putAll(earlier.contexts);
+    assertThat(passes(host, "{\"v\":10}")).isTrue();
+    assertThat(passes(host, "{\"v\":11}")).isFalse(); // measured from 10 now
+  }
 }
