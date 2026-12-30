@@ -498,8 +498,8 @@ final class MqttShared {
             + "): "
             + (r.cause() == null ? CAUSE_OTHER : r.cause())
             + ". Trying again in "
-            + seconds
-            + " s.";
+            + Sizes.seconds(seconds)
+            + ".";
     return text.length() <= 200 ? text : text.substring(0, 199) + "\u2026";
   }
 
@@ -3294,8 +3294,8 @@ final class MqttShared {
                       + " (modcron.connections.threads)"
                   : ": too many connections for its memory (modcron.connections.memory)")
               + ". Trying again in "
-              + seconds
-              + " s.";
+              + Sizes.seconds(seconds)
+              + ".";
     } else if (r.tries() > 0) {
       String at =
           r.since() == null
@@ -3315,19 +3315,17 @@ final class MqttShared {
               + ")"
               + (why.isEmpty() ? "" : ": " + why)
               + ". Trying again in "
-              + seconds
-              + " s.";
+              + Sizes.seconds(seconds)
+              + ".";
     } else {
       text =
-          "The broker at "
-              + address
+          address
               + " accepts the connection and drops it again within "
-              + STABLE_SECONDS
-              + " s"
+              + Sizes.seconds(STABLE_SECONDS)
               + (r.dropsInARow() > 1 ? ", " + r.dropsInARow() + " times in a row" : "")
               + ". Trying again in "
-              + seconds
-              + " s."
+              + Sizes.seconds(seconds)
+              + "."
               + (why.isEmpty() ? "" : " Last: " + why);
     }
     return text.length() <= 200 ? text : text.substring(0, 199) + "\u2026";

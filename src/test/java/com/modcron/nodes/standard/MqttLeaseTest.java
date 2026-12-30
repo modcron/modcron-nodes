@@ -364,6 +364,6 @@ class MqttLeaseTest {
             true);
     assertThat(MqttShared.retryAlarm("tcp://broker:1883", r))
         .contains("modcron.connections.threads")
-        .contains("Trying again in 4 s");
+        .contains("Trying again in 4 seconds.");
   }
 }

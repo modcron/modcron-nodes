@@ -27,7 +27,7 @@ import java.util.List;
 
         MQTT In acknowledges a QoS 1 or 2 message to the broker only once the flow has taken \
         it, so the nodes on one connection get its QoS 1 and 2 messages in one line: a node \
-        whose flow is busy holds back the others (their alarm says so). Give a node that must \
+        whose flow has no room holds back the others (their alarm says so). Give a node that must \
         not wait for another its own service with its own client id.
 
         With 'Keep messages while away' on, the broker also keeps QoS 1 and 2 messages while \

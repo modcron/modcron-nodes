@@ -313,16 +313,16 @@ class MqttFlappingTest {
   void theAlarmDescribesTheLastAttempt() {
     var drop = new MqttShared.Retry(3, 4000, "Connection lost", 0, null);
     assertThat(MqttShared.retryAlarm("tcp://b:1883", drop))
-        .startsWith("The broker at tcp://b:1883 accepts the connection and drops it again")
+        .startsWith("tcp://b:1883 accepts the connection and drops it again")
         .contains("3 times in a row")
-        .contains("Trying again in 4 s")
+        .contains("Trying again in 4 seconds.")
         .contains("Last: Connection lost");
     var since = java.time.Instant.parse("2026-12-05T10:52:30Z");
     var down = new MqttShared.Retry(3, 8000, "Connection refused", 2, since);
     assertThat(MqttShared.retryAlarm("tcp://b:1883", down))
         .isEqualTo(
             "Could not connect to tcp://b:1883 since 10:52 UTC (2 tries): Connection refused."
-                + " Trying again in 8 s.")
+                + " Trying again in 8 seconds.")
         .doesNotContain("accepts");
     assertThat(MqttShared.retryAlarm("tcp://b:1883", new MqttShared.Retry(1, 1000, "x", 1, since)))
         .contains("(1 try)");
@@ -396,7 +396,7 @@ class MqttFlappingTest {
             inHost.alarms.stream().anyMatch(a -> a.contains("3 times in a row"))
                 && outHost.alarms.stream().anyMatch(a -> a.contains("3 times in a row")));
     assertThat(inHost.alarms.getFirst())
-        .contains("accepts the connection and drops it again within 30 s")
+        .contains("accepts the connection and drops it again within 30 seconds")
         .contains("Trying again in ")
         .hasSizeLessThanOrEqualTo(200);
     assertThat(inHost.alarmsCleared.get()).as("not cleared by a connect").isZero();

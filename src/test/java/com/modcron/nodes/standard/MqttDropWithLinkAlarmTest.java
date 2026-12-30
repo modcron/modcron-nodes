@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
  * keeps dropping the connection) is never hidden behind it: the alarm says the drop first, then the
  * connection, in one text of at most 200 characters, and a try to connect again keeps the drop in
  * it. Every kind of drop: acknowledged and dropped (more than the connection may hold, or never to
- * be taken), and a QoS 0 message the backed-up flow refused.
+ * be taken), and a QoS 0 message a flow without room refused.
  */
 class MqttDropWithLinkAlarmTest {
 
@@ -191,7 +191,7 @@ class MqttDropWithLinkAlarmTest {
   }
 
   static final String NEVER = "1 message on plant/# can never be taken and was dropped since 12:34 UTC";
-  static final String BUSY = "the flow is backed up: 1 message on plant/# dropped since 12:34 UTC";
+  static final String BUSY = "the flow has no room: 1 message on plant/# dropped since 12:34 UTC";
   static final String OVERFLOW = "1 message on plant/# dropped since 12:34 UTC: the server's";
 
   /** The drop alarm ends while the connection's stands: the connection's is said alone again. */
@@ -486,7 +486,7 @@ class MqttDropWithLinkAlarmTest {
   void aQos0MessageTheBackedUpFlowRefusedShowsWithTheNotConnectedAlarm() throws Exception {
     h.emitRefusal = new Overloaded(MqttBusyTest.REASON);
     node.receive(h, null, message(0));
-    String drop = "the flow is backed up: 1 message on plant/# dropped since 12:34 UTC";
+    String drop = "the flow has no room: 1 message on plant/# dropped since 12:34 UTC";
     assertDropFirstThenNotConnected(drop);
     assertTheNextTryKeepsIt(drop);
   }

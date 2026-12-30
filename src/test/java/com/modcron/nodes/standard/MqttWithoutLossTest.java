@@ -208,7 +208,7 @@ class MqttWithoutLossTest {
         "the dropped alarm",
         () ->
             h.alarm != null
-                && h.alarm.startsWith("the flow is backed up: 1 message on plant/# dropped"));
+                && h.alarm.startsWith("the flow has no room: 1 message on plant/# dropped"));
     h.emitRefusal = null;
     publish("plant/a", "after", 0);
     MqttNodesTest.awaitTrue("taken", () -> h.emitted.size() == 1);

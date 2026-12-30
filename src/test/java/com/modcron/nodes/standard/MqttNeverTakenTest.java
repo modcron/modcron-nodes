@@ -75,7 +75,7 @@ class MqttNeverTakenTest {
     assertThat(host.alarm)
         .startsWith("1 message on plant/# can never be taken and was dropped since ")
         .endsWith(" UTC (see the node log)")
-        .doesNotContain("backed up");
+        .doesNotContain("the flow has no room");
   }
 
   // The alarm and the counts, without a broker: the node is handed the messages as the connection

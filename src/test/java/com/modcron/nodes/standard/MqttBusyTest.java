@@ -36,13 +36,13 @@ class MqttBusyTest {
     var in = new MqttIn();
     in.receive(h, null, msg());
     assertThat(h.alarm)
-        .isEqualTo("the flow is backed up: 1 message on plant/# dropped since 12:34 UTC");
+        .isEqualTo("the flow has no room: 1 message on plant/# dropped since 12:34 UTC");
     for (int i = 0; i < 49; i++) {
       in.receive(h, null, msg());
     }
     assertThat(h.alarm)
         .as("every drop counted at once")
-        .isEqualTo("the flow is backed up: 50 messages on plant/# dropped since 12:34 UTC");
+        .isEqualTo("the flow has no room: 50 messages on plant/# dropped since 12:34 UTC");
     assertThat(h.logLines.stream().filter(l -> l.startsWith("warn: ")))
         .singleElement()
         .asString()
@@ -98,7 +98,7 @@ class MqttBusyTest {
     assertThat(inFirst.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
     in.receive(h, null, msg());
     first.join();
-    assertThat(h.alarm).startsWith("the flow is backed up: 2 messages on plant/#");
+    assertThat(h.alarm).startsWith("the flow has no room: 2 messages on plant/#");
   }
 
   private static void waiting(MqttIn in, TestHost<MqttIn.Config> h) throws Exception {
@@ -169,7 +169,7 @@ class MqttBusyTest {
         MqttFlappingTest.await(
             "the link's part ends",
             () -> h.alarm != null && !h.alarm.contains(FLAPPING) && !h.alarm.contains("times in a row"));
-        assertThat(h.alarm).startsWith("the flow is backed up: 1 message on plant/# dropped since ");
+        assertThat(h.alarm).startsWith("the flow has no room: 1 message on plant/# dropped since ");
         h.emitRefusal = null;
         in.receive(h, null, msg());
         assertThat(h.alarm).as("no alarm stands while messages flow").isNull();
@@ -205,14 +205,14 @@ class MqttBusyTest {
         in.receive(h, null, msg());
         assertThat(h.alarm)
             .as("the drop first, then the link")
-            .startsWith("the flow is backed up: 1 message on plant/# dropped since 12:34 UTC")
+            .startsWith("the flow has no room: 1 message on plant/# dropped since 12:34 UTC")
             .contains(FLAPPING)
             .endsWith("(see the node log)")
             .hasSizeLessThanOrEqualTo(200);
         // the connection stays up: the link's part ends, the drop's stands
         MqttFlappingTest.await(
             "the link's part ends", () -> h.alarm != null && !h.alarm.contains(FLAPPING));
-        assertThat(h.alarm).startsWith("the flow is backed up: ");
+        assertThat(h.alarm).startsWith("the flow has no room: ");
       } finally {
         in.stop(h);
         MqttShared.unitMillis = 1000;

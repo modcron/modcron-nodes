@@ -51,10 +51,10 @@ import tools.jackson.databind.node.ObjectNode;
         use one client id) gets a growing wait, and the node's alarm says how many drops in a \
         row and when the next try is.
 
-        ## When the flow is busy
+        ## When the flow has no room
 
         At QoS 1 or 2 a message is acknowledged to the broker only once the flow has taken it. \
-        When the flow is too busy to take it (an inbox closed for want of memory) it is not \
+        When the flow has no room for it (an inbox closed for want of memory) it is not \
         dropped: it waits at the broker, and the node offers it again after 1, 2, 4 ... up to \
         30 seconds; the node's alarm says 'waiting for the flow to take messages: N held at \
         the broker' and ends when it is taken, and messages then arrive in order.
@@ -63,7 +63,7 @@ import tools.jackson.databind.node.ObjectNode;
         1 or 2, with an alarm saying so (QoS 0 messages are not held and may overtake them): \
         give a node that must not wait its own service with its own client id.
 
-        At QoS 0 a message the flow is too busy to take is dropped: the node log says so (one \
+        At QoS 0 a message the flow has no room for is dropped: the node log says so (one \
         line per 10 seconds at most) and the node's alarm says how many were dropped since \
         when; it ends when a message is taken again. The broker-connection alarm wins while \
         that is up.
@@ -171,7 +171,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                   + "*Keep messages while away* is off in the broker's service. The "
                   + "broker may give less.\n\n"
                   + "At 1 and 2 a message is acknowledged only once the flow has "
-                  + "taken it, so none is lost when the flow is busy, and one may "
+                  + "taken it, so none is lost when the flow has no room, and one may "
                   + "arrive twice after a stop (at least once into the flow, also at "
                   + "2). 0: a message the flow has no room for is dropped. A message "
                   + "this server can never take is dropped with an alarm; at QoS 1 and "
@@ -261,7 +261,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** Its short form, for an alarm that says a drop first ("not connected to the broker since …"). */
   private volatile String linkPart;
 
-  /** The drop alarm that stands with {@link #busyUp} (backed up, too many held, lost), or null. */
+  /** The drop alarm that stands with {@link #busyUp} (no room, too many held, lost), or null. */
   private volatile String busyText;
 
   /** The alarm of messages that can never be taken, which stands until dismissed, or null. */
@@ -559,7 +559,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** One more message was refused: the full reason to the log, the count to the alarm. */
   private void refused(TriggerHost<Config> host, Overloaded e) {
     refusedTotal.incrementAndGet();
-    boolean never = Refusal.never(e, 0); // too large for any inbox: said so, not "backed up"
+    boolean never = Refusal.never(e, 0); // too large for any inbox: said so, not "no room"
     Refusal.note(busy, host.log(), e, 0);
     boolean say;
     synchronized (busyLock) {
@@ -587,7 +587,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     String text =
         never
             ? neverAlarm(busyDropped, host.config().topic(), busySince)
-            : "the flow is backed up: "
+            : "the flow has no room: "
                 + busyDropped
                 + (busyDropped == 1 ? " message on " : " messages on ")
                 + host.config().topic()
