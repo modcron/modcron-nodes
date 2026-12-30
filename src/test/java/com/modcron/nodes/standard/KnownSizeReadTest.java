@@ -76,7 +76,7 @@ class KnownSizeReadTest {
   void httpRequestWithAStreamedBodyFillsOneArray() throws Exception {
     long before = Bytes.IN_ONE.sum();
     StreamFlows f =
-        new StreamFlows(area, null)
+        new StreamFlows(area, b -> b.nodeTypes(HttpRequestNode.class))
             .node("read", "file-read", Map.of("file", "files:in.txt", "readAs", "stream"))
             .node("call", "http-request", Map.of("method", "POST", "url", url))
             .sink("out")
