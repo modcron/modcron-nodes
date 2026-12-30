@@ -11,6 +11,8 @@ import tools.jackson.databind.JsonNode;
  */
 final class NumberText {
 
+  private static final int SHOWN = 40;
+
   private NumberText() {}
 
   /**
@@ -29,6 +31,18 @@ final class NumberText {
       if (c >= '1' && c <= '9') return false;
     }
     return true;
+  }
+
+  /**
+   * The log line for numbers kept as text, one a message.
+   *
+   * @param first the first of them, shortened here: it may be as long as the message
+   */
+  static String keptAsText(long count, String first) {
+    return "Kept as text, too large or too small for a decimal value: "
+        + Sizes.count(count)
+        + " number(s), the first "
+        + (first.length() <= SHOWN ? first : first.substring(0, SHOWN) + "...");
   }
 
   /**

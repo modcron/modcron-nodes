@@ -558,11 +558,7 @@ public class Csv implements ProcessNode<Csv.Config> {
   private static void logKeptAsText(NodeHost<Config> host, Counts counts) {
     if (counts.keptAsText > 0)
       host.log()
-          .warn(
-              "Kept as text, too large or too small for a decimal value: "
-                  + Sizes.count(counts.keptAsText)
-                  + " number(s), the first "
-                  + counts.firstKept);
+          .warn(NumberText.keptAsText(counts.keptAsText, counts.firstKept));
   }
 
   private Outputs parse(Message in, Config c, NodeHost<Config> host)

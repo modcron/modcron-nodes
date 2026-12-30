@@ -42,6 +42,15 @@ class NumberTextTest {
     }
   }
 
+  @Test
+  void judgesAVeryLongNumberAndShortensItInTheLogLine() {
+    String digits = "1".repeat(1_000_000);
+    assertThat(NumberText.fitsDouble(digits)).isFalse();
+    assertThat(NumberText.fitsDouble("0." + digits)).isTrue();
+    assertThat(NumberText.fitsDouble("0." + "0".repeat(1_000_000) + "1")).isFalse();
+    assertThat(NumberText.keptAsText(1, digits)).endsWith(" the first " + "1".repeat(40) + "...");
+  }
+
   static Message payload(NodeHarness h, ObjectNode p) {
     return h.message("{}").withPayload(p);
   }
