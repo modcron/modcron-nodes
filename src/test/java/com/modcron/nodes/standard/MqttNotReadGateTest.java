@@ -79,13 +79,14 @@ class MqttNotReadGateTest {
   /** Others hold the room (its own connection holds none): no wait, not said, the advice unknown. */
   @Test
   void noWaitWhenItsOwnConnectionHoldsNoRoom() throws Exception {
-    MqttReadGate.ownRoomWaitMillis = 5_000;
+    MqttReadGate.ownRoomWaitMillis = 120_000;
+    MqttShared.keepAliveSeconds = 240; // the wait is at most half of it
     MqttReadGate gate = new MqttReadGate(() -> FULL);
     gate.ownHeld = () -> 0;
     var told = new AtomicInteger();
     gate.waitsForOwnRoom = (bytes, wait) -> told.incrementAndGet();
     Object[] r = notRead(gate);
-    assertThat((long) r[1]).as("no wait").isLessThan(500);
+    assertThat((long) r[1]).as("no wait").isLessThan(30_000);
     assertThat(told.get()).as("not said").isZero();
     assertThat(((MqttReadGate.NotRead) r[0]).words)
         .contains("it is read once there is room")

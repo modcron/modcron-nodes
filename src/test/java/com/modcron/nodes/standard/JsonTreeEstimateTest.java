@@ -266,14 +266,11 @@ class JsonTreeEstimateTest {
   /**
    * The count of a body of many small texts does work by its length, not by its square: each text
    * value is looked at within its own span, never to the end of the body. Counted by the work
-   * itself (the characters looked at, at most a few times the body) and by how the time grows from
-   * 2 to 8 MB of small records (four times the body: about four times the time, where a look to
-   * the end for each text would be sixteen); a generous clock only as a backstop for a hang.
+   * itself: the characters looked at, at most a few times the body.
    */
   @Test
   @org.junit.jupiter.api.Timeout(value = 300, unit = java.util.concurrent.TimeUnit.SECONDS, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
-  void manySmallTextsAreCountedInTimeByTheLengthNotItsSquare() {
-    String small = MqttJsonValueRoomTest.records(2 << 20);
+  void manySmallTextsAreCountedByTheLengthNotItsSquare() {
     String large = MqttJsonValueRoomTest.records(8 << 20);
     byte[] b = large.getBytes(java.nio.charset.StandardCharsets.UTF_8);
     for (Runnable count : new Runnable[] {() -> Json.estimate(large), () -> Json.estimateUtf8(b, 0, b.length)}) {
@@ -282,19 +279,5 @@ class JsonTreeEstimateTest {
       assertThat(Json.SCANNED.sum()).as("characters looked at").isLessThanOrEqualTo(4L * large.length());
     }
     assertThat(Json.estimateUtf8(b, 0, b.length)).isEqualTo(Json.estimate(large));
-    long t2 = fastest(() -> Json.estimate(small));
-    long t8 = fastest(() -> Json.estimate(large));
-    assertThat(t8).as("8 MB against 2 MB, in ns: %d against %d", t8, t2).isLessThan(10 * Math.max(t2, 1_000_000));
-  }
-
-  /** The fastest of three runs, in nanoseconds (the least disturbed by a loaded host). */
-  private static long fastest(Runnable r) {
-    long best = Long.MAX_VALUE;
-    for (int i = 0; i < 3; i++) {
-      long t = System.nanoTime();
-      r.run();
-      best = Math.min(best, System.nanoTime() - t);
-    }
-    return best;
   }
 }

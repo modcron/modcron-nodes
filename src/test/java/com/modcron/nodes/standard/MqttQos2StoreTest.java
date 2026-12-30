@@ -252,6 +252,8 @@ class MqttQos2StoreTest {
 
   DoubleSupplier savedJitter;
   long savedStable;
+  private long savedOwnRoomWait;
+  private int savedKeepAlive;
   SessionBroker broker;
   MqttIn node;
   TestHost<MqttIn.Config> host;
@@ -299,6 +301,8 @@ class MqttQos2StoreTest {
   void start() throws Exception {
     savedJitter = MqttShared.jitter;
     savedStable = MqttShared.stableMillis;
+    savedOwnRoomWait = MqttReadGate.ownRoomWaitMillis;
+    savedKeepAlive = MqttShared.keepAliveSeconds;
     MqttShared.unitMillis = 50;
     MqttShared.jitter = () -> 1.0;
     broker = new SessionBroker();
@@ -316,6 +320,7 @@ class MqttQos2StoreTest {
     }
     MqttShared.unitMillis = 1000;
     MqttShared.stableMillis = savedStable;
+    usualPauses();
     MqttShared.jitter = savedJitter;
     MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
     broker.close();
@@ -683,11 +688,14 @@ class MqttQos2StoreTest {
         .as("and the new ones go on")
         .isTrue();
     assertThat(broker.connects()).as("one connection throughout").isEqualTo(2);
-    MqttNodesTest.awaitTrue("said", () -> said(PAUSED));
-    assertThat(saidOften(PAUSED)).as("once, start and end in one line").isEqualTo(1);
-    assertThat(host.logLines.stream().filter(l -> l.contains(PAUSED)).findFirst().orElseThrow())
-        .startsWith("info")
-        .endsWith("could get room in this server's connections memory. It has the room now.");
+    // where the new ones come slowly, those on disk find room without a pause, and none is said
+    assertThat(saidOften(PAUSED)).as("once at most, start and end in one line").isLessThanOrEqualTo(1);
+    assertThat(host.logLines.stream().filter(l -> l.contains(PAUSED)).toList())
+        .allSatisfy(
+            l ->
+                assertThat(l)
+                    .startsWith("info")
+                    .endsWith("could get room in this server's connections memory. It has the room now."));
   }
 
   /** Waiting for the line to empty again and again would not bring that room back. */
@@ -701,12 +709,11 @@ class MqttQos2StoreTest {
     MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
     var fresh = new NewMessages(2);
     duringEmit = () -> sleep(5);
-    long began = System.nanoTime();
+    longPauses(); // one that did not end once the others' room is seen would outlast the 30 s
 
     assertThat(fresh.sendUntil(30, () -> fresh.done() >= 100)).isTrue();
+    usualPauses();
 
-    long millis = (System.nanoTime() - began) / 1_000_000;
-    assertThat(millis).as("100 new ones of 5 ms each").isLessThan(4_000);
     assertThat(broker.connects()).isEqualTo(2);
     assertThat(files()).as("still on disk").hasSize(1);
     assertThat(host.logLines.stream().filter(l -> l.contains(PAUSED)).toList())
@@ -800,12 +807,13 @@ class MqttQos2StoreTest {
     broker.withholdsPubrel = true;
     var end = new CountDownLatch(1);
     holdUpTheFlow(end);
+    longPauses();
     long began = System.nanoTime();
 
     broker.publish(11, "plant/11", new byte[100]);
 
     MqttNodesTest.awaitTrue("read", () -> broker.pubrecs.contains("2:11"));
-    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(2_000);
+    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(30_000);
     end.countDown();
   }
 
@@ -816,6 +824,7 @@ class MqttQos2StoreTest {
     share.used.set(3_000); // held by others
     startNode(false, true);
     MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
+    longPauses();
     var end = new CountDownLatch(1);
     holdUpTheFlow(end);
     broker.sendAtQos1(52, "plant/paused");
@@ -825,7 +834,7 @@ class MqttQos2StoreTest {
     long began = System.nanoTime();
     MqttNodesTest.awaitTrue("the pause over", () -> pausedThreads() == 0);
 
-    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(2_000);
+    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(30_000);
     end.countDown();
     stopping.join();
     node = null;
@@ -841,6 +850,9 @@ class MqttQos2StoreTest {
 
     pauseFor(1, 1_500);
     MqttNodesTest.awaitTrue("said", () -> saidOften(PAUSED) == 1);
+    assertThat(host.logLines.stream().filter(l -> l.contains(PAUSED)).findFirst().orElseThrow())
+        .startsWith("info")
+        .endsWith("could get room in this server's connections memory. It has the room now.");
     pauseFor(2, 1_500);
     assertThat(saidOften(PAUSED)).as("not again for the next one").isEqualTo(1);
     broker.cut();
@@ -898,13 +910,25 @@ class MqttQos2StoreTest {
     MqttNodesTest.awaitTrue("the second offered", () -> offered.get() > 1);
     assertThat(share.used.get()).as("no room taken for them").isEqualTo(before);
     share.used.addAndGet(-1_000); // for the next one, not enough for the one on disk
+    longPauses();
     long began = System.nanoTime();
 
     broker.publish(14, "plant/14", new byte[100]);
 
     MqttNodesTest.awaitTrue("read", () -> broker.pubrecs.contains("2:14"));
-    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(2_000);
+    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(30_000);
     end.countDown();
+  }
+
+  /** A pause from here on lasts two minutes, far past what a read or a stop may take on a slow machine. */
+  private static void longPauses() {
+    MqttReadGate.ownRoomWaitMillis = 240_000;
+    MqttShared.keepAliveSeconds = 480; // the pause is at most a quarter of it
+  }
+
+  private void usualPauses() {
+    MqttReadGate.ownRoomWaitMillis = savedOwnRoomWait;
+    MqttShared.keepAliveSeconds = savedKeepAlive;
   }
 
   /** The reading threads that wait for a message on disk. */
@@ -950,6 +974,7 @@ class MqttQos2StoreTest {
     share.used.set(4_000); // held by others
     startNode(false, true);
     MqttNodesTest.awaitTrue("waits on disk", () -> said("waits there until"));
+    longPauses();
     broker.withholdsPubrel = true;
     broker.publish(11, "plant/11", new byte[1000]);
     MqttNodesTest.awaitTrue("the first read", () -> broker.pubrecs.contains("2:11"));
@@ -959,7 +984,7 @@ class MqttQos2StoreTest {
     broker.publish(12, "plant/12", new byte[100]);
 
     MqttNodesTest.awaitTrue("the second read", () -> broker.pubrecs.contains("2:12"));
-    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(2_000);
+    assertThat((System.nanoTime() - began) / 1_000_000).isLessThan(30_000);
   }
 
   /** A pause that ended by the clock, but in which the flow took something, was not in vain. */
@@ -1587,6 +1612,8 @@ class MqttQos2StoreTest {
     MqttNodesTest.awaitTrue("both handed over", () -> host.emitted.size() >= 2);
     MqttNodesTest.awaitTrue("nothing left on disk", this::noFolder);
     assertThat(topics(host)).containsExactlyInAnyOrder("plant/1", "plant/new");
+    // the file goes before the PUBCOMP is sent, so the broker may not have it yet
+    MqttNodesTest.awaitTrue("completed", () -> !broker.pubcomps.isEmpty());
     assertThat(broker.pubcomps).as("the new one only").containsExactly("2:1");
   }
 

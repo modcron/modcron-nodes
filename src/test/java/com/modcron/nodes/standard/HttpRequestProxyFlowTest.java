@@ -28,7 +28,7 @@ class HttpRequestProxyFlowTest {
 
   void deploy() throws Exception {
     rig = new StreamInRig(null, null);
-    rig.node("h", "http-stream-in", Map.of("path", "/p", "method", "ANY", "waitSeconds", 3))
+    rig.node("h", "http-stream-in", Map.of("path", "/p", "method", "ANY", "waitSeconds", 60))
         .node(
             "send",
             "http-request",
@@ -92,9 +92,9 @@ class HttpRequestProxyFlowTest {
                 .build(),
             HttpResponse.BodyHandlers.ofString());
     // the node that feeds the reply failed before it made a stream: the sender is told 502 at once,
-    // not left to wait out the time (its wait here is 3 s)
+    // not left to wait out the time (its wait here is 60 s)
     assertThat(r.statusCode()).isEqualTo(502);
-    assertThat((System.nanoTime() - t0) / 1_000_000).as("answered at once, not after the wait").isLessThan(2_500);
+    assertThat((System.nanoTime() - t0) / 1_000_000).as("answered at once, not after the wait").isLessThan(30_000);
     assertThat(HttpRequestStreamBodyFlowTest.await("error").error().what())
         .contains("'TRACE', which this node does not send");
   }

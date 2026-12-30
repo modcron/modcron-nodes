@@ -266,7 +266,9 @@ class MqttTeardownThreadsTest {
         proxy.pause(); // the session is up; the broker now answers nothing
         Thread.sleep(200);
         long took = MqttStopTimingTest.stopAllMillis(links);
-        assertThat(took).as("round %d: the stops stay quick", r).isLessThan(1_500);
+        assertThat(took)
+            .as("round %d: no stop waits out its bound", r)
+            .isLessThan(MqttShared.END_WAIT_MILLIS);
         for (var l : links) assertThat(l.ended()).as("round %d: connection ended", r).isTrue();
 
         Map<String, Integer> left = awaitNoPahoThreads(prefix, 3_000);
@@ -304,20 +306,47 @@ class MqttTeardownThreadsTest {
     return links;
   }
 
+  /**
+   * Stops every link at once and counts the stops begun by the time the first one ended. Each client
+   * takes its time to leave, so a stop that held up the others would end with none begun after it.
+   */
+  static int stopsBegunWhenTheFirstEnded(List<MqttShared.Link> links) throws Exception {
+    var begun = new AtomicInteger();
+    var atFirstEnd = new AtomicInteger();
+    MqttShared.slowDisconnectMillis = 2_000;
+    MqttShared.betweenStopSteps = begun::incrementAndGet;
+    try {
+      List<Thread> threads = new ArrayList<>();
+      for (var l : links)
+        threads.add(
+            Thread.ofVirtual()
+                .start(
+                    () -> {
+                      l.close();
+                      atFirstEnd.compareAndSet(0, begun.get());
+                    }));
+      for (Thread t : threads) t.join();
+    } finally {
+      MqttShared.slowDisconnectMillis = 0;
+      MqttShared.betweenStopSteps = null;
+    }
+    assertThat(begun.get()).as("every stop begun").isEqualTo(links.size());
+    return atFirstEnd.get();
+  }
+
   @Test
-  void fiftyClientsOnASilentBrokerStopInAboutTheTimeOfOneNotTheSum() throws Exception {
+  void fiftyClientsStoppedTogetherOnASilentBrokerLeaveNoThreads() throws Exception {
     publishEvery20Ms(50);
     try (var proxy = new SilentProxy(broker.port)) {
       var one = connectedThrough(proxy, "single-", 1);
       proxy.pause();
-      long single = MqttStopTimingTest.stopAllMillis(one);
+      MqttStopTimingTest.stopAllMillis(one);
       proxy.resume();
       var fifty = connectedThrough(proxy, "fifty-", 50);
       proxy.pause();
-      long all = MqttStopTimingTest.stopAllMillis(fifty); // in parallel, as a deploy does
-      assertThat(all)
-          .as("50 stops in parallel (one alone took %d ms): the longest, not the sum", single)
-          .isLessThan(Math.max(2 * single, single + 1_000));
+      assertThat(stopsBegunWhenTheFirstEnded(fifty))
+          .as("stops under way together, as in a deploy, not one after the other")
+          .isGreaterThanOrEqualTo(2);
       assertThat(awaitNoPahoThreads("fifty-", 3_000)).isEmpty();
       assertThat(awaitNoPahoThreads("single-", 0)).isEmpty();
     }

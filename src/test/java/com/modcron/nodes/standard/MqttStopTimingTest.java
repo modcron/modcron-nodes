@@ -30,7 +30,7 @@ class MqttStopTimingTest {
   }
 
   @Test
-  void fiftyNodesOnAnUnreachableBrokerStopWithinASecond() throws Exception {
+  void fiftyNodesOnAnUnreachableBrokerStopWithoutTheWaitForAConnect() throws Exception {
     // 25 clients of their own and 25 nodes sharing one client
     List<MqttShared.Link> links = new ArrayList<>();
     for (int i = 0; i < 25; i++)
@@ -47,7 +47,7 @@ class MqttStopTimingTest {
               new MqttFlappingTest.Log()));
     Thread.sleep(300); // trying and backing off
     long took = stopAllMillis(links);
-    assertThat(took).as("no 3 s wait without a client to leave").isLessThan(1_000);
+    assertThat(took).as("no 3 s wait without a client to leave").isLessThan(MqttShared.CONNECT_RESOLVE_MILLIS);
     // a connection caught mid-connect (refused at once here) ends on its own thread just after
     // the stop returns (stops do not wait for a connect in flight)
     MqttFlappingTest.await(
@@ -83,7 +83,7 @@ class MqttStopTimingTest {
   }
 
   @Test
-  void nodesWhoseBrokerHangsAtConnectStopWithinASecond() throws Exception {
+  void nodesWhoseBrokerHangsAtConnectStopWithoutTheWaitForAConnect() throws Exception {
     try (var broker = new Hanging()) {
       List<MqttShared.Link> links = new ArrayList<>();
       for (int i = 0; i < 20; i++)
@@ -96,7 +96,7 @@ class MqttStopTimingTest {
       long took = stopAllMillis(links);
       // the stop does not wait for a connect in flight: the connection's own thread lets it resolve
       // (stops stay instant)
-      assertThat(took).as("a connect in flight is not waited for by the stop").isLessThan(1_000);
+      assertThat(took).as("a connect in flight is not waited for by the stop").isLessThan(MqttShared.CONNECT_RESOLVE_MILLIS);
       // and the connections end once their connects have had their bound, forced closed
       MqttFlappingTest.await(
           "every connection ended", () -> links.stream().allMatch(MqttShared.Link::ended));
@@ -104,7 +104,7 @@ class MqttStopTimingTest {
   }
 
   @Test
-  void nodesConnectedToABrokerThatThenStopsAnsweringStopWithinASecond() throws Exception {
+  void nodesConnectedToABrokerThatThenStopsAnsweringStopWithoutTheWaitForAConnect() throws Exception {
     // the broker accepts the connection and then answers nothing at all (no SUBACK, no PINGRESP)
     try (var broker = new MqttCloseTest.SilentOnSubscribe()) {
       List<MqttShared.Link> links = new ArrayList<>();
@@ -119,7 +119,7 @@ class MqttStopTimingTest {
       }
       MqttFlappingTest.await("all connected and subscribing", () -> broker.subscribes.get() >= 20);
       long took = stopAllMillis(links);
-      assertThat(took).as("a connected client's disconnect is not a 3 s wait").isLessThan(1_000);
+      assertThat(took).as("a connected client's disconnect is not a 3 s wait").isLessThan(MqttShared.CONNECT_RESOLVE_MILLIS);
       for (var l : links) assertThat(l.ended()).isTrue();
     }
   }

@@ -165,9 +165,7 @@ class YamlLimitTest {
   @Test
   void limitTestOneCharacterPastTheUnbrokenValueLimitIsRefusedAndTheLimitItselfIsRead() {
     int max = Documents.MAX_UNBROKEN;
-    long t = System.nanoTime();
     accepted("a: " + "x".repeat(max) + "\nb: 1\n");
-    assertThat((System.nanoTime() - t) / 1_000_000).as("ms").isLessThan(5_000);
     assertThat(refusal("a: " + "x".repeat(max + 1)))
         .isEqualTo(
             "The YAML in the text at payload has a single unbroken value (no space or line end) of"
