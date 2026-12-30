@@ -122,15 +122,16 @@ import tools.jackson.databind.node.ObjectNode;
             + """
         . If the server has no room for the value now, it is not built: a QoS 0 message is \
         dropped, and a QoS 1 or 2 message is not taken and waits at the broker; the node log and \
-        alarm say so. A value this server can never give the memory for is not built either: \
-        the message is dropped (at QoS 1 and 2 acknowledged, so the broker does not send it \
-        again), with an error line in the node log and an alarm that is shown until the node is \
-        reset, disabled or changed by a deploy, or the server stops.
+        alarm say so. A value this server can never give the memory for is not built either, and \
+        the message is dropped. At QoS 1 and 2 it is acknowledged, so the broker does not send it \
+        again, with an error line in the node log and an alarm that is shown until the node is \
+        reset, disabled or changed by a deploy, or the server stops. At QoS 0 a warning line in the \
+        node log and an alarm say so; that alarm ends when the next message is taken.
 
-        A body of 4 MB or more that has any character other than plain English letters, digits and \
-        signs (an accented letter is enough) needs working memory for its text too: up to 5 times \
-        the message's size, the message itself included. Without room for it the message is dropped, \
-        or waits at the broker, as one with a large JSON value is. With 'Payload as' set to \
+        A body of 4 MB or more that is not plain ASCII text (English letters, digits and common \
+        signs; an accented letter or a euro sign is enough) needs working memory for its text too: \
+        up to 5 times the message's size, the message itself included. Without room for it the \
+        message is dropped, or waits at the broker, as one with a large JSON value is. With 'Payload as' set to \
         'binary' it needs twice its size.
 
         ## Errors
@@ -1699,7 +1700,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /**
    * From this many bytes a body that is not all ASCII has its text's memory asked for before the
    * text is made. A smaller one is only built the way that holds less: asked for, it would be
-   * refused on a busy server for one character with an accent.
+   * refused on a server with little free memory for one character with an accent.
    */
   static final int TEXT_RESERVE_FROM = 4 * 1024 * 1024;
 

@@ -80,10 +80,13 @@ class MqttInQosHelpTest {
                 + " changed by a deploy, or the server stops.")
         .contains("If the server has no room for the value now, it is not built:")
         .contains(
-            "A value this server can never give the memory for is not built either: the message is"
-                + " dropped (at QoS 1 and 2 acknowledged, so the broker does not send it again), with"
-                + " an error line in the node log and an alarm that is shown until the node is"
-                + " reset, disabled or changed by a deploy, or the server stops.");
+            "A value this server can never give the memory for is not built either, and the message"
+                + " is dropped. At QoS 1 and 2 it is acknowledged, so the broker does not send it"
+                + " again, with an error line in the node log and an alarm that is shown until the"
+                + " node is reset, disabled or changed by a deploy, or the server stops. At QoS 0 a"
+                + " warning line in the node log and an alarm say so; that alarm ends when the next"
+                + " message is taken.")
+        .contains("A body of 4 MB or more that is not plain ASCII text (");
   }
 
   /** No id in the message repeats: the help used to send people to the message id for it. */
