@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.file.Path;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -44,6 +45,7 @@ class HttpStreamInSmallHeapTest {
   }
 
   @Test
+  @Tag("below-floor")
   void twoAnswersOf2GiBAtOnceArriveByteIdentical() throws Exception {
     String whole = "answered 200 " + HttpStreamInSmallHeapMain.TWO_GIB + " same";
     assertThat(run("two-2g")).containsExactly(whole, whole);

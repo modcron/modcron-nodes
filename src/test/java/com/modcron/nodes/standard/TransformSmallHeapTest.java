@@ -7,6 +7,7 @@ import com.modcron.testing.ServerJvm;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -65,6 +66,7 @@ class TransformSmallHeapTest {
   }
 
   @Test
+  @Tag("below-floor")
   void markdownAtTheLimitTwoAtOnceIsAResultOrWords() throws Exception {
     allResults(run("markdown-marks", "0", "2"));
     allResults(run("markdown-mixed", "0", "2"));

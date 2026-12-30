@@ -104,25 +104,21 @@ class JsLargeBlockSmallHeapTest {
   }
 
   @Test
-  @Tag("below-floor")
   void numbersPushedOntoOneArrayEndInWordsAt128Mb() throws Exception {
     inWords("numbers", "The script failed: RangeError: The array cannot grow to ");
   }
 
   @Test
-  @Tag("below-floor")
   void oneFloat64ArrayOf120MbEndsInWordsAt128Mb() throws Exception {
     inWords("typed", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 114 MB at once,");
   }
 
   @Test
-  @Tag("below-floor")
   void oneArrayBufferOf100MbEndsInWordsAt128Mb() throws Exception {
     inWords("buffer", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 95 MB at once,");
   }
 
   @Test
-  @Tag("below-floor")
   void aFloat64ArrayDoubledInALoopEndsInWordsAt128Mb() throws Exception {
     inWords("typed-doubling", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of ");
   }
@@ -133,7 +129,6 @@ class JsLargeBlockSmallHeapTest {
    * in words, never an exit.
    */
   @Test
-  @Tag("below-floor")
   void fourKeptBuffersOf30MbEndInWordsAt128Mb() throws Exception {
     inWords("kept-buffers", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 30 MB at once,");
   }
@@ -146,7 +141,6 @@ class JsLargeBlockSmallHeapTest {
    * for two Float64Arrays of 20 MB.
    */
   @Test
-  @Tag("below-floor")
   void twoScriptsEachKeepingTwoBuffersOf30MbEndInWordsOrResultNeverAnExitAt128Mb() throws Exception {
     for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
       List<String> said = run(128, null, "two-kept-buffers", 1, 2, false);
@@ -213,7 +207,6 @@ class JsLargeBlockSmallHeapTest {
    * words there; at 512 MB it gives its result.
    */
   @Test
-  @Tag("below-floor")
   void twoMillionNumbersEndInWordsAt128MbAsTheirBlocksAreHeld() throws Exception {
     inWords("fair-numbers", "The script failed: RangeError: The array cannot grow to ");
   }
@@ -255,7 +248,6 @@ class JsLargeBlockSmallHeapTest {
    * returns, so the script ends in words once they no longer fit together, never an exit.
    */
   @Test
-  @Tag("below-floor")
   void fortyArrayBuffersOf8MbDroppedEndInWordsAt128MbAsTheyAreHeld() throws Exception {
     inWords("fair-buffer", "The script failed: RangeError: The script cannot make a typed array or ArrayBuffer of 8.0 MB at once,");
   }

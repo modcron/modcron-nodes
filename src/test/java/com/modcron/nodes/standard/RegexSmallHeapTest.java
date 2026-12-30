@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -84,6 +85,7 @@ class RegexSmallHeapTest {
   }
 
   @Test
+  @Tag("below-floor")
   void twoAtOnceAreResultsOrWordsAboutMemory() throws Exception {
     for (String mode : List.of("replace-two", "extract-two")) {
       List<String> lines = run(mode);

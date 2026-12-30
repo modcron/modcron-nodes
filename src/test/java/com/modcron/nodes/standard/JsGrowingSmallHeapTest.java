@@ -7,6 +7,7 @@ import com.modcron.testing.ServerJvm;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -92,33 +93,39 @@ class JsGrowingSmallHeapTest {
   }
 
   @Test
+  @Tag("below-floor")
   void anArrayGrowingWithoutBoundEndsInWordsAt128Mb() throws Exception {
     rounds(128, null, "array", 1, 1);
   }
 
   @Test
+  @Tag("below-floor")
   void anObjectGraphGrowingWithoutBoundEndsInWordsAt128Mb() throws Exception {
     rounds(128, null, "graph", 1, 1);
   }
 
   @Test
+  @Tag("below-floor")
   void aStringDoubledWithoutBoundEndsInWordsAt128Mb() throws Exception {
     rounds(128, null, "string", 1, 1);
   }
 
   @Test
+  @Tag("below-floor")
   void twoAtOnceEndInWordsAt128Mb() throws Exception {
     rounds(128, null, "array", 2, 1);
     rounds(128, null, "graph", 2, 1);
   }
 
   @Test
+  @Tag("below-floor")
   void oneNodeWithFourWorkersEndsInWordsAt128Mb() throws Exception {
     rounds(128, null, "array", 1, 4);
     rounds(128, null, "graph", 1, 4);
   }
 
   @Test
+  @Tag("below-floor")
   void oneNodeWithSixWorkersAndTwoWithFourEachEndInWordsAt128Mb() throws Exception {
     rounds(128, null, "graph", 1, 6);
     rounds(128, null, "array", 1, 6);
@@ -132,6 +139,7 @@ class JsGrowingSmallHeapTest {
    * thread never came, and the server ran out.)
    */
   @Test
+  @Tag("below-floor")
   void onTwoCoresTheyStillEndInWords() throws Exception {
     List<String> two = List.of("-XX:ActiveProcessorCount=2");
     for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
@@ -147,12 +155,14 @@ class JsGrowingSmallHeapTest {
    * heap up to about 85% after full collections at 128 MB, is never stopped.
    */
   @Test
+  @Tag("below-floor")
   void aFairScriptBesideALargeSplitIsNeverStoppedAt128Mb() throws Exception {
     beside(List.of());
   }
 
   /** The same on a server with two cores, where the Split and the script take turns. */
   @Test
+  @Tag("below-floor")
   void aFairScriptBesideALargeSplitIsNeverStoppedOnTwoCores() throws Exception {
     beside(List.of("-XX:ActiveProcessorCount=2"));
   }
@@ -190,6 +200,7 @@ class JsGrowingSmallHeapTest {
    * it), the watch takes the collections the server makes: still words, and the next messages.
    */
   @Test
+  @Tag("below-floor")
   void aServerThatIgnoresAnAskForACollectionStillEndsThemInWords() throws Exception {
     List<String> ignore = List.of("-XX:+DisableExplicitGC");
     for (int i = 0; i < FullRun.rounds(ROUNDS); i++) {
@@ -207,6 +218,7 @@ class JsGrowingSmallHeapTest {
    * looked again would end the server at the second.)
    */
   @Test
+  @Tag("below-floor")
   void theCheckStopsTheSecondAndThirdToo() throws Exception {
     for (String[] on : new String[][] {{"128", null}, {"256", "g1"}}) {
       for (String script : List.of("array", "graph")) {
@@ -252,6 +264,7 @@ class JsGrowingSmallHeapTest {
   }
 
   @Test
+  @Tag("below-floor")
   void eachEndsInWordsAt256MbOnG1() throws Exception {
     for (String script : List.of("array", "graph", "string")) rounds(256, "g1", script, 1, 1);
     rounds(256, "g1", "graph", 2, 1);
