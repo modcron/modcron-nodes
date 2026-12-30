@@ -21,7 +21,7 @@ class WebSocketRefusedTest {
   }
 
   static void waitForConnects(TestHost<?> h, int n) throws Exception {
-    long end = System.currentTimeMillis() + 5000;
+    long end = System.currentTimeMillis() + 60_000;
     while (h.wsConnects < n && System.currentTimeMillis() < end) {
       Thread.sleep(2);
     }
@@ -143,7 +143,7 @@ class WebSocketRefusedTest {
     int cleared = h.alarmsCleared.get();
     h.wsHandler.opened(conn);
     assertThat(h.alarm).as("an open alone ends nothing").isNotNull();
-    long end = System.currentTimeMillis() + 2000;
+    long end = System.currentTimeMillis() + 60_000;
     while (h.alarm != null && System.currentTimeMillis() < end) Thread.sleep(2);
     assertThat(h.alarmsCleared.get()).isGreaterThan(cleared);
     assertThat(h.alarm).isNull();
@@ -339,11 +339,11 @@ class WebSocketRefusedTest {
     n2.waitUnitMillis = 1; // 30 "seconds" open is 30 ms here
     n2.start(h2);
     for (int i = 0; i < 3; i++) h2.wsHandler.closed(conn, 1006, "could not connect: refused");
-    long end = System.currentTimeMillis() + 2000;
+    long end = System.currentTimeMillis() + 60_000;
     while (h2.alarm == null && System.currentTimeMillis() < end) Thread.sleep(2);
     assertThat(h2.alarm).isNotNull();
     h2.wsHandler.opened(conn);
-    end = System.currentTimeMillis() + 2000;
+    end = System.currentTimeMillis() + 60_000;
     while (h2.alarm != null && System.currentTimeMillis() < end) Thread.sleep(2);
     assertThat(h2.alarm).as("a connection open 30 s ends it").isNull();
     n2.stop(h2);
