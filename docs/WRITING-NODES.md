@@ -443,6 +443,7 @@ private static MethodHandle hardFail() {
 
 - **Look it up by presence, once per class load** (a `static final` field, as above). Do not compare version numbers. Call it with `HARD_FAIL.invoke(host, why)`.
 - **The fallback is your own old way:** what your plugin did before the call existed. It must not be something that does more harm than the old way. For `hardFail`, do not fall back to `host.fail`: the server starts a failed trigger again.
+- **Take the old way too when the call throws `UnsupportedOperationException`.** A host that has the method but does not do it, such as a test host, can answer so. `invoke` gives you the exception as it is.
 - **This does not work for a call that the server judges by the Node API the plugin was built for**, such as `pluginDataMark`. Such a call needs a plugin built for that Node API.
 - The types in the call's signature must be in the Node API you build for.
 - Test both ways on real servers: one without the call and one with it.
