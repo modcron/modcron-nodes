@@ -43,6 +43,14 @@ class TestHost<C extends Record> implements TriggerHost<C> {
     return serverPluginData;
   }
 
+  /** The server's mark of that folder: another one says that an older version may have run. */
+  String pluginDataMark = "one";
+
+  @Override
+  public String pluginDataMark() {
+    return pluginDataMark;
+  }
+
   final List<String> logLines = new java.util.concurrent.CopyOnWriteArrayList<>();
   final List<Object[]> emitted = new java.util.concurrent.CopyOnWriteArrayList<>();
   final List<HttpReply> replies = new ArrayList<>();

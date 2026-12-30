@@ -386,7 +386,7 @@ class MqttQos2StoreTest {
   private List<Path> files() throws IOException {
     try (Stream<Path> all = Files.walk(serverFolder)) {
       return all.filter(Files::isRegularFile)
-          .filter(f -> !f.endsWith(MqttStoreLock.FILE))
+          .filter(f -> !f.endsWith(MqttStoreLock.FILE) && !f.endsWith(MqttStoreLock.MARK))
           .sorted()
           .toList();
     }
@@ -1846,7 +1846,7 @@ class MqttQos2StoreTest {
 
   // The lock that tells another version of the plugin that the messages are in use
 
-  /** Whether another version of the plugin, with classes of its own, could take the lock now. */
+  /** Whether another version of the plugin could take the lock now. */
   private boolean freeForAnotherVersion() throws Exception {
     try (var other = new OtherVersion()) {
       return other.take(serverFolder);
@@ -1909,23 +1909,6 @@ class MqttQos2StoreTest {
     }
     MqttNodesTest.awaitTrue("free", this::isFree);
     assertThat(files()).as("deleted before the lock was let go").isEmpty();
-  }
-
-  @Test
-  void aNodeWorksWithoutTheLockAndTakesItAtALaterConnect() throws Exception {
-    try (var other = new OtherVersion()) {
-      assertThat(other.take(serverFolder)).isTrue();
-      startNode(false, true);
-      broker.publish(1, "plant/1", "a".getBytes());
-      MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.size() == 1);
-    }
-    assertThat(freeForAnotherVersion()).as("not asked for since").isTrue();
-
-    int before = broker.connects();
-    broker.cut();
-    MqttNodesTest.awaitTrue("connected again", () -> broker.connects() > before);
-
-    MqttNodesTest.awaitTrue("the node has it", () -> !isFree());
   }
 
   /** As on a full disk, or a file system without locks. */
@@ -1996,7 +1979,7 @@ class MqttQos2StoreTest {
           .start(
               () -> {
                 try {
-                  MqttStoreLock lock = MqttStoreLock.take(serverFolder);
+                  MqttStoreLock lock = MqttStoreLock.take(serverFolder, "one");
                   if (lock != null) {
                     lock.letGo();
                   }
@@ -2022,7 +2005,7 @@ class MqttQos2StoreTest {
       assertThat(timesOpen(file)).as("the holder's own").isEqualTo(1);
 
       for (int i = 0; i < 50; i++) {
-        assertThat(MqttStoreLock.take(serverFolder)).isNull();
+        assertThat(MqttStoreLock.take(serverFolder, "one")).isNull();
       }
 
       assertThat(timesOpen(file)).isEqualTo(1);
@@ -2067,7 +2050,8 @@ class MqttQos2StoreTest {
             new MqttShared.Events() {},
             null,
             null,
-            serverFolder);
+            serverFolder,
+            "one");
     try {
       var field = MqttShared.Link.class.getDeclaredField("connection");
       field.setAccessible(true);
@@ -2091,34 +2075,382 @@ class MqttQos2StoreTest {
     }
   }
 
-  /** The lock as another version of the plugin takes it: through a class loader of its own. */
-  static final class OtherVersion implements AutoCloseable {
-    private final java.net.URLClassLoader classes =
-        new java.net.URLClassLoader(
-            new java.net.URL[] {
-              MqttStoreLock.class.getProtectionDomain().getCodeSource().getLocation()
-            },
-            ClassLoader.getPlatformClassLoader());
-    private Object lock;
+  // The mark that says whether an older version may have run in between
 
-    boolean take(Path serverFolder) throws Exception {
-      var take =
-          classes
-              .loadClass(MqttStoreLock.class.getName())
-              .getDeclaredMethod("take", Path.class);
-      take.setAccessible(true);
-      lock = take.invoke(null, serverFolder);
-      return lock != null;
+  private Path session() {
+    return new MqttQos2Store(serverFolder, broker.url(), "qos2-store").folder();
+  }
+
+  private Path markFile() {
+    return serverFolder.resolve("mqtt").resolve(MqttStoreLock.MARK);
+  }
+
+  private boolean alarmStarts(String words) {
+    String now = host.alarm;
+    return now != null && now.startsWith(words);
+  }
+
+  /** Starts the node without waiting for its connection. */
+  private void startWithMark(String mark, boolean busy) throws Exception {
+    host = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), true);
+    host.pluginDataMark = mark;
+    if (busy) {
+      host.emitRefusal = new Overloaded(MqttWithoutLossTest.REASON);
+    }
+    node = new MqttIn();
+    node.start(host);
+  }
+
+  private static final String HANDED_OVER = "kept on disk from an earlier session: handed over now.";
+
+  /**
+   * The broker's PUBREL can be for a message an older version took under the same packet id: the file
+   * of that id was handed to the flow as that message. The flow is busy, so an answer to the PUBREL
+   * shows that the file does not wait for it.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"another mark", "no mark", "no mark kept"})
+  void afterAnOlderVersionMayHaveRunNoFileIsTheAnswerToAPubrel(String what) throws Exception {
+    leaveOnDisk(2, 10);
+    if (what.equals("no mark kept")) {
+      Files.delete(markFile());
+    }
+    startWithMark(
+        switch (what) {
+          case "another mark" -> "two";
+          case "no mark" -> null;
+          default -> "one";
+        },
+        true);
+
+    MqttNodesTest.awaitTrue("both PUBRELs answered", () -> broker.pubcomps.size() == 2);
+    assertThat(host.emitted).isEmpty();
+    MqttNodesTest.awaitTrue("said", () -> said("have the numbers of messages set aside"));
+    host.emitRefusal = null;
+
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 2);
+    assertThat(topics(host)).as("in order").containsExactlyElementsOf(plant(1, 2));
+    assertThat(said("2 QoS 2 messages " + HANDED_OVER)).as("%s", host.logLines).isTrue();
+    assertThat(host.logLines)
+        .contains(
+            "warn: Check your flow: the broker finished sending 2 QoS 2 messages that have the"
+                + " numbers of messages set aside. The node cannot tell if an older version took"
+                + " them; the broker does not send them again.");
+    assertThat(said("that this node no longer has")).as("not said twice").isFalse();
+  }
+
+  @Test
+  void withTheSameMarkNothingIsSetAside() throws Exception {
+    leaveOnDisk(2, 10);
+
+    startWithMark("one", true);
+
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    Thread.sleep(300);
+    assertThat(broker.pubcomps).as("they wait for the flow").isEmpty();
+    assertThat(files()).containsExactly(session().resolve("1.publish"), session().resolve("2.publish"));
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.size() == 2);
+    assertThat(topics(host)).containsExactlyElementsOf(plant(1, 2));
+    assertThat(said(HANDED_OVER)).isFalse();
+  }
+
+  @Test
+  void theNewMarkIsKeptSoTheNextStartSetsNothingAside() throws Exception {
+    startWithMark("two", false);
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    stopNode();
+    assertThat(markFile()).hasContent("two");
+
+    startWithMark(null, false);
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    stopNode();
+    assertThat(markFile()).as("none is never kept as one").doesNotExist();
+  }
+
+  /** The server ended after the files were set aside and before the mark was written. */
+  @Test
+  void setAsideTwiceAMessageIsHandedOverOnce() throws Exception {
+    leaveOnDisk(2, 10);
+    MqttQos2Store.setAllAside(serverFolder.resolve("mqtt"));
+    List<Path> once = files();
+
+    startWithMark("two", true);
+
+    MqttNodesTest.awaitTrue("both PUBRELs answered", () -> broker.pubcomps.size() == 2);
+    assertThat(files()).as("the same names").isEqualTo(once);
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("handed over", this::noFolder);
+    assertThat(topics(host)).containsExactlyElementsOf(plant(1, 2));
+  }
+
+  /** A second connection of the same version must not take away what the first is using. */
+  @Test
+  void onlyTheFirstConnectionSetsMessagesAside() throws Exception {
+    startWithMark(null, true);
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    broker.publish(1, "plant/1", new byte[10]);
+    MqttNodesTest.awaitTrue("received", () -> broker.released() == 1);
+    try (var elsewhere = new SessionBroker()) {
+      var second = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), true);
+      second.pluginDataMark = null;
+      second.services.put(
+          "b", new MqttBroker(elsewhere.url(), "another", null, null, null, null, true));
+      var in = new MqttIn();
+      in.start(second);
+      try {
+        MqttNodesTest.awaitTrue("connected", () -> elsewhere.connects() == 1);
+        assertThat(files()).containsExactly(session().resolve("1.publish"));
+      } finally {
+        in.stop(second);
+      }
+    }
+  }
+
+  @Test
+  void aNodeWaitsForAnOlderVersionAndSetsAsideWhatThatOneWroteMeanwhile() throws Exception {
+    leaveOnDisk(1, 10);
+    MqttShared.stableMillis = 300; // the alarm ends once the connection stays up
+    int before = broker.connects();
+    try (var other = new OtherVersion()) {
+      assertThat(other.take(serverFolder)).isTrue();
+
+      startWithMark("one", true);
+
+      MqttNodesTest.awaitTrue("said", () -> alarmStarts("Restart the server: "));
+      assertThat(host.alarm)
+          .startsWith(
+              "Restart the server: an older version of MQTT In still holds the QoS 2 messages on"
+                  + " disk, so this node does not connect to "
+                  + broker.url()
+                  + ". Trying again in ");
+      assertThat(broker.connects()).as("the messages stay at the broker").isEqualTo(before);
+      Files.copy(session().resolve("1.publish"), session().resolve("2.publish"));
+      broker.alreadyReleased(2);
+    }
+
+    MqttNodesTest.awaitTrue("both PUBRELs answered", () -> broker.pubcomps.size() == 2);
+    assertThat(host.emitted).as("neither is the answer to a PUBREL").isEmpty();
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 2);
+    MqttNodesTest.awaitTrue("said once it is over", () -> host.alarm == null);
+  }
+
+  @Test
+  void waitingForAnOlderVersionIsNotGivenUpOn() throws Exception {
+    var failed = new java.util.concurrent.atomic.AtomicInteger();
+    var tries = new java.util.concurrent.atomic.AtomicInteger();
+    try (var other = new OtherVersion()) {
+      assertThat(other.take(serverFolder)).isTrue();
+      try (var link =
+          MqttShared.open(
+              new MqttShared.Settings(broker.url(), "patient", null, null, false, true),
+              1,
+              new MqttShared.Events() {
+                @Override
+                public void retrying(MqttShared.Retry retry) {
+                  tries.incrementAndGet();
+                }
+
+                @Override
+                public void failed(String why, Throwable cause) {
+                  failed.incrementAndGet();
+                }
+              },
+              null,
+              null,
+              serverFolder,
+              "one")) {
+        MqttNodesTest.awaitTrue("three tries said", () -> tries.get() >= 3);
+      }
+    }
+    assertThat(failed.get()).isZero();
+  }
+
+  /** "Give up after" counts the time without the broker, not that before it was asked at all. */
+  @ParameterizedTest
+  @ValueSource(strings = {"an older version", "the flow of the connection before"})
+  void theWaitBeforeTheFirstConnectIsNotCountedLaterEither(String waitsFor) throws Exception {
+    long giveUp = 3_000;
+    var settings =
+        new MqttShared.Settings(broker.url(), "patient", null, null, false, true);
+    var failed = new java.util.concurrent.atomic.AtomicInteger();
+    var goOn = new CountDownLatch(1);
+    try (var other = new OtherVersion()) {
+      if (waitsFor.equals("an older version")) {
+        assertThat(other.take(serverFolder)).isTrue();
+      } else {
+        var offered = new CountDownLatch(1);
+        var first =
+            MqttShared.open(settings, 0, new MqttShared.Events() {}, null, null, serverFolder, "one");
+        first.receive(
+            "plant/#",
+            2,
+            in -> {
+              offered.countDown();
+              await(goOn);
+              return MqttShared.Delivery.TAKEN;
+            });
+        MqttNodesTest.awaitTrue("connected", first::connected);
+        broker.publish(1, "plant/1", "a".getBytes());
+        await(offered);
+        first.close();
+      }
+      broker.away = true;
+      int before = broker.triesWhileAway.get();
+      try (var link =
+          MqttShared.open(
+              settings,
+              giveUp,
+              new MqttShared.Events() {
+                @Override
+                public void failed(String why, Throwable cause) {
+                  failed.incrementAndGet();
+                }
+              },
+              null,
+              null,
+              serverFolder,
+              "one")) {
+        Thread.sleep(giveUp + 300);
+        assertThat(broker.triesWhileAway.get()).as("it waits").isEqualTo(before);
+        other.close();
+        goOn.countDown();
+
+        MqttNodesTest.awaitTrue(
+            "asked twice", () -> broker.triesWhileAway.get() >= before + 4);
+        assertThat(failed.get()).as("given up on at once").isZero();
+        MqttNodesTest.awaitTrue("given up on in the end", () -> failed.get() == 1);
+      }
+    } finally {
+      goOn.countDown();
+      broker.away = false;
+    }
+  }
+
+  /** Said again at every look, while the flow had it and another connection used the session. */
+  @Test
+  void whatWasAsideIsSaidOnceWhileAnotherConnectionUsesTheSession() throws Exception {
+    startNode(true, true);
+    broker.publish(1, "plant/1", "a".getBytes());
+    MqttNodesTest.awaitTrue("received", () -> broker.released() == 1);
+    Files.copy(
+        session().resolve("1.publish"),
+        session().resolve("earlier-001798672843187-00007-" + new java.util.UUID(1, 2) + ".publish"));
+    var second = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), false);
+    second.emitRefusal = new Overloaded(MqttWithoutLossTest.REASON);
+    var other = new MqttIn();
+    other.start(second);
+    try {
+      MqttNodesTest.awaitTrue(
+          "said", () -> second.logLines.stream().anyMatch(l -> l.contains(HANDED_OVER)));
+      Thread.sleep(500); // ten more looks
+      assertThat(second.logLines).filteredOn(l -> l.contains(HANDED_OVER)).hasSize(1);
+      assertThat(files()).as("the session's own is left").contains(session().resolve("1.publish"));
+    } finally {
+      other.stop(second);
+    }
+  }
+
+  @Test
+  void withoutAKeptSessionANodeConnectsAndHandsOverOnceTheOlderVersionIsGone() throws Exception {
+    leaveOnDisk(1, 10);
+    MqttQos2Store.setAllAside(serverFolder.resolve("mqtt"));
+    try (var other = new OtherVersion()) {
+      assertThat(other.take(serverFolder)).isTrue();
+
+      startNode(false, false); // returns once it is connected
+
+      Thread.sleep(300);
+      assertThat(host.emitted).isEmpty();
+      assertThat(files()).hasSize(1);
+    }
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  @Test
+  void anMqttOutWithAKeptSessionWaitsToo() throws Exception {
+    var outHost = host(new MqttOut.Config("b", "other", 0, false, null, null, 5), true);
+    var out = new MqttOut();
+    try (var other = new OtherVersion()) {
+      assertThat(other.take(serverFolder)).isTrue();
+      out.start(outHost);
+      MqttNodesTest.awaitTrue(
+          "said",
+          () -> outHost.alarm != null && outHost.alarm.startsWith("Restart the server: "));
+      assertThat(broker.connects()).isZero();
+    } finally {
+      try {
+        MqttNodesTest.awaitTrue("connected", () -> broker.connects() == 1);
+      } finally {
+        out.stop(outHost);
+      }
+    }
+  }
+
+  @Test
+  void whileAMessageCannotBeSetAsideTheNodeDoesNotConnect() throws Exception {
+    leaveOnDisk(2, 10);
+    int before = broker.connects();
+    MqttQos2Store.beforeWrite =
+        file -> {
+          if (file.endsWith("2.publish")) {
+            throw new IOException("Input/output error");
+          }
+        };
+
+    startWithMark("two", true);
+
+    MqttNodesTest.awaitTrue("said", () -> alarmStarts("Check the disk and the rights on the server's data folder: "));
+    assertThat(host.alarm)
+        .contains("does not connect to " + broker.url())
+        .contains(": Input/output")
+        .hasSizeLessThanOrEqualTo(200);
+    assertThat(broker.connects()).isEqualTo(before);
+    assertThat(markFile()).as("the old mark stays").hasContent("one");
+    MqttQos2Store.beforeWrite = null;
+
+    MqttNodesTest.awaitTrue("both PUBRELs answered", () -> broker.pubcomps.size() == 2);
+    host.emitRefusal = null;
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 2);
+  }
+
+  @Test
+  void aMarkThatCannotBeWrittenKeepsNoMessageBack() throws Exception {
+    leaveOnDisk(1, 10);
+    Files.delete(markFile());
+    Files.createDirectories(markFile().resolve("in the way"));
+
+    startWithMark("one", false);
+
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
+    assertThat(said("A QoS 2 message " + HANDED_OVER)).isTrue();
+  }
+
+  /** The lock as another version of the plugin has it: only the file tells the two of each other. */
+  static final class OtherVersion implements AutoCloseable {
+    private java.nio.channels.FileChannel file;
+
+    boolean take(Path serverFolder) throws IOException {
+      Path folder = Files.createDirectories(serverFolder.resolve("mqtt"));
+      file =
+          java.nio.channels.FileChannel.open(
+              folder.resolve("lock"),
+              java.nio.file.StandardOpenOption.CREATE,
+              java.nio.file.StandardOpenOption.WRITE);
+      try {
+        return file.tryLock() != null;
+      } catch (java.nio.channels.OverlappingFileLockException e) {
+        return false; // another holder in this process
+      }
     }
 
     @Override
-    public void close() throws Exception {
-      if (lock != null) {
-        var letGo = lock.getClass().getDeclaredMethod("letGo");
-        letGo.setAccessible(true);
-        letGo.invoke(lock);
+    public void close() throws IOException {
+      if (file != null) {
+        file.close();
       }
-      classes.close();
     }
   }
 
@@ -2282,10 +2614,6 @@ class MqttQos2StoreTest {
     } finally {
       other.stop(second);
     }
-  }
-
-  private Path session() {
-    return new MqttQos2Store(serverFolder, broker.url(), "qos2-store").folder();
   }
 
   /** As the connection of another service with this client id leaves them. */

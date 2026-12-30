@@ -39,7 +39,10 @@ import org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish;
  */
 final class MqttQos2Store {
 
-  /** Tests: runs before each file is written, and may fail it as a full disk does; null in use. */
+  /**
+   * Tests: runs before each file is written, or set aside with all others, and may fail it as a full
+   * disk does; null in use.
+   */
   static volatile Write beforeWrite = null;
 
   @FunctionalInterface
@@ -74,6 +77,13 @@ final class MqttQos2Store {
 
   /** The file name of a message of the session: its packet id. */
   private static final String OF_THE_SESSION = "\\d{1,5}\\.publish";
+
+  /** As {@link #asideName} makes them; 0.19 put no packet id in the name. */
+  private static final java.util.regex.Pattern ASIDE_WITH_ID =
+      java.util.regex.Pattern.compile("earlier-\\d{15}-(\\d{5})-.*");
+
+  /** The name of a session's folder ({@link #folderName}). */
+  private static final String OF_A_SESSION = "[0-9a-f]{64}";
 
   /** Files are read and written in pieces: Java copies each piece outside the heap. */
   private static final int PIECE = 64 * 1024;
@@ -249,6 +259,61 @@ final class MqttQos2Store {
     Files.move(file, folder.resolve(asideName(file)), StandardCopyOption.ATOMIC_MOVE);
   }
 
+  /**
+   * Sets aside every message of every session. Again after a failure or a crash it goes on where it
+   * stopped: one set aside keeps its name.
+   *
+   * @param folder the folder of the sessions' folders; nothing may use it meanwhile
+   * @throws IOException if one could not be set aside
+   */
+  static void setAllAside(Path folder) throws IOException {
+    for (Path session : list(folder)) {
+      if (!session.getFileName().toString().matches(OF_A_SESSION)) {
+        continue;
+      }
+      for (Path file : list(session)) {
+        if (!file.getFileName().toString().matches(OF_THE_SESSION)) {
+          continue;
+        }
+        Write hook = beforeWrite;
+        if (hook != null) {
+          hook.to(file);
+        }
+        try {
+          Files.move(
+              file, session.resolve(asideName(file)), StandardCopyOption.ATOMIC_MOVE);
+        } catch (NoSuchFileException e) {
+          // taken meanwhile by a node of a version that knows no lock
+        }
+      }
+      MqttStoreLock.sync(session);
+    }
+  }
+
+  private static List<Path> list(Path folder) throws IOException {
+    List<Path> files = new ArrayList<>();
+    try (DirectoryStream<Path> all = Files.newDirectoryStream(folder)) {
+      all.forEach(files::add);
+    } catch (NoSuchFileException e) {
+      // none
+    } catch (java.nio.file.DirectoryIteratorException e) {
+      throw e.getCause();
+    }
+    return files;
+  }
+
+  /** The packet ids the messages set aside had, as far as their names say it. */
+  List<Integer> asideIds() {
+    List<Integer> ids = new ArrayList<>();
+    for (String n : aside()) {
+      var m = ASIDE_WITH_ID.matcher(n);
+      if (m.matches()) {
+        ids.add(Integer.valueOf(m.group(1)));
+      }
+    }
+    return ids;
+  }
+
   /** A name of its own that sorts by when the message was written: they are handed over in order. */
   private static String asideName(Path file) throws IOException {
     String name = file.getFileName().toString();
@@ -275,7 +340,7 @@ final class MqttQos2Store {
    */
   synchronized int takeOver(Path serverFolder, String folderName, Predicate<String> topics)
       throws IOException {
-    if (!folderName.matches("[0-9a-f]{64}")) {
+    if (!folderName.matches(OF_A_SESSION)) {
       return 0; // no folder of ours
     }
     var earlier = new MqttQos2Store(serverFolder, folderName);

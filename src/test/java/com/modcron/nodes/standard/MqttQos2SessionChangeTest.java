@@ -117,7 +117,7 @@ class MqttQos2SessionChangeTest {
   private List<Path> files() throws IOException {
     try (Stream<Path> all = Files.walk(serverFolder)) {
       return all.filter(Files::isRegularFile)
-          .filter(f -> !f.endsWith(MqttStoreLock.FILE))
+          .filter(f -> !f.endsWith(MqttStoreLock.FILE) && !f.endsWith(MqttStoreLock.MARK))
           .sorted()
           .toList();
     }

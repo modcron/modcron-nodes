@@ -435,6 +435,11 @@ final class MqttShared {
       this(dropsInARow, waitMillis, why, tries, since, serverRefused, null);
     }
 
+    /** Whether it waits for the QoS 2 messages on disk ({@link #STORE_HELD} and the like). */
+    boolean waitsForStore() {
+      return why != null && (why.equals(STORE_HELD) || why.startsWith(STORE_NOT_SET_ASIDE));
+    }
+
     /**
      * Whether the broker was not reached at all on the last attempt (and is not flapping, nor
      * refused by this server): what the nodes' not-connected alarm is for.
@@ -804,12 +809,13 @@ final class MqttShared {
       Events events,
       Leases leases,
       javax.net.ssl.SSLSocketFactory tls) {
-    return open(settings, giveUpMillis, events, leases, tls, null);
+    return open(settings, giveUpMillis, events, leases, tls, null, null);
   }
 
   /**
    * As above, with the plugin's folder for the whole server ({@link MqttQos2Store#serverFolder}), in
-   * which a kept session's QoS 2 messages outlive the client; null: in memory only.
+   * which a kept session's QoS 2 messages outlive the client; null: in memory only. {@code
+   * dataMark}: the server's mark of that folder ({@link MqttStoreLock}).
    */
   static Link open(
       Settings settings,
@@ -817,11 +823,12 @@ final class MqttShared {
       Events events,
       Leases leases,
       javax.net.ssl.SSLSocketFactory tls,
-      java.nio.file.Path serverFolder) {
+      java.nio.file.Path serverFolder,
+      String dataMark) {
     synchronized (CONNECTIONS) {
       Connection c =
           CONNECTIONS.computeIfAbsent(
-              settings.key(), k -> new Connection(settings, ENDING.get(k), tls, serverFolder));
+              settings.key(), k -> new Connection(settings, ENDING.get(k), tls, serverFolder, dataMark));
       Link link = new Link(c, giveUpMillis, events, leases);
       c.links.add(link);
       c.start();
@@ -984,8 +991,10 @@ final class MqttShared {
                           return; // that connection has ended: the next start takes them over
                         }
                         try {
-                          to.lockStore();
-                          to.store.takeOver(to.serverFolder, folder, t -> matches(filter, t));
+                          free = to.openStore();
+                          if (free) {
+                            to.store.takeOver(to.serverFolder, folder, t -> matches(filter, t));
+                          }
                         } finally {
                           to.leaveStore();
                         }
@@ -1244,6 +1253,8 @@ final class MqttShared {
 
     private final java.nio.file.Path serverFolder;
 
+    private final String dataMark;
+
     /** What the client keeps, with those messages; null without {@link #store} or a kept session. */
     private final MqttQos2Persistence persistence;
 
@@ -1291,7 +1302,8 @@ final class MqttShared {
         Settings settings,
         Connection predecessor,
         javax.net.ssl.SSLSocketFactory tls,
-        java.nio.file.Path serverFolder) {
+        java.nio.file.Path serverFolder,
+        String dataMark) {
       this.settings = settings;
       this.predecessor = predecessor;
       this.tls = tls;
@@ -1309,6 +1321,7 @@ final class MqttShared {
                       ? clientId
                       : MqttQos2Store.withoutClientId(settings.username()));
       this.serverFolder = serverFolder;
+      this.dataMark = dataMark;
       boolean keeps = store != null && settings.keepWhileAway() && hasFixedClientId();
       this.persistence = keeps ? new MqttQos2Persistence(store, new DiskEvents()) : null;
       this.restore = store != null ? new MqttQos2Restore(store) : null;
@@ -1671,6 +1684,7 @@ final class MqttShared {
       boolean serverRefused = false; // the last attempt was refused by this server
       boolean mustChange = false; // the last attempt was refused until something is changed
       boolean signInRefused = false; // the last attempt was a refused sign-in
+      int storeTries = 0;
       try {
         client = 
             new MqttAsyncClient(
@@ -1759,6 +1773,31 @@ final class MqttShared {
       while (!closed) {
         try {
           lost.drainPermits();
+          String storeWhy = persistence == null ? null : whyStoreNotOpen();
+          if (storeWhy != null) {
+            // Never without them: the client would answer the PUBREL of a message that is on disk,
+            // and the broker would forget it. Not counted for "Give up after": it is this server's.
+            long wait = unitMillis;
+            if (++storeTries > STORE_QUIET_TRIES) {
+              serverRefused = true;
+              lastWhy = storeWhy;
+              wait = backoffMillis(attempt++);
+              var notOpen = new Retry(drops, wait, storeWhy, tries, since, true);
+              for (Link l : links) {
+                safely(() -> l.events.lost(storeWhy));
+                safely(() -> l.events.retrying(notOpen));
+              }
+            }
+            if (!sleepUntil(System.nanoTime() + wait * 1_000_000, false)) {
+              return;
+            }
+            continue;
+          }
+          if (storeTries > 0) {
+            storeTries = 0;
+            attempt = 0;
+            downSince = System.nanoTime(); // the broker was not asked, as in awaitEarlier
+          }
           try {
             takeLease();
           } catch (ConnectionsFull e) {
@@ -1788,7 +1827,6 @@ final class MqttShared {
           MqttReadGate g0 = gate;
           refusalsBefore = g0 == null ? 0 : g0.refusals();
           if (persistence != null) {
-            lockStore();
             persistence.connecting();
           }
           connectOnce();
@@ -2971,6 +3009,7 @@ final class MqttShared {
         synchronized (arrivals) {
           takenNotAcked.clear();
           completed.clear();
+          setAsideIds.clear();
           // not what was acknowledged on this connection already: a broker may send right after
           // the CONNACK, before the connect returns here, and send a message again before our PUBACK
           ackedAgain.values().removeIf(on -> on != generation);
@@ -3201,8 +3240,13 @@ final class MqttShared {
           }
         }
         if (!store.has(id)) {
-          if (!completed.get(id)) {
-            releasedUnknown();
+          if (setAsideIds.get(id) && !completed.get(id)) {
+            completed.set(id);
+            releasedAside++;
+            sayReleasedSoon();
+          } else if (!completed.get(id)) {
+            unknownReleased++;
+            sayReleasedSoon();
           }
           return false;
         }
@@ -3222,12 +3266,21 @@ final class MqttShared {
     /** The PUBRELs for messages nobody here has, not said yet. Under the arrivals' lock. */
     private int unknownReleased;
 
+    /**
+     * The packet ids the messages set aside had: the broker may still finish sending those, or
+     * others an older version took under the same ids. Which, nobody can tell. Under the arrivals'
+     * lock.
+     */
+    private final java.util.BitSet setAsideIds = new java.util.BitSet();
+
+    /** The PUBRELs for those, not said yet. Under the arrivals' lock. */
+    private int releasedAside;
+
     /** The connection a line about them was last begun for. Under the arrivals' lock. */
     private long unknownSaidFor = -1;
 
     /** They come together, right after a connect: said in one line a little later. */
-    private void releasedUnknown() {
-      unknownReleased++;
+    private void sayReleasedSoon() {
       if (unknownSaidFor == generation) {
         return; // said with the others, or as the connection ends
       }
@@ -3247,9 +3300,23 @@ final class MqttShared {
 
     private void sayUnknownReleased() {
       int n;
+      int aside;
       synchronized (arrivals) {
         n = unknownReleased;
         unknownReleased = 0;
+        aside = releasedAside;
+        releasedAside = 0;
+      }
+      if (aside > 0) {
+        String line =
+            "Check your flow: the broker finished sending "
+                + (aside == 1
+                    ? "1 QoS 2 message that has the number of a message set aside. The node cannot tell"
+                        + " if an older version took it; the broker does not send it again."
+                    : Sizes.count(aside)
+                        + " QoS 2 messages that have the numbers of messages set aside. The node cannot"
+                        + " tell if an older version took them; the broker does not send them again.");
+        tellOne(l -> l.events.warned(line));
       }
       if (n > 0) {
         String line =
@@ -3269,13 +3336,8 @@ final class MqttShared {
         return;
       }
       if (!settings.keepWhileAway()) {
-        if (store.ids().isEmpty()) {
-          if (!store.isEmpty()) {
-            lockStore(); // not for a clean session with nothing there: it writes no message
-          }
-          handOverAside();
-        } else {
-          handOverEndedSession();
+        if (!store.isEmpty()) {
+          handOverEndedSession(); // one with nothing there needs no lock: it writes no message
         }
         return;
       }
@@ -3294,8 +3356,9 @@ final class MqttShared {
     /**
      * Hands over what the kept session of this client id left on disk: this clean one has ended it at
      * the broker, which sends none of it again. Not before the connections of that session are done
-     * with it: a message their flow still has would be handed over twice. This connection does not
-     * wait for that, a clean session needs nothing of what is on disk.
+     * with it: a message their flow still has would be handed over twice. And nothing while an older
+     * version of the plugin uses it. This connection does not wait for that, a clean session needs
+     * nothing of what is on disk.
      */
     private void handOverEndedSession() {
       if (!handsOverSession.compareAndSet(false, true)) {
@@ -3321,18 +3384,23 @@ final class MqttShared {
 
     private void setEndedSessionAside() throws InterruptedException {
       boolean said = false;
+      boolean asideBefore = false; // what was aside already is handed over: it waits for nobody
       while (!closed) {
         try {
+          boolean open;
           boolean free;
           synchronized (CONNECTIONS) { // none may start on that folder meanwhile
-            free = !closed && !keptSessionInUse();
+            open = !closed && openStore();
+            free = open && !keptSessionInUse();
             if (free) {
-              lockStore();
               store.setSessionAside();
             }
           }
-          if (free) {
+          if (free || open && !asideBefore) {
+            asideBefore = true; // once: one the flow has just now would be listed again
             handOverAside();
+          }
+          if (free) {
             return;
           }
         } catch (java.io.IOException | RuntimeException e) {
@@ -3718,20 +3786,35 @@ final class MqttShared {
     }
 
     /**
-     * Tells other versions of the plugin that this connection uses the messages on disk. Without the
-     * lock it goes on, and asks again at the next connect: messages kept unlocked are better than
-     * messages in memory only.
+     * Opens the messages on disk for this connection, once: no other version of the plugin uses them
+     * from now on, and what an older one may have left is set aside.
+     *
+     * @return false while another version uses them
+     * @throws java.io.IOException if some could not be set aside: none may be used
      */
-    private void lockStore() {
+    private boolean openStore() throws java.io.IOException {
       synchronized (storeUse) {
         if (storeLock != null) {
-          return;
+          return true;
         }
-        try {
-          storeLock = MqttStoreLock.take(serverFolder);
-        } catch (java.io.IOException | RuntimeException e) {
-          LOG.log(System.Logger.Level.DEBUG, "Could not lock the QoS 2 messages on disk", e);
+        storeLock = MqttStoreLock.take(serverFolder, dataMark);
+        if (storeLock == null) {
+          return false;
         }
+      }
+      List<Integer> ids = store.asideIds();
+      synchronized (arrivals) {
+        ids.forEach(setAsideIds::set);
+      }
+      return true;
+    }
+
+    /** As {@link #openStore}; null once it is open, else why not. */
+    private String whyStoreNotOpen() {
+      try {
+        return openStore() ? null : STORE_HELD;
+      } catch (java.io.IOException | RuntimeException e) {
+        return STORE_NOT_SET_ASIDE + Why.of(e);
       }
     }
 
@@ -3841,6 +3924,16 @@ final class MqttShared {
     }
   }
 
+  /** Why a connection waits: a node of an older version has not stopped yet. */
+  static final String STORE_HELD =
+      "an older version of MQTT In still holds the QoS 2 messages on disk";
+
+  /** Why a connection waits, before the cause. */
+  static final String STORE_NOT_SET_ASIDE = "the QoS 2 messages on disk cannot be set aside: ";
+
+  /** An old node may take this many seconds to stop, as at any update, before it is said. */
+  static final int STORE_QUIET_TRIES = 5;
+
   /** What an alarm says for {@link #untrustedWords}: it fits; the node log has the sentence. */
   static final String UNTRUSTED_SHORT = "The broker's certificate is not trusted: see the node log";
 
@@ -3927,7 +4020,26 @@ final class MqttShared {
       why = UNTRUSTED_SHORT; // the whole sentence is in the node log
     }
     String text;
-    if (r.serverRefused()) {
+    if (why.equals(STORE_HELD)) {
+      // what to do goes first, so the 200 characters always keep it
+      text =
+          "Restart the server: "
+              + STORE_HELD
+              + ", so this node does not connect to "
+              + address
+              + ". Trying again in "
+              + Sizes.seconds(seconds)
+              + ".";
+    } else if (why.startsWith(STORE_NOT_SET_ASIDE)) {
+      text =
+          "Check the disk and the rights on the server's data folder: QoS 2 messages there cannot be"
+              + " set aside, so this node does not connect to "
+              + address
+              + ". Trying again in "
+              + Sizes.seconds(seconds)
+              + ": "
+              + why.substring(STORE_NOT_SET_ASIDE.length());
+    } else if (r.serverRefused()) {
       // the setting goes first, so the 200 characters always keep it
       boolean threads = why.contains("modcron.connections.threads");
       text =

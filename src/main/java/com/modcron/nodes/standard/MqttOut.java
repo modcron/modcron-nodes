@@ -265,7 +265,8 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               }
             },
             MqttShared.tlsFactory(host, settings),
-            MqttQos2Store.serverFolder(host, settings));
+            MqttQos2Store.serverFolder(host, settings),
+            host.pluginDataMark());
   }
 
   @Override

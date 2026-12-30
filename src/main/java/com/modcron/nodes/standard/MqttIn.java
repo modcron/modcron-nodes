@@ -349,10 +349,10 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   /** The connection alarm's short form, for {@link #withLink}. */
   static String linkPart(MqttShared.Retry r) {
-    if (r.serverRefused()) {
+    if (r.serverRefused() && !r.waitsForStore()) {
       return "this server has no room for the connection";
     }
-    if (r.notReached() || r.tries() > 0) {
+    if (r.waitsForStore() || r.notReached() || r.tries() > 0) {
       return "not connected to the broker"
           + (r.since() == null
               ? ""
@@ -1051,7 +1051,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               }
             },
             MqttShared.tlsFactory(host, settings),
-            MqttQos2Store.serverFolder(host, settings));
+            MqttQos2Store.serverFolder(host, settings),
+            host.pluginDataMark());
     link.receive(c.topic(), qos, incoming -> receive(host, c.payloadAs(), incoming));
     try {
       takeOverEarlierSessions(host, settings, qos);
