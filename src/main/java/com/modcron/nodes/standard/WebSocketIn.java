@@ -90,7 +90,7 @@ import tools.jackson.databind.node.ObjectNode;
         ## Limits
 
         A connection the server itself refuses or drops (close code 4013) because outbound \
-        WebSocket connections are using too much of its connections share (setting \
+        WebSocket connections are using too much of the connections memory (setting \
         `modcron.connections.memory`) is tried again later, even with reconnecting off. The \
         node raises its alarm (with the server's reason and how many times in a row) and \
         connects again after 1, 2, 4 ... up to 5 minutes, a little earlier or later at random; \
