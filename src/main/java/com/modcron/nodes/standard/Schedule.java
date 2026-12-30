@@ -62,7 +62,7 @@ import tools.jackson.databind.node.ObjectNode;
         - A deploy that changes the schedule (the interval, the cron expression or the time \
         zone) starts it afresh from the deploy, so it runs nothing at once (an interval with \
         'Run once at start' on runs once then).
-        - A disabled Schedule doesn't run what it missed: after an enable, the first run is \
+        - A disabled Schedule does not run what it missed: after an enable, the first run is \
         the next one on schedule.
 
         ## Input

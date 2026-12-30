@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.modcron.nodes.standard;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.modcron.node.Field;
+import com.modcron.node.NodeType;
+import java.lang.annotation.Annotation;
+import java.lang.reflect.RecordComponent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Pattern;
+import org.junit.jupiter.api.Test;
+
+/** Words of the help a user reads that no behaviour test would see. */
+class HelpWordsTest {
+  private static final Pattern CONTRACTION =
+      Pattern.compile("\\b\\w+(n't|'re|'ve|'ll)\\b|\\b(it|that|there)'s\\b", Pattern.CASE_INSENSITIVE);
+
+  /** A field's label, quoted: its words are shared with other plugins and stay. */
+  private static final Pattern QUOTED_LABEL = Pattern.compile("'Don't check[^']*'");
+
+  /** The texts of a node type: its own annotation's and its config fields'. */
+  private static List<String> texts(Class<?> type) throws Exception {
+    List<String> out = new ArrayList<>();
+    strings(type.getAnnotation(NodeType.class), out);
+    for (Class<?> c : type.getDeclaredClasses())
+      if (c.isRecord() && c.getSimpleName().equals("Config"))
+        for (RecordComponent r : c.getRecordComponents()) {
+          Field f = r.getAccessor().getAnnotation(Field.class);
+          if (f == null) f = c.getDeclaredField(r.getName()).getAnnotation(Field.class);
+          if (f != null) strings(f, out);
+        }
+    return out;
+  }
+
+  private static void strings(Annotation a, List<String> out) throws Exception {
+    for (var m : a.annotationType().getDeclaredMethods())
+      if (m.invoke(a) instanceof String s) out.add(s);
+  }
+
+  @Test
+  void helpHasNoContractions() throws Exception {
+    List<String> found = new ArrayList<>();
+    List<String> all = new ArrayList<>();
+    for (Class<?> t : List.of(Schedule.class, JsFunction.class, StreamNodeType.class))
+      all.addAll(texts(t));
+    all.add(JsFunctionReference.TEXT);
+    for (String text : all) {
+      var m = CONTRACTION.matcher(QUOTED_LABEL.matcher(text).replaceAll(""));
+      while (m.find()) found.add(m.group());
+    }
+    assertThat(all).anyMatch(s -> s.contains("A disabled Schedule"));
+    assertThat(found).isEmpty();
+  }
+}

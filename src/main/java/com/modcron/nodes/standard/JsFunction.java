@@ -212,7 +212,7 @@ import tools.jackson.databind.node.ObjectNode;
         stopped or reset, or a deploy changes it, the wait ends at once and the rest is not sent in the \
         same way.
 
-        Globals don't carry from one message to the next; keep state in context.
+        Globals do not carry from one message to the next; keep state in context.
 
         Each worker keeps its JavaScript globals and built-ins from message to message, and \
         makes them anew after the time limit, a failure that is not the script's own error, \

@@ -69,7 +69,7 @@ import java.util.List;
         `payload.text`) → File Write changes each line of a file of any size: Stream Buffer \
         tags its last piece end-of-stream.
 
-        The rule: you can empty a message (it adds nothing), but don't drop it. A node that \
+        The rule: you can empty a message (it adds nothing), but do not drop it. A node that \
         drops the tagged last message loses the end: the stream then closes by the idle rule, \
         or fails at the stream's idle time and leaves no file.
 

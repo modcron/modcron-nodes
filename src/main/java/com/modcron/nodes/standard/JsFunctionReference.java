@@ -29,7 +29,7 @@ final class JsFunctionReference {
 
       ## Where state goes
 
-      Globals don't carry from one message to the next: keep state in `context.node` or `context.flow`, and a collection of records looked up by key in a store. With several workers, use `update`, not get then set.
+      Globals do not carry from one message to the next: keep state in `context.node` or `context.flow`, and a collection of records looked up by key in a store. With several workers, use `update`, not get then set.
 
       The Help tab has the full detail.
       """;
