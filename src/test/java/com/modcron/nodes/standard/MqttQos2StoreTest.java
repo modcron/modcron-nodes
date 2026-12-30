@@ -2184,9 +2184,14 @@ class MqttQos2StoreTest {
     try {
       startAgainWhileTheFlowHoldsMessage1(goOn, "another password");
       Thread.sleep(300);
+      var field = MqttIn.class.getDeclaredField("link");
+      field.setAccessible(true);
+      var waiting = (MqttShared.Link) field.get(node);
       long from = System.nanoTime();
       stopNode();
       assertThat(System.nanoTime() - from).isLessThan(3_000_000_000L);
+      // while the flow still holds the message: a thread left waiting would hold up the next start
+      MqttNodesTest.awaitTrue("the waiting connection ended", waiting::ended);
       goOn.countDown();
       Thread.sleep(500);
       assertThat(broker.connects()).isEqualTo(1);
