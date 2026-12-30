@@ -66,12 +66,13 @@ class NumberTextTest {
             .config(Map.of("mode", "more-than", "valuePath", "payload.v"))
             .start()) {
       h.send(payload(h, value("1")));
+      assertThat(h.next("out").payload().get("v").intValue()).isEqualTo(1);
       h.send(payload(h, value("1e-99999999")));
       assertThat(h.nextError().error().what()).contains("too large or too small");
       h.send(payload(h, F.objectNode().put("v", Double.POSITIVE_INFINITY)));
       assertThat(h.nextError().error().what()).contains("too large or too small");
       h.send(payload(h, value("2")));
-      assertThat(h.received("out")).hasSize(2);
+      assertThat(h.next("out").payload().get("v").intValue()).isEqualTo(2);
     }
   }
 
