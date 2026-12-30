@@ -45,11 +45,6 @@ final class ScriptFlowLogs {
     this.mark = mark;
   }
 
-  /** What a script is told when its log is not one the node's Logs field lists. */
-  static String notListed(String name) {
-    return "Add log '" + name + "' to this node's Logs list (it is not in it).";
-  }
-
   /** The JavaScript Error's name for a log's refusal. */
   static String errorName(FlowLogRefused.Reason reason) {
     return switch (reason) {
@@ -106,13 +101,8 @@ final class ScriptFlowLogs {
   private FlowLog flowLog(String name) throws FlowLogRefused {
     FlowLog l = open.get(name);
     if (l != null) return l;
-    try {
-      l = host.flowLog(name);
-    } catch (FlowLogRefused e) {
-      if (e.reason() == FlowLogRefused.Reason.NOT_NAMED)
-        throw new FlowLogRefused(FlowLogRefused.Reason.NOT_NAMED, notListed(name));
-      throw e;
-    }
+    // a log the Logs field does not list is refused by the host, in words that name the field
+    l = host.flowLog(name);
     open.put(name, l);
     return l;
   }

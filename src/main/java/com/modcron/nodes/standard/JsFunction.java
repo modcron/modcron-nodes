@@ -1483,8 +1483,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           if (typeof r === 'string' && r.indexOf(__mark) === 0) {
             var rest = r.substring(__mark.length);
             var i = rest.indexOf(':');
-            var name2 = rest.substring(0, i), words = rest.substring(i + 1);
-            throw name2 === 'TypeError' ? new __TypeError(words) : __fail(name2, words);
+            throw __fail(rest.substring(0, i), rest.substring(i + 1));
           }
         };
         globalThis.flowLog = function(name){
