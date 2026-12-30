@@ -1926,7 +1926,7 @@ class MqttConnectNotReadTest {
   }
 
   /** The one connection open now (MqttShared keeps them by key, privately). */
-  private static Object onlyConnection() throws Exception {
+  static Object onlyConnection() throws Exception {
     var f = MqttShared.class.getDeclaredField("CONNECTIONS");
     f.setAccessible(true);
     var map = (java.util.Map<?, ?>) f.get(null);
@@ -1936,7 +1936,7 @@ class MqttConnectNotReadTest {
     }
   }
 
-  private static Object field(Object o, String name) throws Exception {
+  static Object field(Object o, String name) throws Exception {
     var f = o.getClass().getDeclaredField(name);
     f.setAccessible(true);
     return f.get(o);

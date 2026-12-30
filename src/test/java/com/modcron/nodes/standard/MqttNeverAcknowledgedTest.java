@@ -16,6 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * A message this server can never take (more working memory than it can ever give the node) is
@@ -242,7 +243,7 @@ class MqttNeverAcknowledgedTest {
         n ->
             List.of(
                 publish("plant/big", qos, 7, new byte[400_000]), publish("plant/s", qos, 8, json(16)));
-    var share = new MqttNotReadLossTest.CountedShare(4L << 20, 300_000);
+    var share = new MqttNotReadLossTest.CountedShare(300_000, 300_000);
     host = hostWith(qos, new NeverPast(100L << 20), share, kept);
     node = new MqttIn();
     node.start(host);
@@ -252,7 +253,7 @@ class MqttNeverAcknowledgedTest {
     assertThat(acks).as("each acknowledged once, on the first connection: " + seen())
         .containsExactlyInAnyOrder("1:7", "1:8");
     assertThat(broker.levels).as("one connection: " + seen()).hasSize(1);
-    assertThat(host.emitted).as("the small one taken: " + seen()).hasSize(1);
+    assertThat(host.emitted.size()).as("the small one taken: " + seen()).isEqualTo(1);
     assertThat(host.alarm).as("the never alarm stands: " + seen()).startsWith(NEVER_ALARM);
     assertThat(host.logLines)
         .as("one node error line: " + seen())
@@ -265,6 +266,52 @@ class MqttNeverAcknowledgedTest {
                     .contains("can never be taken and was dropped")
                     .contains("modcron.connections.memory")
                     .contains("It was acknowledged, so the broker does not send it again."));
+  }
+
+  /**
+   * The packet id of a message dropped as above is free again, and nothing remembered of an earlier
+   * message with it may meet the next one: the broker's next message with that id, sent again (dup)
+   * as its first copy was lost, would be acknowledged as taken and never handed over. {@code
+   * onThisConnection}: the earlier message was taken and acknowledged on this connection; else it
+   * was taken on one before and could not be acknowledged.
+   */
+  @ParameterizedTest(name = "the earlier message on this connection {0}")
+  @ValueSource(booleans = {true, false})
+  void theNextMessageWithThePacketIdOfOneDroppedIsHandedOver(boolean onThisConnection)
+      throws Exception {
+    broker =
+        new MqttConnectNotReadTest.AtOnceBroker(8, MqttConnectNotReadTest.AtOnceBroker.Order.SCRIPTED);
+    int first = onThisConnection ? 7 : 6;
+    byte[] next = publish("plant/next", 1, 7, json(16));
+    next[0] |= 0x08; // dup
+    broker.script =
+        n ->
+            n == 1
+                ? List.of(
+                    publish("plant/s", 1, first, json(16)),
+                    publish("plant/big", 1, 7, new byte[400_000]),
+                    next)
+                : List.of();
+    broker.laterGate = new java.util.concurrent.CountDownLatch(1);
+    host =
+        hostWith(1, new NeverPast(100L << 20), new MqttNotReadLossTest.CountedShare(300_000, 300_000), true);
+    node = new MqttIn();
+    node.start(host);
+    waitFor(() -> broker.pubacks.contains("1:" + first), 10_000);
+    assertThat(broker.pubacks).as("the first one taken: " + seen()).containsExactly("1:" + first);
+    if (!onThisConnection) {
+      Object c = MqttConnectNotReadTest.onlyConnection();
+      synchronized (MqttConnectNotReadTest.field(c, "arrivals")) {
+        @SuppressWarnings("unchecked")
+        var taken = (java.util.Set<Integer>) MqttConnectNotReadTest.field(c, "takenNotAcked");
+        taken.add(7);
+      }
+    }
+    broker.laterGate.countDown();
+    waitFor(() -> broker.pubacks.size() >= 3, 10_000);
+    assertThat(broker.pubacks).as("each acknowledged: " + seen()).containsExactly("1:" + first, "1:7", "1:7");
+    waitFor(() -> host.emitted.size() >= 2, 10_000);
+    assertThat(host.emitted.size()).as("the first and the next handed over: " + seen()).isEqualTo(2);
   }
 
   /**
