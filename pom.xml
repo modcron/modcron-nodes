@@ -222,6 +222,8 @@
             <!-- GraalJsModifiedTest: the modified classes must be made for the GraalJS in use -->
             <graalvm.version>${graalvm.version}</graalvm.version>
           </systemPropertyVariables>
+          <!-- Cases below the 512 MB floor: not part of the run that decides; -Pbelow-floor runs them -->
+          <excludedGroups>below-floor</excludedGroups>
         </configuration>
       </plugin>
       <plugin>
@@ -348,7 +350,8 @@
   <profiles>
     <!-- The default, quick run (README, Build): leaves out the test classes and methods tagged "slow"
          (one-time proofs, slow memory and load tests), and tests that repeat run a quarter of their rounds
-         (FullRun.rounds). -Dfull runs everything, as a full run before a release does; it checks the tagged
+         (FullRun.rounds). -Dfull runs everything but the
+         below-floor cases, as a full run before a release does; it checks the tagged
          tests ran, from the list scripts/slow-tests.sh reads off the sources. -Dquick asks for the default. -->
     <profile>
       <id>quick</id>
@@ -363,7 +366,7 @@
             <groupId>org.apache.maven.plugins</groupId>
             <artifactId>maven-surefire-plugin</artifactId>
             <configuration>
-              <excludedGroups>slow</excludedGroups>
+              <excludedGroups>slow,below-floor</excludedGroups>
             </configuration>
           </plugin>
         </plugins>
@@ -385,6 +388,25 @@
             <artifactId>maven-surefire-plugin</artifactId>
             <configuration>
               <excludedGroups>none</excludedGroups>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <!-- Only the cases tagged "below-floor" (memory rows on heaps smaller than 512 MB, which is best
+         effort). A failure is reported and does not fail the build. Declared last, so it wins. -->
+    <profile>
+      <id>below-floor</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-surefire-plugin</artifactId>
+            <configuration>
+              <groups>below-floor</groups>
+              <excludedGroups>none</excludedGroups>
+              <testFailureIgnore>true</testFailureIgnore>
+              <reportsDirectory>${project.build.directory}/surefire-reports-below-floor</reportsDirectory>
             </configuration>
           </plugin>
         </plugins>
