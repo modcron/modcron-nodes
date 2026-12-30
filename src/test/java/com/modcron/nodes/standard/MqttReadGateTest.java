@@ -685,6 +685,37 @@ class MqttReadGateTest {
     assertThat(acknowledged).isEmpty();
   }
 
+  /**
+   * A topic said to be longer than the whole message: where the id would be is not known, and what
+   * stands there must not be acknowledged as one.
+   */
+  @Test
+  void aMessageThatCanNeverFitWhoseTopicIsLongerThanItselfClosesTheConnection() {
+    byte[] body = new byte[60_000];
+    java.util.Arrays.fill(body, (byte) 'x');
+    body[0] = (byte) 0xFF;
+    body[1] = (byte) 0xFF;
+    MqttReadGate gate = new MqttReadGate(() -> new Saying(50_000));
+    assertThatThrownBy(() -> readPacket(watch(gate, packet(0x32, body))))
+        .isInstanceOfSatisfying(
+            MqttReadGate.NotRead.class,
+            e -> assertThat(e.words).contains(MqttReadGate.NOT_READ_NEVER_WORDS));
+    assertThat(acknowledged).isEmpty();
+  }
+
+  /** A connection that can be given nothing at all: every message counted there is dropped, none waits. */
+  @Test
+  void whereTheConnectionCanBeGivenNothingAMessageIsAcknowledgedAndDropped() throws Exception {
+    MqttReadGate gate = new MqttReadGate(() -> new Saying(0));
+    byte[] large = publish("plant/large", 1, 20_000);
+    byte[] next = publish("plant/s", 0, 10);
+    byte[] both = new byte[large.length + next.length];
+    System.arraycopy(large, 0, both, 0, large.length);
+    System.arraycopy(next, 0, both, large.length, next.length);
+    readPacket(watch(gate, both));
+    assertThat(acknowledged).containsExactly("7:1");
+  }
+
   /** The place a connection has once it gave back its room: it holds nothing, and says so. */
   @Test
   void thePlaceGivenBackTakesNothing() {
