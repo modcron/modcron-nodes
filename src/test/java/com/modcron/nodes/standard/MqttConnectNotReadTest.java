@@ -476,7 +476,10 @@ class MqttConnectNotReadTest {
     Object connection = onlyConnection();
     node.stop(host);
     node = null;
-    MqttNodesTest.awaitTrue("the connection ended", () -> MqttShared.openConnections() == 0);
+    // the message can be taken before the connect is complete, and a stop does not wait for such a
+    // connection: its place is given back only as its thread ends
+    var ending = (Thread) field(connection, "thread");
+    assertThat(ending.join(java.time.Duration.ofSeconds(30))).as("the connection ended").isTrue();
     MqttReadGate gate = (MqttReadGate) field(connection, "gate");
     long before = share.used.get();
     InputStream watched =
