@@ -281,6 +281,31 @@ class MqttLargeMessageSmallHeapTest {
   }
 
   /**
+   * On the proven floor (512 MB): a body passed on as text with one character beyond Latin-1, so
+   * that Java holds all of it at two bytes a character. 100 MB can never be held so: refused in
+   * words, where making the text ended the server. 60 MB is taken.
+   */
+  @org.junit.jupiter.params.ParameterizedTest(name = "{0} as {1}, {2} MB")
+  @org.junit.jupiter.params.provider.CsvSource({
+    "wide-first, text, 100, 0",
+    "wide-last, text, 100, 0",
+    "wide-last, auto, 100, 0",
+    "wide-first, text, 60, 1",
+    "wide-last, text, 60, 1",
+    "wide, text, 135, 1",
+  })
+  void limitTestATextBeyondLatin1At512MegabytesIsTakenOrRefusedInWords(
+      String kind, String as, int mb, int taken) throws Exception {
+    // whole characters only: three bytes each
+    String out = runAt(512, 1, mb, 0, "alloc:" + as + ":" + kind);
+    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
+    assertThat(figure(out, "taken")).as(out).isEqualTo(taken);
+    if (taken == 0) {
+      assertThat(out).as(out).contains("was dropped: its text (");
+    }
+  }
+
+  /**
    * On the proven floor (512 MB), the other shapes that found faults at the doors: many tiny
    * records (about 30 MB: the value is many times the text), and a body the JSON scan does not
    * take as sent but may parse once stripped or read from bytes. Each is taken or refused in

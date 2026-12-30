@@ -80,7 +80,8 @@ public final class MqttLargeMessageSmallHeapMain {
     volatile String pendingTopic;
 
     /**
-     * What the message's body is: text (printable ASCII), binary (not UTF-8), json (one object, one
+     * What the message's body is: text (printable ASCII), wide-first and wide-last (the same with
+     * its first or last character beyond Latin-1), wide (only such characters), binary (not UTF-8), json (one object, one
      * long string) or records (a list of many tiny records); json and records may have a prefix
      * the JSON scan does not take: "u3000-" (an ideographic space, which 'auto' strips) or "bom-"
      * (a byte-order mark, which the parser skips in bytes and refuses in a text).
@@ -301,7 +302,7 @@ public final class MqttLargeMessageSmallHeapMain {
       String base = k.substring(k.indexOf('-') + 1);
       boolean records = "records".equals(base);
       byte[] record = "{\"i\":1,\"v\":\"ab\"},".getBytes(StandardCharsets.US_ASCII);
-      byte[] piece = new byte[records ? record.length * 3855 : 64 * 1024];
+      byte[] piece = new byte[records ? record.length * 3855 : "wide".equals(k) ? 63 * 1024 : 64 * 1024];
       byte[] pattern = records ? record : "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
       for (int i = 0; i < piece.length; i++) {
         piece[i] = "binary".equals(kind) ? (byte) (i & 255) : pattern[i % pattern.length];
@@ -337,7 +338,15 @@ public final class MqttLargeMessageSmallHeapMain {
             out.write(open);
             written += prefix.length + open.length;
           }
-          long body = json ? size - close.length : size;
+          byte[] han = {(byte) 0xE6, (byte) 0xBC, (byte) 0xA2};
+          if ("wide-first".equals(kind)) {
+            out.write(han);
+            written += han.length;
+          } else if ("wide".equals(kind)) {
+            for (int i = 0; i < piece.length; i++) piece[i] = han[i % han.length];
+          }
+          boolean wideLast = "wide-last".equals(kind);
+          long body = json ? size - close.length : wideLast ? size - han.length : size;
           // records: whole records only, then spaces up to the end (white space between items)
           long whole = records ? written + (body - written) / record.length * record.length : body;
           while (written < whole) {
@@ -348,6 +357,10 @@ public final class MqttLargeMessageSmallHeapMain {
           while (written < body) {
             out.write(' ');
             written++;
+          }
+          if (wideLast) {
+            out.write(han);
+            written += han.length;
           }
           if (json) {
             out.write(close);

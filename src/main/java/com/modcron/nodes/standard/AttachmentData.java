@@ -136,7 +136,7 @@ final class AttachmentData {
     return Path.parse(target).write(in, JsonNodeFactory.instance.stringNode(s));
   }
 
-  private static boolean ascii(byte[] bytes) {
+  static boolean ascii(byte[] bytes) {
     for (byte b : bytes) if (b < 0) return false;
     return true;
   }

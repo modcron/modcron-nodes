@@ -119,6 +119,12 @@ import tools.jackson.databind.node.ObjectNode;
         the message is dropped (at QoS 1 and 2 acknowledged, so the broker does not send it \
         again), with an error line in the node log and an alarm that stays.
 
+        A large body that has any character other than plain English letters, digits and signs (an \
+        accented letter is enough) needs working memory for its text too: up to 5 times the \
+        message's size, the message itself included. Without room for it the message is dropped, \
+        or waits at the broker, as one with a large JSON value is. With 'Payload as' set to \
+        'binary' it needs twice its size.
+
         ## Errors
 
         A trigger has no error output: a message that cannot be turned into a flow message is \
@@ -849,9 +855,9 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     Message m;
     Integer asked = host.config().qos();
     boolean waits = incoming.qos() > 0 && asked != null && asked > 0;
-    com.modcron.node.MemoryLease[] tree = new com.modcron.node.MemoryLease[1];
+    com.modcron.node.MemoryLease[] leases = new com.modcron.node.MemoryLease[2];
     try {
-      m = build(host, incoming, payloadAs, tree);
+      m = build(host, incoming, payloadAs, leases);
     } catch (NoRoomForValue e) {
       if (waits && e.never) {
         // it can never be made into a value: acknowledged and dropped. Closed unacknowledged, a
@@ -871,7 +877,8 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       host.log().warn("A message on " + incoming.topic() + " was dropped: " + Why.of(e));
       return MqttShared.Delivery.DROPPED;
     }
-    try (com.modcron.node.MemoryLease held = tree[0]) {
+    try (com.modcron.node.MemoryLease value = leases[0];
+        com.modcron.node.MemoryLease text = leases[1]) {
       host.emit("out", m);
       if (neverInFront) {
         neverInFront = false; // a message taken: the never drop leaves the connection's alarm
@@ -1108,34 +1115,58 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   // recordings (every large allocation, with its stack): the payload as read, plus the String (text,
   // auto, json) or the attachment's copy (binary, when several nodes share the message; one node
   // attaches it from the reservation without a copy). The value a JSON parse builds is counted
-  // apart, from the text, before it is built (parseCounted).
+  // apart, from the text, before it is built (parseCounted), and so is what a large text that is
+  // not all ASCII needs beyond this (text).
   static final double PEAK_BINARY = 2.0;
   static final double PEAK_TEXT = 2.0;
   static final double PEAK_JSON = 2.0;
   static final double PEAK_AUTO = 2.0;
 
   static Message build(TriggerHost<Config> host, MqttShared.Incoming in, String payloadAs) {
-    com.modcron.node.MemoryLease[] tree = new com.modcron.node.MemoryLease[1];
-    Message m = build(host, in, payloadAs, tree);
-    if (tree[0] != null) {
-      tree[0].close();
-    }
+    com.modcron.node.MemoryLease[] leases = new com.modcron.node.MemoryLease[2];
+    Message m = build(host, in, payloadAs, leases);
+    close(leases);
     return m;
+  }
+
+  private static void close(com.modcron.node.MemoryLease[] leases) {
+    for (int i = 0; i < leases.length; i++) {
+      if (leases[i] != null) {
+        leases[i].close();
+        leases[i] = null;
+      }
+    }
   }
 
   /**
    * The message for one MQTT message. A JSON body of {@link HttpIn#PARSE_RESERVE_FROM} characters
    * or more is made into a value only with the value's working memory reserved first, counted from
-   * the text ({@link Json#treeEstimate}), as Transform's json-parse counts it; the lease is put in
-   * {@code tree} for the caller to give back once the message is handed on.
+   * the text ({@link Json#treeEstimate}), as Transform's json-parse counts it. The leases for the
+   * value and for a text that is not ASCII ({@link #text}) are put in {@code leases} (first and
+   * second) for the caller to give back once the message is handed on; none is left open when this
+   * throws.
    *
-   * @throws NoRoomForValue when the server has no room for the value now: nothing is built
+   * @throws NoRoomForValue when the server has no room for the value or the text now: nothing is
+   *     built
    */
   static Message build(
       TriggerHost<Config> host,
       MqttShared.Incoming in,
       String payloadAs,
-      com.modcron.node.MemoryLease[] tree) {
+      com.modcron.node.MemoryLease[] leases) {
+    try {
+      return built(host, in, payloadAs, leases);
+    } catch (RuntimeException e) {
+      close(leases);
+      throw e;
+    }
+  }
+
+  private static Message built(
+      TriggerHost<Config> host,
+      MqttShared.Incoming in,
+      String payloadAs,
+      com.modcron.node.MemoryLease[] leases) {
     String mode = payloadAs == null || payloadAs.isBlank() ? "auto" : payloadAs;
     ObjectNode payload = JSON.createObjectNode();
     payload.put("topic", in.topic());
@@ -1143,11 +1174,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     payload.put("retain", in.retained());
     payload.put("duplicate", in.duplicate());
     // a large body read as JSON is parsed from its bytes, the text made only if it stays text
-    Parsed fromBytes = mode.equals("json") || mode.equals("auto") ? parseBytes(host, in, mode, tree) : null;
+    Parsed fromBytes = mode.equals("json") || mode.equals("auto") ? parseBytes(host, in, mode, leases) : null;
     String text =
         mode.equals("binary") || (fromBytes != null && fromBytes.value() != null)
             ? null
-            : utf8(in.payload());
+            : text(host, in, leases);
     JsonNode body = fromBytes == null ? null : fromBytes.value();
     if (body != null) {
       payload.set("payload", body);
@@ -1157,7 +1188,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         case "json" -> {
           try {
             if (fromBytes != null) throw fromBytes.failed();
-            body = parseCounted(host, in, text, tree);
+            body = parseCounted(host, in, text, leases);
           } catch (NoRoomForValue e) {
             throw e;
           } catch (RuntimeException e) {
@@ -1175,7 +1206,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
             // parsed from the bytes already and not JSON after all: stays text
           } else if (t.startsWith("{") || t.startsWith("[")) {
             try {
-              body = parseCounted(host, in, t, tree);
+              body = parseCounted(host, in, t, leases);
             } catch (NoRoomForValue e) {
               throw e;
             } catch (RuntimeException e) {
@@ -1205,14 +1236,14 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   /**
    * The JSON text as a value, its working memory reserved first when it is large; the lease, open,
-   * in {@code tree}. Without waiting: the client's thread hands messages on, and its turn also
+   * in {@code leases}. Without waiting: the client's thread hands messages on, and its turn also
    * completes the connection's other work.
    */
   private static JsonNode parseCounted(
       TriggerHost<Config> host,
       MqttShared.Incoming in,
       String text,
-      com.modcron.node.MemoryLease[] tree) {
+      com.modcron.node.MemoryLease[] leases) {
     if (text.length() < Json.RESERVE_FROM || !startsAsJson(text)) {
       return JSON.readTree(text); // small, or not JSON: fails at once and stays text
     }
@@ -1224,11 +1255,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     try {
       lease = Json.reserveTree(host.memory(), in.work(), text, false, null);
     } catch (Overloaded e) {
-      throw new NoRoomForValue(in, text.length(), Json.treeNeed(text), e);
+      throw NoRoomForValue.json(in, text.length(), Json.treeNeed(text), e);
     }
     try {
       JsonNode value = JSON.readTree(text);
-      tree[0] = lease;
+      leases[0] = lease;
       return value;
     } catch (RuntimeException e) {
       if (lease != null) {
@@ -1252,7 +1283,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       TriggerHost<Config> host,
       MqttShared.Incoming in,
       String mode,
-      com.modcron.node.MemoryLease[] tree) {
+      com.modcron.node.MemoryLease[] leases) {
     byte[] b = in.payload();
     if (b.length < Json.RESERVE_FROM || !validUtf8(b)) {
       return null;
@@ -1291,11 +1322,11 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       // the read's reservation counted the text (PEAK_JSON, PEAK_AUTO): not made here
       lease = Json.reserve(host.memory(), held, held != null ? needs - b.length : needs, false, null);
     } catch (Overloaded e) {
-      throw new NoRoomForValue(in, chars, Math.max(0, held != null ? needs - b.length : needs), e);
+      throw NoRoomForValue.json(in, chars, Math.max(0, held != null ? needs - b.length : needs), e);
     }
     try {
       JsonNode value = JSON.readTree(b, from, to - from);
-      tree[0] = lease;
+      leases[0] = lease;
       return new Parsed(value, null);
     } catch (RuntimeException e) {
       if (lease != null) {
@@ -1351,31 +1382,51 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     return "A message of " + Sizes.words(in.payload().length) + " on " + in.topic() + " " + became;
   }
 
-  /** Why: the value's need, then the server's own words. */
-  private static String why(long chars, long needs, Overloaded e, boolean never) {
+  /** What a message that has no room is to be made into, for its words. */
+  private enum Made {
+    JSON(
+        "its JSON (%s characters) as a value",
+        " With 'Payload as' set to 'text' it needs less memory, and is passed on as text if there"
+            + " is room."),
+    TEXT(
+        "its text (%s characters)",
+        " With 'Payload as' set to 'binary' it is passed on as an attachment, which needs less.");
+
+    final String what;
+    final String instead;
+
+    Made(String what, String instead) {
+      this.what = what;
+      this.instead = instead;
+    }
+  }
+
+  /** Why: what the value or text needs, then the server's own words. */
+  private static String why(Made made, long chars, long needs, Overloaded e, boolean never) {
     String server =
         e.getMessage() == null || e.getMessage().isBlank() ? "" : " " + e.getMessage().strip();
-    return "its JSON ("
-        + Sizes.count(chars)
-        + " characters) as a value needs "
+    return made.what.replace("%s", Sizes.count(chars))
+        + " needs "
         + Sizes.words(needs)
         + " of working memory"
         + (never ? "." : " the server has no room for now.")
         + server;
   }
 
-  /** The words for a JSON body not made into a value for want of working memory (not "never" at QoS 1/2). */
-  static String noRoomWords(MqttShared.Incoming in, long chars, long needs, Overloaded e) {
+  /** The words for a body not made into its value or text for want of working memory (not "never" at QoS 1/2). */
+  private static String noRoomWords(
+      Made made, MqttShared.Incoming in, long chars, long needs, Overloaded e) {
     boolean never = Refusal.never(e, needs);
     return what(in, in.qos() == 0 ? "was dropped" : "was not taken")
         + ": "
-        + why(chars, needs, e, never)
+        + why(made, chars, needs, e, never)
         + (in.qos() == 0
             ? " A QoS 0 message is not sent again."
-            : " The message waits at the broker and is offered again.");
+            : " The message waits at the broker and is offered again.")
+        + made.instead;
   }
 
-  /** A JSON body the server has no room to make into a value: nothing was built. */
+  /** A body the server has no room to make into its value or its text: nothing was built. */
   static final class NoRoomForValue extends RuntimeException {
     final Overloaded overloaded;
 
@@ -1385,21 +1436,60 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     /** At QoS 1/2, never: the node error line when it is acknowledged and dropped. */
     final String neverLine;
 
-    NoRoomForValue(MqttShared.Incoming in, long chars, long needs, Overloaded cause) {
-      super(noRoomWords(in, chars, needs, cause), cause);
+    static NoRoomForValue json(MqttShared.Incoming in, long chars, long needs, Overloaded cause) {
+      return new NoRoomForValue(Made.JSON, in, chars, needs, cause);
+    }
+
+    static NoRoomForValue text(MqttShared.Incoming in, long chars, long needs, Overloaded cause) {
+      return new NoRoomForValue(Made.TEXT, in, chars, needs, cause);
+    }
+
+    private NoRoomForValue(
+        Made made, MqttShared.Incoming in, long chars, long needs, Overloaded cause) {
+      super(noRoomWords(made, in, chars, needs, cause), cause);
       this.overloaded = cause;
       this.never = Refusal.never(cause, needs);
       this.neverLine =
           what(in, "can never be taken and was dropped")
               + ": "
-              + why(chars, needs, cause, true)
-              + " It was acknowledged, so the broker does not send it again.";
+              + why(made, chars, needs, cause, true)
+              + " It was acknowledged, so the broker does not send it again."
+              + made.instead;
+    }
+  }
+
+  /**
+   * The body as text, or null if it is not valid UTF-8. A large one that is not all ASCII is
+   * measured, reserved for and then built from pieces ({@link LargeText}): the JDK's own way holds
+   * up to five times the bytes beside them, where the read's reservation has room for one copy.
+   * The lease, open, in {@code leases}; none when the read's own grew. Without waiting, as {@link
+   * #parseCounted}.
+   */
+  private static String text(
+      TriggerHost<Config> host, MqttShared.Incoming in, com.modcron.node.MemoryLease[] leases) {
+    byte[] b = in.payload();
+    if (b.length < Json.RESERVE_FROM || AttachmentData.ascii(b) || !validUtf8(b)) {
+      return utf8(b);
+    }
+    try {
+      LargeText.Measure m = AttachmentData.measure(b);
+      com.modcron.node.MemoryLease work = in.work();
+      // what the read's reservation holds beside the payload is there for the text
+      long needs = m.building() - (work == null ? 0 : Math.max(0, work.bytes() - b.length));
+      try {
+        leases[1] = Json.reserve(host.memory(), work, needs, false, null);
+      } catch (Overloaded e) {
+        throw NoRoomForValue.text(in, m.chars(), needs, e);
+      }
+      return LargeText.build(Transform.utf8Reader(b), m);
+    } catch (java.io.IOException never) {
+      throw new java.io.UncheckedIOException(never); // an array, checked as UTF-8 above
     }
   }
 
   /**
    * The bytes as text, or null if they are not valid UTF-8. Checked first without a copy, then
-   * made into one String (one copy, held compactly when it is all Latin-1).
+   * made into one String (one copy when all ASCII; for others see {@link #text}).
    */
   static String utf8(byte[] bytes) {
     if (!validUtf8(bytes)) {

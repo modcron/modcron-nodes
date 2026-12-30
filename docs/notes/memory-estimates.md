@@ -39,6 +39,8 @@ Used by `LargeText`. Java holds a text as one byte a character while every chara
 | a decoder's `decode(...).toString()`, per character of the result | 5 |
 | `new String(bytes, UTF_8)` | 5 |
 
+For `new String(bytes, UTF_8)` that is the array it works in beside the bytes: a copy of the bytes, then two bytes for each byte, then the same trimmed to the characters. A text that is ASCII but for one character is the worst case, with one byte a character: 5 times the bytes, and the bytes themselves.
+
 So a text is encoded a piece at a time, and built in two passes.
 
 ## Parsing long text values
