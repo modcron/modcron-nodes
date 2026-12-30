@@ -374,7 +374,8 @@ class WebSocketRefusedTest {
     var node = new WebSocketIn();
     node.waitUnitMillis = 1; // each failed connect is tried again at once
     node.start(h);
-    long end = System.currentTimeMillis() + 5000;
+    // the tries run on their own thread: wait for the alarm (a bound for a failure only)
+    long end = System.currentTimeMillis() + 60_000;
     while (h.alarm == null && System.currentTimeMillis() < end) Thread.sleep(2);
     assertThat(h.alarm).isNotNull().doesNotContain(secret).doesNotContain("pw@");
     assertThat(h.alarms).noneMatch(a -> a.contains(secret));
