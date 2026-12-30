@@ -54,7 +54,8 @@ import tools.jackson.databind.JsonNode;
         These leave by the error output:
 
         - there is no value at the value path;
-        - in 'more-than' mode, the new or the last value is not a number;
+        - in 'more-than' mode, the new or the last value is not a number, or the new one is too \
+        large or too small a number to compare;
         - the node's context is full, so the value cannot be kept (the message is then \
         neither passed nor blocked, and goes unchanged with the words 'Context is full').
 
@@ -189,6 +190,12 @@ public class Filter implements ProcessNode<Filter.Config> {
         if (!value.isNumber()) {
           throw new NodeError("The value at " + valuePath + " is not a number");
         }
+        if (NumberText.forArithmetic(value) == null) {
+          throw new NodeError(
+              "The value at "
+                  + valuePath
+                  + " is a number too large or too small to compare by an amount");
+        }
         if (last == null) {
           keep(context, contextKey, value);
           return Outputs.to("out", in);
@@ -196,7 +203,8 @@ public class Filter implements ProcessNode<Filter.Config> {
         if (!last.isNumber()) {
           throw new NodeError("The last value kept for this key is not a number");
         }
-        if (changedByMoreThan(last, value, c)) {
+        // a value kept by an earlier version may have no usable decimal: it is replaced
+        if (NumberText.forArithmetic(last) == null || changedByMoreThan(last, value, c)) {
           keep(context, contextKey, value);
           return Outputs.to("out", in);
         }
@@ -239,10 +247,11 @@ public class Filter implements ProcessNode<Filter.Config> {
   }
 
   static boolean changedByMoreThan(JsonNode last, JsonNode value, Config c) {
-    BigDecimal diff = value.decimalValue().subtract(last.decimalValue()).abs();
+    BigDecimal before = NumberText.forArithmetic(last);
+    BigDecimal diff = NumberText.forArithmetic(value).subtract(before).abs();
     BigDecimal amount = BigDecimal.valueOf(c.amount() == null ? 0.0 : c.amount());
     if ("percent".equals(c.unit())) {
-      BigDecimal base = last.decimalValue().abs();
+      BigDecimal base = before.abs();
       if (base.signum() == 0) {
         return diff.signum() > 0;
       }

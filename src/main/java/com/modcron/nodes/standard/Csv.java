@@ -268,7 +268,9 @@ public class Csv implements ProcessNode<Csv.Config> {
                   + "- text: every value is text.\n"
                   + "- numbers-and-booleans: unquoted 42, -3.5, 1e3, true and false "
                   + "become numbers and booleans; numbers with leading zeros (007, "
-                  + "postcodes) stay text.")
+                  + "postcodes) stay text. A number too large or too small for a "
+                  + "decimal value (such as 1e400) is kept as text, with a line in "
+                  + "the log.")
           String types,
       @Field(
               label = "Empty lines",
@@ -366,7 +368,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     Config c = host.config();
     try {
       if ("write".equals(c.direction())) return write(in, c, host);
-      if (LINE_IN_ROW_OUT.equals(c.emit())) return lineInRowOut(in, c);
+      if (LINE_IN_ROW_OUT.equals(c.emit())) return lineInRowOut(in, c, host);
       return parse(in, c, host);
     } catch (IOException e) {
       throw new NodeError("The CSV could not be read: " + FileNodes.words(e), e);
@@ -548,6 +550,19 @@ public class Csv implements ProcessNode<Csv.Config> {
   private static final class Counts {
     long skipped;
     long ragged;
+    long keptAsText;
+    String firstKept;
+  }
+
+  /** One line a message, however many numbers. */
+  private static void logKeptAsText(NodeHost<Config> host, Counts counts) {
+    if (counts.keptAsText > 0)
+      host.log()
+          .warn(
+              "Kept as text, too large or too small for a decimal value: "
+                  + Sizes.count(counts.keptAsText)
+                  + " number(s), the first "
+                  + counts.firstKept);
   }
 
   private Outputs parse(Message in, Config c, NodeHost<Config> host)
@@ -670,6 +685,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     } catch (CsvReader.CsvError e) {
       throw new NodeError(e.getMessage());
     }
+    logKeptAsText(host, counts);
     if (start.from() > number + 1)
       throw new NodeError(
           "The CSV in "
@@ -828,7 +844,8 @@ public class Csv implements ProcessNode<Csv.Config> {
    * file it is. The header of a stream is its line with index 0, remembered by the trace the lines
    * share (the message the stream started from).
    */
-  private Outputs lineInRowOut(Message in, Config c) throws NodeError, IOException {
+  private Outputs lineInRowOut(Message in, Config c, NodeHost<Config> host)
+      throws NodeError, IOException {
     String path = c.textPath() == null || c.textPath().isBlank() ? "payload" : c.textPath();
     JsonNode v;
     try {
@@ -930,7 +947,9 @@ public class Csv implements ProcessNode<Csv.Config> {
               + " fields, and the header "
               + names.size()
               + " (Ragged rows: error).");
-    JsonNode out = toRow(row, names, "numbers-and-booleans".equals(c.types()), new Counts());
+    Counts counts = new Counts();
+    JsonNode out = toRow(row, names, "numbers-and-booleans".equals(c.types()), counts);
+    logKeptAsText(host, counts);
     ObjectNode p = JsonNodeFactory.instance.objectNode();
     p.set("row", out);
     if (index >= 0) {
@@ -962,7 +981,7 @@ public class Csv implements ProcessNode<Csv.Config> {
 
   private static final Pattern NUMBER = Pattern.compile("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?");
 
-  static JsonNode value(String text, boolean quoted, boolean numbers) {
+  static JsonNode value(String text, boolean quoted, boolean numbers, Counts counts) {
     JsonNodeFactory j = JsonNodeFactory.instance;
     if (!numbers || quoted) return j.stringNode(text);
     if (text.equals("true") || text.equals("TRUE") || text.equals("True")) return j.booleanNode(true);
@@ -972,10 +991,16 @@ public class Csv implements ProcessNode<Csv.Config> {
         BigInteger b = new BigInteger(text);
         return b.bitLength() < 64 ? j.numberNode(b.longValue()) : j.numberNode(b);
       }
+      if (!NumberText.fitsDouble(text)) {
+        if (counts.keptAsText++ == 0) counts.firstKept = text;
+        return j.stringNode(text);
+      }
+      double dv = Double.parseDouble(text);
+      // before the decimal: a zero's exponent may be more than a decimal can carry
+      if (dv == 0) return j.numberNode(dv);
       BigDecimal d = new BigDecimal(text);
-      double dv = d.doubleValue();
       // a plain double when it says the same, so 3.5 stays 3.5 and is no BigDecimal in JSON
-      if (Double.isFinite(dv) && new BigDecimal(Double.toString(dv)).compareTo(d) == 0)
+      if (new BigDecimal(Double.toString(dv)).compareTo(d) == 0)
         return j.numberNode(dv);
       return j.numberNode(d);
     }
@@ -988,7 +1013,7 @@ public class Csv implements ProcessNode<Csv.Config> {
     if (names == null) {
       ArrayNode a = j.arrayNode();
       if (row.blank()) return a;
-      for (int i = 0; i < f.size(); i++) a.add(value(f.get(i), row.quoted().get(i), numbers));
+      for (int i = 0; i < f.size(); i++) a.add(value(f.get(i), row.quoted().get(i), numbers, counts));
       return a;
     }
     ObjectNode o = j.objectNode();
@@ -998,11 +1023,11 @@ public class Csv implements ProcessNode<Csv.Config> {
     }
     if (f.size() != names.size()) counts.ragged++;
     for (int i = 0; i < names.size(); i++)
-      o.set(names.get(i), i < f.size() ? value(f.get(i), row.quoted().get(i), numbers) : j.nullNode());
+      o.set(names.get(i), i < f.size() ? value(f.get(i), row.quoted().get(i), numbers, counts) : j.nullNode());
     if (f.size() > names.size()) {
       ArrayNode extra = j.arrayNode();
       for (int i = names.size(); i < f.size(); i++)
-        extra.add(value(f.get(i), row.quoted().get(i), numbers));
+        extra.add(value(f.get(i), row.quoted().get(i), numbers, counts));
       o.set(EXTRA, extra);
     }
     return o;

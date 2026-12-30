@@ -90,7 +90,8 @@ import tools.jackson.databind.node.ObjectNode;
         - List is not in the message or is not a list (the words name the path and what was \
         found);
         - a field that is not valid;
-        - sum or average of a value that is not a number (naming the field and the element);
+        - sum or average of a value that is not a number, or is one too large or too small to \
+        add up (naming the field and the element);
         - a result over 1,000,000 elements or a concatenated text over 1 MB;
         - a Result path or Count path that cannot be written;
         - no working memory for the result (in the server's words).
@@ -556,6 +557,17 @@ public class ListNode implements ProcessNode<ListNode.Config> {
                   + " (counted from 0) holds "
                   + Lists.kind(v)
                   + " there, not a number.");
+        if ((fg.operation.equals("sum") || fg.operation.equals("average"))
+            && !Lists.nonFinite(v)
+            && NumberText.forArithmetic(v) == null)
+          throw new NodeError(
+              "Summaries: "
+                  + fg.operation
+                  + " of "
+                  + label(fg.field)
+                  + ", but element "
+                  + i
+                  + " (counted from 0) holds a number too large or too small to add up.");
         if (fg.operation.equals("concatenate")) {
           textChars +=
               (v.isString() ? v.asString().length() : JsonSize.of(v).chars()) + sep.length();
@@ -632,8 +644,10 @@ public class ListNode implements ProcessNode<ListNode.Config> {
               exactSum = false;
               fsum += v.asDouble();
             } else {
-              sum = sum.add(v.decimalValue());
-              fsum += v.asDouble();
+              BigDecimal d = NumberText.forArithmetic(v);
+              sum = sum.add(d);
+              // not asDouble: it throws for a whole number past a double's range
+              fsum += d.doubleValue();
             }
           }
           case "min" -> {
