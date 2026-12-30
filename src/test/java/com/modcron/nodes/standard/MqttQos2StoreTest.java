@@ -2193,6 +2193,9 @@ class MqttQos2StoreTest {
       assertThat(System.nanoTime() - from).isLessThan(3_000_000_000L);
       // while the flow still holds the message: a thread left waiting would hold up the next start
       MqttNodesTest.awaitTrue("the waiting connection ended", waiting::ended);
+      assertThat(System.nanoTime() - from)
+          .as("before the flow lets go by itself, 30 s after it got the message")
+          .isLessThan(15_000_000_000L);
       goOn.countDown();
       Thread.sleep(500);
       assertThat(broker.connects()).isEqualTo(1);
