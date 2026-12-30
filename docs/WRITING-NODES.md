@@ -423,6 +423,30 @@ The **plugin descriptor** says what the jar is: its id, display name, plugin ver
 - `maven-shade-plugin` keeps these entries (the standard nodes jar shows them).
 - A jar without `Modcron-Plugin-Id` has no descriptor: it still installs by upload, with no plugin version and no updates. Plugins from one source file never have one.
 
+### Using a newer Node API call on older servers
+
+A plugin built for a newer Node API is refused by an older server. To use one newer call and still run on older servers, keep building for the older Node API and look the call up when the plugin runs:
+
+```java
+/** TriggerHost.hardFail(String) of Node API 0.25, or null on a server without it. */
+private static final MethodHandle HARD_FAIL = hardFail();
+
+private static MethodHandle hardFail() {
+  try {
+    return MethodHandles.publicLookup()
+        .findVirtual(TriggerHost.class, "hardFail", MethodType.methodType(void.class, String.class));
+  } catch (NoSuchMethodException | IllegalAccessException e) {
+    return null;
+  }
+}
+```
+
+- **Look it up by presence, once per class load** (a `static final` field, as above). Do not compare version numbers. Call it with `HARD_FAIL.invoke(host, why)`.
+- **The fallback is your own old way:** what your plugin did before the call existed. It must not be something that does more harm than the old way. For `hardFail`, do not fall back to `host.fail`: the server starts a failed trigger again.
+- **This does not work for a call that the server judges by the Node API the plugin was built for**, such as `pluginDataMark`. Such a call needs a plugin built for that Node API.
+- The types in the call's signature must be in the Node API you build for.
+- Test both ways on real servers: one without the call and one with it.
+
 ### Releasing on GitHub
 
 A server installs a plugin from a **GitHub release** of its repository, and looks for newer GitHub releases to update it. Each repo here has `release.sh`:
