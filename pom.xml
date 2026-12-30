@@ -395,7 +395,9 @@
       </build>
     </profile>
     <!-- Only the cases tagged "below-floor" (memory rows on heaps smaller than 512 MB, which is best
-         effort). A failure is reported and does not fail the build. Declared last, so it wins. -->
+         effort). A failure is reported and does not fail the build. Declared last, so it wins.
+         Run them: mvn test -Pbelow-floor; one class: mvn test -Pbelow-floor -Dtest=<class> (-Dtest alone leaves
+         them out, as a run in parts names its classes too). -->
     <profile>
       <id>below-floor</id>
       <build>
