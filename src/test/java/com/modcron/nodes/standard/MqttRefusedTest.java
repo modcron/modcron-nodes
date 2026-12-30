@@ -26,7 +26,9 @@ class MqttRefusedTest {
 
   /**
    * Answers each CONNECT with the code its script gives; grants what is asked after a 0. {@link
-   * #CLOSED}: closes the connection without an answer; {@link #DROPPED}: accepts, then closes it.
+   * #CLOSED}: closes the connection without an answer; {@link #DROPPED}: accepts, then closes it at
+   * the SUBSCRIBE, so only once the client has finished connecting: closed before that, it would be
+   * a connect that is never answered.
    */
   static final class AnsweringBroker implements AutoCloseable {
     static final int CLOSED = -1;
@@ -95,12 +97,15 @@ class MqttRefusedTest {
         }
         out.write(new byte[] {0x20, 0x02, 0x00, (byte) Math.max(0, answer)});
         out.flush();
-        if (answer != 0) {
+        if (answer > 0) {
           return;
         }
         int first;
         while ((first = in.read()) >= 0) {
           byte[] b = body(in);
+          if (first >> 4 == 8 && answer == DROPPED) {
+            return;
+          }
           if (first >> 4 == 8) {
             out.write(new byte[] {(byte) 0x90, 0x03, b[0], b[1], 0x01});
           } else if (first >> 4 == 12) {

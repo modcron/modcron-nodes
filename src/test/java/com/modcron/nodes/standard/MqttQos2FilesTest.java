@@ -181,6 +181,25 @@ class MqttQos2FilesTest {
     assertThat(texts).containsExactly("m0", "m1", "m2", "m3", "m4");
   }
 
+  @Test
+  void messagesWrittenInTheSameMillisecondAreInTheOrderOfTheirPacketIds() throws Exception {
+    for (int id : new int[] {10, 9, 100, 1, 11, 2}) {
+      write(id, ("m" + id).getBytes());
+      Files.setLastModifiedTime(
+          store.folder().resolve(id + ".publish"),
+          java.nio.file.attribute.FileTime.fromMillis(1_000_000L));
+    }
+    var other = new MqttQos2Store(serverFolder, "tcp://broker:1883", "other");
+
+    other.takeOver(serverFolder, store.folder().getFileName().toString(), t -> true);
+
+    var ids = new java.util.ArrayList<Integer>();
+    for (String name : other.aside()) {
+      ids.add(other.head(name).id());
+    }
+    assertThat(ids).containsExactly(1, 2, 9, 10, 11, 100);
+  }
+
   /** The name comes from the node's context, which a flow may write. */
   @Test
   void onlyAFolderNamedAsASessionsIsTakenOver() throws Exception {
