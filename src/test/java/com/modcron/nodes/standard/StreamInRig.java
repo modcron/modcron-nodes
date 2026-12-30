@@ -36,8 +36,8 @@ import java.util.function.Consumer;
  * stream) → the stream reply. The client names the upstream path in the header {@code x-up}.
  *
  * <p>Upstream paths: {@code /bytes?n=<count>} random bytes (chunked; its SHA-256 kept by count),
- * {@code /sized} 1 MiB with its length, {@code /sse} five events 300 ms apart (when each was sent
- * kept), {@code /endless} bytes until the reader goes (then {@link #upstreamStopped}), {@code
+ * {@code /sized} 1 MiB with its length, {@code /sse} five events, each sent only once the
+ * test has the one before (a permit of {@link #eventArrived}), {@code /endless} bytes until the reader goes (then {@link #upstreamStopped}), {@code
  * /slow} 30 KiB over 3 s, {@code /silent} a head and no byte, {@code /broken} a head saying 4 MiB and the connection closed.
  */
 final class StreamInRig implements AutoCloseable {
@@ -46,7 +46,7 @@ final class StreamInRig implements AutoCloseable {
   final Engine engine;
   final String up;
   final Map<Long, String> sentSha = new ConcurrentHashMap<>();
-  final List<Long> eventSentNanos = java.util.Collections.synchronizedList(new ArrayList<>());
+  final java.util.concurrent.Semaphore eventArrived = new java.util.concurrent.Semaphore(0);
   final CountDownLatch upstreamStopped = new CountDownLatch(1);
   /** Counted down when /late has a request (its answer has not started yet). */
   final CountDownLatch lateAsked = new CountDownLatch(1);
@@ -59,7 +59,6 @@ final class StreamInRig implements AutoCloseable {
       HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 
   static final int SSE_EVENTS = 5;
-  static final long SSE_GAP_MS = 300;
 
   StreamInRig(Connections connections, Consumer<EngineBuilder> more) throws IOException {
     upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -102,10 +101,10 @@ final class StreamInRig implements AutoCloseable {
           ex.sendResponseHeaders(200, 0);
           try (OutputStream out = ex.getResponseBody()) {
             for (int i = 0; i < SSE_EVENTS; i++) {
-              if (i > 0) Thread.sleep(SSE_GAP_MS);
+              // ends the answer short if the one before is held back on the way; a hang bound
+              if (i > 0 && !eventArrived.tryAcquire(30, TimeUnit.SECONDS)) break;
               out.write(("data: event " + i + "\n\n").getBytes(StandardCharsets.UTF_8));
               out.flush();
-              eventSentNanos.add(System.nanoTime());
             }
           } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

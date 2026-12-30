@@ -12,7 +12,6 @@ import java.io.InputStream;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -77,26 +76,20 @@ class HttpStreamInFlowTest {
     rig().proxy(Map.of()).deploy();
     HttpResponse<InputStream> r = rig.get("/sse");
     assertThat(r.headers().firstValue("content-type")).hasValue("text/event-stream");
-    List<Long> arrived = new ArrayList<>();
+    int arrived = 0;
     StringBuilder event = new StringBuilder();
     try (InputStream in = r.body()) {
       for (int c; (c = in.read()) >= 0; ) {
         event.append((char) c);
         if (event.toString().endsWith("\n\n")) {
-          arrived.add(System.nanoTime());
-          assertThat(event.toString()).isEqualTo("data: event " + (arrived.size() - 1) + "\n\n");
+          assertThat(event.toString()).isEqualTo("data: event " + arrived++ + "\n\n");
           event.setLength(0);
+          // only now is the next one sent: each event must get through on its own
+          rig.eventArrived.release();
         }
       }
     }
-    assertThat(arrived).hasSize(StreamInRig.SSE_EVENTS);
-    List<Long> delaysMs = new ArrayList<>();
-    for (int i = 0; i < arrived.size(); i++) {
-      delaysMs.add((arrived.get(i) - rig.eventSentNanos.get(i)) / 1_000_000);
-    }
-    System.out.println("SSE delay per event (ms): " + delaysMs);
-    // each event arrives on its own, long before the next one is sent (300 ms later)
-    assertThat(delaysMs).allMatch(d -> d < 150);
+    assertThat(arrived).isEqualTo(StreamInRig.SSE_EVENTS);
   }
 
   @Test
