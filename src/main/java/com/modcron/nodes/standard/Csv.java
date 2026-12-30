@@ -778,9 +778,9 @@ public class Csv implements ProcessNode<Csv.Config> {
 
   static final String LINE_IN_ROW_OUT = "line-in-row-out";
 
-  /** The streams whose header this instance has read, by trace: the newest 1,000. */
   private final NumberText.KeptLog keptLog = new NumberText.KeptLog();
 
+  /** The streams whose header this instance has read, by trace: the newest 1,000. */
   private final Map<String, List<String>> headers =
       new java.util.LinkedHashMap<>(16, 0.75f, true) {
         @Override
