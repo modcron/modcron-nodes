@@ -166,6 +166,6 @@ class MqttNeverTakenTest {
     node.receive(h, null, message(0)); // a QoS 0 message dropped as busy
     h.emitRefusal = null;
     assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.TAKEN);
-    assertThat(h.alarmsCleared.get()).as("the never alarm stands until dismissed").isZero();
+    assertThat(h.alarmsCleared.get()).as("the node does not end the never alarm").isZero();
   }
 }

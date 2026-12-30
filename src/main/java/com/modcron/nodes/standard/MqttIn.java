@@ -99,9 +99,10 @@ import tools.jackson.databind.node.ObjectNode;
         its topic and why in the node log and in the alarm, which stays until the next message \
         is taken, and connects again. The message is not acknowledged (a QoS 0 message never \
         is). A QoS 0 message that needs more working memory than this server can ever give is \
-        dropped: the node log and an alarm that stays say so, and the connection stays. Before \
-        that, a QoS 1 or 2 message waits up to 10 seconds for room that the messages before it \
-        on the same connection hold until the flow takes them.
+        dropped, with an error line in the node log and an alarm that is shown until the node is \
+        reset, disabled or changed by a deploy, or the server stops. The connection stays. Before \
+        a QoS 1 or 2 message is not read, it waits up to 10 seconds for room that the messages \
+        before it on the same connection hold until the flow takes them.
 
         With a clean session the broker does not send it again. With 'Keep messages while \
         away' at QoS 1 or 2 it sends it again at every connection, and it is read once there is \
@@ -110,8 +111,9 @@ import tools.jackson.databind.node.ObjectNode;
 
         A QoS 1 or 2 message that can never fit (it is larger than this server's connections \
         memory can give one connection) is acknowledged and dropped, with an error line in the \
-        node log and an alarm that stays. The connection stays, and the messages that follow it \
-        are read. To receive such messages, give the server's connections more memory.
+        node log and an alarm that is shown until the node is reset, disabled or changed by a \
+        deploy, or the server stops. The connection stays, and the messages that follow it are \
+        read. To receive such messages, give the server's connections more memory.
 
         A JSON body read as a value (with 'Payload as' set to 'json', or to 'auto' for an object \
         or array) also needs working memory for the value:"""
@@ -122,7 +124,8 @@ import tools.jackson.databind.node.ObjectNode;
         dropped, and a QoS 1 or 2 message is not taken and waits at the broker; the node log and \
         alarm say so. A value this server can never give the memory for is not built either: \
         the message is dropped (at QoS 1 and 2 acknowledged, so the broker does not send it \
-        again), with an error line in the node log and an alarm that stays.
+        again), with an error line in the node log and an alarm that is shown until the node is \
+        reset, disabled or changed by a deploy, or the server stops.
 
         A body of 4 MB or more that has any character other than plain English letters, digits and \
         signs (an accented letter is enough) needs working memory for its text too: up to 5 times \
@@ -284,13 +287,13 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** The drop alarm that stands with {@link #busyUp} (no room, too many held, lost), or null. */
   private volatile String busyText;
 
-  /** The alarm of messages that can never be taken, which stands until dismissed, or null. */
+  /** The alarm of messages that can never be taken, which this instance never ends, or null. */
   private volatile String neverText;
 
   /**
    * Whether the never alarm goes in front of the connection's: from a never drop until the next
-   * message is taken (real progress, as the not-read alarm ends). The never alarm itself stands
-   * until dismissed.
+   * message is taken (real progress, as the not-read alarm ends). The never alarm itself is
+   * not ended by this instance: the engine ends it when the node is reset, stopped or crashes.
    */
   private volatile boolean neverInFront;
 
@@ -635,7 +638,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private void recovered(TriggerHost<Config> host) {
     synchronized (busyLock) {
       if (neverDropped > 0) {
-        return; // the alarm for messages that can never be taken stands until it is dismissed
+        return; // the alarm for messages that can never be taken is not ended by one taken
       }
       if (overflowStandsUntil != null) {
         return; // a drop alarm stands its time, taken messages or not (the timer ends it)

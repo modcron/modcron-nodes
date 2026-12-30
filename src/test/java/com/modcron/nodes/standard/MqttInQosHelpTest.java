@@ -70,16 +70,20 @@ class MqttInQosHelpTest {
         .contains("A message the server cannot hold now is not read:")
         .contains(
             "A QoS 0 message that needs more working memory than this server can ever give is"
-                + " dropped: the node log and an alarm that stays say so, and the connection stays.")
+                + " dropped, with an error line in the node log and an alarm that is shown until"
+                + " the node is reset, disabled or changed by a deploy, or the server stops. The"
+                + " connection stays.")
         .contains(
             "A QoS 1 or 2 message that can never fit (it is larger than this server's connections"
                 + " memory can give one connection) is acknowledged and dropped, with an error line"
-                + " in the node log and an alarm that stays.")
+                + " in the node log and an alarm that is shown until the node is reset, disabled or"
+                + " changed by a deploy, or the server stops.")
         .contains("If the server has no room for the value now, it is not built:")
         .contains(
             "A value this server can never give the memory for is not built either: the message is"
                 + " dropped (at QoS 1 and 2 acknowledged, so the broker does not send it again), with"
-                + " an error line in the node log and an alarm that stays.");
+                + " an error line in the node log and an alarm that is shown until the node is"
+                + " reset, disabled or changed by a deploy, or the server stops.");
   }
 
   /** No id in the message repeats: the help used to send people to the message id for it. */
