@@ -4,6 +4,7 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.node.Field;
+import com.modcron.node.FieldKind;
 import com.modcron.node.NodeType;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.RecordComponent;
@@ -52,5 +53,28 @@ class HelpWordsTest {
     }
     assertThat(all).anyMatch(s -> s.contains("A disabled Schedule"));
     assertThat(found).isEmpty();
+  }
+
+  /**
+   * Help is fixed text and cannot know this server's address, so it points to the address the form
+   * shows with the field.
+   */
+  @Test
+  void listenerHelpNamesNoMadeUpAddress() throws Exception {
+    int seen = 0;
+    for (Class<?> type : FactsTest.nodeTypes())
+      for (Class<?> c : type.getDeclaredClasses())
+        if (c.isRecord() && c.getSimpleName().equals("Config"))
+          for (RecordComponent r : c.getRecordComponents()) {
+            Field f = r.getAccessor().getAnnotation(Field.class);
+            if (f == null) f = c.getDeclaredField(r.getName()).getAnnotation(Field.class);
+            if (f == null || f.kind() != FieldKind.LISTENER) continue;
+            seen++;
+            assertThat(f.help())
+                .as(type.getSimpleName())
+                .doesNotContain("<host>")
+                .contains("\"Reached at\"");
+          }
+    assertThat(seen).as("HTTP In, HTTP Stream In, WebSocket In").isEqualTo(3);
   }
 }

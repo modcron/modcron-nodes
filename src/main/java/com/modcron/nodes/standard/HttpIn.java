@@ -185,12 +185,13 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
               methodField = "method",
               help =
                   """
-                  Which HTTP listener for flows receives the requests. Empty is the standard one: \
-                  http://<host>:8081/hooks/<namespace id>/<path>.
+                  Which HTTP listener for flows receives the requests. Empty is the standard one.
 
-                  Any other listener (a server setting, each on its own port) is reached at \
-                  http://<host>:<its port>/<path>: the path is the whole address path, with no \
-                  /hooks and no namespace, and is unique across namespaces.""")
+                  On any other listener (a server setting, each on its own port) the path is the \
+                  whole address path, with no /hooks and no namespace, and is unique across \
+                  namespaces.
+
+                  "Reached at" under this field shows the full address.""")
           String listener,
       @Field(
               label = "Answer status",

@@ -203,11 +203,11 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
               showWhen = "mode=listen",
               help =
                   "Which HTTP listener for flows accepts the connections. Empty is "
-                  + "the standard one: ws://<host>:8081/hooks/<namespace id>/<path>.\n\n"
-                  + "Any other listener (a server setting, each on its own port) is "
-                  + "reached at ws://<host>:<its port>/<path>: the path is the whole "
-                  + "address path, with no /hooks and no namespace, and is unique "
-                  + "across namespaces.")
+                  + "the standard one.\n\n"
+                  + "On any other listener (a server setting, each on its own port) the "
+                  + "path is the whole address path, with no /hooks and no namespace, "
+                  + "and is unique across namespaces.\n\n"
+                  + "\"Reached at\" under this field shows the full address.")
           String listener,
       @Field(
               label = "When the flow is busy",

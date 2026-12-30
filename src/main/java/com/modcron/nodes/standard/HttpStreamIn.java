@@ -166,7 +166,7 @@ public class HttpStreamIn implements TriggerNode<HttpStreamIn.Config> {
               methodField = "method",
               help =
                   "Which HTTP listener for flows receives the requests, as for HTTP In. Empty is"
-                      + " the standard one: http://<host>:8081/hooks/<namespace id>/<path>.")
+                      + " the standard one. \"Reached at\" under this field shows the full address.")
           String listener,
       @Field(
               label = "Wait for the first byte (seconds)",
