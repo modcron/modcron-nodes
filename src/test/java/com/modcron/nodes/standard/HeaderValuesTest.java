@@ -4,6 +4,7 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.modcron.node.Message;
+import com.modcron.testing.TestMessage;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.node.ObjectNode;
@@ -13,7 +14,7 @@ class HeaderValuesTest {
 
   private static Message named(String name) {
     ObjectNode p = Json.MAPPER.createObjectNode().put("name", name);
-    return Message.of(p);
+    return TestMessage.of(p.toString());
   }
 
   @Test
