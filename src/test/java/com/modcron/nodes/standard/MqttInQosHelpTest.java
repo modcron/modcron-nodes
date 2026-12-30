@@ -110,7 +110,7 @@ class MqttInQosHelpTest {
 
   /** Turned off while messages wait, they are lost, and only the node log said so. */
   @Test
-  void theHelpOfKeepMessagesWhileAwaySaysWhatTurningItOffDeletes() {
+  void theHelpOfKeepMessagesWhileAwaySaysWhatTurningItOffDoesWithThoseOnDisk() {
     String help =
         java.util.Arrays.stream(MqttBroker.class.getRecordComponents())
             .filter(c -> c.getName().equals("keepWhileAway"))
@@ -120,8 +120,8 @@ class MqttInQosHelpTest {
             .help();
     assertThat(help)
         .contains(
-            "Turning this off deletes the QoS 2 messages that are kept on disk for this session and"
-                + " still wait for the flow. Let the flow handle them first.");
+            "Turned off, the QoS 2 messages still in files go to the flow at the next connect; one the"
+                + " flow took before may arrive twice.");
   }
 
   /** A corrected password is no change to deploy: the help must not send anyone to a deploy. */

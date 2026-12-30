@@ -338,16 +338,16 @@ final class MqttQos2Store {
     return messages;
   }
 
-  /** Deletes the messages of the session, not those set aside; how many there were. */
-  synchronized int clearSession() {
-    int messages = 0;
+  /** Sets aside every message of the session: the broker has ended it. */
+  synchronized void setSessionAside() throws IOException {
     for (int id : ids()) {
-      if (deleteQuietly(folder.resolve(name(id)))) {
-        messages++;
+      try {
+        setAside(id);
+      } catch (NoSuchFileException e) {
+        // done with meanwhile
       }
     }
     tidy();
-    return messages;
   }
 
   /** Deletes what a write that a crash cut off has left. */

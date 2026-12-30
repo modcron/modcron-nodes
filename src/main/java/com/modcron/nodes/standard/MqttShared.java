@@ -3269,18 +3269,13 @@ final class MqttShared {
         return;
       }
       if (!settings.keepWhileAway()) {
-        if (!store.isEmpty()) {
-          lockStore(); // not for a clean session with nothing there: it writes no message
-        }
-        int n = store.clearSession();
-        handOverAside();
-        if (n > 0) {
-          note(
-              qos2Messages(n)
-                  + " kept on disk for client id "
-                  + clientId
-                  + (n == 1 ? " was" : " were")
-                  + " deleted: 'Keep messages while away' is off now, so the broker's session ended.");
+        if (store.ids().isEmpty()) {
+          if (!store.isEmpty()) {
+            lockStore(); // not for a clean session with nothing there: it writes no message
+          }
+          handOverAside();
+        } else {
+          handOverEndedSession();
         }
         return;
       }
@@ -3291,6 +3286,74 @@ final class MqttShared {
         persistence.sessionGone();
       }
       handOverAside();
+    }
+
+    private final java.util.concurrent.atomic.AtomicBoolean handsOverSession =
+        new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Hands over what the kept session of this client id left on disk: this clean one has ended it at
+     * the broker, which sends none of it again. Not before the connections of that session are done
+     * with it: a message their flow still has would be handed over twice. This connection does not
+     * wait for that, a clean session needs nothing of what is on disk.
+     */
+    private void handOverEndedSession() {
+      if (!handsOverSession.compareAndSet(false, true)) {
+        return; // since an earlier connect
+      }
+      if (!enterStore()) {
+        return;
+      }
+      Thread.ofVirtual()
+          .name("mqtt-session-" + clientId)
+          .start(
+              () -> {
+                try {
+                  setEndedSessionAside();
+                } catch (InterruptedException e) {
+                  // the next start looks again
+                } finally {
+                  handsOverSession.set(false);
+                  leaveStore();
+                }
+              });
+    }
+
+    private void setEndedSessionAside() throws InterruptedException {
+      boolean said = false;
+      while (!closed) {
+        try {
+          boolean free;
+          synchronized (CONNECTIONS) { // none may start on that folder meanwhile
+            free = !closed && !keptSessionInUse();
+            if (free) {
+              lockStore();
+              store.setSessionAside();
+            }
+          }
+          if (free) {
+            handOverAside();
+            return;
+          }
+        } catch (java.io.IOException | RuntimeException e) {
+          if (!said) {
+            said = true;
+            note(
+                "QoS 2 messages kept on disk from an earlier session cannot be handed over now; the"
+                    + " node tries again every second ("
+                    + Why.of(e)
+                    + ").");
+          }
+        }
+        Thread.sleep(Math.max(1, unitMillis));
+      }
+    }
+
+    /** Whether another connection, ended ones included, may still use the kept session on disk. */
+    private boolean keptSessionInUse() {
+      return USE_STORE.stream()
+          .anyMatch(
+              c -> c != this && c.persistence != null && c.store.folder().equals(store.folder()));
     }
 
     /** Hands over the messages set aside that do not wait for it yet. */

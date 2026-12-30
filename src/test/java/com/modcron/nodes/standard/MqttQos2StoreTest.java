@@ -515,19 +515,40 @@ class MqttQos2StoreTest {
     }
   }
 
+  /** They were confirmed to the broker and deleted: neither side had them any more. */
   @Test
-  void aCleanConnectDeletesWhatWasKept() throws Exception {
+  void aCleanConnectHandsOverWhatWasKept() throws Exception {
     leaveOnDisk(2, 10);
 
     startNode(false, false);
 
-    MqttNodesTest.awaitTrue("said", () -> said("2 QoS 2 messages kept on disk"));
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 2);
+    MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+    assertThat(topics(host)).as("in order").containsExactlyElementsOf(plant(1, 2));
     assertThat(host.logLines)
         .contains(
-            "info: 2 QoS 2 messages kept on disk for client id qos2-store were deleted: 'Keep"
-                + " messages while away' is off now, so the broker's session ended.");
+            "info: 2 QoS 2 messages kept on disk from an earlier session: handed over now. Any the"
+                + " flow took before may arrive twice.");
+    stopNode();
+
+    MqttNodesTest.awaitTrue("the lock is let go", this::isFree);
+    startNode(false, false);
+    Thread.sleep(300);
+    assertThat(host.emitted).as("not again").isEmpty();
+  }
+
+  @Test
+  void aCleanConnectDropsWhatNoNodeWantsInWords() throws Exception {
+    leaveOnDisk(1, 10);
+    MqttShared.stableMillis = 300;
+    host = host(new MqttIn.Config("b", "elsewhere/#", 2, "text", 0), false);
+    node = new MqttIn();
+
+    node.start(host);
+
+    MqttNodesTest.awaitTrue("said", () -> host.alarm != null);
+    assertThat(host.alarm).startsWith("A QoS 2 message kept on disk (plant/1) was acknowledged and dropped");
     assertThat(folders()).isEmpty();
-    assertThat(host.emitted).isEmpty();
   }
 
   @Test
@@ -1928,7 +1949,7 @@ class MqttQos2StoreTest {
 
     startNode(false, false);
 
-    MqttNodesTest.awaitTrue("the one on disk is deleted", this::noFolder);
+    MqttNodesTest.awaitTrue("the one on disk is handed over", this::noFolder);
     assertThat(freeForAnotherVersion()).isFalse();
   }
 
@@ -2176,6 +2197,90 @@ class MqttQos2StoreTest {
       assertThat(topics(host)).containsExactly("plant/new");
     } finally {
       goOn.countDown();
+    }
+  }
+
+  /** Starts a node again, without a kept session, while the flow of the one before has message 1. */
+  private TestHost<MqttIn.Config> turnOffWhileTheFlowHoldsMessage1(CountDownLatch goOn)
+      throws Exception {
+    theFlowHoldsMessage1(goOn);
+    var first = host;
+    broker.publish(2, "plant/2", "b".getBytes());
+    MqttNodesTest.awaitTrue("both received", () -> broker.released() == 2);
+    stopNode();
+    startNode(false, false); // returns once it is connected: that does not wait
+    return first;
+  }
+
+  @Test
+  void aCleanConnectHandsOverOnlyWhatTheFlowDidNotTake() throws Exception {
+    var goOn = new CountDownLatch(1);
+    try {
+      var first = turnOffWhileTheFlowHoldsMessage1(goOn);
+      Thread.sleep(2000); // past the second that the end of a connection waits for its flow
+      assertThat(host.emitted).as("not while the flow has the one before").isEmpty();
+
+      goOn.countDown();
+
+      MqttNodesTest.awaitTrue("handed over", () -> !host.emitted.isEmpty());
+      MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+      assertThat(topics(first)).containsExactly("plant/1");
+      assertThat(topics(host)).containsExactly("plant/2");
+    } finally {
+      goOn.countDown();
+    }
+  }
+
+  @Test
+  void aStopBeforeACleanConnectCouldHandOverLeavesTheMessagesForTheNextStart() throws Exception {
+    var goOn = new CountDownLatch(1);
+    try {
+      turnOffWhileTheFlowHoldsMessage1(goOn);
+      stopNode();
+      goOn.countDown();
+      MqttNodesTest.awaitTrue("message 1 done with", () -> fileCount() == 1);
+
+      startNode(false, false);
+
+      MqttNodesTest.awaitTrue("handed over", () -> !host.emitted.isEmpty());
+      MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+      assertThat(topics(host)).containsExactly("plant/2");
+    } finally {
+      goOn.countDown();
+    }
+  }
+
+  private int fileCount() {
+    try {
+      return files().size();
+    } catch (IOException | java.io.UncheckedIOException e) {
+      return -1; // deleted while it was listed
+    }
+  }
+
+  /** Another service with the same client id: its session on disk is its own while it is connected. */
+  @Test
+  void aCleanConnectLeavesTheMessagesOfAKeptSessionStillConnected() throws Exception {
+    startNode(true, true);
+    broker.publish(1, "plant/1", "a".getBytes());
+    MqttNodesTest.awaitTrue("received", () -> broker.released() == 1);
+    var second = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), false);
+    var other = new MqttIn();
+    other.start(second);
+    try {
+      MqttNodesTest.awaitTrue("connected", () -> connected(second, 1));
+      Thread.sleep(500);
+      assertThat(second.emitted).isEmpty();
+      assertThat(files()).containsExactly(
+          new MqttQos2Store(serverFolder, broker.url(), "qos2-store").folder().resolve("1.publish"));
+
+      node.stop(host);
+      node = null;
+
+      MqttNodesTest.awaitTrue("handed over", () -> !second.emitted.isEmpty());
+      assertThat(topics(second)).containsExactly("plant/1");
+    } finally {
+      other.stop(second);
     }
   }
 
