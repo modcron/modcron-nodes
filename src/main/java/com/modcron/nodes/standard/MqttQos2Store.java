@@ -72,6 +72,9 @@ final class MqttQos2Store {
   private static final String PARTLY = ".part";
   private static final String ASIDE = "earlier-";
 
+  /** The file name of a message of the session: its packet id. */
+  private static final String OF_THE_SESSION = "\\d{1,5}\\.publish";
+
   /** Files are read and written in pieces: Java copies each piece outside the heap. */
   private static final int PIECE = 64 * 1024;
 
@@ -242,10 +245,25 @@ final class MqttQos2Store {
    * packet id for a new one.
    */
   synchronized void setAside(int id) throws IOException {
-    Files.move(
-        folder.resolve(name(id)),
-        folder.resolve(ASIDE + java.util.UUID.randomUUID() + MESSAGE),
-        StandardCopyOption.ATOMIC_MOVE);
+    Path file = folder.resolve(name(id));
+    Files.move(file, folder.resolve(asideName(file)), StandardCopyOption.ATOMIC_MOVE);
+  }
+
+  /** A name of its own that sorts by when the message was written: they are handed over in order. */
+  private static String asideName(Path file) throws IOException {
+    String name = file.getFileName().toString();
+    if (name.startsWith(ASIDE)) {
+      return name;
+    }
+    int id = Integer.parseInt(name.substring(0, name.length() - MESSAGE.length()));
+    return String.format(
+        java.util.Locale.ROOT, // digits that sort, whatever the server's language
+        "%s%015d-%05d-%s%s",
+        ASIDE,
+        Files.getLastModifiedTime(file).toMillis(),
+        id,
+        java.util.UUID.randomUUID(),
+        MESSAGE);
   }
 
   /**
@@ -263,7 +281,8 @@ final class MqttQos2Store {
     var earlier = new MqttQos2Store(serverFolder, folderName);
     int moved = 0;
     for (String name : earlier.names()) {
-      if (!name.endsWith(MESSAGE)) {
+      boolean aside = name.startsWith(ASIDE) && name.endsWith(MESSAGE);
+      if (!aside && !name.matches(OF_THE_SESSION)) {
         continue;
       }
       boolean wanted;
@@ -274,10 +293,8 @@ final class MqttQos2Store {
       }
       if (wanted) {
         makeFolder();
-        Files.move(
-            earlier.folder.resolve(name),
-            folder.resolve(ASIDE + java.util.UUID.randomUUID() + MESSAGE),
-            StandardCopyOption.ATOMIC_MOVE);
+        Path file = earlier.folder.resolve(name);
+        Files.move(file, folder.resolve(asideName(file)), StandardCopyOption.ATOMIC_MOVE);
         moved++;
       }
     }
@@ -285,16 +302,19 @@ final class MqttQos2Store {
     return moved;
   }
 
-  /** The files of the messages set aside. */
+  /** The files of the messages set aside, the oldest first. */
   List<String> aside() {
-    return names().stream().filter(n -> n.startsWith(ASIDE) && n.endsWith(MESSAGE)).toList();
+    return names().stream()
+        .filter(n -> n.startsWith(ASIDE) && n.endsWith(MESSAGE))
+        .sorted()
+        .toList();
   }
 
   /** The packet ids of the messages of the session. */
   List<Integer> ids() {
     List<Integer> ids = new ArrayList<>();
     for (String n : names()) {
-      if (n.matches("\\d{1,5}\\.publish")) {
+      if (n.matches(OF_THE_SESSION)) {
         ids.add(Integer.valueOf(n.substring(0, n.length() - MESSAGE.length())));
       }
     }

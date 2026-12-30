@@ -159,6 +159,28 @@ class MqttQos2FilesTest {
     assertThat(store.folder()).doesNotExist();
   }
 
+  /** Packet ids start again at 1, so they do not say which message came first. */
+  @Test
+  void messagesSetAsideAreInTheOrderTheyWereWritten() throws Exception {
+    int[] written = {65_535, 2, 1, 10, 9};
+    for (int i = 0; i < written.length; i++) {
+      write(written[i], ("m" + i).getBytes());
+      Files.setLastModifiedTime(
+          store.folder().resolve(written[i] + ".publish"),
+          java.nio.file.attribute.FileTime.fromMillis(1_000_000L * (i + 1)));
+    }
+    store.setAside(1); // the third one, of a session that is gone
+    var other = new MqttQos2Store(serverFolder, "tcp://broker:1883", "other");
+
+    other.takeOver(serverFolder, store.folder().getFileName().toString(), t -> true);
+
+    var texts = new java.util.ArrayList<String>();
+    for (String name : other.aside()) {
+      texts.add(new String(other.read(name, other.head(name)).getMessage().getPayload()));
+    }
+    assertThat(texts).containsExactly("m0", "m1", "m2", "m3", "m4");
+  }
+
   /** The name comes from the node's context, which a flow may write. */
   @Test
   void onlyAFolderNamedAsASessionsIsTakenOver() throws Exception {

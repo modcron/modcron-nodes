@@ -128,7 +128,7 @@ class MqttQos2SessionChangeTest {
 
   private void assertHandedOverOnce(Deployed in, MqttBroker service) throws Exception {
     MqttNodesTest.awaitTrue("handed over", () -> in.host.emitted.size() >= 3);
-    assertThat(in.topics()).containsExactlyInAnyOrder("plant/1", "plant/2", "plant/3");
+    assertThat(in.topics()).as("in order").containsExactly("plant/1", "plant/2", "plant/3");
     assertThat(in.said("3 QoS 2 messages" + HANDED_OVER)).as("%s", in.host.logLines).isTrue();
     MqttNodesTest.awaitTrue(
         "nothing left on disk",
