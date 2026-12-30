@@ -69,8 +69,10 @@ import tools.jackson.databind.node.ObjectNode;
         that is up.
 
         Delivery is at least once: a message taken just before a stop or a lost connection is \
-        sent again by the broker, so it may arrive twice; use the message id to drop a repeat \
-        if that matters.
+        sent again by the broker, so it may arrive twice. If that matters, have the publisher put \
+        an id or a sequence number of its own in each message, and drop repeats by that. Nothing \
+        else in the message tells a repeat: 'duplicate' only says that the broker marked it as \
+        sent again, which can be so the first time it reaches the flow.
 
         ## Limits
 

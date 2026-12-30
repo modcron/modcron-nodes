@@ -78,4 +78,23 @@ class MqttInQosHelpTest {
                 + " dropped (at QoS 1 and 2 acknowledged, so the broker does not send it again), with"
                 + " an error line in the node log and an alarm that stays.");
   }
+
+  /** No id in the message repeats: the help used to send people to the message id for it. */
+  @Test
+  void theHelpSaysToDropRepeatsBySomethingThePublisherPutsInTheMessage() {
+    String node =
+        MqttIn.class.getAnnotation(com.modcron.node.NodeType.class).description();
+    String service =
+        java.util.Arrays.stream(MqttBroker.class.getRecordComponents())
+            .filter(c -> c.getName().equals("keepWhileAway"))
+            .findFirst()
+            .orElseThrow()
+            .getAnnotation(com.modcron.node.Field.class)
+            .help();
+    for (String help : java.util.List.of(node, service)) {
+      assertThat(help.replaceAll("\\s+", " "))
+          .contains("have the publisher put an id or a sequence number of its own in each message")
+          .doesNotContain("message id");
+    }
+  }
 }
