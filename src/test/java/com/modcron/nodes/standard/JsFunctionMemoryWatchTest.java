@@ -387,6 +387,39 @@ class JsFunctionMemoryWatchTest {
     }
   }
 
+  /** A script's growth counts from the least the heap held since it began, not from its start. */
+  @Test
+  void aScriptsGrowthCountsFromTheLeastTheHeapHeldSinceItBegan() throws Exception {
+    Runnable restore = keep();
+    try (NodeHarness h =
+        NodeHarness.of(JsFunction.class)
+            .config(Map.of("code", LOOP, "timeoutMillis", 10_000))
+            .start()) {
+      h.send(h.message("{}").withPayload(Json.MAPPER.createObjectNode()));
+      assertThat(h.next("out", SOON).payload().path("ok").asBoolean()).isTrue();
+      var count = new java.util.concurrent.atomic.AtomicLong(1);
+      JsFunction.memoryCollect = () -> figure(0.30, true, count.incrementAndGet());
+      JsFunction.memoryBound = 0;
+      JsFunction.memoryGrowth = 0.10;
+      JsFunction.memoryCheckNanos = 0;
+      figure(0.50, true, count.incrementAndGet());
+      h.send(loop(h));
+      watching(1);
+      long asked = JsFunction.memoryChecks();
+      // the watch asks for a whole-heap collection only after it has taken in this figure
+      figure(0.30, false, count.incrementAndGet());
+      long end = System.nanoTime() + SOON.toNanos();
+      while (JsFunction.memoryChecks() == asked && System.nanoTime() < end) Thread.onSpinWait();
+      assertThat(JsFunction.memoryChecks()).as("the figure was looked at").isGreaterThan(asked);
+      // 15% over the least since it began, 5% under what there was at its start
+      figure(0.45, true, count.incrementAndGet());
+      assertThat(h.next("error", SOON).error().what())
+          .startsWith("The script was stopped because the server");
+    } finally {
+      restore.run();
+    }
+  }
+
   @Test
   void aScriptThatAllocatesMuchAndKeepsLittleIsNotEnded() {
     // about 100 MB allocated, a few hundred KB held at any time: a filter and a map over lists
