@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 /**
  * WebSocket In when the flow cannot take a message (the engine's emit throws {@link Overloaded}):
  * the sender is told. Listen mode closes that client's connection or replies (setting 'When the
- * flow is busy'); connect mode raises the node's alarm.
+ * flow has no room'); connect mode raises the node's alarm.
  */
 class WebSocketBusyTest {
   static final String REASON =

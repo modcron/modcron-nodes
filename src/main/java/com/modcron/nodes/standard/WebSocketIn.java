@@ -66,9 +66,9 @@ import tools.jackson.databind.node.ObjectNode;
         connection opens or closes: `{event, connectionId, path, query, headers}` and `{event, \
         connectionId, path, code, reason}`.
 
-        ## When the flow is busy
+        ## When the flow has no room
 
-        When the flow is too busy to take a message (an inbox closed for want of memory) the \
+        When the flow has no room for a message (an inbox closed for want of memory) the \
         frame is dropped and the sender is told. A message read as JSON, 64 KB or more, is \
         dropped the same way when the server has no working memory for its value now: the \
         value is counted from the text before it is built (about 20 times the text for a list \
@@ -77,7 +77,7 @@ import tools.jackson.databind.node.ObjectNode;
         code alone says "try again later", the reason says it can never fit and sending it \
         again will not help.
 
-        - In listen mode the setting 'When the flow is busy' decides: 'close' (the default) \
+        - In listen mode the setting 'When the flow has no room' decides: 'close' (the default) \
         closes that client's connection with code 1013, 'reply' keeps it and sends the client \
         one text frame, `{"error":{"code":"flow-busy",...}}`.
         - In connect mode the remote is the sender, so the connection stays and the node \
@@ -210,7 +210,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
                   + "\"Reached at\" under this field shows the full address.")
           String listener,
       @Field(
-              label = "When the flow is busy",
+              label = "When the flow has no room",
               kind = FieldKind.SELECT,
               options = {"close", "reply"},
               defaultValue = "\"close\"",
@@ -270,7 +270,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
           null);
     }
 
-    /** With no 'When the flow is busy' setting: close. */
+    /** With no 'When the flow has no room' setting: close. */
     Config(
         String mode,
         String path,
