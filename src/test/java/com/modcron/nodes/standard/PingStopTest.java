@@ -51,13 +51,17 @@ class PingStopTest {
   }
 
   private StreamFlows running(Duration stopWait) throws Exception {
+    return running(stopWait, config(2));
+  }
+
+  private StreamFlows running(Duration stopWait, Ping.Config config) throws Exception {
     StreamFlows f =
         new StreamFlows(
             Files.createDirectories(dir.resolve("area")),
             b ->
                 b.nodeTypes(StandInPing.class)
                     .limits(EngineLimits.DEFAULTS.withBusyNodeAtDeploy(stopWait)));
-    f.node("ping", "stop-test-ping", config(2))
+    f.node("ping", "stop-test-ping", config)
         .sink("out")
         .sink("err")
         .wire("start", "out", "ping")
@@ -115,6 +119,18 @@ class PingStopTest {
           .contains("did not finish within");
       assertEnded(runs().getFirst());
       assertThat(runs()).as("not pinged again").hasSize(1);
+      assertThat(StreamFlows.all("out")).isEmpty();
+    }
+  }
+
+  /** One ping of one second, a second apart: the command gets 7 seconds in all. */
+  @Test
+  void aCommandThatNeverEndsIsEndedAtTheNodesOwnLimit() throws Exception {
+    command("exec sleep 60\n");
+    try (StreamFlows f = running(Duration.ofSeconds(30), new Ping.Config("127.0.0.1", 1, 1, 1.0, null, null))) {
+      var error = StreamFlows.await("err", Duration.ofSeconds(30));
+      assertThat(error.error().what()).contains("The ping command did not finish within 7 seconds");
+      assertEnded(runs().getFirst());
       assertThat(StreamFlows.all("out")).isEmpty();
     }
   }
