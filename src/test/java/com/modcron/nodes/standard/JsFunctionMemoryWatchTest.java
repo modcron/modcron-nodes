@@ -351,6 +351,8 @@ class JsFunctionMemoryWatchTest {
    */
   @Test
   void aYoungFigureThatGrewFastMakesTheWatchAskForTheWholeHeapSooner() throws Exception {
+    // a watch of its own: one left lingering carries what earlier scripts made it remember
+    JsFunction.closeIdleEngine();
     Runnable restore = keep();
     try (NodeHarness h =
         NodeHarness.of(JsFunction.class)
@@ -393,6 +395,8 @@ class JsFunctionMemoryWatchTest {
   /** A script's growth counts from the least the heap held since it began, not from its start. */
   @Test
   void aScriptsGrowthCountsFromTheLeastTheHeapHeldSinceItBegan() throws Exception {
+    // a watch of its own: one left lingering carries what earlier scripts made it remember
+    JsFunction.closeIdleEngine();
     Runnable restore = keep();
     try (NodeHarness h =
         NodeHarness.of(JsFunction.class)
