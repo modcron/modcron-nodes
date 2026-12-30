@@ -77,4 +77,10 @@ class HelpWordsTest {
           }
     assertThat(seen).as("HTTP In, HTTP Stream In, WebSocket In").isEqualTo(3);
   }
+
+  @Test
+  void jsFunctionHelpSaysWhatToDoInsteadOfOneLargeText() throws Exception {
+    assertThat(texts(JsFunction.class))
+        .anyMatch(s -> s.contains("Instead of one large text, send large data on in smaller"));
+  }
 }
