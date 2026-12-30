@@ -71,7 +71,10 @@ class MqttInQosHelpTest {
         .contains(
             "A QoS 0 message that needs more working memory than this server can ever give is"
                 + " dropped: the node log and an alarm that stays say so, and the connection stays.")
-        .contains("If it can never fit (it is larger than all of this server's connections memory),")
+        .contains(
+            "A QoS 1 or 2 message that can never fit (it is larger than this server's connections"
+                + " memory can give one connection) is acknowledged and dropped, with an error line"
+                + " in the node log and an alarm that stays.")
         .contains("If the server has no room for the value now, it is not built:")
         .contains(
             "A value this server can never give the memory for is not built either: the message is"

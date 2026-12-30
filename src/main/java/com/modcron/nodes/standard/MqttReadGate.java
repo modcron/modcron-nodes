@@ -31,11 +31,13 @@ import java.util.function.Supplier;
  * </ul>
  *
  * A message that may not be read now is not read: the connection is closed instead, with the
- * reason in words ({@link NotRead}), and the message is not acknowledged. A QoS 0 message this
- * server can never take is read past instead, a chunk at a time, and the connection stays
- * ({@link #onNeverDropped}). Room taken for a message is given back when the nodes have been
- * handed it ({@link #handedOver}) unless it passed to the held message, at once for a packet that
- * is not a message, and for all of them when the connection ends ({@link #clear}).
+ * reason in words ({@link NotRead}), and the message is not acknowledged. A message this server
+ * can never take is read past instead, a chunk at a time, and the connection stays ({@link
+ * #onNeverDropped}); at QoS 1 or 2 it is acknowledged, for a kept session's broker would send it
+ * again at every connection, before the messages that follow it. Room taken for a message is given
+ * back when the nodes have been handed it ({@link #handedOver}) unless it passed to the held
+ * message, at once for a packet that is not a message, and for all of them when the connection ends
+ * ({@link #clear}).
  */
 public final class MqttReadGate {
 
@@ -232,7 +234,22 @@ public final class MqttReadGate {
    * once there is room for it.
    */
   public InputStream watch(InputStream raw) {
-    return new Watch(raw);
+    return watch(raw, null);
+  }
+
+  /** Queues the first acknowledgement of a message: PUBACK at QoS 1, PUBREC at QoS 2. */
+  public interface Acknowledger {
+    /** Does not wait for it to be sent. */
+    void acknowledge(int id, int qos) throws IOException;
+  }
+
+  /**
+   * As {@link #watch(InputStream)}, with the way to acknowledge a QoS 1/2 message read past, which
+   * the client never sees. The broker's PUBREL for one at QoS 2 finds no message in the client,
+   * which then answers it. Null: such a message is not read past; the connection is closed.
+   */
+  public InputStream watch(InputStream raw, Acknowledger acknowledger) {
+    return new Watch(raw, acknowledger);
   }
 
   /**
@@ -427,6 +444,16 @@ public final class MqttReadGate {
     }
     long bytes = remaining + HELD_EXTRA_BYTES;
     try {
+      long most = place.capacity(); // asked each time: a deploy can change it
+      if (most >= 0 && bytes > most) {
+        return new Refusal(
+            Room0.NEVER,
+            "it needs "
+                + Sizes.words(bytes)
+                + " of this server's connections memory, which can give one connection at most "
+                + Sizes.words(most)
+                + " (the setting modcron.connections.memory).");
+      }
       ownWaited = false;
       letDiskFirst();
       Own got = place.take(bytes) ? Own.TAKEN : takeOwnRoom(place, bytes, small);
@@ -436,7 +463,7 @@ public final class MqttReadGate {
       }
       if (got == Own.NONE) {
         return new Refusal(
-            ownWaited ? Room0.NOW_HELD : Room0.UNKNOWN,
+            ownWaited ? Room0.NOW_HELD : most >= 0 ? Room0.NOW_OTHERS : Room0.UNKNOWN,
             "this server's connections have no room to hold it until the flow takes it ("
                 + Sizes.words(bytes)
                 + "; the setting modcron.connections.memory)");
@@ -452,15 +479,17 @@ public final class MqttReadGate {
   /** Why there was no room, as far as it is known: what the words advise. */
   enum Room0 {
     /**
-     * More than this server can ever give: a QoS 0 message is read past and dropped (not sent
-     * again); a QoS 1 or 2 message refused so waits at the broker until it is removed there.
+     * More than this server can ever give: read past and dropped, at QoS 1 or 2 acknowledged. Only
+     * one whose packet id cannot be read closes the connection.
      */
     NEVER,
     /** QoS 0: no working memory now (not sent again). */
     NOW_QOS0,
     /** QoS 1/2: the room is held by this connection's own messages until the flow takes them. */
     NOW_HELD,
-    /** QoS 1/2: the connections share has no room, held elsewhere or never enough: not known. */
+    /** QoS 1/2: the connections share could give it, and other connections hold the room now. */
+    NOW_OTHERS,
+    /** QoS 1/2: no room, held elsewhere or never enough: the server does not say its most. */
     UNKNOWN,
     /** QoS 1/2: the connection was ending, its place in the share given back. */
     ENDING
@@ -706,6 +735,11 @@ public final class MqttReadGate {
                   + NOT_READ_HELD_WORDS
                   + "; with a clean session it is not sent again. If this lasts, give the server's"
                   + " connections more memory (the setting modcron.connections.memory).";
+          case NOW_OTHERS ->
+              " With 'Keep messages while away' at QoS 1 or 2 the broker sends it again at the next"
+                  + " connection, and it is read once the server's other connections give back enough"
+                  + " room; with a clean session it is not sent again. If this lasts, give the"
+                  + " server's connections more memory (the setting modcron.connections.memory).";
           case UNKNOWN ->
               " With 'Keep messages while away' at QoS 1 or 2 the broker sends it again at the next"
                   + " connection, and it is read once there is room; with a clean session it is not"
@@ -720,7 +754,7 @@ public final class MqttReadGate {
     String shortWhy =
         switch (room) {
           case NEVER -> " (too large for this server: see the node log)";
-          case NOW_QOS0, NOW_HELD -> " (no room on this server now: see the node log)";
+          case NOW_QOS0, NOW_HELD, NOW_OTHERS -> " (no room on this server now: see the node log)";
           case UNKNOWN -> " (no room on this server: see the node log)";
           case ENDING -> " (the connection was ending: see the node log)";
         };
@@ -728,18 +762,21 @@ public final class MqttReadGate {
   }
 
   /**
-   * Tells the connection of a QoS 0 message this server can never take: its words for the node
-   * log. The message is not handed to the client at all (its body was read past); null: no one.
+   * Tells the connection of a message this server can never take: its topic and its words for the
+   * node log. The message is not handed to the client at all (its body was read past); null: no one.
    */
   volatile java.util.function.BiConsumer<String, String> onNeverDropped;
+
+  /** Told the packet id of a QoS 1/2 message read past, before it is acknowledged; null: no one. */
+  volatile java.util.function.IntConsumer onNeverId;
 
   /** The most of a dropped body read at once: what reading past it holds in memory. */
   static final int DROP_CHUNK_BYTES = 8 * 1024;
 
   /**
    * The socket stream, packet by packet. Each fixed header is read ahead before the client sees a
-   * byte of it, and a body is read only once it has room. A QoS 0 message this server can never
-   * take is read past, a chunk at a time, and the client never sees it.
+   * byte of it, and a body is read only once it has room. A message this server can never take is
+   * read past, a chunk at a time, and the client never sees it.
    */
   private final class Watch extends FilterInputStream {
     /** The fixed header read ahead, given to the client before the body. */
@@ -749,9 +786,11 @@ public final class MqttReadGate {
     private int headGiven;
     private boolean inBody;
     private long left;
+    private final Acknowledger acknowledger;
 
-    Watch(InputStream in) {
+    Watch(InputStream in, Acknowledger acknowledger) {
       super(in);
+      this.acknowledger = acknowledger;
     }
 
     @Override
@@ -809,8 +848,8 @@ public final class MqttReadGate {
     }
 
     /**
-     * Reads the next fixed header ahead and decides on its packet: read past (a QoS 0 message
-     * never to be taken, then the next packet), not read (thrown), or given to the client. False
+     * Reads the next fixed header ahead and decides on its packet: read past (a message never to
+     * be taken, then the next packet), not read (thrown), or given to the client. False
      * at the end of the stream before a packet began.
      */
     private boolean nextPacket() throws IOException {
@@ -845,8 +884,21 @@ public final class MqttReadGate {
           return true;
         }
         String topic = type == PUBLISH ? readTopic() : null;
-        if (type == PUBLISH && qos == 0 && r.room() == Room0.NEVER) {
+        // the id follows the topic; 0 is none (a packet cut short or not as MQTT has it)
+        int id =
+            r.room() == Room0.NEVER && type == PUBLISH && qos > 0 && acknowledger != null
+                ? readId()
+                : 0;
+        if (type == PUBLISH && r.room() == Room0.NEVER && (qos == 0 || id > 0)) {
           readPast();
+          if (qos > 0) {
+            var forget = onNeverId;
+            if (forget != null) {
+              forget.accept(id);
+            }
+            // only once all of it was read: a connection that ends within it leaves it at the broker
+            acknowledger.acknowledge(id, qos);
+          }
           var told = onNeverDropped;
           if (told != null) {
             told.accept(
@@ -856,7 +908,9 @@ public final class MqttReadGate {
                     + (topic == null ? "" : " on " + topic)
                     + " can never be taken and was dropped: "
                     + r.why()
-                    + " At QoS 0 the broker does not send it again.");
+                    + (qos == 0
+                        ? " At QoS 0 the broker does not send it again."
+                        : " It was acknowledged, so the broker does not send it again."));
           }
           continue;
         }
@@ -887,8 +941,26 @@ public final class MqttReadGate {
       }
     }
 
+    /** Whether the last {@link #readTopic} stopped at the topic's end, where a packet id follows. */
+    private boolean topicEnded;
+
+    /** The packet id after the topic; 0 if it cannot be read. */
+    private int readId() throws IOException {
+      if (!topicEnded || left < 2) {
+        return 0;
+      }
+      int hi = in.read();
+      int lo = in.read();
+      if (hi < 0 || lo < 0) {
+        return 0;
+      }
+      left -= 2;
+      return (hi << 8) | lo;
+    }
+
     /** The topic at the start of a PUBLISH body (at most 64 KB), for the words; null if unreadable. */
     private String readTopic() {
+      topicEnded = false;
       try {
         if (left < 2) {
           return null;
@@ -901,10 +973,12 @@ public final class MqttReadGate {
         left -= 2;
         int n = (hi << 8) | lo;
         if (n == 0 || n > left) {
+          topicEnded = n == 0;
           return null;
         }
         byte[] t = in.readNBytes(n);
         left -= t.length;
+        topicEnded = t.length == n;
         return t.length == n ? new String(t, StandardCharsets.UTF_8) : null;
       } catch (IOException e) {
         return null;

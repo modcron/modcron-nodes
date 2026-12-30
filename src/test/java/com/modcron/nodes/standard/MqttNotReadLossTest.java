@@ -36,8 +36,16 @@ class MqttNotReadLossTest {
     final long capacity;
     final java.util.concurrent.atomic.AtomicLong used = new java.util.concurrent.atomic.AtomicLong();
 
+    /** What the leases say is the most they could give; -1: not known. */
+    final long says;
+
     CountedShare(long capacity) {
+      this(capacity, -1);
+    }
+
+    CountedShare(long capacity, long says) {
       this.capacity = capacity;
+      this.says = says;
     }
 
     @Override
@@ -59,6 +67,11 @@ class MqttNotReadLossTest {
         @Override
         public void give(long bytes) {
           used.addAndGet(-bytes);
+        }
+
+        @Override
+        public long capacity() {
+          return says;
         }
 
         @Override
@@ -231,6 +244,12 @@ class MqttNotReadLossTest {
         .contains("it is read once there is room")
         .contains(MqttReadGate.NOT_READ_NEVER_WORDS);
     assertThat(unknown.getMessage()).endsWith("(no room on this server: see the node log)");
+    var others = MqttReadGate.notRead(20_000, "t", "why", MqttReadGate.Room0.NOW_OTHERS);
+    assertThat(others.words)
+        .contains("once the server's other connections give back enough room")
+        .contains("modcron.connections.memory")
+        .doesNotContain(MqttReadGate.NOT_READ_NEVER_WORDS);
+    assertThat(others.getMessage()).endsWith("(no room on this server now: see the node log)");
   }
 
   /**

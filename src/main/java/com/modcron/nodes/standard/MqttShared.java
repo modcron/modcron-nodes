@@ -714,8 +714,8 @@ final class MqttShared {
     /**
      * A message on a topic this link subscribes to could never be taken here and was dropped, {@code
      * words} for the node log: at QoS 0 one that needs more working memory than this server can ever
-     * give, read past; at QoS 2 one on disk larger than the connections memory could ever give. The
-     * connection stays.
+     * give, at QoS 1 and 2 one larger than the connections memory could ever give (read past, or
+     * at QoS 2 on disk; acknowledged). The connection stays.
      */
     default void neverDropped(String words) {}
 
@@ -1631,6 +1631,14 @@ final class MqttShared {
                     break;
                   }
                 }
+              }
+            };
+        gate.onNeverId =
+            id -> {
+              // what is remembered of an earlier message with that id would be taken for the next
+              synchronized (arrivals) {
+                takenNotAcked.remove(id);
+                ackedAgain.remove(id);
               }
             };
         MqttAsyncClient made = client;

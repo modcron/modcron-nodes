@@ -14,6 +14,8 @@ import java.util.function.DoubleSupplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * A message this server can never take (more working memory than it can ever give the node) is
@@ -138,7 +140,11 @@ class MqttNeverAcknowledgedTest {
   }
 
   private TestHost<MqttIn.Config> hostWith(int qos, NodeMemory memory) {
-    var share = new MqttNotReadLossTest.CountedShare(4L << 20);
+    return hostWith(qos, memory, new MqttNotReadLossTest.CountedShare(4L << 20), true);
+  }
+
+  private TestHost<MqttIn.Config> hostWith(
+      int qos, NodeMemory memory, MqttNotReadLossTest.CountedShare share, boolean kept) {
     TestHost<MqttIn.Config> h =
         new TestHost<>(new MqttIn.Config("b", "plant/#", qos, "json", 0)) {
           @Override
@@ -151,7 +157,7 @@ class MqttNeverAcknowledgedTest {
             return memory;
           }
         };
-    h.services.put("b", new MqttBroker(broker.url(), "never-acked", null, null, null, null, true));
+    h.services.put("b", new MqttBroker(broker.url(), "never-acked", null, null, null, null, kept));
     return h;
   }
 
@@ -218,6 +224,47 @@ class MqttNeverAcknowledgedTest {
     assertThat(broker.levels).as("one connection: " + seen()).hasSize(1);
     assertThat(host.emitted).as("the small one taken: " + seen()).hasSize(1);
     assertThat(host.alarm).as("the never alarm stands: " + seen()).startsWith(NEVER_ALARM);
+  }
+
+  /**
+   * A message larger than the connections memory can ever give the connection, then a small one:
+   * the large one is not read into memory, is acknowledged once and dropped (node error, the alarm
+   * that stays), and the small one is taken on the same connection. Closed unacknowledged instead,
+   * a kept session's broker sends it again at every connection and the small one never comes.
+   */
+  @ParameterizedTest(name = "QoS {0}, kept session {1}")
+  @CsvSource({"1, true", "2, true", "1, false", "2, false"})
+  void aMessageLargerThanTheConnectionsMemoryIsAcknowledgedAndDroppedAndTheNextOneTaken(
+      int qos, boolean kept) throws Exception {
+    broker =
+        new MqttConnectNotReadTest.AtOnceBroker(8, MqttConnectNotReadTest.AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n ->
+            List.of(
+                publish("plant/big", qos, 7, new byte[400_000]), publish("plant/s", qos, 8, json(16)));
+    var share = new MqttNotReadLossTest.CountedShare(4L << 20, 300_000);
+    host = hostWith(qos, new NeverPast(100L << 20), share, kept);
+    node = new MqttIn();
+    node.start(host);
+    List<String> acks = qos == 1 ? broker.pubacks : broker.pubcomps;
+    waitFor(() -> acks.contains("1:8"), 10_000);
+    Thread.sleep(1_000); // a connect again would come now (its wait is 200 ms)
+    assertThat(acks).as("each acknowledged once, on the first connection: " + seen())
+        .containsExactlyInAnyOrder("1:7", "1:8");
+    assertThat(broker.levels).as("one connection: " + seen()).hasSize(1);
+    assertThat(host.emitted).as("the small one taken: " + seen()).hasSize(1);
+    assertThat(host.alarm).as("the never alarm stands: " + seen()).startsWith(NEVER_ALARM);
+    assertThat(host.logLines)
+        .as("one node error line: " + seen())
+        .filteredOn(l -> l.startsWith("error: "))
+        .singleElement()
+        .satisfies(
+            l ->
+                assertThat(l)
+                    .contains("plant/big")
+                    .contains("can never be taken and was dropped")
+                    .contains("modcron.connections.memory")
+                    .contains("It was acknowledged, so the broker does not send it again."));
   }
 
   /**

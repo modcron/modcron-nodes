@@ -105,10 +105,13 @@ import tools.jackson.databind.node.ObjectNode;
 
         With a clean session the broker does not send it again. With 'Keep messages while \
         away' at QoS 1 or 2 it sends it again at every connection, and it is read once there is \
-        room. If it can never fit (it is larger than all of this server's connections memory), \
-        the messages that follow it on this connection wait until it is removed: remove this \
-        client's session at the broker (or connect once with its client id and a clean \
-        session).
+        room. While the server's other connections hold the room it needs, it waits so, and the \
+        messages that follow it wait with it.
+
+        A QoS 1 or 2 message that can never fit (it is larger than this server's connections \
+        memory can give one connection) is acknowledged and dropped, with an error line in the \
+        node log and an alarm that stays. The connection stays, and the messages that follow it \
+        are read. To receive such messages, give the server's connections more memory.
 
         A JSON body read as a value (with 'Payload as' set to 'json', or to 'auto' for an object \
         or array) also needs working memory for the value:"""

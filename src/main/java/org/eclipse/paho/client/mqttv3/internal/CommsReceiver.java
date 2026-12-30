@@ -25,6 +25,8 @@
  * for it, and the gate is told each packet that was decoded.
  * Change: the gate is asked first about each PUBREL; one for a message kept on disk from an earlier
  * client is not passed on, so it is not answered here.
+ * Change: the gate has the client acknowledge a message that it read past (one too large for the
+ * server ever to hold), which the client does not see.
  * Change: the gate is told what each CONNACK says of the session, before the next packet is read.
  */
 package org.eclipse.paho.client.mqttv3.internal;
@@ -35,12 +37,14 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 
 import org.eclipse.paho.client.mqttv3.MqttException;
+import org.eclipse.paho.client.mqttv3.MqttMessage;
 import org.eclipse.paho.client.mqttv3.MqttToken;
 import org.eclipse.paho.client.mqttv3.internal.wire.MqttAck;
 import org.eclipse.paho.client.mqttv3.internal.wire.MqttInputStream;
 import org.eclipse.paho.client.mqttv3.internal.wire.MqttPubAck;
 import org.eclipse.paho.client.mqttv3.internal.wire.MqttPubComp;
 import org.eclipse.paho.client.mqttv3.internal.wire.MqttPubRec;
+import org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish;
 import org.eclipse.paho.client.mqttv3.internal.wire.MqttWireMessage;
 import org.eclipse.paho.client.mqttv3.logging.Logger;
 import org.eclipse.paho.client.mqttv3.logging.LoggerFactory;
@@ -73,11 +77,22 @@ public class CommsReceiver implements Runnable {
 
 	public CommsReceiver(ClientComms clientComms, ClientState clientState,CommsTokenStore tokenStore, InputStream in) {
 		this.gate = com.modcron.nodes.standard.MqttReadGate.of(clientComms.getClient());
-		this.in = new MqttInputStream(clientState, gate == null ? in : gate.watch(in));
+		this.in = new MqttInputStream(clientState, gate == null ? in : gate.watch(in, this::acknowledge));
 		this.clientComms = clientComms;
 		this.clientState = clientState;
 		this.tokenStore = tokenStore;
 		log.setResourceName(clientComms.getClient().getClientId());
+	}
+
+	/** Modcron: queues the PUBACK or PUBREC of a message the gate read past. */
+	private void acknowledge(int id, int qos) throws IOException {
+		MqttPublish publish = new MqttPublish("", new MqttMessage());
+		publish.setMessageId(id);
+		try {
+			clientState.send(qos == 1 ? new MqttPubAck(id) : new MqttPubRec(publish), null);
+		} catch (MqttException e) {
+			throw new IOException("could not acknowledge a message", e);
+		}
 	}
 
 	/**

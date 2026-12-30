@@ -598,6 +598,93 @@ class MqttReadGateTest {
         .isLessThanOrEqualTo(8 * 1024);
   }
 
+  /** A place that says the most it could ever give. */
+  static final class Saying extends Place {
+    Saying(long room) {
+      super(room);
+    }
+
+    @Override
+    public long capacity() {
+      return room;
+    }
+  }
+
+  /** What the client is asked to acknowledge, as "id:qos". */
+  final java.util.List<String> acknowledged = new java.util.ArrayList<>();
+
+  private InputStream watch(MqttReadGate gate, byte[] raw) {
+    return gate.watch(
+        new ByteArrayInputStream(raw), (id, qos) -> acknowledged.add(id + ":" + qos));
+  }
+
+  /** At the most the connection could ever get, a message is read; a byte more, read past. */
+  @Test
+  void aQos1MessageIsReadPastOnlyAboveTheMostTheConnectionCouldEverGet() throws Exception {
+    byte[] large = publish("plant/large", 1, 100_000);
+    long needs = 2 + "plant/large".length() + 2 + 100_000 + MqttReadGate.HELD_EXTRA_BYTES;
+    MqttReadGate fits = new MqttReadGate(() -> new Saying(needs));
+    assertThat(readPacket(watch(fits, large))).hasSize((int) (needs - MqttReadGate.HELD_EXTRA_BYTES));
+    assertThat(acknowledged).isEmpty();
+
+    Place small = new Saying(needs - 1);
+    MqttReadGate gate = new MqttReadGate(() -> small);
+    var said = new java.util.ArrayList<String>();
+    gate.onNeverDropped = (topic, words) -> said.add(topic + "|" + words);
+    byte[] next = publish("plant/s", 1, 10);
+    byte[] both = new byte[large.length + next.length];
+    System.arraycopy(large, 0, both, 0, large.length);
+    System.arraycopy(next, 0, both, large.length, next.length);
+    assertThat(readPacket(watch(gate, both))).as("the next packet").hasSize(2 + 7 + 2 + 10);
+    assertThat(acknowledged).containsExactly("7:1");
+    assertThat(small.held.get()).as("no room taken for it").isZero();
+    assertThat(said).singleElement().satisfies(w -> assertThat(w).startsWith("plant/large|A message of "));
+    assertThat(gate.refusals()).as("no connection closed for it").isZero();
+  }
+
+  /** Room other connections hold is "not now": the message stays at the broker, not dropped. */
+  @Test
+  void aQos1MessageThatWouldFitWithoutTheOthersIsNotReadAndNotAcknowledged() {
+    Place p = new Saying(1 << 20);
+    p.held.set(1 << 20);
+    MqttReadGate gate = new MqttReadGate(() -> p);
+    assertThatThrownBy(() -> readPacket(watch(gate, publish("plant/large", 1, 100_000))))
+        .isInstanceOfSatisfying(
+            MqttReadGate.NotRead.class,
+            e ->
+                assertThat(e.words)
+                    .contains("once the server's other connections give back enough room"));
+    assertThat(acknowledged).isEmpty();
+  }
+
+  /** A connection that ends within a message read past leaves it at the broker, with no word. */
+  @Test
+  void aMessageCutShortWhileReadPastIsNotAcknowledged() throws Exception {
+    MqttReadGate gate = new MqttReadGate(() -> new Saying(50_000));
+    var said = new java.util.ArrayList<String>();
+    gate.onNeverDropped = (topic, words) -> said.add(words);
+    byte[] whole = publish("plant/large", 2, 100_000);
+    byte[] cut = java.util.Arrays.copyOf(whole, whole.length - 1);
+    assertThatThrownBy(() -> readPacket(watch(gate, cut))).isInstanceOf(java.io.EOFException.class);
+    assertThat(acknowledged).isEmpty();
+    assertThat(said).isEmpty();
+  }
+
+  /** Without a packet id there is nothing to acknowledge: the connection is closed, in words. */
+  @Test
+  void aMessageThatCanNeverFitWithoutAPacketIdClosesTheConnection() throws Exception {
+    byte[] noId = publish("plant/large", 1, 100_000);
+    int at = noId.length - 100_000 - 1;
+    assertThat(noId[at]).as("the id's low byte").isEqualTo((byte) 7);
+    noId[at] = 0;
+    MqttReadGate gate = new MqttReadGate(() -> new Saying(50_000));
+    assertThatThrownBy(() -> readPacket(watch(gate, noId)))
+        .isInstanceOfSatisfying(
+            MqttReadGate.NotRead.class,
+            e -> assertThat(e.words).contains(MqttReadGate.NOT_READ_NEVER_WORDS));
+    assertThat(acknowledged).isEmpty();
+  }
+
   /** The place a connection has once it gave back its room: it holds nothing, and says so. */
   @Test
   void thePlaceGivenBackTakesNothing() {
