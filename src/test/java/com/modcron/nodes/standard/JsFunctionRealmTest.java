@@ -346,6 +346,9 @@ class JsFunctionRealmTest {
         .hasMessageContaining("time limit");
     assertThat(payload("return {payload: {ok: true}};").get("ok").asBoolean()).isTrue();
     assertThat(made()).isEqualTo(before + 1);
+    // the replaced realm's own tasks may still be on their way out of the queue
+    long end = System.nanoTime() + java.time.Duration.ofSeconds(30).toNanos();
+    while (JsFunction.watchdogQueued() > 0 && System.nanoTime() < end) Thread.sleep(5);
     assertThat(JsFunction.watchdogQueued()).isZero();
   }
 
