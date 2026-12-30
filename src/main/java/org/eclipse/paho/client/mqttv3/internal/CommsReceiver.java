@@ -77,7 +77,7 @@ public class CommsReceiver implements Runnable {
 
 	public CommsReceiver(ClientComms clientComms, ClientState clientState,CommsTokenStore tokenStore, InputStream in) {
 		this.gate = com.modcron.nodes.standard.MqttReadGate.of(clientComms.getClient());
-		this.in = new MqttInputStream(clientState, gate == null ? in : gate.watch(in, this::acknowledge));
+		this.in = new MqttInputStream(clientState, gate == null ? in : gate.watch(in, new Acknowledging()));
 		this.clientComms = clientComms;
 		this.clientState = clientState;
 		this.tokenStore = tokenStore;
@@ -85,13 +85,21 @@ public class CommsReceiver implements Runnable {
 	}
 
 	/** Modcron: queues the PUBACK or PUBREC of a message the gate read past. */
-	private void acknowledge(int id, int qos) throws IOException {
-		MqttPublish publish = new MqttPublish("", new MqttMessage());
-		publish.setMessageId(id);
-		try {
-			clientState.send(qos == 1 ? new MqttPubAck(id) : new MqttPubRec(publish), null);
-		} catch (MqttException e) {
-			throw new IOException("could not acknowledge a message", e);
+	private final class Acknowledging implements com.modcron.nodes.standard.MqttReadGate.Acknowledger {
+		@Override
+		public void acknowledge(int id, int qos) throws IOException {
+			MqttPublish publish = new MqttPublish("", new MqttMessage());
+			publish.setMessageId(id);
+			try {
+				clientState.send(qos == 1 ? new MqttPubAck(id) : new MqttPubRec(publish), null);
+			} catch (MqttException e) {
+				throw new IOException("could not acknowledge a message", e);
+			}
+		}
+
+		@Override
+		public boolean connected() {
+			return clientComms.isConnected();
 		}
 	}
 

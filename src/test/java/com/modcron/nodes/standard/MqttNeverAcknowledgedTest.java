@@ -270,6 +270,30 @@ class MqttNeverAcknowledgedTest {
   }
 
   /**
+   * A broker that sends such a message before it answers the connect (MQTT does not allow it): no
+   * acknowledgement can be sent yet, so none is claimed and the connection is closed, in words, as
+   * for a message with no room. One queued then would leave a connection that sends nothing.
+   */
+  @Test
+  void aMessageTooLargeSentBeforeTheConnectIsAnsweredClosesTheConnectionInWords() throws Exception {
+    broker =
+        new MqttConnectNotReadTest.AtOnceBroker(
+            400_000, MqttConnectNotReadTest.AtOnceBroker.Order.KEPT_THEN_CONNACK);
+    host =
+        hostWith(1, new NeverPast(100L << 20), new MqttNotReadLossTest.CountedShare(300_000, 300_000), true);
+    MqttShared.unitMillis = 50;
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> broker.levels.size() >= 3, 10_000)).as("connects again: " + seen()).isTrue();
+    assertThat(broker.pubacks).as(seen()).isEmpty();
+    assertThat(host.logLines).as("not said as acknowledged: " + seen()).noneMatch(l -> l.contains("It was acknowledged"));
+    assertThat(host.logLines)
+        .as("said once: " + seen())
+        .filteredOn(l -> l.contains("was not read"))
+        .hasSize(1);
+  }
+
+  /**
    * The packet id of a message dropped as above is free again, and nothing remembered of an earlier
    * message with it may meet the next one: the broker's next message with that id, sent again (dup)
    * as its first copy was lost, would be acknowledged as taken and never handed over. {@code

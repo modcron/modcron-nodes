@@ -685,6 +685,29 @@ class MqttReadGateTest {
     assertThat(acknowledged).isEmpty();
   }
 
+  /** Before the broker answered the connect nothing can be acknowledged: closed, and not read past. */
+  @Test
+  void aMessageThatCanNeverFitSentBeforeTheConnectIsAnsweredClosesTheConnection()
+      throws Exception {
+    MqttReadGate gate = new MqttReadGate(() -> new Saying(50_000));
+    var notYet =
+        new MqttReadGate.Acknowledger() {
+          @Override
+          public void acknowledge(int id, int qos) {
+            acknowledged.add(id + ":" + qos);
+          }
+
+          @Override
+          public boolean connected() {
+            return false;
+          }
+        };
+    var raw = new java.io.ByteArrayInputStream(publish("plant/large", 1, 100_000));
+    assertThatThrownBy(() -> readPacket(gate.watch(raw, notYet))).isInstanceOf(MqttReadGate.NotRead.class);
+    assertThat(acknowledged).isEmpty();
+    assertThat(raw.available()).as("its body was not read").isGreaterThan(90_000);
+  }
+
   /**
    * A topic said to be longer than the whole message: where the id would be is not known, and what
    * stands there must not be acknowledged as one.

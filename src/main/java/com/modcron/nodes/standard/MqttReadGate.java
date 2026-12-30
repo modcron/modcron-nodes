@@ -241,6 +241,14 @@ public final class MqttReadGate {
   public interface Acknowledger {
     /** Does not wait for it to be sent. */
     void acknowledge(int id, int qos) throws IOException;
+
+    /**
+     * False before the broker's CONNACK, for a broker that sends messages ahead of it: an
+     * acknowledgement queued then would stop the client's sender, and nothing be sent any more.
+     */
+    default boolean connected() {
+      return true;
+    }
   }
 
   /**
@@ -884,9 +892,14 @@ public final class MqttReadGate {
           return true;
         }
         String topic = type == PUBLISH ? readTopic() : null;
-        // the id follows the topic; 0 is none (a packet cut short or not as MQTT has it)
+        // the id follows the topic; 0 is none (a packet cut short or not as MQTT has it, or no
+        // acknowledgement can be sent yet: the connection is closed instead)
         int id =
-            r.room() == Room0.NEVER && type == PUBLISH && qos > 0 && acknowledger != null
+            r.room() == Room0.NEVER
+                    && type == PUBLISH
+                    && qos > 0
+                    && acknowledger != null
+                    && acknowledger.connected()
                 ? readId()
                 : 0;
         if (type == PUBLISH && r.room() == Room0.NEVER && (qos == 0 || id > 0)) {
