@@ -1364,8 +1364,6 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         + server;
   }
 
-  private static final String AS_TEXT = " With 'Payload as' set to 'text' it is passed on as text.";
-
   /** The words for a JSON body not made into a value for want of working memory (not "never" at QoS 1/2). */
   static String noRoomWords(MqttShared.Incoming in, long chars, long needs, Overloaded e) {
     boolean never = Refusal.never(e, needs);
@@ -1374,8 +1372,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         + why(chars, needs, e, never)
         + (in.qos() == 0
             ? " A QoS 0 message is not sent again."
-            : " The message waits at the broker and is offered again.")
-        + AS_TEXT;
+            : " The message waits at the broker and is offered again.");
   }
 
   /** A JSON body the server has no room to make into a value: nothing was built. */
@@ -1396,8 +1393,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
           what(in, "can never be taken and was dropped")
               + ": "
               + why(chars, needs, cause, true)
-              + " It was acknowledged, so the broker does not send it again."
-              + AS_TEXT;
+              + " It was acknowledged, so the broker does not send it again.";
     }
   }
 

@@ -120,7 +120,7 @@ class MqttJsonValueRoomTest {
           .contains("needs " + Sizes.words(Json.treeEstimate(text)) + " of working memory")
           .contains("The server has no room for")
           .contains("A QoS 0 message is not sent again.")
-          .contains("With 'Payload as' set to 'text' it is passed on as text.");
+          .doesNotContain("Payload as"); // a very large text can take more memory than the server has
       assertThat(h.alarms).as(as + ": the alarm says it too").anyMatch(a -> a.contains("on plant/a was dropped: its JSON") && a.contains("of working memory"));
     }
   }

@@ -152,7 +152,7 @@ class MqttValueNeverTest {
         .contains("on plant/a can never be taken and was dropped: its JSON")
         .contains(Refusal.EVER)
         .contains("It was acknowledged, so the broker does not send it again.")
-        .contains("With 'Payload as' set to 'text' it is passed on as text.")
+        .doesNotContain("Payload as") // a very large text can take more memory than the server has
         .doesNotContain("The connection to the broker was closed");
     assertThat(bodies(host)).as("never the large one").containsExactly("after");
     assertThat(host.alarm)
