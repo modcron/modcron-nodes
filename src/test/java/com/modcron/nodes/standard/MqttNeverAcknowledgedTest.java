@@ -110,6 +110,7 @@ class MqttNeverAcknowledgedTest {
     }
     MqttShared.unitMillis = 1000;
     MqttShared.jitter = savedJitter;
+    MqttShared.afterAck = null;
     MqttNodesTest.awaitTrue("all connections closed", () -> MqttShared.openConnections() == 0);
     if (broker != null) {
       broker.close();
@@ -293,12 +294,16 @@ class MqttNeverAcknowledgedTest {
                     next)
                 : List.of();
     broker.laterGate = new java.util.concurrent.CountDownLatch(1);
+    // the stand-in reads acknowledgements only once it has written all: the node says it queued one
+    var acknowledged = new java.util.concurrent.CountDownLatch(1);
+    MqttShared.afterAck = acknowledged::countDown;
     host =
         hostWith(1, new NeverPast(100L << 20), new MqttNotReadLossTest.CountedShare(300_000, 300_000), true);
     node = new MqttIn();
     node.start(host);
-    waitFor(() -> broker.pubacks.contains("1:" + first), 10_000);
-    assertThat(broker.pubacks).as("the first one taken: " + seen()).containsExactly("1:" + first);
+    assertThat(acknowledged.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        .as("the first one taken: " + seen())
+        .isTrue();
     if (!onThisConnection) {
       Object c = MqttConnectNotReadTest.onlyConnection();
       synchronized (MqttConnectNotReadTest.field(c, "arrivals")) {
