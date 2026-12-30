@@ -47,6 +47,11 @@ final class MqttQos2Persistence implements MqttClientPersistence {
 
   private volatile boolean failing;
 
+  /** Guards {@link #ended} together with the write it allows. */
+  private final Object files = new Object();
+
+  private boolean ended;
+
   MqttQos2Persistence(MqttQos2Store store, Events events) {
     this.store = store;
     this.events = events;
@@ -59,6 +64,16 @@ final class MqttQos2Persistence implements MqttClientPersistence {
 
   boolean inClient(int id) {
     return inClient.contains(id);
+  }
+
+  /**
+   * The connection has ended: from here no message is written. A thread of the client can outlive
+   * its close, and the files may be another connection's by then.
+   */
+  void end() {
+    synchronized (files) {
+      ended = true;
+    }
   }
 
   /** A connect begins. */
@@ -85,28 +100,37 @@ final class MqttQos2Persistence implements MqttClientPersistence {
 
   @Override
   public void put(String key, MqttPersistable message) throws MqttPersistenceException {
-    memory.put(key, message);
     int id = received(key);
     if (id < 0) {
+      memory.put(key, message);
       return;
     }
-    if (sinceConnect.add(id) && store.has(id) && !events.sessionPresent()) {
-      setAside(id); // a new message with the id of one from a session that is gone
+    Exception failed = null;
+    synchronized (files) {
+      if (ended) {
+        // refused, the client sends no PUBREC: the broker keeps the message
+        throw new MqttPersistenceException();
+      }
+      memory.put(key, message);
+      if (sinceConnect.add(id) && store.has(id) && !events.sessionPresent()) {
+        setAside(id); // a new message with the id of one from a session that is gone
+      }
+      inClient.add(id);
+      try {
+        store.write(id, message.getHeaderBytes(), message.getPayloadBytes());
+      } catch (IOException | RuntimeException e) {
+        failed = e; // never a failure to the client: it would end the connection
+      }
     }
-    inClient.add(id);
-    // never a failure to the client: it would end the connection
-    try {
-      store.write(id, message.getHeaderBytes(), message.getPayloadBytes());
+    if (failed == null) {
       if (failing) {
         failing = false;
         events.writtenAgain();
       }
-    } catch (IOException | RuntimeException e) {
-      if (!failing) {
-        failing = true;
-        String topic = message instanceof MqttPublish p ? p.getTopicName() : "";
-        events.notWritten(topic, message.getPayloadLength(), e);
-      }
+    } else if (!failing) {
+      failing = true;
+      String topic = message instanceof MqttPublish p ? p.getTopicName() : "";
+      events.notWritten(topic, message.getPayloadLength(), failed);
     }
   }
 

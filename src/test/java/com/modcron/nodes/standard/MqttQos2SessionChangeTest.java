@@ -103,7 +103,10 @@ class MqttQos2SessionChangeTest {
 
   private List<Path> files() throws IOException {
     try (Stream<Path> all = Files.walk(serverFolder)) {
-      return all.filter(Files::isRegularFile).sorted().toList();
+      return all.filter(Files::isRegularFile)
+          .filter(f -> !f.endsWith(MqttStoreLock.FILE))
+          .sorted()
+          .toList();
     }
   }
 
@@ -226,5 +229,20 @@ class MqttQos2SessionChangeTest {
     MqttNodesTest.awaitTrue("its own handed over", () -> !moves.host.emitted.isEmpty());
     assertThat(moves.topics()).containsExactly("plant/b/2");
     assertThat(files()).as("the other node's stays").hasSize(1);
+  }
+
+  /** Moved between the folders of two sessions, a file must not meet another version of the plugin. */
+  @Test
+  void theLockIsHeldOnceMessagesOfTheSessionBeforeWereTakenOver() throws Exception {
+    Deployed in = threeLeftOnDisk();
+    Path before = files().getFirst().getParent();
+    other.away = true; // the lock is not taken for a connect
+
+    in.start(service(other.url(), "second", false), false);
+
+    MqttNodesTest.awaitTrue("taken over", () -> !Files.exists(before));
+    try (var another = new MqttQos2StoreTest.OtherVersion()) {
+      assertThat(another.take(serverFolder)).isFalse();
+    }
   }
 }

@@ -375,7 +375,10 @@ class MqttQos2StoreTest {
 
   private List<Path> files() throws IOException {
     try (Stream<Path> all = Files.walk(serverFolder)) {
-      return all.filter(Files::isRegularFile).sorted().toList();
+      return all.filter(Files::isRegularFile)
+          .filter(f -> !f.endsWith(MqttStoreLock.FILE))
+          .sorted()
+          .toList();
     }
   }
 
@@ -386,7 +389,7 @@ class MqttQos2StoreTest {
       return List.of();
     }
     try (Stream<Path> all = Files.list(mqtt)) {
-      return all.toList();
+      return all.filter(Files::isDirectory).toList();
     }
   }
 
@@ -1587,6 +1590,41 @@ class MqttQos2StoreTest {
     assertThat(all).containsExactly("plant/1", "plant/2");
   }
 
+  /** The flow can hold on to a message for longer than the stop waits for it. */
+  @Test
+  void aMessageTheFlowTakesAfterTheConnectionHasEndedIsNotHandedOverAfterARestart()
+      throws Exception {
+    startNode(false, true);
+    var first = host;
+    var offered = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    duringEmit =
+        () -> {
+          duringEmit = null;
+          offered.countDown();
+          await(goOn);
+        };
+    try {
+      broker.publish(1, "plant/1", "a".getBytes());
+      await(offered);
+      stopNode();
+      assertThat(files()).as("the connection has ended, the flow has the message").hasSize(1);
+    } finally {
+      goOn.countDown();
+    }
+    MqttNodesTest.awaitTrue("the flow took it", () -> !first.emitted.isEmpty());
+    MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("its PUBREL is answered", () -> broker.pubcomps.size() == 1);
+    broker.publish(2, "plant/2", "b".getBytes());
+    MqttNodesTest.awaitTrue("the next one completed", () -> broker.pubcomps.size() == 2);
+    var all = new ArrayList<>(topics(first));
+    all.addAll(topics(host));
+    assertThat(all).containsExactly("plant/1", "plant/2");
+  }
+
   /** Cut short, the wait let the next connection hand over a message the flow was taking. */
   @Test
   void theWaitForTheMessageBeingHandedOverIsNotCutShortByAnInterrupt() throws Exception {
@@ -1772,5 +1810,145 @@ class MqttQos2StoreTest {
 
     MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("2:2"));
     assertThat(topics(host)).containsExactly("plant/2");
+  }
+
+  // The lock that tells another version of the plugin that the messages are in use
+
+  /** Whether another version of the plugin, with classes of its own, could take the lock now. */
+  private boolean freeForAnotherVersion() throws Exception {
+    try (var other = new OtherVersion()) {
+      return other.take(serverFolder);
+    }
+  }
+
+  @Test
+  void anotherVersionGetsTheLockOnlyOnceTheLastConnectionHasEnded() throws Exception {
+    startNode(false, true);
+    var second = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), true);
+    second.services.put(
+        "b", new MqttBroker(broker.url(), "another-id", "anna", "s3cret", null, null, true));
+    var in = new MqttIn();
+    in.start(second);
+    try {
+      MqttNodesTest.awaitTrue(
+          "both connected",
+          () -> second.logLines.stream().anyMatch(l -> l.contains("Connected to")));
+
+      node.stop(host);
+      node = null;
+
+      assertThat(freeForAnotherVersion()).as("one connection left").isFalse();
+    } finally {
+      in.stop(second);
+    }
+    MqttNodesTest.awaitTrue("free", this::isFree);
+  }
+
+  private boolean isFree() {
+    try {
+      return freeForAnotherVersion();
+    } catch (Exception e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  /** The file of that message is deleted when the flow takes it, however long after the stop. */
+  @Test
+  void theLockIsHeldWhileTheFlowStillHasAMessageAfterTheStop() throws Exception {
+    startNode(false, true);
+    var offered = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    duringEmit =
+        () -> {
+          duringEmit = null;
+          offered.countDown();
+          await(goOn);
+        };
+    try {
+      broker.publish(1, "plant/1", "a".getBytes());
+      await(offered);
+
+      stopNode(); // returns once the connection's own thread has ended
+
+      assertThat(files()).hasSize(1);
+      assertThat(freeForAnotherVersion()).isFalse();
+    } finally {
+      goOn.countDown();
+    }
+    MqttNodesTest.awaitTrue("free", this::isFree);
+    assertThat(files()).as("deleted before the lock was let go").isEmpty();
+  }
+
+  @Test
+  void aNodeWorksWithoutTheLockAndTakesItAtALaterConnect() throws Exception {
+    try (var other = new OtherVersion()) {
+      assertThat(other.take(serverFolder)).isTrue();
+      startNode(false, true);
+      broker.publish(1, "plant/1", "a".getBytes());
+      MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.size() == 1);
+    }
+    assertThat(freeForAnotherVersion()).as("not asked for since").isTrue();
+
+    int before = broker.connects();
+    broker.cut();
+    MqttNodesTest.awaitTrue("connected again", () -> broker.connects() > before);
+
+    MqttNodesTest.awaitTrue("the node has it", () -> !isFree());
+  }
+
+  /** As on a full disk, or a file system without locks. */
+  @Test
+  void aLockThatCannotBeMadeChangesNothingForTheMessages() throws Exception {
+    Files.createDirectories(serverFolder.resolve("mqtt").resolve(MqttStoreLock.FILE));
+
+    leaveOnDisk(1, 10);
+    startNode(false, true);
+
+    MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.size() == 1);
+    assertThat(topics(host)).containsExactly("plant/1");
+  }
+
+  @Test
+  void aCleanSessionTakesTheLockOnlyForMessagesItFindsOnDisk() throws Exception {
+    startNode(false, false);
+    assertThat(serverFolder.resolve("mqtt")).as("nothing on disk, no lock").doesNotExist();
+    stopNode();
+    leaveOnDisk(1, 10);
+
+    startNode(false, false);
+
+    MqttNodesTest.awaitTrue("the one on disk is deleted", this::noFolder);
+    assertThat(freeForAnotherVersion()).isFalse();
+  }
+
+  /** The lock as another version of the plugin takes it: through a class loader of its own. */
+  static final class OtherVersion implements AutoCloseable {
+    private final java.net.URLClassLoader classes =
+        new java.net.URLClassLoader(
+            new java.net.URL[] {
+              MqttStoreLock.class.getProtectionDomain().getCodeSource().getLocation()
+            },
+            ClassLoader.getPlatformClassLoader());
+    private Object lock;
+
+    boolean take(Path serverFolder) throws Exception {
+      var take =
+          classes
+              .loadClass(MqttStoreLock.class.getName())
+              .getDeclaredMethod("take", Path.class);
+      take.setAccessible(true);
+      lock = take.invoke(null, serverFolder);
+      return lock != null;
+    }
+
+    @Override
+    public void close() throws Exception {
+      if (lock != null) {
+        var letGo = lock.getClass().getDeclaredMethod("letGo");
+        letGo.setAccessible(true);
+        letGo.invoke(lock);
+      }
+      classes.close();
+    }
   }
 }

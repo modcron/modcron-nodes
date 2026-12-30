@@ -423,4 +423,17 @@ class MqttQos2FilesTest {
     restore.remove(found.loaded().entry());
     assertThat(restore.isEmpty()).isTrue();
   }
+
+  /** A thread of the client can outlive its close; by then the file may be another connection's. */
+  @Test
+  void afterItsEndAConnectionWritesNoMessage() throws Exception {
+    receive(1, "first");
+
+    persistence.end();
+
+    assertThatThrownBy(() -> receive(2, "late"))
+        .as("not confirmed to the broker")
+        .isInstanceOf(org.eclipse.paho.client.mqttv3.MqttPersistenceException.class);
+    assertThat(store.ids()).containsExactly(1);
+  }
 }

@@ -957,7 +957,15 @@ final class MqttShared {
                     synchronized (CONNECTIONS) { // none may start on that folder meanwhile
                       free = !closed && !uses(folder);
                       if (free) {
-                        to.store.takeOver(to.serverFolder, folder, t -> matches(filter, t));
+                        if (!to.enterStore()) {
+                          return; // that connection has ended: the next start takes them over
+                        }
+                        try {
+                          to.lockStore();
+                          to.store.takeOver(to.serverFolder, folder, t -> matches(filter, t));
+                        } finally {
+                          to.leaveStore();
+                        }
                       }
                     }
                     if (free) {
@@ -1220,6 +1228,17 @@ final class MqttShared {
 
     /** The messages an earlier client left, waiting to be handed over; null as above. */
     private final MqttQos2Restore restore;
+
+    /** Held while this connection may change those messages; null: not (yet) got. */
+    private MqttStoreLock storeLock; // guarded by storeUse
+
+    /**
+     * The threads that may change them: the connection's own until its end, the deliverer, and one
+     * that takes over another session's. At 0 the connection is done with them for good.
+     */
+    private int storeUsers = 1; // guarded by storeUse
+
+    private final Object storeUse = new Object();
 
     /** Counts what {@link #restore} was given, under the arrivals' lock. */
     private long restoreChanges;
@@ -1670,7 +1689,8 @@ final class MqttShared {
         gate.waitsForOwnRoom = this::waitsForOwnRoom;
         MqttReadGate.register(client, gate);
         checkPahoInbound(client);
-        deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverAll);
+        enterStore();
+        deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverToEnd);
       } catch (MqttException | IllegalArgumentException e) {
         // settings the client does not take: somebody has to change them
         String why = "Cannot set up the MQTT client: " + Why.of(e);
@@ -1716,6 +1736,7 @@ final class MqttShared {
           MqttReadGate g0 = gate;
           refusalsBefore = g0 == null ? 0 : g0.refusals();
           if (persistence != null) {
+            lockStore();
             persistence.connecting();
           }
           connectOnce();
@@ -2634,6 +2655,14 @@ final class MqttShared {
     /** The arrival being handed over now (kept when a lost connection drops the others). */
     private volatile Arrival delivering;
 
+    private void deliverToEnd() {
+      try {
+        deliverAll();
+      } finally {
+        leaveStore();
+      }
+    }
+
     /** The deliverer's loop: each arrival in turn, to every node it is for, then acknowledged. */
     private void deliverAll() {
       while (true) {
@@ -3119,6 +3148,9 @@ final class MqttShared {
         return;
       }
       if (!settings.keepWhileAway()) {
+        if (!store.isEmpty()) {
+          lockStore(); // not for a clean session with nothing there: it writes no message
+        }
         int n = store.clearSession();
         handOverAside();
         if (n > 0) {
@@ -3460,10 +3492,64 @@ final class MqttShared {
       }
     }
 
+    /** One more thread may change the messages on disk; false once the connection is done with them. */
+    private boolean enterStore() {
+      synchronized (storeUse) {
+        if (storeUsers == 0) {
+          return false;
+        }
+        storeUsers++;
+        return true;
+      }
+    }
+
+    /**
+     * Tells other versions of the plugin that this connection uses the messages on disk. Without the
+     * lock it goes on, and asks again at the next connect: messages kept unlocked are better than
+     * messages in memory only.
+     */
+    private void lockStore() {
+      synchronized (storeUse) {
+        if (storeLock != null) {
+          return;
+        }
+        try {
+          storeLock = MqttStoreLock.take(serverFolder);
+        } catch (java.io.IOException | RuntimeException e) {
+          LOG.log(System.Logger.Level.DEBUG, "Could not lock the QoS 2 messages on disk", e);
+        }
+      }
+    }
+
+    /**
+     * A thread that could change the messages on disk has ended; the last one lets go of the lock.
+     * The deliverer may be the last: a flow can hold on to a message long after the stop, and its
+     * file is deleted only then.
+     */
+    private void leaveStore() {
+      synchronized (storeUse) {
+        if (--storeUsers == 0 && storeLock != null) {
+          storeLock.letGo();
+          storeLock = null;
+        }
+      }
+    }
+
     /** The connection ended: an empty folder goes with it, one with messages stays. */
     private void endStore() {
+      try {
+        endMessagesOnDisk();
+      } finally {
+        leaveStore();
+      }
+    }
+
+    private void endMessagesOnDisk() {
       if (store == null) {
         return;
+      }
+      if (persistence != null) {
+        persistence.end();
       }
       Thread d = deliverer;
       if (d != null) {

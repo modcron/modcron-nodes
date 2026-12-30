@@ -322,6 +322,10 @@ final class MqttQos2Store {
     return ids;
   }
 
+  boolean isEmpty() {
+    return names().isEmpty();
+  }
+
   /** Deletes every message; how many there were. */
   synchronized int clear() {
     int messages = 0;
