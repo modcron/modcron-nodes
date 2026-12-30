@@ -149,7 +149,7 @@ import tools.jackson.databind.node.ObjectNode;
         correct the user name or password in the service and deploy, or reset the node. A \
         restart of the server tries again too. Deploying with nothing changed does not. A broker \
         may also refuse a user who is not allowed to connect in this way. At a broker that speaks \
-        only MQTT 3.1 the node may stop after fewer refused sign-ins.
+        only MQTT 3.1 the node can already stop trying after fewer than 5 refused sign-ins.
 
         A broker that refuses the client id, the protocol version or the subscription raises an \
         alarm that says what to change, and so do broker settings that cannot be used. The node \

@@ -107,4 +107,20 @@ class MqttInQosHelpTest {
           .doesNotContain("message id");
     }
   }
+
+  /** Turned off while messages wait, they are lost, and only the node log said so. */
+  @Test
+  void theHelpOfKeepMessagesWhileAwaySaysWhatTurningItOffDeletes() {
+    String help =
+        java.util.Arrays.stream(MqttBroker.class.getRecordComponents())
+            .filter(c -> c.getName().equals("keepWhileAway"))
+            .findFirst()
+            .orElseThrow()
+            .getAnnotation(com.modcron.node.Field.class)
+            .help();
+    assertThat(help)
+        .contains(
+            "Turning this off deletes the QoS 2 messages that are kept on disk for this session and"
+                + " still wait for the flow. Let the flow handle them first.");
+  }
 }
