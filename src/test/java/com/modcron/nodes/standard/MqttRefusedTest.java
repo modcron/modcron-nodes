@@ -225,8 +225,11 @@ class MqttRefusedTest {
   /** Drops before it must not hide what to change behind the alarm of a broker that drops. */
   @Test
   void aRefusalAfterDropsIsSaidWithItsCause() throws Exception {
-    broker = new AnsweringBroker((n, level) -> n <= 2 ? AnsweringBroker.DROPPED : 2);
+    broker = new AnsweringBroker((n, level) -> AnsweringBroker.DROPPED);
     start(broker.url());
+    MqttNodesTest.awaitTrue(
+        "the drops said", () -> host.alarm != null && host.alarm.contains("times in a row"));
+    broker.code = (n, level) -> 2;
     MqttNodesTest.awaitTrue(
         "the cause said",
         () -> host.alarm != null && host.alarm.contains(MqttShared.CAUSE_CLIENT_ID));
