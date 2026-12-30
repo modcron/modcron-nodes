@@ -1059,7 +1059,7 @@ class MqttQos2StoreTest {
             " on plant/2 can never be taken and was dropped: ",
             "at most " + Sizes.words(150_000),
             "modcron.connections.memory");
-    assertThat(host.alarm).startsWith("1 message on plant/# can never be taken and was dropped");
+    assertThat(host.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped");
     assertThat(folders()).isEmpty();
   }
 

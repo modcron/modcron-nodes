@@ -71,4 +71,46 @@ class MqttInWithLinkTest {
     var flapping = new MqttShared.Retry(2, 1000, "dropped", 0, null);
     assertThat(MqttIn.linkPart(flapping)).isEqualTo("the broker drops the connection again and again");
   }
+
+  /** What to do comes first and stays whole: only the end of the text is cut, however long the topic. */
+  @Test
+  void whatToDoAboutAMessageTooLargeComesFirstAndIsNeverCut() {
+    java.time.Instant since = java.time.Instant.parse("2026-01-01T12:34:00Z");
+    String topic = "plant/" + "x".repeat(300);
+    assertThat(MqttIn.neverAlarm(1, topic, since))
+        .startsWith("See the node log for what to change: 1 message on plant/x")
+        .hasSize(200);
+    assertThat(MqttIn.withLink(MqttIn.neverAlarm(1, topic, since), LINK))
+        .startsWith("See the node log for what to change: 1 message on")
+        .endsWith("\u2026; " + LINK)
+        .hasSizeLessThanOrEqualTo(200);
+    String notRead =
+        MqttReadGate.notRead(
+                30 << 20, topic, "no room (30 MB; the setting modcron.connections.memory)",
+                MqttReadGate.Room0.NOW_OTHERS)
+            .words;
+    assertThat(MqttIn.notReadAlarm(notRead))
+        .startsWith(
+            "If this lasts, raise the connections memory (modcron.connections.memory):"
+                + " a message of 30 MB on plant/x")
+        .hasSize(200);
+  }
+
+  /** Where more connections memory would not help, the alarm does not ask for it. */
+  @Test
+  void aMessageNotReadForAnotherReasonDoesNotAskForConnectionsMemory() {
+    String words =
+        MqttReadGate.notRead(300_000, "plant/e", "this connection was ending", MqttReadGate.Room0.ENDING)
+            .words;
+    assertThat(MqttIn.notReadAlarm(words))
+        .startsWith("A message of ")
+        .endsWith(" on plant/e was not read: this connection was ending (see the node log)");
+  }
+
+  /** Two drops in one alarm send the reader to the node log once. */
+  @Test
+  void twoDropsInOneAlarmNameTheNodeLogOnce() {
+    assertThat(MqttIn.withLink("See the node log for what to change: 1 message on t/# dropped", LINK))
+        .isEqualTo("See the node log for what to change: 1 message on t/# dropped; " + LINK);
+  }
 }

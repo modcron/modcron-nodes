@@ -73,8 +73,8 @@ class MqttNeverTakenTest {
     List<String> errors = host.logLines.stream().filter(l -> l.startsWith("error: ")).toList();
     assertThat(errors).singleElement().asString().contains("plant/a").contains("3 KB").doesNotContain("xxxx");
     assertThat(host.alarm)
-        .startsWith("1 message on plant/# can never be taken and was dropped since ")
-        .endsWith(" UTC (see the node log)")
+        .startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped since ")
+        .endsWith(" UTC")
         .doesNotContain("the flow has no room");
   }
 
@@ -100,7 +100,7 @@ class MqttNeverTakenTest {
     var node = new MqttIn();
     assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.DROPPED);
     String alarm = h.alarm;
-    assertThat(alarm).startsWith("1 message on plant/# can never be taken and was dropped since ");
+    assertThat(alarm).startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped since ");
     h.emitRefusal = null;
     assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.TAKEN);
     assertThat(h.alarm).as("a message taken after it does not end it").isEqualTo(alarm);
@@ -114,11 +114,11 @@ class MqttNeverTakenTest {
     for (int i = 0; i < 5; i++) {
       assertThat(node.receive(h, null, message(2))).isEqualTo(MqttShared.Delivery.DROPPED);
     }
-    assertThat(h.alarm).startsWith("5 messages on plant/# can never be taken and were dropped since ");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 5 messages on plant/# can never be taken and were dropped since ");
     assertThat(h.logLines.stream().filter(l -> l.startsWith("error: "))).as("one per message").hasSize(5);
     h.advance(java.time.Duration.ofSeconds(11));
     node.receive(h, null, message(2));
-    assertThat(h.alarm).startsWith("6 messages on plant/# can never be taken and were dropped since ");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 6 messages on plant/# can never be taken and were dropped since ");
   }
 
   /** The node error line of a message more than all the inboxes may hold: what happened, in full. */
@@ -149,7 +149,7 @@ class MqttNeverTakenTest {
     var h = flow(0);
     var node = new MqttIn();
     assertThat(node.receive(h, null, message(0))).isEqualTo(MqttShared.Delivery.DROPPED);
-    assertThat(h.alarm).startsWith("1 message on plant/# can never be taken and was dropped since ");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped since ");
     assertThat(h.logLines.stream().filter(l -> l.startsWith("error: "))).isEmpty();
     h.emitRefusal = null;
     assertThat(node.receive(h, null, message(0))).isEqualTo(MqttShared.Delivery.TAKEN);

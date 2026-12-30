@@ -158,7 +158,7 @@ class MqttValueNeverTest {
     assertThat(bodies(host)).as("never the large one").containsExactly("after");
     assertThat(host.alarm)
         .as("the never alarm stays after a message is taken")
-        .startsWith("1 message on plant/# can never be taken and was dropped");
+        .startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped");
     assertThat(broker.connects("value-never")).as("the connection stayed").isEqualTo(1);
   }
 

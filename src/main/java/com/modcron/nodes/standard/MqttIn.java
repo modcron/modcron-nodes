@@ -308,16 +308,23 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     String never = neverText;
     String busy = busyUp ? busyText : null;
     if (neverDropped > 0 && never != null && (neverInFront || !linkAlarmUp)) {
-      return busy == null ? never : withLink(never, withoutClosing(busy));
+      return busy == null ? never : withLink(never, withoutTheLog(busy));
     }
     return busy;
   }
 
-  /** An alarm's text without its closing words, to be said after another part. */
-  private static String withoutClosing(String text) {
-    return text.endsWith(" (see the node log)")
-        ? text.substring(0, text.length() - " (see the node log)".length())
-        : text;
+  /**
+   * What an alarm starts with when only the node log can say what to change: first, as an alarm is
+   * cut at 200 characters.
+   */
+  static final String LOOK_IN_THE_LOG = "See the node log for what to change: ";
+
+  /** An alarm's text without its words about the node log, to be said after another part. */
+  private static String withoutTheLog(String text) {
+    String t = text.startsWith(LOOK_IN_THE_LOG) ? text.substring(LOOK_IN_THE_LOG.length()) : text;
+    return t.endsWith(" (see the node log)")
+        ? t.substring(0, t.length() - " (see the node log)".length())
+        : t;
   }
 
   /** A drop's alarm and the connection's in one text of at most 200 characters, the drop first. */
@@ -331,7 +338,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       d = d.substring(0, d.length() - 1); // cut before, maybe mid-word: cut again below, at a word
     }
     // the link part and the closing words stay whole; the drop's words are cut, at a word
-    String tail = "; " + link + " (see the node log)";
+    String tail = "; " + link + (d.startsWith(LOOK_IN_THE_LOG) ? "" : " (see the node log)");
     if (cutBefore || d.length() + tail.length() > 200) {
       int room = Math.min(d.length(), 200 - tail.length() - 1); // one for the ellipsis
       int cut = d.lastIndexOf(' ', room);
@@ -516,16 +523,19 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   /** The alarm for messages that can never be taken and were dropped. */
   static String neverAlarm(int dropped, String topic, java.time.Instant since) {
-    return dropped
-        + (dropped == 1 ? " message on " : " messages on ")
-        + topic
-        + " can never be taken and "
-        + (dropped == 1 ? "was" : "were")
-        + " dropped since "
-        + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
-            .withZone(java.time.ZoneOffset.UTC)
-            .format(since)
-        + " UTC (see the node log)";
+    String text =
+        LOOK_IN_THE_LOG
+            + dropped
+            + (dropped == 1 ? " message on " : " messages on ")
+            + topic
+            + " can never be taken and "
+            + (dropped == 1 ? "was" : "were")
+            + " dropped since "
+            + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                .withZone(java.time.ZoneOffset.UTC)
+                .format(since)
+            + " UTC";
+    return text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
   }
 
   /** Messages refused and dropped, and lost when a clean connection dropped. */
@@ -542,10 +552,18 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** Whether the alarm of a message not read is up (until the next message is taken). */
   private volatile boolean notReadUp;
 
-  /** The alarm for a message not read: its first sentence (size, topic, why), at most 200 characters. */
+  /**
+   * The alarm for a message not read: its first sentence (size, topic, why), at most 200 characters.
+   * Where that names the setting, what to do about it comes first, as the end may be cut.
+   */
   static String notReadAlarm(String words) {
     int end = words.indexOf(". The connection to the broker was closed");
-    String text = (end > 0 ? words.substring(0, end) : words) + " (see the node log)";
+    String what = end > 0 ? words.substring(0, end) : words;
+    String text =
+        what.startsWith("A ") && what.contains("modcron.connections.memory")
+            ? "If this lasts, raise the connections memory (modcron.connections.memory): a "
+                + what.substring(2)
+            : what + " (see the node log)";
     return text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
   }
 

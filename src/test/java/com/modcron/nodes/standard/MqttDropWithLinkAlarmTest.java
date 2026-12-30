@@ -61,7 +61,7 @@ class MqttDropWithLinkAlarmTest {
         .as("the drop is not hidden behind the not-connected alarm")
         .startsWith(drop)
         .contains(NOT_CONNECTED)
-        .endsWith("(see the node log)")
+        .containsOnlyOnce("ee the node log")
         .hasSizeLessThanOrEqualTo(200);
   }
 
@@ -89,7 +89,7 @@ class MqttDropWithLinkAlarmTest {
   void aMessageThatCanNeverBeTakenShowsWithTheNotConnectedAlarm() throws Exception {
     h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
     assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.DROPPED);
-    String drop = "1 message on plant/# can never be taken and was dropped since 12:34 UTC";
+    String drop = "See the node log for what to change: 1 message on plant/# can never be taken and was dropped since 12:34 UTC";
     assertDropFirstThenNotConnected(drop);
     assertTheNextTryKeepsIt(drop);
   }
@@ -102,7 +102,7 @@ class MqttDropWithLinkAlarmTest {
   void theNeverDropLeavesTheNotConnectedAlarmAtTheNextMessageTaken() throws Exception {
     h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
     node.receive(h, null, message(1));
-    assertDropFirstThenNotConnected("1 message on plant/# can never be taken");
+    assertDropFirstThenNotConnected("See the node log for what to change: 1 message on plant/# can never be taken");
     h.emitRefusal = null;
     assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.TAKEN);
     assertThat(h.alarm).as("the connection's alarm alone").startsWith("Not connected to the broker");
@@ -190,7 +190,7 @@ class MqttDropWithLinkAlarmTest {
     assertThat(node.receive(h, null, message(qos))).isEqualTo(MqttShared.Delivery.TAKEN);
   }
 
-  static final String NEVER = "1 message on plant/# can never be taken and was dropped since 12:34 UTC";
+  static final String NEVER = "See the node log for what to change: 1 message on plant/# can never be taken and was dropped since 12:34 UTC";
   static final String BUSY = "the flow has no room: 1 message on plant/# dropped since 12:34 UTC";
   static final String OVERFLOW = "1 message on plant/# dropped since 12:34 UTC: the server's";
 
@@ -218,7 +218,7 @@ class MqttDropWithLinkAlarmTest {
     assertThat(h.alarm).as("off the front").isEqualTo(linkAlarm());
     neverDrop();
     assertDropFirstThenNotConnected(
-        "2 messages on plant/# can never be taken and were dropped since 12:34 UTC");
+        "See the node log for what to change: 2 messages on plant/# can never be taken and were dropped since 12:34 UTC");
   }
 
   /**
@@ -336,7 +336,18 @@ class MqttDropWithLinkAlarmTest {
     assertDropFirstThenNotConnected(BUSY);
     h.advance(java.time.Duration.ofSeconds(10));
     node.receive(h, null, message(0));
-    assertDropFirstThenNotConnected("4 messages on plant/# can never be taken and were dropped");
+    assertDropFirstThenNotConnected("See the node log for what to change: 4 messages on plant/# can never be taken and were dropped");
+  }
+
+  /** Too large at QoS 1, then at QoS 0: both are said, and the node log is named once. */
+  @Test
+  void messagesTooLargeAtBothKindsOfDeliveryNameTheNodeLogOnce() throws Exception {
+    quiet();
+    neverDrop();
+    h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
+    node.receive(h, null, message(0));
+    assertThat(h.alarm).startsWith(NEVER + "; 1 message on plant/#").contains(NOT_CONNECTED);
+    assertThat(h.alarm).containsOnlyOnce("ee the node log").hasSizeLessThanOrEqualTo(200);
   }
 
   /** A drop not said because messages lost stood in the alarm is said by the timer. */
@@ -403,7 +414,7 @@ class MqttDropWithLinkAlarmTest {
     h.advance(java.time.Duration.ofMinutes(1));
     h.tick.accept(new com.modcron.node.ScheduledRun(h.now(), h.now()));
     assertDropFirstThenNotConnected(
-        "2 messages on plant/# can never be taken and were dropped since 12:34 UTC");
+        "See the node log for what to change: 2 messages on plant/# can never be taken and were dropped since 12:34 UTC");
   }
 
   /**

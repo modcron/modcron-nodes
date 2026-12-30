@@ -133,7 +133,7 @@ class MqttBusyTest {
     h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
     in.receive(
         h, null, new MqttShared.Incoming("plant/a", "{\"t\":1}".getBytes(), 1, false, false));
-    assertThat(h.alarm).startsWith("1 message on plant/# can never be taken");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never be taken");
     waiting(in, h);
     assertThat(h.alarm).isEqualTo(MqttIn.waitingAlarm(1));
   }

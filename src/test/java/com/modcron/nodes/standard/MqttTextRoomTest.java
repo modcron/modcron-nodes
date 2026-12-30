@@ -217,7 +217,7 @@ class MqttTextRoomTest {
     assertThat(String.join("\n", h.logLines))
         .contains("on plant/a can never be taken and was dropped: its text")
         .contains("It was acknowledged, so the broker does not send it again.");
-    assertThat(h.alarm).startsWith("1 message on plant/a can never be taken and was dropped");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 1 message on plant/a can never be taken and was dropped");
   }
 
   /**
@@ -268,7 +268,7 @@ class MqttTextRoomTest {
       if (qos == 0) {
         assertThat(h.alarm).as("ended by the next message").isNull();
       } else {
-        assertThat(h.alarm).as("still there").startsWith("1 message on plant/a can never be taken");
+        assertThat(h.alarm).as("still there").startsWith("See the node log for what to change: 1 message on plant/a can never be taken");
       }
     }
   }

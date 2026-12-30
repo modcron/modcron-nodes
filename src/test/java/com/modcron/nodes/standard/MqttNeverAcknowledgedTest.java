@@ -181,7 +181,7 @@ class MqttNeverAcknowledgedTest {
         + host.logLines;
   }
 
-  static final String NEVER_ALARM = "1 message on plant/# can never be taken and was dropped";
+  static final String NEVER_ALARM = "See the node log for what to change: 1 message on plant/# can never be taken and was dropped";
 
   /**
    * QoS 1 with a kept session: a JSON message too large ever to be made into a value, then a small
