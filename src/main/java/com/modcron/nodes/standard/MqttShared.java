@@ -3253,12 +3253,12 @@ final class MqttShared {
       }
       if (n > 0) {
         String line =
-            "The broker finished sending "
-                + (n == 1 ? "a QoS 2 message" : qos2Messages(n))
-                + " that this node does not have: "
-                + (n == 1 ? "it is" : "they are")
-                + " not handed to the flow now. If the flow did not"
-                + (n == 1 ? " take it before, it is lost." : " take them before, they are lost.");
+            "Check whether your flow got every QoS 2 message: the broker finished sending "
+                + Sizes.count(n)
+                + " that this node no longer has. The node cannot tell whether the flow took "
+                + (n == 1
+                    ? "it; the broker does not send it again."
+                    : "them; the broker does not send them again.");
         tellOne(l -> l.events.warned(line));
       }
     }

@@ -291,7 +291,7 @@ class MqttNeverAcknowledgedTest {
     assertThat(waitFor(() -> broker.pubcomps.contains("1:7"), 10_000)).as(seen()).isTrue();
     assertThat(waitFor(() -> broker.pubcomps.contains("1:8"), 10_000)).as(seen()).isTrue();
     Thread.sleep(500);
-    assertThat(host.logLines).as(seen()).noneMatch(l -> l.contains("The broker finished sending"));
+    assertThat(host.logLines).as(seen()).noneMatch(l -> l.contains("the broker finished sending"));
   }
 
   /**
@@ -315,7 +315,7 @@ class MqttNeverAcknowledgedTest {
             waitFor(
                 () ->
                     host.logLines.stream()
-                        .anyMatch(l -> l.contains("The broker finished sending a QoS 2 message")),
+                        .anyMatch(l -> l.contains("the broker finished sending 1 that")),
                 10_000))
         .as(seen())
         .isTrue();

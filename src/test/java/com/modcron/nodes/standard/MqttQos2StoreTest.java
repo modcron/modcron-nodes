@@ -1276,7 +1276,7 @@ class MqttQos2StoreTest {
 
   /** Taken for one still waiting, it would never be answered. */
   private List<String> releasedUnknown() {
-    return host.logLines.stream().filter(l -> l.contains("The broker finished sending")).toList();
+    return host.logLines.stream().filter(l -> l.contains("the broker finished sending")).toList();
   }
 
   /** The node answered the broker and said nothing: messages went missing without a word. */
@@ -1293,8 +1293,9 @@ class MqttQos2StoreTest {
     Thread.sleep(500);
     assertThat(releasedUnknown())
         .containsExactly(
-            "warn: The broker finished sending 3 QoS 2 messages that this node does not have: they are not handed to"
-                + " the flow now. If the flow did not take them before, they are lost.");
+            "warn: Check whether your flow got every QoS 2 message: the broker finished sending 3"
+                + " that this node no longer has. The node cannot tell whether the flow took them;"
+                + " the broker does not send them again.");
     assertThat(host.emitted).isEmpty();
     assertThat(host.alarm).isNull();
   }
