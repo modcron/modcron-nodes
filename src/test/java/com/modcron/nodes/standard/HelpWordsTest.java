@@ -28,8 +28,7 @@ class HelpWordsTest {
     for (Class<?> c : type.getDeclaredClasses())
       if (c.isRecord() && c.getSimpleName().equals("Config"))
         for (RecordComponent r : c.getRecordComponents()) {
-          Field f = r.getAccessor().getAnnotation(Field.class);
-          if (f == null) f = c.getDeclaredField(r.getName()).getAnnotation(Field.class);
+          Field f = r.getAnnotation(Field.class);
           if (f != null) strings(f, out);
         }
     return out;
@@ -52,6 +51,8 @@ class HelpWordsTest {
       while (m.find()) found.add(m.group());
     }
     assertThat(all).anyMatch(s -> s.contains("A disabled Schedule"));
+    // the fields' texts are read too, not only the type's
+    assertThat(all).anyMatch(s -> s.equals("Cron expression"));
     assertThat(found).isEmpty();
   }
 
@@ -66,8 +67,7 @@ class HelpWordsTest {
       for (Class<?> c : type.getDeclaredClasses())
         if (c.isRecord() && c.getSimpleName().equals("Config"))
           for (RecordComponent r : c.getRecordComponents()) {
-            Field f = r.getAccessor().getAnnotation(Field.class);
-            if (f == null) f = c.getDeclaredField(r.getName()).getAnnotation(Field.class);
+            Field f = r.getAnnotation(Field.class);
             if (f == null || f.kind() != FieldKind.LISTENER) continue;
             seen++;
             assertThat(f.help())
