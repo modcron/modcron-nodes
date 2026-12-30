@@ -137,9 +137,20 @@ import tools.jackson.databind.node.ObjectNode;
         failed try, naming the cause in short (the node log has it whole), and it ends at the \
         next connection.
 
-        The node reports a failure to the engine (a crash of the listener) only when it cannot \
-        recover: the broker refuses the sign-in or the subscription, or 'Give up after' has \
-        passed.
+        A broker that refuses the sign-in raises the same alarm. After 5 refused sign-ins in a \
+        row the node stops trying, because more could lock the account, and the alarm stays: \
+        correct the user name or password in the service and deploy, or reset the node. A \
+        restart of the server tries again too. Deploying with nothing changed does not. A broker \
+        may also refuse a user who is not allowed to connect in this way. At a broker that speaks \
+        only MQTT 3.1 the node may stop after fewer refused sign-ins.
+
+        A broker that refuses the client id, the protocol version or the subscription raises an \
+        alarm that says what to change, and so do broker settings that cannot be used. The node \
+        goes on trying, with a wait that grows to 5 minutes, and works again by itself once that \
+        is put right.
+
+        The node reports a failure to the engine (a crash of the node) only when 'Give up \
+        after' has passed.
 
         ## Good to know
 
@@ -345,9 +356,20 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** The alarm while QoS 2 messages cannot be written to disk, said when no other is up, or null. */
   private volatile String notWrittenAlarm;
 
-  /** No other alarm is up: the one for messages not written stands, if there is one, else none. */
+  /** The alarm while the broker refuses the subscription, said when no other is up, or null. */
+  private volatile String subscriptionAlarm;
+
+  /** Whether no alarm that comes before the two standing ones above is up. */
+  private boolean noOtherAlarm() {
+    return !linkAlarmUp && !notReadUp && holdAlarm == null && dropText() == null;
+  }
+
+  /**
+   * No other alarm is up: the one for a refused subscription stands, else the one for messages not
+   * written, if there is one, else none.
+   */
   private void clearAlarm(TriggerHost<Config> host) {
-    String t = notWrittenAlarm;
+    String t = subscriptionAlarm != null ? subscriptionAlarm : notWrittenAlarm;
     if (t != null) {
       host.alarm(t);
     } else {
@@ -633,8 +655,69 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     }
   }
 
+  /** Guards the start, its later tries and the stop: none opens a link after the stop. */
+  private final Object startLock = new Object();
+
+  private boolean stopped;
+
+  /**
+   * Settings that cannot be used are not a failed start: the engine tries that three times more
+   * and then leaves the node stopped. Somebody has to change them, and the node waits for it.
+   */
   @Override
   public void start(TriggerHost<Config> host) throws Exception {
+    try {
+      synchronized (startLock) {
+        if (stopped) {
+          return;
+        }
+        openLink(host);
+      }
+    } catch (com.modcron.node.NodeError | IllegalArgumentException e) {
+      sayUnusable(host, e, MqttShared.refusalBackoffMillis(0));
+    }
+  }
+
+  private void sayUnusable(TriggerHost<Config> host, Exception why, long waitMillis) {
+    host.log().warn("The broker settings cannot be used: " + Why.of(why) + ". Trying again.");
+    String text =
+        "Not connected to the broker: correct the MQTT broker service or this node's settings. "
+            + Why.of(why);
+    notConnectedUp = true; // ends at the next connection
+    linkPart = "not connected to the broker";
+    linkAlarm = text.length() > 200 ? text.substring(0, 199) + "\u2026" : text;
+    linkAlarmUp = true;
+    raise(host, linkAlarm);
+    Thread.ofVirtual().name("mqtt-settings").start(() -> tryAgain(host, waitMillis));
+  }
+
+  private void tryAgain(TriggerHost<Config> host, long waitMillis) {
+    long wait = waitMillis;
+    int tries = 1;
+    while (true) {
+      synchronized (startLock) {
+        long until = System.nanoTime() + wait * 1_000_000;
+        try {
+          long left;
+          while (!stopped && (left = until - System.nanoTime()) > 0) {
+            startLock.wait(Math.max(1, left / 1_000_000));
+          }
+          if (stopped) {
+            return;
+          }
+          openLink(host);
+          return;
+        } catch (InterruptedException | TriggerDisabled e) {
+          return;
+        } catch (Exception e) {
+          // the first line and the alarm said why
+          wait = MqttShared.refusalBackoffMillis(tries++);
+        }
+      }
+    }
+  }
+
+  private void openLink(TriggerHost<Config> host) throws Exception {
     Config c = host.config();
     MqttShared.Settings settings = MqttBroker.of(host, c.broker()).settings();
     int qos = c.qos() == null ? 0 : c.qos();
@@ -650,8 +733,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                     .info(
                         (again ? "Connected again to " : "Connected to ")
                             + settings.address()
-                            + ", subscribed to "
-                            + c.topic());
+                            + (subscriptionAlarm == null ? ", subscribed to " + c.topic() : ""));
                 if (notConnectedUp) {
                   // a flapping broker's alarm is not this one: it ends once a connection stays
                   notConnectedUp = false;
@@ -706,6 +788,45 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
               }
 
               @Override
+              public void signInStopped(Throwable refusal) {
+                String text = MqttShared.signInStoppedAlarm(refusal);
+                host.log().error(text, refusal);
+                notConnectedUp = true; // ends at the next connection
+                holdAlarm = null;
+                linkAlarm = text;
+                linkPart = "not trying again: the broker refused the sign-in";
+                linkAlarmUp = true;
+                if (dropText() != null) {
+                  sayDrop(host); // a drop standing is said first, never hidden
+                } else {
+                  raise(host, text);
+                }
+              }
+
+              @Override
+              public void subscriptionRefused(String filter, String why, long waitMillis) {
+                String text = MqttShared.subscriptionRefusedAlarm(filter, waitMillis);
+                host.log().warn(text + " (" + why + ")");
+                subscriptionAlarm = text;
+                if (noOtherAlarm()) {
+                  raise(host, text);
+                }
+              }
+
+              @Override
+              public void subscriptionGranted(String filter) {
+                subscriptionAlarm = null;
+                host.log().info("Subscribed to " + filter + ".");
+                if (noOtherAlarm()) {
+                  try {
+                    clearAlarm(host);
+                  } catch (TriggerDisabled ex) {
+                    // A stale host refuses alarms; the node was replaced.
+                  }
+                }
+              }
+
+              @Override
               public void stayedUp() {
                 linkAlarmUp = false;
                 if (dropText() != null) {
@@ -754,7 +875,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                 notWrittenAlarm =
                     "QoS 2 messages cannot be written to disk: those not yet taken are lost if the"
                         + " server stops (see the node log)";
-                if (!linkAlarmUp && !notReadUp && holdAlarm == null && dropText() == null) {
+                if (subscriptionAlarm == null && noOtherAlarm()) {
                   raise(host, notWrittenAlarm);
                 }
               }
@@ -766,7 +887,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
                 }
                 notWrittenAlarm = null;
                 host.log().info("QoS 2 messages are written to disk again.");
-                if (!linkAlarmUp && !notReadUp && holdAlarm == null && dropText() == null) {
+                if (noOtherAlarm()) {
                   try {
                     clearAlarm(host);
                   } catch (TriggerDisabled ex) {
@@ -925,9 +1046,15 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
 
   @Override
   public void stop(TriggerHost<Config> host) {
-    if (link != null) {
-      link.close();
+    MqttShared.Link open;
+    synchronized (startLock) {
+      stopped = true;
+      startLock.notifyAll();
+      open = link;
       link = null;
+    }
+    if (open != null) {
+      open.close();
     }
     com.modcron.node.Registration timer;
     synchronized (busyLock) {

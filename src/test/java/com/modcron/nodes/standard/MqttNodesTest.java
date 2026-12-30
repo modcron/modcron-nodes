@@ -296,7 +296,7 @@ class MqttNodesTest {
   }
 
   @Test
-  void aBrokerThatRefusesTheSignInFailsTheTrigger() throws Exception {
+  void aBrokerThatRefusesTheSignInStopsTheTriggerWithAnAlarm() throws Exception {
     broker.close();
     broker =
         new EmbeddedBroker(
@@ -312,7 +312,7 @@ class MqttNodesTest {
     awaitTrue("connected", () -> goodHost.logLines.stream().anyMatch(l -> l.contains("Connected")));
     assertThat(goodHost.failures).isEmpty();
 
-    // Wrong password: reported once, as a failure, and no more retries.
+    // Wrong password: an alarm that stays, no failure (the engine would sign in again).
     var bad = inCfg(broker.url(), "bad", "bob", "wrong-secret", null, "t", 0, null, null);
     var badHost = h(bad);
     badHost.recordFailures = true;
@@ -320,10 +320,9 @@ class MqttNodesTest {
     var badNode = new MqttIn();
     badNode.start(badHost);
     cleanups.add(() -> badNode.stop(badHost));
-    awaitTrue("failure reported", () -> !badHost.failures.isEmpty());
-    assertThat(badHost.failures.getFirst().getMessage()).contains("refused");
-    Thread.sleep(1500);
-    assertThat(badHost.failures).hasSize(1);
+    awaitTrue(
+        "stopped", () -> badHost.alarm != null && badHost.alarm.startsWith("Not trying again: the broker"));
+    assertThat(badHost.failures).isEmpty();
 
     // Out with the wrong password sends the message to the error output.
     var badOutHost =
@@ -355,14 +354,15 @@ class MqttNodesTest {
   }
 
   @Test
-  void aBrokerAddressWithUserInfoStopsTheNodeStartingAndIsNotLogged() {
+  void aBrokerAddressWithUserInfoIsNotUsedAndNotLogged() throws Exception {
     var name = svc("tcp://user:hunter2@127.0.0.1:1883", null, null, null, null, null);
     var host = h(new MqttIn.Config(name, "t", 0, null, null));
-    assertThatThrownBy(() -> new MqttIn().start(host))
-        .isInstanceOf(NodeError.class)
-        .hasMessageContaining("User name")
-        .hasMessageContaining("Password")
-        .message()
+    var in = new MqttIn();
+    in.start(host);
+    cleanups.add(() -> in.stop(host));
+    assertThat(host.logLines).anyMatch(l -> l.contains("User name and Password fields"));
+    assertThat(host.alarm)
+        .contains("must not hold a user name or password")
         .doesNotContain("hunter2");
     var outHost = h(new MqttOut.Config(name, "t", 0, false, null, null, 5));
     assertThatThrownBy(() -> new MqttOut().start(outHost))
@@ -375,11 +375,13 @@ class MqttNodesTest {
   }
 
   @Test
-  void aMissingOrUnsetServiceStopsTheNodeStarting() {
+  void aMissingOrUnsetServiceIsSaidAndNothingConnects() throws Exception {
     var gone = new MqttIn.Config("nowhere", "t", 0, null, null);
-    assertThatThrownBy(() -> new MqttIn().start(h(gone)))
-        .isInstanceOf(NodeError.class)
-        .hasMessageContaining("no service named nowhere");
+    var goneHost = h(gone);
+    var in = new MqttIn();
+    in.start(goneHost);
+    cleanups.add(() -> in.stop(goneHost));
+    assertThat(goneHost.alarm).contains("no service named nowhere");
     var unset = new MqttOut.Config("", "t", 0, false, null, null, 5);
     assertThatThrownBy(() -> new MqttOut().start(h(unset)))
         .hasMessageContaining("now takes its broker from a service");

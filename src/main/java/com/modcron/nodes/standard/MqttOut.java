@@ -43,8 +43,10 @@ import tools.jackson.databind.JsonNode;
 
         A broker that cannot be reached at all (a wrong address, no answer, a refused \
         connection, a certificate this server does not trust), or that refuses the sign-in, \
-        raises one alarm from the first failed try, naming the cause in short (the node log \
-        has it whole); it ends at the next connection.
+        the client id or the protocol version, raises one alarm from the first failed try, \
+        naming the cause in short (the node log has it whole); it ends at the next connection. \
+        After 5 refused sign-ins the node stops trying, because more could lock the account: \
+        correct the service and deploy, or reset the node.
 
         If the connection is not there the node waits for it up to the time limit.
 
@@ -189,10 +191,16 @@ public class MqttOut implements ProcessNode<MqttOut.Config> {
               }
 
               @Override
+              public void signInStopped(Throwable refusal) {
+                String text = MqttShared.signInStoppedAlarm(refusal);
+                host.log().error(text, refusal);
+                notConnectedUp = true;
+                host.alarm(text);
+              }
+
+              @Override
               public void failed(String why, Throwable cause) {
                 host.log().error(why, cause);
-                // the broker refused the sign-in (or the client): it is not tried again until
-                // the node starts again
                 notConnectedUp = true;
                 host.alarm(
                     "Not connected to the broker: "

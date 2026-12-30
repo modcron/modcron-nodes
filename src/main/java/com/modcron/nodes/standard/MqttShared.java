@@ -51,6 +51,9 @@ final class MqttShared {
   /** The most seconds between two connection attempts. */
   static final int MAX_BACKOFF_SECONDS = 60;
 
+  /** The most seconds between two tries of what the broker refuses until something is changed. */
+  static final int MAX_REFUSAL_BACKOFF_SECONDS = 300;
+
   /** How long a connection must stay up before the wait starts again from 1 s. */
   static final long STABLE_SECONDS = 30;
 
@@ -445,17 +448,62 @@ final class MqttShared {
   static final String CAUSE_SIGN_IN =
       "the broker refused the sign-in: check the service's user name and password";
 
+  /** CONNACK 5: some brokers answer a wrong password with it too. */
+  static final String CAUSE_NOT_ALLOWED =
+      "the broker refused the sign-in: check the service's user name and password, and that this"
+          + " user may connect";
+
+  static final String CAUSE_CLIENT_ID =
+      "the broker refused the client id: change it in the service or allow it at the broker";
+
+  static final String CAUSE_PROTOCOL =
+      "the broker refused the protocol version: it must accept MQTT 3.1.1 or 3.1";
+
   static final String CAUSE_OTHER = "see the node log";
+
+  /** The alarm once the sign-in is not tried any more. */
+  static String signInStoppedAlarm(Throwable refusal) {
+    boolean notAllowed =
+        refusal instanceof MqttException m
+            && m.getReasonCode() == MqttException.REASON_CODE_NOT_AUTHORIZED;
+    return "Not trying again: the broker refused the sign-in "
+        + MqttRefusals.GIVE_UP_AFTER
+        + " times. Correct the service's user name or password"
+        + (notAllowed ? " (or allow the user at the broker)" : "")
+        + " and deploy, or reset this node. More tries may lock the account.";
+  }
+
+  /** The alarm while the broker refuses a subscription. */
+  static String subscriptionRefusedAlarm(String filter, long waitMillis) {
+    String end =
+        ". Allow it at the broker or change the topic. Trying again in "
+            + Sizes.seconds(Math.max(1, Math.round(waitMillis / 1000.0)))
+            + ".";
+    String start = "The broker refused the subscription to ";
+    int room = 200 - start.length() - end.length();
+    return start
+        + (filter.length() <= room ? filter : filter.substring(0, room - 1) + "\u2026")
+        + end;
+  }
 
   /** The short cause of a failed connect, for an alarm; the node log has the whole words. */
   static String shortCause(Throwable failure, String uri) {
     if (untrustedWords(failure, uri) != null) {
       return "the broker's certificate is not trusted: see the node log";
     }
-    if (failure instanceof MqttException m
-        && (m.getReasonCode() == MqttException.REASON_CODE_FAILED_AUTHENTICATION
-            || m.getReasonCode() == MqttException.REASON_CODE_NOT_AUTHORIZED)) {
-      return CAUSE_SIGN_IN;
+    if (failure instanceof MqttException m) {
+      switch (m.getReasonCode()) {
+        case MqttException.REASON_CODE_FAILED_AUTHENTICATION:
+          return CAUSE_SIGN_IN;
+        case MqttException.REASON_CODE_NOT_AUTHORIZED:
+          return CAUSE_NOT_ALLOWED;
+        case MqttException.REASON_CODE_INVALID_CLIENT_ID:
+          return CAUSE_CLIENT_ID;
+        case MqttException.REASON_CODE_INVALID_PROTOCOL_VERSION:
+          return CAUSE_PROTOCOL;
+        default:
+          break;
+      }
     }
     for (Throwable t = failure; t != null; t = t.getCause()) {
       if (t instanceof java.net.UnknownHostException) return CAUSE_UNKNOWN_HOST;
@@ -591,9 +639,18 @@ final class MqttShared {
     default void stayedUp() {}
 
     /**
-     * The connection cannot recover: the broker refuses us, a subscription is refused, or the
-     * link's give-up time has passed.
+     * The broker refused the sign-in {@link MqttRefusals#GIVE_UP_AFTER} times: it is not tried
+     * again until a node on this connection is started.
      */
+    default void signInStopped(Throwable refusal) {}
+
+    /** The broker refused this node's subscription; it is asked for again after this wait. */
+    default void subscriptionRefused(String filter, String why, long waitMillis) {}
+
+    /** A subscription refused before is granted. */
+    default void subscriptionGranted(String filter) {}
+
+    /** The link's give-up time has passed. */
     default void failed(String why, Throwable cause) {}
 
     /**
@@ -997,7 +1054,15 @@ final class MqttShared {
 
     volatile boolean connected;
     volatile boolean closed;
+
+    /** The sign-in was refused too often: not tried again until a node starts. */
     volatile boolean refused;
+
+    private final MqttRefusals refusals = new MqttRefusals();
+
+    /** The short cause while the broker refuses the connection, for a publish that waits for it. */
+    private volatile String refusedCause;
+
     private volatile Thread thread;
 
     /** Its places in the server's connections share while connected (client, filters), or null. */
@@ -1343,7 +1408,13 @@ final class MqttShared {
           // from this connection later. A generated id differs: nothing to take over
           predecessor.awaitEnd(END_WAIT_MILLIS);
         }
-        loop();
+        do {
+          setupFailed = false;
+          loop();
+          if (setupFailed) {
+            setupTries++;
+          }
+        } while (setupFailed && !closed);
       } finally {
         shutdownClient();
         endStore();
@@ -1432,6 +1503,11 @@ final class MqttShared {
       }
     }
 
+    /** The client could not be made: {@link #loop} is run again. The connection's thread only. */
+    private boolean setupFailed;
+
+    private int setupTries;
+
     private void loop() {
       int attempt = 0;
       int drops = 0;
@@ -1441,6 +1517,7 @@ final class MqttShared {
       String lastCause = null; // the short cause of the last attempt that did not connect
       boolean again = false;
       boolean serverRefused = false; // the last attempt was refused by this server
+      boolean mustChange = false; // the last attempt was refused until something is changed
       try {
         client = 
             new MqttAsyncClient(
@@ -1501,8 +1578,17 @@ final class MqttShared {
         MqttReadGate.register(client, gate);
         checkPahoInbound(client);
         deliverer = Thread.ofVirtual().name("mqtt-deliver-" + clientId).start(this::deliverAll);
-      } catch (MqttException e) {
-        refuse("Cannot set up the MQTT client: " + Why.of(e), e);
+      } catch (MqttException | IllegalArgumentException e) {
+        // settings the client does not take: somebody has to change them
+        String why = "Cannot set up the MQTT client: " + Why.of(e);
+        long wait = refusalBackoffMillis(setupTries);
+        var retryNow =
+            new Retry(0, wait, why, setupTries + 1, java.time.Instant.now(), false, CAUSE_OTHER);
+        for (Link l : links) {
+          safely(() -> l.events.lost(why));
+          safely(() -> l.events.retrying(retryNow));
+        }
+        setupFailed = sleepUntil(System.nanoTime() + wait * 1_000_000, false);
         return;
       }
       while (!closed) {
@@ -1555,6 +1641,8 @@ final class MqttShared {
           }
           tries = 0;
           since = null;
+          refusals.clear();
+          refusedCause = null;
           // Not attempt = 0 here: a broker may accept and drop at once. Only a connection that
           // stays up a while starts the wait again.
           // A refused subscription is reported to the links that asked; the connection stays.
@@ -1596,15 +1684,37 @@ final class MqttShared {
           if (closed) {
             return;
           }
-          if (permanent(e)) {
-            refuse("The broker refused the connection: " + describe(e), e);
+          MqttRefusals.Kind refusal = refusals.failed(e.getReasonCode());
+          if (refusal == MqttRefusals.Kind.ASK_AGAIN) {
+            continue;
+          }
+          mustChange = refusal == MqttRefusals.Kind.MUST_CHANGE;
+          refusedCause =
+              refusal == MqttRefusals.Kind.NONE ? null : shortCause(e, settings.uri());
+          if (refusal != MqttRefusals.Kind.NONE) {
+            drops = 0; // an answer: the broker does not flap
+            serverRefused = false;
+          }
+          if (refusal == MqttRefusals.Kind.SIGN_IN && refusals.givenUp()) {
+            // Not failed: the engine starts a failed trigger again by itself, several times,
+            // and each start would sign in again
+            refused = true;
+            synchronized (stateLock) {
+              stateLock.notifyAll(); // publishes waiting for the connection end now
+            }
+            for (Link l : links) {
+              safely(() -> l.events.signInStopped(e));
+            }
             try {
               retry.acquire();
             } catch (InterruptedException ie) {
               return;
             }
+            refusals.clear();
+            refusedCause = null;
             attempt = 0;
-            drops = 0;
+            tries = 0;
+            since = null;
             continue;
           }
           if (notRead()) {
@@ -1643,7 +1753,8 @@ final class MqttShared {
         if (closed) {
           return;
         }
-        long wait = backoffMillis(attempt++);
+        long wait = mustChange ? refusalBackoffMillis(attempt++) : backoffMillis(attempt++);
+        mustChange = false;
         var retryNow = new Retry(drops, wait, lastWhy, tries, since, false, lastCause);
         for (Link l : links) {
           safely(() -> l.events.retrying(retryNow));
@@ -1676,6 +1787,7 @@ final class MqttShared {
       // the client is away, and sends again what was not acknowledged
       o.setCleanSession(!settings.keepWhileAway());
       o.setAutomaticReconnect(false);
+      o.setMqttVersion(refusals.version());
       o.setConnectionTimeout(10);
       o.setKeepAliveInterval(keepAliveSeconds);
       if (tls != null && settings.tls()) {
@@ -1829,6 +1941,9 @@ final class MqttShared {
         if (granted != null && granted.length > 0 && granted[0] == 0x80) {
           throw new MqttException(MqttException.REASON_CODE_NOT_AUTHORIZED);
         }
+        if (refusedFilters.remove(filter) != null) {
+          tellSubscribers(filter, l -> l.events.subscriptionGranted(filter));
+        }
         return true;
       } catch (MqttException e) {
         if (e.getReasonCode() == MqttException.REASON_CODE_CLIENT_NOT_CONNECTED
@@ -1839,16 +1954,77 @@ final class MqttShared {
           // right after the connect), not a refusal by the broker.
           return false;
         }
-        String why = "The broker refused the subscription to " + filter + ": " + describe(e);
-        for (Link l : links) {
-          for (Sub s : l.subs) {
-            if (s.filter().equals(filter)) {
-              safely(() -> l.events.failed(why, e));
-              break;
-            }
-          }
-        }
+        subscriptionRefused(filter, describe(e));
         return false;
+      }
+    }
+
+    /** The filters the broker refuses, each with its latest refusal. */
+    private final Map<String, RefusedFilter> refusedFilters =
+        new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** A new one at each refusal: a wait begun for an older one then ends without asking. */
+    private record RefusedFilter(int times) {
+      @Override
+      public boolean equals(Object o) {
+        return this == o;
+      }
+
+      @Override
+      public int hashCode() {
+        return System.identityHashCode(this);
+      }
+    }
+
+    /** Asks again later, on this connection: it stays for the other nodes. */
+    private void subscriptionRefused(String filter, String why) {
+      RefusedFilter now =
+          refusedFilters.compute(
+              filter, (f, before) -> new RefusedFilter(before == null ? 1 : before.times() + 1));
+      long on = generation;
+      long wait = refusalBackoffMillis(now.times() - 1);
+      tellSubscribers(filter, l -> l.events.subscriptionRefused(filter, why, wait));
+      Thread.ofVirtual()
+          .name("mqtt-subscribe-" + clientId)
+          .start(
+              () -> {
+                long until = System.nanoTime() + wait * 1_000_000;
+                while (System.nanoTime() < until) {
+                  // in slices: a closed connection must not be kept for minutes
+                  if (closed || generation != on || refusedFilters.get(filter) != now) {
+                    return;
+                  }
+                  try {
+                    Thread.sleep(
+                        Math.clamp((until - System.nanoTime()) / 1_000_000, 1, unitMillis));
+                  } catch (InterruptedException e) {
+                    return;
+                  }
+                }
+                int qos = -1;
+                for (Link l : links) {
+                  for (Sub s : l.subs) {
+                    if (s.filter().equals(filter)) {
+                      qos = Math.max(qos, s.qos());
+                    }
+                  }
+                }
+                if (qos < 0) {
+                  refusedFilters.remove(filter, now); // no node wants it any more
+                } else if (!closed
+                    && connected
+                    && generation == on
+                    && refusedFilters.get(filter) == now) {
+                  subscribeNow(filter, qos);
+                }
+              });
+    }
+
+    private void tellSubscribers(String filter, Consumer<Link> tell) {
+      for (Link l : links) {
+        if (l.subs.stream().anyMatch(s -> s.filter().equals(filter))) {
+          safely(() -> tell.accept(l));
+        }
       }
     }
 
@@ -1933,13 +2109,6 @@ final class MqttShared {
       }
     }
 
-    private void refuse(String why, Throwable cause) {
-      refused = true;
-      for (Link l : links) {
-        safely(() -> l.events.failed(why, cause));
-      }
-    }
-
     void publish(String topic, byte[] payload, int qos, boolean retain, long timeoutMillis)
         throws MqttException, java.util.concurrent.TimeoutException, InterruptedException {
       long deadline = System.nanoTime() + timeoutMillis * 1_000_000;
@@ -1950,7 +2119,7 @@ final class MqttShared {
           }
           long left = (deadline - System.nanoTime()) / 1_000_000;
           if (left <= 0) {
-            String u = untrusted;
+            String u = untrusted != null ? untrusted : refusedCause;
             throw new java.util.concurrent.TimeoutException(
                 "Not connected to the broker" + (u == null ? "" : ": " + u));
           }
@@ -3247,22 +3416,17 @@ final class MqttShared {
     }
   }
 
-  private static boolean permanent(MqttException e) {
-    return switch (e.getReasonCode()) {
-      case MqttException.REASON_CODE_INVALID_PROTOCOL_VERSION,
-          MqttException.REASON_CODE_INVALID_CLIENT_ID,
-          MqttException.REASON_CODE_FAILED_AUTHENTICATION,
-          MqttException.REASON_CODE_NOT_AUTHORIZED ->
-          true;
-      default -> false;
-    };
-  }
-
   private static String describe(MqttException e) {
     String m = e.getMessage();
     Throwable c = e.getCause();
     return (m == null ? "error " + e.getReasonCode() : m)
         + (c != null && c.getMessage() != null ? " (" + c.getMessage() + ")" : "");
+  }
+
+  /** 1, 2, 4 ... 300 seconds, each 20 % earlier or later at random. */
+  static long refusalBackoffMillis(int attempt) {
+    long base = Math.min(MAX_REFUSAL_BACKOFF_SECONDS, 1L << Math.min(attempt, 20)) * unitMillis;
+    return Math.max(1, Math.round(base * jitter.getAsDouble()));
   }
 
   /** 1, 2, 4 ... 60 seconds, each 20 % earlier or later at random. */

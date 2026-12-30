@@ -302,20 +302,6 @@ class MqttSubscribeNoAnswerTest {
     assertThat(broker.subscribes).as("asked again, once: " + what()).containsExactly(1, 2);
   }
 
-  /** The broker refuses the subscription (a SUBACK with 0x80): said as refused, the node fails. */
-  @Test
-  void aSubscriptionTheBrokerRefusesFailsTheNode() throws Exception {
-    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
-    broker.subackInstead = (n, id) -> new byte[] {(byte) 0x90, 0x03, id[0], id[1], (byte) 0x80};
-    host = hostWith(new MqttNotReadLossTest.CountedShare(1 << 20));
-    node = new MqttIn();
-    node.start(host);
-    MqttNodesTest.awaitTrue("the node failed", () -> !host.failures.isEmpty());
-    assertThat(host.failures.get(0))
-        .as(what())
-        .hasMessageContaining("The broker refused the subscription to plant/#");
-  }
-
   /**
    * A connection closed because the broker did not answer its subscription is not said as
    * connected: only the next one, which is answered, is.

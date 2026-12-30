@@ -117,17 +117,19 @@ class MqttNotConnectedAlarmTest {
   }
 
   @Test
-  void aRefusedSignInIsNamedOnMqttOutAndFailsMqttIn() throws Exception {
+  void aRefusedSignInIsNamedOnBothUntilTheyStop() throws Exception {
     broker = new EmbeddedBroker((client, user, password) -> false);
     var service = new MqttBroker(broker.url(), "nc-sign-in", "someone", null, false, false);
     h = out(service);
     assertThat(h.awaitAlarm().text())
-        .isEqualTo("Not connected to the broker: " + MqttShared.CAUSE_SIGN_IN + ".");
+        .startsWith("Not connected to the broker since ")
+        .contains(MqttShared.CAUSE_SIGN_IN);
+    awaitTrue("MQTT Out stopped", () -> h.alarm().text().startsWith("Not trying again: "));
     h.close();
-    // MQTT In cannot recover from it: the trigger fails, as before, in words
     h = in(new MqttBroker(broker.url(), "nc-sign-in-2", "someone", null, false, false));
     awaitTrue(
-        "the trigger failed", () -> h.log().stream().anyMatch(l -> l.contains("refused the")));
+        "MQTT In stopped",
+        () -> h.alarm() != null && h.alarm().text().startsWith("Not trying again: "));
   }
 
   @Test
