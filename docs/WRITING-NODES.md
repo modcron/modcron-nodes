@@ -231,7 +231,11 @@ return Outputs.to("out", first.withPayload(array).withTags(tags).withSources(gro
 ```
 
 - **`withSources(messages)`** lists every source on the message built from several (Batch, Join).
-- **`WaitCancelled`** (an `Error`) ends a wait on reset, deploy or stop. Do not catch it. On a deploy or stop the messages being processed go back to the inbox, so keep nothing in fields that you need afterwards.
+- **`WaitCancelled`** (an `Error`) ends a wait on reset, deploy or stop. Do not catch it, and keep nothing in fields that you need afterwards. Where the messages being processed go depends on when it came:
+  - **Inside the wait:** a stop of the server, a deploy that changes the node or a plugin update puts them back into the inbox, and your handler is run again from its start.
+  - **Before the wait began,** while your handler was still working: the wait ends at once, the messages leave by the error output (they are lost if no error output is connected), and your handler is not run again for them.
+  - **A reset** sends them to the error output in both cases.
+- **`host.sleep` and `host.awaitNext` are points where your handler may be run again from its start after a stop:** do not put them after something that must not happen twice. If you must wait after such an action, keep what you did in node context, by message id, before the wait, and look there first when a message comes in.
 - **Don't cut log text yourself.** The engine blanks secret values and then cuts each line (`max-line-length`, default 65,536 characters), so your own cut can split a secret and leak part of it. If you must bound what you build (to protect the heap), bound the input far above the engine's line length (JS Function: 1 MB) and blank nothing yourself.
 - **Never write to `System.out` or `System.err`, and don't let a library you host do so.** Everything a node says goes through `host.log()`, which names the node, blanks secrets and cuts the line; the process streams have none of that, and a line there can pass for a server log line. JS Function, for example, gives its shared GraalVM engine null streams, sends each context's output and error streams to the node log line by line, maps the script's `console` and `print` to the node log, and limits what one message's script writes (1,000 lines or 256 KB including its own `log`, then one "…N more lines left out" line).
 - **A throw sends every message being processed to the error output**, and so does `Outputs.error`. To fail only some, use `Outputs.andError(message, what)`.
