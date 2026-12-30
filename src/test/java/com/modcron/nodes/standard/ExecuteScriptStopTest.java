@@ -2,8 +2,17 @@
 package com.modcron.nodes.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.modcron.engine.EngineLimits;
+import com.modcron.node.Field;
+import com.modcron.node.Message;
+import com.modcron.node.NodeHost;
+import com.modcron.node.NodeType;
+import com.modcron.node.Outputs;
+import com.modcron.node.ProcessNode;
+import com.modcron.node.ScriptResult;
+import com.modcron.node.ScriptRun;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -40,18 +49,44 @@ class ExecuteScriptStopTest {
   }
 
   private List<String> runs() throws Exception {
-    Path runs = dir.resolve("runs");
+    return lines(dir.resolve("runs"));
+  }
+
+  private static List<String> lines(Path runs) throws Exception {
     return Files.exists(runs) ? Files.readAllLines(runs) : List.of();
   }
 
-  /** Starts the script, then replaces its node by a deploy. */
-  private StreamFlows deployedDuring(ScriptFolders folders, String script, Duration stopWait)
+  /**
+   * Runs a script through the server's script facility and does nothing else, so that what the
+   * engine does at a deploy shows without Execute Script's own code.
+   */
+  @NodeType(id = "stop-test-probe", name = "Probe")
+  public static class Probe implements ProcessNode<Probe.Config> {
+    public record Config(@Field String runs) {}
+
+    @Override
+    public Outputs onMessage(Message in, NodeHost<Config> host) throws Exception {
+      ScriptResult r =
+          host.scripts()
+              .run(
+                  ScriptRun.of("tools", "short.sh")
+                      .args(List.of(host.config().runs()))
+                      .timeLimit(Duration.ofSeconds(60))
+                      .outputMax(1024));
+      return Outputs.to("out", in.withPayload(Json.MAPPER.createObjectNode().put("exitCode", r.exitCode())));
+    }
+  }
+
+  /** A deploy, with the script's node replaced while its script runs. */
+  private StreamFlows replacedDuring(
+      ScriptFolders folders, String type, Map<String, Object> first, Map<String, Object> second,
+      Path runs, Duration stopWait)
       throws Exception {
     StreamFlows f =
         new StreamFlows(
             Files.createDirectories(dir.resolve("area")),
             b ->
-                b.nodeTypes(ExecuteScript.class)
+                b.nodeTypes(ExecuteScript.class, Probe.class)
                     .limits(EngineLimits.DEFAULTS.withBusyNodeAtDeploy(stopWait))
                     .scriptFolders(
                         new com.modcron.engine.spi.ScriptFolders(
@@ -61,7 +96,7 @@ class ExecuteScriptStopTest {
                             4,
                             1 << 20,
                             false)));
-    f.node("script", "execute-script", config(script, 60))
+    f.node("script", type, first)
         .sink("out")
         .sink("err")
         .wire("start", "out", "script")
@@ -70,11 +105,31 @@ class ExecuteScriptStopTest {
         .deploy();
     f.fire(Map.of());
     long end = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-    while (runs().isEmpty() && System.nanoTime() < end) Thread.sleep(10);
-    assertThat(runs()).as("the script runs").hasSize(1);
+    while (lines(runs).isEmpty() && System.nanoTime() < end) Thread.sleep(10);
+    assertThat(lines(runs)).as("the script runs").hasSize(1);
     f.nodes.removeIf(n -> n.id().equals("script"));
-    f.node("script", "execute-script", config(script, 59)).deploy();
+    f.node("script", type, second).deploy();
     return f;
+  }
+
+  /**
+   * Starts the script, then replaces its node by a deploy. Skipped on a server whose deploy does
+   * not wait for a running script: what leaves then is the server's doing, not the node's.
+   */
+  private StreamFlows deployedDuring(ScriptFolders folders, String script, Duration stopWait)
+      throws Exception {
+    Path probed = dir.resolve("probe-runs");
+    Map<String, Object> probe = Map.of("runs", probed.toString());
+    Map<String, Object> again = Map.of("runs", probed + "-again");
+    try (StreamFlows f =
+        replacedDuring(folders, "stop-test-probe", probe, again, probed, Duration.ofSeconds(30))) {
+      int exit = StreamFlows.await("out", Duration.ofSeconds(10)).payload().get("exitCode").asInt();
+      // 143: ended by SIGTERM at the deploy
+      assumeTrue(exit != 143, "this server's deploy does not wait for a running script: it ends it at once");
+      assertThat(exit).as("the probe script").isZero();
+    }
+    return replacedDuring(
+        folders, "execute-script", config(script, 60), config(script, 59), dir.resolve("runs"), stopWait);
   }
 
   @Test
