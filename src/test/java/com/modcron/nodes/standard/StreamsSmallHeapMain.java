@@ -124,7 +124,8 @@ public final class StreamsSmallHeapMain {
         }
       } else if (kind.equals("collect")) {
         f.node("buffer-" + x, "stream-buffer", Map.of())
-            .node("function-" + x, "js-function", Map.of("code", "return message;"))
+            // a hang bound, not the point: under load one call can pass the default second
+            .node("function-" + x, "js-function", Map.of("code", "return message;", "timeoutMillis", 30_000))
             .node("collect-" + x, "stream", Map.of("streams", "collect", "textPath", "payload.text"))
             .node("write-" + x, "file-write", Map.of("file", "files:" + x + "-copy.txt"))
             .pipe("read-" + x, "stream", "buffer-" + x, "in")
