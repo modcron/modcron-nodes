@@ -390,7 +390,7 @@ public class HttpRequestNode
                   takes\040"""
                       + LARGEST_JSON_COST_TEXT
                       + """
-                  \040of small records (JSON text), up to three times that for lists of lists.""")
+                  , for a list of small records (JSON text), up to three times that for lists of lists.""")
           Double largestJsonMb) {
 
     /** The settings of before the JSON answer's size could be set. */
@@ -504,10 +504,10 @@ public class HttpRequestNode
   static final double LARGEST_JSON_MAX_MB = 10;
 
   /**
-   * What the help says a MB of small records takes as a value: {@link Json#typical} of 10^6
-   * characters, in MiB (a test checks it against the figure).
+   * What the help says a list of small records takes as a value, from records numbered as they come
+   * to the same values repeated (a test checks both ends).
    */
-  static final String LARGEST_JSON_COST_TEXT = "about 37 MB of memory for each 1,000,000 bytes";
+  static final String LARGEST_JSON_COST_TEXT = "about 37 to 46 times its size in memory";
 
   /** Whether a JSON answer is read into a value (the tickbox, on when not set). */
   static boolean jsonAsValue(Config c) {

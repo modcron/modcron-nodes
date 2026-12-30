@@ -106,10 +106,17 @@ class HttpRequestJsonSettingsTest {
     assertThat(o.message().payload().get("body").asString()).isEqualTo(json(150_000));
   }
 
+  /** Both ends of the range the help gives for a list of small records. */
   @Test
-  void theHelpSaysWhatAMbSetsAside() {
-    long mib = Math.round(Json.typical(1_000_000) / (double) Sizes.MIB);
-    assertThat(HttpRequestNode.LARGEST_JSON_COST_TEXT).isEqualTo("about " + mib + " MB of memory for each 1,000,000 bytes");
+  void theHelpsRangeForSmallRecordsHoldsNumberedAndRepeatedOnes() {
+    assertThat(HttpRequestNode.LARGEST_JSON_COST_TEXT).isEqualTo("about 37 to 46 times its size in memory");
+    for (String records :
+        new String[] {
+          TransformSmallHeapMain.json(1_000_000),
+          TransformSmallHeapMain.list(1_000_000, "{\"i\":1,\"v\":\"ab\"}")
+        }) {
+      assertThat(Math.round(Json.treeEstimate(records) / (double) records.length())).isBetween(37L, 47L);
+    }
   }
 
   /** What is set aside before sending covers a list of small records as it is counted. */
