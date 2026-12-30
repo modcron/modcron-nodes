@@ -1190,7 +1190,7 @@ public class HttpRequestNode
         for (Map.Entry<String, String> h : config.headers().entrySet()) {
           String lower = h.getKey().toLowerCase(java.util.Locale.ROOT);
           names.put(lower, h.getKey());
-          String value = Path.render(h.getValue(), in);
+          String value = HeaderValues.render(h.getValue(), in);
           if (Paths.namesSecret(h.getValue())) refuseUnsendable(h.getKey(), h.getValue(), value, in);
           sent.put(lower, new ArrayList<>(List.of(value)));
         }

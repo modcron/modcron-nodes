@@ -89,7 +89,7 @@ final class HttpReplies {
     try {
       text = DEFAULT_BODY.equals(template) ? payloadText(in) : Path.render(template, in);
       if (headerTemplates != null) {
-        headerTemplates.forEach((k, v) -> headers.put(k, Path.render(v, in)));
+        headerTemplates.forEach((k, v) -> headers.put(k, HeaderValues.render(v, in)));
       }
     } catch (IllegalArgumentException e) {
       throw new NodeError(e.getMessage(), e);
