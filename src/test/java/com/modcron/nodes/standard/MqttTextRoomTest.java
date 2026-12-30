@@ -220,6 +220,59 @@ class MqttTextRoomTest {
     assertThat(h.alarm).startsWith("1 message on plant/a can never be taken and was dropped");
   }
 
+  /**
+   * A body made into a text first and refused for its value after (a zero byte in its first four
+   * sends it the text's way): the text's memory is given back, or each offer of it would hold more.
+   */
+  @Test
+  void aTextWhoseValueIsThenRefusedGivesItsMemoryBack() {
+    var memory = new Memory();
+    var h =
+        new TestHost<>(new MqttIn.Config(null, "plant/a", 1, "json", null)) {
+          @Override
+          public com.modcron.node.NodeMemory memory() {
+            memory.refuse = !memory.asked.isEmpty(); // room for the text, none for the value
+            return memory;
+          }
+        };
+    assertThat(new MqttIn().receive(h, "json", incoming(utf8("[\u0000" + PLAIN + "\u6f22"), 1, null)))
+        .isEqualTo(MqttShared.Delivery.REFUSED);
+    assertThat(h.emitted).isEmpty();
+    assertThat(memory.asked).as("the text's, then the value's").hasSize(2);
+    assertThat(memory.givenBack).containsExactly(memory.asked.get(0));
+  }
+
+  /**
+   * The alarm of a text that can never fit, as the help says: at QoS 0 the next message taken ends
+   * it, at QoS 1 it stays.
+   */
+  @Test
+  void theAlarmOfATextThatCanNeverFitEndsWithTheNextMessageAtQos0Only() {
+    for (int qos : new int[] {0, 1}) {
+      var h =
+          new TestHost<>(new MqttIn.Config(null, "plant/a", qos, "text", null)) {
+            @Override
+            public com.modcron.node.NodeMemory memory() {
+              return new MqttNeverAcknowledgedTest.NeverPast(200_000);
+            }
+          };
+      var node = new MqttIn();
+      assertThat(node.receive(h, "text", incoming(utf8(PLAIN + "\u6f22"), qos, null)))
+          .isEqualTo(MqttShared.Delivery.DROPPED);
+      assertThat(h.alarm).as("QoS " + qos).isNotNull();
+      assertThat(h.logLines.stream().filter(l -> l.startsWith("error: ")).count())
+          .as("QoS " + qos + ": an error line")
+          .isEqualTo(qos);
+      assertThat(node.receive(h, "text", incoming(utf8("small"), qos, null)))
+          .isEqualTo(MqttShared.Delivery.TAKEN);
+      if (qos == 0) {
+        assertThat(h.alarm).as("ended by the next message").isNull();
+      } else {
+        assertThat(h.alarm).as("still there").startsWith("1 message on plant/a can never be taken");
+      }
+    }
+  }
+
   /** Not JSON after its value was counted: what the reservation grew by is there for the text. */
   @Test
   void whatAFailedParseGrewTheReservationByIsUsedForTheText() {
