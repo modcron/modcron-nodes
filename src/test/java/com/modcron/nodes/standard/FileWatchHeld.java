@@ -78,7 +78,7 @@ final class FileWatchHeld {
     for (int i = 0; i < FILES; i++)
       Files.writeString(area.resolve(String.format("in/c-%04d.txt", i)), "c");
     // seen, settled, 100 taken into the held inbox, the 101st inside its emit, the rest waiting
-    String want = "the flow is backed up: " + FileWatch.count(FILES - LIMIT) + " changes wait";
+    String want = "the flow has no room: " + FileWatch.count(FILES - LIMIT) + " changes wait";
     long end = System.nanoTime() + Duration.ofSeconds(90).toNanos();
     while (System.nanoTime() < end) {
       var a = h.alarm();

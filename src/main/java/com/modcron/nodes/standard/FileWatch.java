@@ -72,7 +72,7 @@ import tools.jackson.databind.node.ObjectNode;
 
         - A folder with more than 100,000 files is watched only as far as its first 100,000, and \
         the node's log says so.
-        - When the flow is backed up, the server either makes File Watch wait for room (the \
+        - When the flow has no room, the server either makes File Watch wait for room (the \
         node after it holds as many messages as its inbox limit allows) or refuses a change, \
         which is then offered again every second; either way the changes wait and are sent \
         once the flow takes messages again, in order and once, and the node's alarm says how \
@@ -664,7 +664,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
                       + f.text()
                       + " was dropped: "
                       + count(MOST_WAITING)
-                      + " changes already wait for the flow, which is backed up. Further ones are"
+                      + " changes already wait for the flow, which has no room. Further ones are"
                       + " counted in the alarm.");
         alarm(host, false);
         return;
@@ -831,7 +831,7 @@ public class FileWatch implements TriggerNode<FileWatch.Config> {
 
   /** What the alarm says while the flow refuses changes. */
   static String busyAlarm(int waiting, int dropped, Instant since) {
-    return "the flow is backed up: "
+    return "the flow has no room: "
         + count(waiting)
         + (waiting == 1 ? " change waits" : " changes wait")
         + (dropped == 0 ? "" : ", " + count(dropped) + " dropped")

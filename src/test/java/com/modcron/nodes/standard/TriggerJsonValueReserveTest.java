@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
  * Json#treeEstimate}, one shared rule: {@link Json#reserveTree}), not a flat multiple of the text:
  * a list of small records is counted at about 37 times its text, a long text value at about its
  * own size. Nothing is asked for a text under 64 KB or one that is not read as JSON. With no room,
- * HTTP answers 503 and WebSocket In tells the sender as for a busy flow; nothing goes into the flow.
+ * HTTP answers 503 and WebSocket In tells the sender as for a flow with no room; nothing goes into the flow.
  */
 class TriggerJsonValueReserveTest {
 
@@ -352,7 +352,7 @@ class TriggerJsonValueReserveTest {
     host.wsHandler.text(conn, RECORDS);
     assertThat(host.emitted).isEmpty();
     assertThat(host.alarm)
-        .isEqualTo("the flow is backed up: 1 message from the remote dropped since 12:34 UTC");
+        .isEqualTo("the flow has no room: 1 message from the other end dropped since 12:34 UTC");
   }
 
   /**

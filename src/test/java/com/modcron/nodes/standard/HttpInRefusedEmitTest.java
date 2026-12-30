@@ -41,7 +41,7 @@ class HttpInRefusedEmitTest {
     assertThat(host.emitted).isEmpty();
     String body = new String(reply.answer.body(), java.nio.charset.StandardCharsets.UTF_8);
     if (refusal.equals("Overloaded")) {
-      // backed up: a distinct answer the caller can act on, without our node names in it
+      // no room: a distinct answer the caller can act on, without our node names in it
       assertThat(reply.answer.headers()).containsEntry("Retry-After", "5");
       assertThat(body).contains("\"code\":\"flow-busy\"").doesNotContain("inbox");
       assertThat(host.logLines)

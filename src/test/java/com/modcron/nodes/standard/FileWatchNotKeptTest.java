@@ -24,7 +24,7 @@ import tools.jackson.databind.JsonNode;
  * stays while what was kept is sent, and ends once a change seen since the start is sent.
  */
 class FileWatchNotKeptTest {
-  private static final String REASON = "the flow is backed up";
+  private static final String REASON = "the flow has no room";
 
   private final List<String> serverLines = new ArrayList<>();
   private final Logger serverLog = Logger.getLogger(FileWatch.class.getName());
@@ -179,7 +179,7 @@ class FileWatchNotKeptTest {
   }
 
   /**
-   * The flow is backed up again after the start: the busy alarm takes the place of the one for the
+   * The flow has no room again after the start: the busy alarm takes the place of the one for the
    * changes not kept, and once the kept ones are sent that one is back until a new change is sent.
    */
   @Test
@@ -187,14 +187,14 @@ class FileWatchNotKeptTest {
     var h = new FileWatchWaitingTest.Host();
     stopWithWaiting(h, FileWatch.MOST_KEPT + 5);
     h.start(new FileWatch()); // still refused
-    assertThat(h.alarm).startsWith("the flow is backed up: 1,000 changes wait");
+    assertThat(h.alarm).startsWith("the flow has no room: 1,000 changes wait");
     h.emitRefusal = null;
     h.look();
     assertThat(h.emitted).hasSize(FileWatch.MOST_KEPT);
     assertThat(h.alarm).isEqualTo("5 changes from before the stop were not kept");
     h.emitRefusal = new Overloaded(REASON);
     h.change("in/new.txt");
-    assertThat(h.alarm).startsWith("the flow is backed up: 1 change waits");
+    assertThat(h.alarm).startsWith("the flow has no room: 1 change waits");
     h.emitRefusal = null;
     h.look();
     assertThat(h.emitted).hasSize(FileWatch.MOST_KEPT + 1);
@@ -215,12 +215,12 @@ class FileWatchNotKeptTest {
     h.emitRefusal = new Overloaded(REASON);
     h.change("in/a.txt");
     h.change("in/b.txt");
-    assertThat(h.alarm).startsWith("the flow is backed up: ");
+    assertThat(h.alarm).startsWith("the flow has no room: ");
     h.emitRefusal = null;
     h.takesOnly = 1;
     h.look();
     assertThat(h.emitted).hasSize(1);
-    assertThat(h.alarm).as("one still waits").startsWith("the flow is backed up: ");
+    assertThat(h.alarm).as("one still waits").startsWith("the flow has no room: ");
     h.takesOnly = -1;
     h.look();
     assertThat(h.emitted).hasSize(2);

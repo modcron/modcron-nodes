@@ -19,7 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Run in a JVM of its own with a small heap by {@link FileWatchSmallHeapTest}: File Watch at its
- * default bound of waiting changes, in a real engine whose flow is backed up, with more new files
+ * default bound of waiting changes, in a real engine whose flow is busy, with more new files
  * (long names) than may wait. It says on its lines how many changes the flow took once there was
  * room ({@code taken N}) and whether the node's alarm said changes were dropped ({@code said
  * dropped: true}).

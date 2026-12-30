@@ -219,7 +219,7 @@ class JsonNeverStatusTest {
     host.wsHandler.text(conn, TriggerJsonValueReserveTest.RECORDS);
     assertThat(host.emitted).isEmpty();
     assertThat(host.alarm)
-        .isEqualTo("the flow is backed up: 1 message from the remote dropped since 12:34 UTC");
+        .isEqualTo("the flow has no room: 1 message from the other end dropped since 12:34 UTC");
     assertThat(host.logLines).anyMatch(l -> l.contains(EVER_WORDS));
   }
 

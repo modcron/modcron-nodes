@@ -13,7 +13,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
- * A message that can never fit this server is not "refused" and the flow is not "backed up": the
+ * A message that can never fit this server is not "refused" and the flow does not "have no room": the
  * node log says so in its own line, with the engine's words, at every door that can get one. The
  * busy line is unchanged (see {@code HttpInRefusedEmitTest}).
  */
@@ -61,7 +61,7 @@ class NeverLogLineTest {
     assertThat(line)
         .startsWith("warn: ")
         .contains(Refusal.EVER)
-        .doesNotContain("backed up", "was refused", "refused");
+        .doesNotContain("has no room", "was refused", "refused");
   }
 
   // HTTP In
@@ -104,7 +104,7 @@ class NeverLogLineTest {
     assertThat(host.logLines)
         .singleElement()
         .asString()
-        .isEqualTo("warn: A message was refused, the flow is backed up: " + ENGINE_BUSY);
+        .isEqualTo("warn: A message was refused: " + ENGINE_BUSY);
   }
 
   // HTTP Stream In

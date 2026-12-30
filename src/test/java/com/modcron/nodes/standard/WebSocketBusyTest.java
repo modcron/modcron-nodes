@@ -197,7 +197,7 @@ class WebSocketBusyTest {
     h.wsHandler.opened(conn);
     h.wsHandler.text(conn, "a");
     assertThat(h.alarm)
-        .isEqualTo("the flow is backed up: 1 message from the remote dropped since 12:34 UTC");
+        .isEqualTo("the flow has no room: 1 message from the other end dropped since 12:34 UTC");
     int raised = h.alarms.size();
     for (int i = 0; i < 4; i++) {
       h.wsHandler.text(conn, "b");
@@ -206,7 +206,7 @@ class WebSocketBusyTest {
     h.advance(Duration.ofSeconds(11));
     h.wsHandler.text(conn, "c");
     assertThat(h.alarm)
-        .isEqualTo("the flow is backed up: 6 messages from the remote dropped since 12:34 UTC");
+        .isEqualTo("the flow has no room: 6 messages from the other end dropped since 12:34 UTC");
     assertThat(h.alarm).doesNotContain("gate-node", "Test node");
     assertThat(h.failures).isEmpty();
     assertThat(h.logLines.stream().filter(l -> l.startsWith("warn: ")).count()).isLessThan(3);
@@ -264,7 +264,7 @@ class WebSocketBusyTest {
 
     h.emitRefusal = new Overloaded(REASON);
     h.wsHandler.text(conn, "c");
-    assertThat(h.alarm).startsWith("the flow is backed up: ");
+    assertThat(h.alarm).startsWith("the flow has no room: ");
 
     // the connection drops while busy: one alarm, the not-connected text takes over
     for (int i = 0; i < 3; i++) {

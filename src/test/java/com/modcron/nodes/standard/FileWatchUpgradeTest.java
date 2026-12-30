@@ -141,7 +141,7 @@ class FileWatchUpgradeTest {
       }
       // seen, settled and refused: they wait
       long end = System.nanoTime() + Duration.ofSeconds(20).toNanos();
-      while (h.log().stream().noneMatch(l -> l.contains("the flow is backed up"))
+      while (h.log().stream().noneMatch(l -> l.contains("A message was refused: "))
           && System.nanoTime() < end) {
         h.advance(Duration.ofMillis(100));
         Thread.sleep(20);

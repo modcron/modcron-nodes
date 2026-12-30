@@ -20,7 +20,7 @@ class FlowBusyNeverTest {
     busy.noteNever(host.log(), new Overloaded(ENGINE));
     assertThat(host.logLines)
         .containsExactly("warn: " + FlowBusy.NEVER_LINE + ENGINE);
-    assertThat(FlowBusy.NEVER_LINE).doesNotContain("refused", "backed up", "has no room");
+    assertThat(FlowBusy.NEVER_LINE).doesNotContain("refused", "has no room");
   }
 
   @Test
@@ -47,7 +47,7 @@ class FlowBusyNeverTest {
     busy.noteNever(host.log(), new Overloaded(ENGINE));
     busy.note(host.log(), new Overloaded("the inbox of a node is full for now"));
     assertThat(host.logLines).hasSize(2);
-    assertThat(host.logLines.get(1)).contains("backed up");
+    assertThat(host.logLines.get(1)).contains("A message was refused: ");
     busy.noteNever(host.log(), new Overloaded(ENGINE));
     busy.note(host.log(), new Overloaded("the inbox of a node is full for now"));
     assertThat(host.logLines).hasSize(2);
@@ -68,7 +68,7 @@ class FlowBusyNeverTest {
     Refusal.note(other, host2.log(), new Overloaded("the inbox of a node is full for now"), 0);
     assertThat(host2.logLines)
         .containsExactly(
-            "warn: A message was refused, the flow is backed up: the inbox of a node is full for now");
+            "warn: A message was refused: the inbox of a node is full for now");
     // a value larger than the whole heap is a never whatever the words say
     var third = new FlowBusy(() -> 0L);
     var host3 = new TestHost<>(new HttpIn.Config("/r", "POST", "accepted", 30));

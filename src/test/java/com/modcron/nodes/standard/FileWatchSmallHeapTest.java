@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * File Watch's default bound of waiting changes on the smallest heap (-Xmx128m, the JVM exiting on
- * running out of memory): more changes than may wait are refused by a backed-up flow; the JVM does
+ * running out of memory): more changes than may wait are refused by a flow with no room; the JVM does
  * not exit, the alarm says how many were dropped, and once there is room exactly the bound's worth
  * is taken.
  */

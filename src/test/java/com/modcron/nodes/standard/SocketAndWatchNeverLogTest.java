@@ -36,7 +36,7 @@ class SocketAndWatchNeverLogTest {
     assertThat(lines)
         .singleElement()
         .asString()
-        .isEqualTo("warn: A message was refused, the flow is backed up: " + BUSY);
+        .isEqualTo("warn: A message was refused: " + BUSY);
   }
 
   private static void tcp(RuntimeException refusal, java.util.function.Consumer<List<String>> check)

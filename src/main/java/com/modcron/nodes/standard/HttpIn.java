@@ -95,8 +95,8 @@ import tools.jackson.databind.node.ObjectNode;
         while the node is disabled, being reset, restarted after a crash or redeployed; a hard \
         failed node does the same until a reset;
         - 404 for a path the new config drops, once the changed node is running;
-        - 503 with `Retry-After` and the code `flow-busy` while the flow is backed up (its inbox \
-        is closed for want of memory); the node log says which node is backed up;
+        - 503 with `Retry-After` and the code `flow-busy` while the flow has no room (an inbox \
+        is closed for want of memory); the node log says why;
         - 413 with the code `can-never-fit` and no `Retry-After` for a JSON body that needs \
         more working memory than this server can ever give one node (503 is only for "no \
         room now");
@@ -350,7 +350,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
         reply.send(HttpReply.json(202, JSON.createObjectNode().put("accepted", true)));
       }
     } catch (Overloaded e) {
-      reply.send(Refusal.forEmit(busy, host.log(), e)); // backed up: try again later; too large for any inbox: 413
+      reply.send(Refusal.forEmit(busy, host.log(), e)); // no room: try again later; too large for any inbox: 413
     } catch (TriggerDisabled e) {
       reply.send(HttpReply.text(503, "Unavailable."));
     }

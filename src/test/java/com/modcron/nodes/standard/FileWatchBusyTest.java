@@ -34,7 +34,7 @@ import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * File Watch in a real engine whose flow is backed up: the node behind it holds every message, so
+ * File Watch in a real engine whose flow is busy: the node behind it holds every message, so
  * its inbox fills and the engine refuses further emits (Overloaded). A change refused then is sent
  * once there is room again: not lost, not twice, in order.
  */
@@ -182,7 +182,7 @@ class FileWatchBusyTest {
 
   boolean saysBusy() {
     return alarms().stream()
-        .anyMatch(a -> a.text() != null && a.text().contains("the flow is backed up"));
+        .anyMatch(a -> a.text() != null && a.text().contains("the flow has no room"));
   }
 
   @Test
@@ -204,7 +204,7 @@ class FileWatchBusyTest {
     List<String> got = taken();
     assertThat(got).as("each change once, none lost").hasSize(10);
     assertThat(got).containsAll(refused);
-    assertThat(saidBusy).as("the node's alarm said the flow was backed up").isTrue();
+    assertThat(saidBusy).as("the node's alarm said the flow had no room").isTrue();
     await("the busy alarm ends", () -> !saysBusy(), Duration.ofSeconds(10));
   }
 

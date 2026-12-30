@@ -918,10 +918,10 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
       busyUp = true;
       busyAlarmAt = now;
       text =
-          "the flow is backed up: "
+          "the flow has no room: "
               + busyDropped
               + (busyDropped == 1 ? " message" : " messages")
-              + " from the remote dropped since "
+              + " from the other end dropped since "
               + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
                   .withZone(java.time.ZoneOffset.UTC)
                   .format(busySince)

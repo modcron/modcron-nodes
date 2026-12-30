@@ -144,7 +144,7 @@ class FileWatchWaitingTest {
     h.change("in/a.txt");
     h.change("in/b.txt");
     assertThat(h.emitted).isEmpty();
-    assertThat(h.alarm).isEqualTo("the flow is backed up: 1 change waits since 08:30 UTC");
+    assertThat(h.alarm).isEqualTo("the flow has no room: 1 change waits since 08:30 UTC");
     h.look(); // still refused: nothing out, nothing lost
     assertThat(h.emitted).isEmpty();
     h.emitRefusal = null;
@@ -195,7 +195,7 @@ class FileWatchWaitingTest {
     h.advance(Duration.ofSeconds(11));
     h.look();
     assertThat(h.alarm)
-        .isEqualTo("the flow is backed up: 10,000 changes wait, 5 dropped since 08:30 UTC");
+        .isEqualTo("the flow has no room: 10,000 changes wait, 5 dropped since 08:30 UTC");
     h.emitRefusal = null;
     h.look();
     assertThat(h.emitted).hasSize(FileWatch.MOST_WAITING);
@@ -213,7 +213,7 @@ class FileWatchWaitingTest {
     node.stop(h);
     assertThat(h.logLines).anyMatch(l -> l.contains("1 change waits for the flow: it is kept, and offered again"));
     assertThat(FileWatch.busyAlarm(1, 1, java.time.Instant.parse("2026-12-16T08:30:00Z")))
-        .isEqualTo("the flow is backed up: 1 change waits, 1 dropped since 08:30 UTC");
+        .isEqualTo("the flow has no room: 1 change waits, 1 dropped since 08:30 UTC");
   }
 
   @Test
@@ -499,7 +499,7 @@ class FileWatchWaitingTest {
     Host h = new Host();
     var node = new FileWatch();
     h.start(node);
-    // slow (under ALARM_AFTER, so never backed up), and going on through the stop's interrupt
+    // slow (under ALARM_AFTER, so never out of room), and going on through the stop's interrupt
     h.beforeEmit = () -> sleepThrough(Duration.ofMillis(1_500));
     var calls = new java.util.concurrent.atomic.AtomicInteger();
     Thread watch =
@@ -528,7 +528,7 @@ class FileWatchWaitingTest {
   }
 
   /**
-   * A flow that keeps an emit waiting for room (a held node at its inbox limit) is backed up: a
+   * A flow that keeps an emit waiting for room (a held node at its inbox limit) is busy: a
    * change past the bound is dropped and told, and the watch's call returns; it does not wait.
    */
   @Test

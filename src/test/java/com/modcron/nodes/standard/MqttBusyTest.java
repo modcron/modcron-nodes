@@ -46,7 +46,7 @@ class MqttBusyTest {
     assertThat(h.logLines.stream().filter(l -> l.startsWith("warn: ")))
         .singleElement()
         .asString()
-        .contains("the flow is backed up")
+        .contains("A message was refused: ")
         .contains("gate-node");
     h.advance(Duration.ofSeconds(11));
     in.receive(h, null, msg());

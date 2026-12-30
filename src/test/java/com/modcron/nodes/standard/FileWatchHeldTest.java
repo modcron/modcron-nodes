@@ -47,7 +47,7 @@ class FileWatchHeldTest {
     assertThat(out).as(all).doesNotContain("clock: hung", "stop: hung", "close: hung");
     // the alarm counts the node's own queue, whether the engine refuses or makes it wait
     assertThat(all)
-        .containsPattern("alarm: the flow is backed up: 1,900 changes wait since \\d\\d:\\d\\d UTC");
+        .containsPattern("alarm: the flow has no room: 1,900 changes wait since \\d\\d:\\d\\d UTC");
     long stopMs = Long.parseLong(value(out, "stop ms: "));
     // the stop ends the waiting emit at once (the engine takes that change), well inside the
     // server's drain window (60 s), without waiting out its own bound for it

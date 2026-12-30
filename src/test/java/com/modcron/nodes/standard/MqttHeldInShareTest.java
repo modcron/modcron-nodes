@@ -207,7 +207,7 @@ class MqttHeldInShareTest {
         "offered to the flow, or dropped",
         () ->
             node.refusedTotal.get() > 0
-                || host.logLines.stream().anyMatch(l -> l.contains("the flow is backed up")));
+                || host.logLines.stream().anyMatch(l -> l.contains("A message was refused: ")));
     assertThat(node.refusedTotal.get()).as("dropped: " + host.logLines).isZero();
     assertThat(broker.pubcomps).as("not acknowledged before the flow took it").isEmpty();
     host.emitRefusal = null;

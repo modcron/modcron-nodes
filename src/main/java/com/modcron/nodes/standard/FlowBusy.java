@@ -11,9 +11,9 @@ import java.util.function.LongSupplier;
 
 /**
  * What an inbound trigger answers its caller when the engine refuses an emit because the flow is
- * backed up ({@link Overloaded}): 503 with {@code Retry-After} and the code {@code flow-busy}, so a
+ * out of room ({@link Overloaded}): 503 with {@code Retry-After} and the code {@code flow-busy}, so a
  * caller can tell it from a stopped or disabled trigger ("Unavailable."). The body never says which
- * node is backed up (the endpoints are public); the node log does, at most once in ten seconds per
+ * node has no room (the endpoints are public); the node log does, at most once in ten seconds per
  * node, with a count of the refusals in between.
  */
 final class FlowBusy {
@@ -37,7 +37,7 @@ final class FlowBusy {
   /** The end of a never line that stands for others since the last one ({@code %d}: how many). */
   static final String NEVER_MORE = " (%d more like it since the last line)";
 
-  private static final String BUSY_LINE = "A message was refused, the flow is backed up: ";
+  private static final String BUSY_LINE = "A message was refused: ";
 
   private final LongSupplier nanos;
   private final Limit busy = new Limit();
