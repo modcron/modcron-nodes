@@ -82,13 +82,18 @@ final class Refusal {
     return ENGINE.test(e);
   }
 
+  /** Whether it is the server's never for working memory, by its words, and not the inboxes'. */
+  static boolean ofWorkingMemory(Overloaded e) {
+    String said = e.getMessage();
+    return said != null && said.contains(EVER);
+  }
+
   /** {@link #never(Overloaded, long)} with the engine's own word read by {@code engine}. */
   static boolean never(Overloaded e, long needs, Predicate<Overloaded> engine) {
     if (engine.test(e)) {
       return true;
     }
-    String said = e.getMessage();
-    return (said != null && said.contains(EVER)) || needs > Runtime.getRuntime().maxMemory();
+    return ofWorkingMemory(e) || needs > Runtime.getRuntime().maxMemory();
   }
 
   /** {@link #never} for a refusal of the working memory a JSON text's value needs ({@link Json#treeNeed}). */
@@ -96,16 +101,14 @@ final class Refusal {
     return never(e, Json.treeNeed(text));
   }
 
-  /** What a sender is told whose body can never fit. */
-  static final String BODY_WORDS =
-      "This body can never fit this server: it needs more working memory than the server can ever"
-          + " give one node. Send a smaller body.";
-
   /**
-   * What a client is told when its message can never fit, in the close reason (at most 123 bytes).
-   * The code stays 1013: the Node API this module is built on allows no 1009 (message too big);
-   * when it does, the close in WebSocket In is the one line to change.
+   * What a sender is told whose body can never fit. It names no limit: it may be the working memory
+   * or the inboxes, and the sender can change neither; the node log says which.
    */
+  static final String BODY_WORDS =
+      "This body can never fit this server. Send a smaller body.";
+
+  /** What a client is told when its message can never fit, in the close reason (at most 123 bytes). */
   static final String CLOSE_REASON = "This message can never fit this server: send a smaller message";
 
   /** The answer to a body that can never fit: 413 with the words, no {@code Retry-After}. */

@@ -24,7 +24,7 @@ import org.junit.jupiter.api.Test;
  */
 class TriggerJsonValueReserveTest {
 
-  /** Working memory that records each ask (and whether it waits), giving or refusing it. */
+  /** Working memory that records each ask, a grow too (and whether it waits), giving or refusing it. */
   static final class Recording implements NodeMemory {
     record Ask(long bytes, boolean waits) {}
 
@@ -48,15 +48,29 @@ class TriggerJsonValueReserveTest {
       open.add(bytes);
       return new MemoryLease() {
         boolean closed;
+        long held = bytes;
 
         @Override
         public long bytes() {
-          return bytes;
+          return held;
         }
 
         @Override
         public void grow(long more) {
-          throw new UnsupportedOperationException();
+          grown(more, false);
+        }
+
+        @Override
+        public void grow(long more, Duration wait) {
+          grown(more, true);
+        }
+
+        private void grown(long more, boolean waits) {
+          asked.add(new Ask(more, waits));
+          if (refuse) throw new Overloaded("no room for " + more + " bytes more now");
+          open.remove(Long.valueOf(held));
+          held += more;
+          open.add(held);
         }
 
         @Override
@@ -66,7 +80,7 @@ class TriggerJsonValueReserveTest {
 
         @Override
         public void close() {
-          if (!closed) open.remove(Long.valueOf(bytes));
+          if (!closed) open.remove(Long.valueOf(held));
           closed = true;
         }
       };
@@ -155,12 +169,144 @@ class TriggerJsonValueReserveTest {
       memory.asked.clear();
       var reply = new TestHost.Reply();
       host.httpHandler.handle(request(body, "application/json", true), reply);
-      // the value, and for the long text what the parser holds while it reads it
-      assertThat(memory.asked).containsExactly(new Recording.Ask(Json.treeNeed(body), true));
+      // the value, and for the long text what the parser holds while it reads it, in one lease
+      assertThat(memory.asked.stream().mapToLong(Recording.Ask::bytes).sum())
+          .isEqualTo(Json.treeNeed(body));
+      assertThat(memory.asked).allMatch(Recording.Ask::waits);
       assertThat(reply.answer.status()).isEqualTo(202);
       assertThat(memory.open).as("given back once the message is made").isEmpty();
     }
     assertThat(host.emitted).hasSize(2);
+  }
+
+  /**
+   * Bodies this node does not read, or not to their end, though sent as JSON: only what is read
+   * before the parse fails is asked for. The server gives no figure for one cut short (and would ask
+   * for a typical value of its length); it counts one with a byte order mark, and one nested deeper
+   * than this node reads, as whole values.
+   */
+  @Test
+  void httpInAsksForABodyItDoesNotReadOnlyWhatIsReadOfIt() {
+    String cut = RECORDS.substring(0, RECORDS.length() - 1);
+    String marked = "\uFEFF" + RECORDS;
+    String deep = "[".repeat(Json.MAX_NESTING_DEPTH + 1) + RECORDS + "]".repeat(Json.MAX_NESTING_DEPTH + 1);
+    assertThat(com.modcron.node.MemoryEstimate.jsonTree(cut)).isEmpty();
+    for (String counted : new String[] {marked, deep})
+      assertThat(com.modcron.node.MemoryEstimate.jsonTree(counted).getAsLong())
+          .isGreaterThan(Json.treeNeed(counted));
+    for (String body : new String[] {cut, marked, deep}) {
+      for (boolean withLength : new boolean[] {true, false}) {
+        var memory = new Recording();
+        var host = httpIn(memory);
+        var reply = new TestHost.Reply();
+        host.httpHandler.handle(request(body, "application/json", withLength), reply);
+        assertThat(memory.asked)
+            .containsExactly(new Recording.Ask(Json.treeNeed(body), withLength));
+        assertThat(memory.open).isEmpty();
+        if (body == deep) {
+          assertThat(reply.answer.status()).isEqualTo(400);
+          assertThat(host.emitted).isEmpty();
+          continue;
+        }
+        assertThat(reply.answer.status()).isEqualTo(202);
+        var message = (com.modcron.node.Message) host.emitted.getFirst()[1];
+        assertThat(message.payload().path("body").asString()).as("stays text").isEqualTo(body);
+      }
+    }
+  }
+
+  /** What a long text needs beyond its value is refused: what was given for the value goes back. */
+  @Test
+  void httpInGivesTheValuesMemoryBackWhenWhatALongTextNeedsBesideItIsRefused() {
+    for (boolean withLength : new boolean[] {true, false}) {
+      var memory = new Recording();
+      var host =
+          new TestHost<>(new HttpIn.Config("/in", "POST", "accepted", null)) {
+            @Override
+            public NodeMemory memory() {
+              return memory;
+            }
+
+            @Override
+            public MemoryLease reserveToEmitNewMessageJson(CharSequence json) {
+              return thenRefuse(super.reserveToEmitNewMessageJson(json));
+            }
+
+            @Override
+            public MemoryLease reserveToEmitNewMessageJson(CharSequence json, Duration wait) {
+              return thenRefuse(super.reserveToEmitNewMessageJson(json, wait));
+            }
+
+            private MemoryLease thenRefuse(MemoryLease given) {
+              memory.refuse = true;
+              return given;
+            }
+          };
+      new HttpIn().start(host);
+      var reply = new TestHost.Reply();
+      host.httpHandler.handle(request(LONG_TEXT, "application/json", withLength), reply);
+      assertThat(memory.asked).as("the value, then the rest").hasSize(2);
+      assertThat(reply.answer.status()).isEqualTo(503);
+      assertThat(memory.open).as("still reserved").isEmpty();
+      assertThat(host.emitted).isEmpty();
+    }
+  }
+
+  /** One wait for both: what a long text needs beside its value waits only for what is left. */
+  @Test
+  void httpInWaitsForWhatALongTextNeedsOnlyWhatIsLeftOfItsWait() {
+    Duration first = Duration.ofMillis(50);
+    var memory = new Recording();
+    var waits = new CopyOnWriteArrayList<Duration>();
+    var host =
+        new TestHost<>(new HttpIn.Config("/in", "POST", "accepted", null)) {
+          @Override
+          public NodeMemory memory() {
+            return memory;
+          }
+
+          @Override
+          public MemoryLease reserveToEmitNewMessageJson(CharSequence json, Duration wait) {
+            waits.add(wait);
+            long began = System.nanoTime(); // the room comes only after a while
+            while (System.nanoTime() - began < first.toNanos()) Thread.onSpinWait();
+            MemoryLease given = memory.reserveToEmitJson(json, wait);
+            return new MemoryLease() {
+              @Override
+              public long bytes() {
+                return given.bytes();
+              }
+
+              @Override
+              public void grow(long more) {
+                given.grow(more);
+              }
+
+              @Override
+              public void grow(long more, Duration wait) {
+                waits.add(wait);
+                given.grow(more, wait);
+              }
+
+              @Override
+              public com.modcron.node.Attachment attachment(String name, String type, byte[] b) {
+                return given.attachment(name, type, b);
+              }
+
+              @Override
+              public void close() {
+                given.close();
+              }
+            };
+          }
+        };
+    new HttpIn().start(host);
+    var reply = new TestHost.Reply();
+    host.httpHandler.handle(request(LONG_TEXT, "application/json", true), reply);
+    assertThat(reply.answer.status()).isEqualTo(202);
+    assertThat(waits).hasSize(2);
+    assertThat(waits.get(0)).isEqualTo(WorkWait.asked);
+    assertThat(waits.get(1)).isLessThanOrEqualTo(WorkWait.asked.minus(first));
   }
 
   @Test

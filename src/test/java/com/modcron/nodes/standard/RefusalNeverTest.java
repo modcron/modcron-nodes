@@ -92,13 +92,13 @@ class RefusalNeverTest {
   }
 
   @Test
-  void webSocketInClosesWith1013AndTheNeverWords() {
+  void webSocketInClosesWith1009AndTheNeverWords() {
     var h = WebSocketBusyTest.busyHost(WebSocketBusyTest.listen("reply"));
     h.emitRefusal = new TooLargeForAnyInbox();
     new WebSocketIn().start(h);
     var client = new WebSocketBusyTest.Client();
     h.wsHandler.text(client, "plain text");
-    assertThat(client.closeCode).isEqualTo(1013);
+    assertThat(client.closeCode).isEqualTo(1009);
     assertThat(client.closeReason).isEqualTo(Refusal.CLOSE_REASON);
     assertThat(client.sent).isEmpty();
   }

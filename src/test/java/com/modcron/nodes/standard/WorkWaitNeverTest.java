@@ -226,7 +226,7 @@ class WorkWaitNeverTest {
     new WebSocketIn().start(host);
     var client = new WebSocketBusyTest.Client();
     host.wsHandler.text(client, records());
-    assertThat(client.closeCode).isEqualTo(1013);
+    assertThat(client.closeCode).isEqualTo(1009);
     assertThat(client.closeReason).isEqualTo(Refusal.CLOSE_REASON);
     assertThat(client.sent).isEmpty();
   }

@@ -73,9 +73,9 @@ import tools.jackson.databind.node.ObjectNode;
         dropped the same way when the server has no working memory for its value now: the \
         value is counted from the text before it is built (about 20 times the text for a list \
         of texts, 37 for a list of small records, the server's copies included). A message \
-        that needs more than this server can ever give one node is closed with 1013 too: the \
-        code alone says "try again later", the reason says it can never fit and sending it \
-        again will not help.
+        that can never fit this server (its value needs more working memory than one node can \
+        ever have, or the message is larger than all the inboxes may hold) closes the \
+        connection with code 1009, with either setting: sending it again will not help.
 
         - In listen mode the setting 'When the flow has no room' decides: 'close' (the default) \
         closes that client's connection with code 1013, 'reply' keeps it and sends the client \
@@ -771,7 +771,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
         String read = readText(text, as);
         try (MemoryLease tree =
             readsAsJson(read, as)
-                ? Json.reserveTree(host.memory(), read, false, TREE_HINT)
+                ? Json.reserveToEmit(host, read, false, TREE_HINT)
                 : null) {
           ObjectNode p = envelope(connection);
           p.set("payload", parse(host, text, read, as));
@@ -782,7 +782,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
         } catch (Overloaded e) {
           if (client != null && Refusal.neverFor(e, read)) {
             busy.noteNever(host.log(), e);
-            client.close(TRY_AGAIN_LATER, Refusal.CLOSE_REASON); // 1013 until the API allows 1009; the words say never
+            client.close(TOO_BIG, Refusal.CLOSE_REASON);
           } else {
             turnedAway(host, "out", client, e);
           }
@@ -849,6 +849,9 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
 
   static final int TRY_AGAIN_LATER = 1013;
 
+  /** Message too big (RFC 6455, 7.4.1): for a message that can never fit this server. */
+  static final int TOO_BIG = 1009;
+
   /**
    * Closes a client's connection because the flow is busy: 1013 with {@link #BUSY_CLOSE_REASON}
    * (Node API since 0.3). The reason is seen by the client: no node name, nothing of the engine's.
@@ -890,7 +893,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
     }
     if (client != null) {
       if (Refusal.never(e, 0)) {
-        client.close(TRY_AGAIN_LATER, Refusal.CLOSE_REASON); // can never be taken: not "try later"
+        client.close(TOO_BIG, Refusal.CLOSE_REASON); // can never be taken: not "try later"
       } else if (host.config().replies()) {
         client.send(FlowBusy.text());
       } else {

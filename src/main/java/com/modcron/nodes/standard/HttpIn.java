@@ -82,8 +82,9 @@ import tools.jackson.databind.node.ObjectNode;
         A JSON body of 64 KB or more also needs working memory for its value, counted from the \
         text before the value is built (about 20 times the text for a list of texts, 37 for a \
         list of small records, the server's copies included). It waits for room up to 30 \
-        seconds, then is answered 503 with `Retry-After`. A body whose value needs more working \
-        memory than this server can ever give one node is answered 413 at once, with no \
+        seconds, then is answered 503 with `Retry-After`. A body that can never fit this \
+        server (its value needs more working memory than one node can ever have, or the message \
+        is larger than all the inboxes may hold) is answered 413 at once, with no \
         `Retry-After`: it will not fit later either, so the sender must send less.
 
         ## Errors
@@ -97,9 +98,8 @@ import tools.jackson.databind.node.ObjectNode;
         - 404 for a path the new config drops, once the changed node is running;
         - 503 with `Retry-After` and the code `flow-busy` while the flow has no room (an inbox \
         is closed for want of memory); the node log says why;
-        - 413 with the code `can-never-fit` and no `Retry-After` for a JSON body that needs \
-        more working memory than this server can ever give one node (503 is only for "no \
-        room now");
+        - 413 with the code `can-never-fit` and no `Retry-After` for a JSON body that can \
+        never fit this server (503 is only for "no room now");
         - with Callers need a key on: 401 for a caller without a known key (with \
         `WWW-Authenticate: Bearer` for Bearer), and 503 with `Retry-After` while the store of \
         caller keys cannot be read (the node raises its alarm).""")
@@ -487,7 +487,7 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
   /**
    * The working memory a request body's parse takes while the message is made from it (also HTTP
    * Stream In's, for a whole body): the value as counted from the text ({@link
-   * Json#reserveTree}); nothing for a body under {@link #PARSE_RESERVE_FROM} or one that is not
+   * Json#reserveToEmit}); nothing for a body under {@link #PARSE_RESERVE_FROM} or one that is not
    * parsed. A body sent without a Content-Length could not be told before it was read, so its
    * memory is asked for without waiting (it never holds the listener's room while it waits).
    */
@@ -497,8 +497,8 @@ public class HttpIn implements TriggerNode<HttpIn.Config> {
       return null;
     }
     return request.header("Content-Length") == null
-        ? Json.reserveTree(host.memory(), text, false, CHUNKED_HINT)
-        : Json.reserveTree(host.memory(), text, true, PARSE_HINT);
+        ? Json.reserveToEmit(host, text, false, CHUNKED_HINT)
+        : Json.reserveToEmit(host, text, true, PARSE_HINT);
   }
 
   /** The payload of the message for one request. */

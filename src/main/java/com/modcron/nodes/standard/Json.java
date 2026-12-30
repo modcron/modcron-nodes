@@ -380,6 +380,44 @@ final class Json {
   }
 
   /**
+   * {@link #reserveTree(NodeMemory, String, boolean, String)} for a trigger that makes a new message
+   * of the value: a message that the inboxes after it could never take is refused as never first,
+   * whatever working memory is free. Asked for the value alone, a sender would be told "try again
+   * later" of it whenever the memory is short, and be refused again each time.
+   *
+   * <p>The server asks for the value as it counts it; what {@link #treeNeed} has beyond that is added
+   * to the same lease. For a text the server does not read as JSON it would ask for a typical
+   * value's memory, though the parse ends early: there, only what is needed is asked for.
+   */
+  static MemoryLease reserveToEmit(
+      com.modcron.node.TriggerHost<?> host, String text, boolean mayWait, String hint)
+      throws Overloaded {
+    long needs = treeNeed(text);
+    if (needs <= 0) return null;
+    var counted = com.modcron.node.MemoryEstimate.jsonTree(text);
+    if (counted.isEmpty() || counted.getAsLong() > needs)
+      return reserve(host.memory(), null, needs, mayWait, hint);
+    long began = System.nanoTime();
+    MemoryLease lease = null;
+    try {
+      lease =
+          mayWait
+              ? host.reserveToEmitNewMessageJson(text, WorkWait.asked)
+              : host.reserveToEmitNewMessageJson(text);
+      long more = needs - lease.bytes();
+      if (more > 0) {
+        if (mayWait) lease.grow(more, WorkWait.left(began));
+        else lease.grow(more);
+      }
+      return lease;
+    } catch (Overloaded e) {
+      if (lease != null) lease.close();
+      // the inboxes' own never says what to do; the hint is about working memory
+      throw Refusal.says(e) && !Refusal.ofWorkingMemory(e) ? e : WorkWait.said(e, began, hint);
+    }
+  }
+
+  /**
    * {@link #reserveTree(NodeMemory, MemoryLease, String, boolean, String)} for a need the caller
    * counted itself ({@link #treeNeedUtf8}, less what its own reservation already holds for it).
    */

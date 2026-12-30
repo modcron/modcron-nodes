@@ -67,7 +67,7 @@ class DoorNeverEmitTest {
   void webSocketInClosesForAMessageThatCanNeverBeTaken(String shape) throws Exception {
     assumeTrue(ENGINE_SAYS_NEVER, NO_NEVER);
     List<String> said = TriggerJsonSmallHeapTest.run("ws-in", shape, THREE_MB, "log", INBOXES);
-    assertThat(said).containsExactly("closed 1013", "out 0", "log never 1");
+    assertThat(said).containsExactly("closed 1009", "out 0", "log never 1");
   }
 
   @ParameterizedTest(name = "{0} {1}")

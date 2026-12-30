@@ -102,7 +102,14 @@ final class WorkWait {
     return copy(e, words + ' ' + hint);
   }
 
-  private static Overloaded said(Overloaded e, long began, String hint) {
+  /** What is left of a wait that began then. */
+  static Duration left(long began) {
+    Duration left = asked.minusNanos(System.nanoTime() - began);
+    return left.isNegative() ? Duration.ZERO : left;
+  }
+
+  /** The server's words for a refusal, then how long was waited since {@code began} and the hint. */
+  static Overloaded said(Overloaded e, long began, String hint) {
     long seconds = Duration.ofNanos(System.nanoTime() - began).toSeconds();
     if (seconds < 1 && (hint == null || hint.isBlank())) return e; // nothing to add
     StringBuilder words = new StringBuilder(e.getMessage() == null ? "" : e.getMessage());

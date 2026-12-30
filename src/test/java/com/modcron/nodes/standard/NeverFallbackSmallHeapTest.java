@@ -49,7 +49,7 @@ class NeverFallbackSmallHeapTest {
 
   @Test
   void webSocketInSaysItCanNeverFitForAValueLargerThanTheHeapWhateverTheWords() throws Exception {
-    assertThat(run("ws-in")).isEqualTo("closed 1013 " + Refusal.CLOSE_REASON);
+    assertThat(run("ws-in")).isEqualTo("closed 1009 " + Refusal.CLOSE_REASON);
   }
 
   /**
@@ -60,6 +60,6 @@ class NeverFallbackSmallHeapTest {
   @Test
   void webSocketInSaysItCanNeverFitForAValueLargerThanTheHeapAfterAStrippedCharacter()
       throws Exception {
-    assertThat(run("ws-in", "vt-records")).isEqualTo("closed 1013 " + Refusal.CLOSE_REASON);
+    assertThat(run("ws-in", "vt-records")).isEqualTo("closed 1009 " + Refusal.CLOSE_REASON);
   }
 }

@@ -78,8 +78,8 @@ class TriggerJsonSmallHeapTest {
   }
 
   @Test
-  void webSocketInCloses16MbOfSmallRecordsWith1013AndTheServerStaysUp() throws Exception {
-    assertThat(run("ws-in", "records", SIXTEEN_MB)).containsExactly("closed 1013", "out 0");
+  void webSocketInCloses16MbOfSmallRecordsWith1009AndTheServerStaysUp() throws Exception {
+    assertThat(run("ws-in", "records", SIXTEEN_MB)).containsExactly("closed 1009", "out 0");
   }
 
   /**
@@ -91,7 +91,7 @@ class TriggerJsonSmallHeapTest {
   @Test
   void webSocketInCloses16MbOfSmallRecordsAfterAStrippedCharacterAndTheServerStaysUp()
       throws Exception {
-    assertThat(run("ws-in", "vt-records", SIXTEEN_MB)).containsExactly("closed 1013", "out 0");
+    assertThat(run("ws-in", "vt-records", SIXTEEN_MB)).containsExactly("closed 1009", "out 0");
   }
 
   /**

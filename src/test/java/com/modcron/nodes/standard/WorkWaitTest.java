@@ -357,4 +357,14 @@ class WorkWaitTest {
     assertThat(Duration.ofNanos(System.nanoTime() - began))
         .isLessThan(STOP_WAIT.plus(MARGIN));
   }
+
+  @Test
+  void whatIsLeftOfAWaitIsNeverLessThanNothing() {
+    long began = System.nanoTime() - Duration.ofSeconds(2).toNanos();
+    WorkWait.asked = Duration.ofMinutes(10);
+    assertThat(WorkWait.left(began))
+        .isBetween(Duration.ofMinutes(5), Duration.ofMinutes(10).minusSeconds(2));
+    WorkWait.asked = Duration.ofSeconds(1);
+    assertThat(WorkWait.left(began)).as("used up").isEqualTo(Duration.ZERO);
+  }
 }
