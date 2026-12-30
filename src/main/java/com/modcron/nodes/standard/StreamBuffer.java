@@ -394,7 +394,7 @@ public class StreamBuffer implements ProcessNode<StreamBuffer.Config>, StreamNod
       boolean holding,
       String name,
       String type) {
-    String hint = "A lower Largest piece asks for less.";
+    String hint = "A lower Largest piece (bytes) asks for less.";
     MemoryLease lease =
         holding
             ? reserveNow(memory, MemoryEstimate.bytes(n), hint)

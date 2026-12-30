@@ -199,7 +199,7 @@ class AttachmentFromLeaseTest {
                       message(), memory, new byte[2 * MB], MB, holding, "in", "text/plain"))
           .isInstanceOf(Overloaded.class)
           .hasMessageContaining("No room now.")
-          .hasMessageContaining("A lower Largest piece asks for less.");
+          .hasMessageContaining("A lower Largest piece (bytes) asks for less.");
       assertThat(PUT).isEmpty();
     }
   }
