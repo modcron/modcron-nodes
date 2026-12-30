@@ -40,8 +40,8 @@ public final class RegexSmallHeapMain {
         case "replace-two-byte" -> one(cfg("replace", "\u00E9", "replacement", "e", "matches", "all"), "\u00E9".repeat(LIMIT / 2));
         case "split-all" -> one(cfg("split", ","), "x,".repeat(4_900));
         case "split-too-many" -> one(cfg("split", ","), ",".repeat(LIMIT));
-        case "replace-two" -> two(cfg("replace", "a", "replacement", "b", "matches", "all"), "a".repeat(LIMIT));
-        case "extract-two" -> two(cfg("extract", "\\w+", "matches", "all"), words(9_000));
+        case "replace-two" -> two(unhurried(cfg("replace", "a", "replacement", "b", "matches", "all")), "a".repeat(LIMIT));
+        case "extract-two" -> two(unhurried(cfg("extract", "\\w+", "matches", "all")), words(9_000));
         default -> throw new IllegalArgumentException(mode);
       }
     } catch (OutOfMemoryError e) {
@@ -55,6 +55,12 @@ public final class RegexSmallHeapMain {
     m.put("pattern", pattern);
     for (int i = 0; i < kv.length; i += 2) m.put((String) kv[i], kv[i + 1]);
     return m;
+  }
+
+  /** For cases about memory: on a busy machine the default time limit can be passed. */
+  static Map<String, Object> unhurried(Map<String, Object> config) {
+    config.put("timeLimitMillis", 30_000);
+    return config;
   }
 
   static String words(int n) {
