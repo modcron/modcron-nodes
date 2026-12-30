@@ -460,6 +460,34 @@ class MqttConnectNotReadTest {
   }
 
   /**
+   * A message there is no room for now, then a small one that is taken, then the first again and
+   * still no room: that is a new episode and is said again.
+   */
+  @Test
+  void aMessageNotReadIsSaidAgainOnceAMessageGotThroughInBetween() throws Exception {
+    broker = new AtOnceBroker(8, AtOnceBroker.Order.SCRIPTED);
+    byte[] small = AtOnceBroker.publish("plant/s", 8, false, 8);
+    byte[] large = AtOnceBroker.publish("plant/k", 9, false, 20 * 1024);
+    broker.script = n -> n == 1 ? List.of(large) : n == 2 ? List.of(small, large) : List.of();
+    broker.laterGate = new java.util.concurrent.CountDownLatch(1);
+    var gate = broker.laterGate;
+    MqttShared.afterAck = gate::countDown; // the large one comes once the small one was taken
+    var share = new MqttNotReadLossTest.CountedShare(64 * 1024);
+    share.used.set(63 * 1024); // room for the small message only
+    host = hostWith(share, 0);
+    MqttReadGate.ownRoomWaitMillis = 0;
+    node = new MqttIn();
+    node.start(host);
+    MqttNodesTest.awaitTrue("connected 3 times", () -> broker.levels.size() >= 3);
+    String what = "levels " + broker.levels + ", pubacks " + broker.pubacks + ", log " + host.logLines;
+    assertThat(host.emitted).as("the small one taken: " + what).hasSize(1);
+    assertThat(host.logLines)
+        .as("said for each episode: " + what)
+        .filteredOn(l -> l.contains("was not read"))
+        .hasSize(2);
+  }
+
+  /**
    * The connection takes its place in the share, the node lets go of it (its place given back),
    * and the connection's read gate then gets a QoS 1 message (as from a connect of Paho's own still
    * reading): it is not read. Only a server that cannot count reads uncounted; given back is not
@@ -2014,6 +2042,10 @@ class MqttConnectNotReadTest {
     if (slowMillis == 0) {
       // nothing taken: nothing ends it
       assertThat(host.alarm).as("still up: " + what).contains("was not read");
+      assertThat(host.logLines)
+          .as("said once, not at every connection: " + what)
+          .filteredOn(l -> l.contains("was not read"))
+          .hasSize(1);
     }
     // the waits between the connections are the not-read ones (1, 2, 4 ... units of 50 ms, at most 60
     // units), not a broker's back-off of seconds after a connect that "timed out"

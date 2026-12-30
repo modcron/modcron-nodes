@@ -88,8 +88,6 @@ public final class MqttLargeMessageSmallHeapMain {
      */
     volatile String kind = "text";
 
-    /** A kept message is sent again before the CONNACK, while the client is still connecting. */
-    volatile boolean early;
     final AtomicInteger resends = new AtomicInteger();
 
     StandInBroker() throws IOException {
@@ -143,13 +141,8 @@ public final class MqttLargeMessageSmallHeapMain {
               clientIds.put(s, id);
               if (clean) pending.remove(id);
               long[] p = pending.get(id);
-              if (p != null && early) {
-                // the kept message goes out before the CONNACK: the client is still connecting
-                resends.incrementAndGet();
-                publish(s, pendingTopic, p[0], (int) p[1]);
-              }
               write(out, new byte[] {0x20, 2, (byte) (p == null ? 0 : 1), 0}); // CONNACK
-              if (p != null && !early) {
+              if (p != null) {
                 resends.incrementAndGet();
                 Thread.ofPlatform().daemon().start(() -> publish(s, pendingTopic, p[0], (int) p[1]));
               }
@@ -385,15 +378,14 @@ public final class MqttLargeMessageSmallHeapMain {
     int nodes = Integer.parseInt(args[0]);
     long size = Long.parseLong(args[1]) << 20;
     int qos = Integer.parseInt(args[2]);
-    // 'Keep messages while away' on; kept-early: the broker sends the kept message before CONNACK
-    boolean kept = args.length > 3 && args[3].startsWith("kept");
+    // 'Keep messages while away' on
+    boolean kept = args.length > 3 && args[3].equals("kept");
     // then a small message that is taken, then the large one once more: a new episode
     boolean again = args.length > 3 && args[3].equals("again");
     // alloc:<payloadAs>:<kind>: what the MQTT client's threads allocate for one message, in lengths
     String[] alloc = args.length > 3 && args[3].startsWith("alloc:") ? args[3].split(":") : null;
     com.modcron.testing.ServerJvm.requireImageCollector(); // what is proven holds on the image
     try (StandInBroker broker = new StandInBroker()) {
-      broker.early = args.length > 3 && args[3].equals("kept-early");
       broker.ws = args.length > 3 && args[3].equals("ws"); // MQTT over WebSocket
       long heap = Runtime.getRuntime().maxMemory();
       Engine engine =
@@ -447,16 +439,18 @@ public final class MqttLargeMessageSmallHeapMain {
           Thread.sleep(50);
         }
         Thread.sleep(1_000);
-        // a kept session: the broker sends it again at each connection; wait for three times
+        // a kept session: the broker sends it again at each connection until it is acknowledged; wait
+        // for that, or for three times
         if (kept) {
           long until = System.nanoTime() + Duration.ofSeconds(120).toNanos(); // waits of 1, 2, 4 s, and connects that time out
-          while (System.nanoTime() < until && broker.resends.get() < 3 * nodes && Count.TAKEN.get() < nodes) {
+          while (System.nanoTime() < until && broker.resends.get() < 3 * nodes && Count.TAKEN.get() < nodes
+              && !broker.pending.isEmpty()) {
             Thread.sleep(50);
           }
           Thread.sleep(500);
         }
-        // a node that did not read its message connects again
-        if (Count.TAKEN.get() < nodes) {
+        // a node that did not read its message connects again; one that dropped it acknowledged it
+        if (Count.TAKEN.get() < nodes && broker.pubacks.get() < nodes) {
           long until = System.nanoTime() + Duration.ofSeconds(15).toNanos();
           while (System.nanoTime() < until && broker.connects.get() - connectsBefore < nodes - Count.TAKEN.get()) {
             Thread.sleep(50);
@@ -465,17 +459,20 @@ public final class MqttLargeMessageSmallHeapMain {
         if (again) {
           await(() -> broker.subscribers.size() == nodes, Duration.ofSeconds(30));
           int before = Count.TAKEN.get();
+          int acks = broker.pubacks.get();
           broker.publishToAll("plant/large", 1_000, qos, false);
           await(() -> Count.TAKEN.get() >= before + nodes, Duration.ofSeconds(30));
           if (qos > 0) {
             // its acknowledgement reaches the broker a moment after the flow took it
             long ackBy = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-            while (broker.pubacks.get() < nodes && System.nanoTime() < ackBy) Thread.sleep(10);
+            while (broker.pubacks.get() < acks + nodes && System.nanoTime() < ackBy) Thread.sleep(10);
           }
           int connects = broker.connects.get();
           broker.publishToAll("plant/large", size, qos, false);
           long until = System.nanoTime() + Duration.ofSeconds(20).toNanos();
-          while (System.nanoTime() < until && broker.connects.get() - connects < nodes) {
+          while (System.nanoTime() < until
+              && broker.connects.get() - connects < nodes
+              && broker.pubacks.get() < acks + 2 * nodes) {
             Thread.sleep(50);
           }
           Thread.sleep(500);

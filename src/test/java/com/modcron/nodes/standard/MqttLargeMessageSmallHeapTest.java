@@ -14,9 +14,9 @@ import org.junit.jupiter.api.Test;
 /**
  * Limit test on the smallest server's heap and collector (-Xmx128m, Serial, the JVM exiting on
  * running out of memory): a broker sends MQTT In one message far larger than this server can hold
- * for it. The MQTT client must not read the body into memory: the node says so in words (the size,
- * the topic, what this server takes), the message is not acknowledged, and the server keeps
- * running. One node, and two at once on connections of their own.
+ * for it. The MQTT client must not hold the body in memory: it is read past, acknowledged and
+ * dropped, the node says so in words (the size, the topic, what this server takes), and the server
+ * and the connection keep running. One node, and two at once on connections of their own.
  */
 class MqttLargeMessageSmallHeapTest {
 
@@ -58,35 +58,49 @@ class MqttLargeMessageSmallHeapTest {
     return Long.parseLong(m.group(1));
   }
 
-  static void assertRefusedInWords(String out, int nodes, int mb) {
+  /** Each node's message (QoS 1) is dropped as one that can never fit, on a connection that stays. */
+  static void assertDroppedInWords(String out, int nodes, int mb) {
     assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
     assertThat(figure(out, "taken")).as(out).isZero();
-    assertThat(figure(out, "pubacks")).as("not acknowledged:\n" + out).isZero();
-    // the body was not read: the connection ended while the broker was still sending it
-    assertThat(figure(out, "cutOffWhileSending")).as(out).isEqualTo(nodes);
-    assertThat(figure(out, "mostWrittenBeforeCut")).as(out).isLessThan((long) mb << 20);
-    assertThat(figure(out, "reconnects")).as("each connects again:\n" + out).isGreaterThanOrEqualTo(nodes);
+    assertThat(figure(out, "pubacks")).as("each acknowledged once:\n" + out).isEqualTo(nodes);
+    assertThat(figure(out, "cutOffWhileSending")).as("no connection closed for it:\n" + out).isZero();
+    assertThat(figure(out, "reconnects")).as("none connects again:\n" + out).isZero();
     for (int i = 1; i <= nodes; i++) {
-      String alarm = "ALARM in" + i + ": ";
-      assertThat(out.lines().filter(l -> l.startsWith(alarm)).findFirst())
-          .as("the node's alarm in words:\n" + out)
-          .hasValueSatisfying(
-              l -> assertThat(l).contains(mb + " MB").contains("plant/large").doesNotContain("OutOfMemory"));
-      String log = "LOG WARN in" + i + ": ";
-      assertThat(out.lines().filter(l -> l.startsWith(log) && l.contains(mb + " MB")).findFirst())
-          .as("the node's log in words:\n" + out)
-          .isPresent();
+      assertSaidAsNeverTaken(out, i, mb, 1);
     }
   }
 
+  /** The node's error line for each such message, and its alarm, which counts them. */
+  static void assertSaidAsNeverTaken(String out, int node, int mb, int times) {
+    String log = "LOG ERROR in" + node + ": ";
+    assertThat(out.lines().filter(l -> l.startsWith(log)))
+        .as("the node's log in words:\n" + out)
+        .hasSize(times)
+        .allSatisfy(
+            l ->
+                assertThat(l)
+                    .contains("A message of " + mb + " MB on plant/large can never be taken and was dropped")
+                    .contains("modcron.connections.memory")
+                    .contains("It was acknowledged"));
+    String alarm = "ALARM in" + node + ": ";
+    assertThat(out.lines().filter(l -> l.startsWith(alarm)))
+        .as("the node's alarm in words:\n" + out)
+        .singleElement()
+        .satisfies(
+            l ->
+                assertThat(l)
+                    .contains(times == 1 ? "1 message on plant/large" : times + " messages on plant/large")
+                    .contains("can never be taken"));
+  }
+
   @Test
-  void limitTestAThirtyMegabyteMessageAtQos1IsNotReadAndTheNodeSaysSo() throws Exception {
-    assertRefusedInWords(run(1, 30, 1), 1, 30);
+  void limitTestAThirtyMegabyteMessageAtQos1IsDroppedAndTheNodeSaysSo() throws Exception {
+    assertDroppedInWords(run(1, 30, 1), 1, 30);
   }
 
   @Test
   void limitTestTwoNodesEachSentAThirtyMegabyteMessageAtOnceBothSaySo() throws Exception {
-    assertRefusedInWords(run(2, 30, 1), 2, 30);
+    assertDroppedInWords(run(2, 30, 1), 2, 30);
   }
 
   /**
@@ -102,68 +116,33 @@ class MqttLargeMessageSmallHeapTest {
   }
 
   /**
-   * A QoS 1 message of 10 MB, more than this server's connections can hold until the flow takes
-   * it: it was read, acknowledged to the broker and dropped. Now it is not read and not
-   * acknowledged: the broker never counts an acknowledgement for a message the flow did not take.
+   * A QoS 1 message of 10 MB, not much more than this server's connections can hold until the flow
+   * takes it: as the larger one. Left unacknowledged, a broker keeping the session would send it at
+   * every connection, before the messages that follow it.
    */
   @Test
-  void limitTestATenMegabyteQos1MessageTheServerCannotHoldIsNeverAcknowledgedWithoutBeingTaken()
+  void limitTestATenMegabyteQos1MessageTheServerCanNeverHoldIsAcknowledgedAndDroppedInWords()
       throws Exception {
-    String out = run(1, 10, 1);
-    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
-    assertThat(figure(out, "pubacks")).as("acknowledged, against taken:\n" + out).isLessThanOrEqualTo(figure(out, "taken"));
-    assertThat(out).as(out).contains("was not read");
+    assertDroppedInWords(run(1, 10, 1), 1, 10);
   }
 
-  /**
-   * With 'Keep messages while away' the broker sends the message again at every connection: it is
-   * not read each time, the server stays up, and the node says so once (log and alarm), not at
-   * every one.
-   */
+  /** With 'Keep messages while away' too: the broker keeps it no longer and never sends it again. */
   @Test
-  void limitTestAKeptSessionSendingTheMessageAgainThreeTimesIsSaidOnce() throws Exception {
-    assertSaidOnceWhileSentAgain(run(1, 30, 1, "kept"));
+  void limitTestAKeptSessionsMessageTheServerCanNeverHoldIsNotSentAgain() throws Exception {
+    String out = run(1, 30, 1, "kept");
+    assertDroppedInWords(out, 1, 30);
+    assertThat(figure(out, "resends")).as(out).isZero();
   }
 
-  /**
-   * The same, with the broker sending the kept message again before it answers the connect: the
-   * client is still connecting when the message is not read, so the attempt to connect fails rather
-   * than a connection being lost. Said once all the same, and not as a broker not reached.
-   */
+  /** One dropped, then one that is taken, then the large one again: each drop is said and counted. */
   @Test
-  void limitTestAKeptSessionSendingTheMessageAgainWhileConnectingIsSaidOnce() throws Exception {
-    assertSaidOnceWhileSentAgain(run(1, 30, 1, "kept-early"));
-  }
-
-  static void assertSaidOnceWhileSentAgain(String out) {
-    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
-    assertThat(figure(out, "resends")).as(out).isGreaterThanOrEqualTo(3);
-    assertThat(figure(out, "pubacks")).as(out).isZero();
-    assertThat(out.lines().filter(l -> l.startsWith("LOG WARN in1: ") && l.contains("was not read")).count())
-        .as("said once:\n" + out)
-        .isEqualTo(1);
-    assertThat(out.lines().filter(l -> l.startsWith("LOG WARN in1: No connection")).count()).as(out).isZero();
-    // a subscribe cut short by the closing is not the broker refusing it: the node never fails
-    assertThat(out.lines().filter(l -> l.startsWith("LOG ERROR in1: ")).count()).as(out).isZero();
-    assertThat(out.lines().filter(l -> l.startsWith("ALARM in1: ") && l.contains("30 MB on plant/large was not read")).count())
-        .as("the alarm stands:\n" + out)
-        .isEqualTo(1);
-  }
-
-  /**
-   * A message not read, then one that gets through, then the large one again: the second refusal is
-   * a new episode and is said again (once said, a refusal is not said again only until a message
-   * gets through).
-   */
-  @Test
-  void limitTestAMessageNotReadIsSaidAgainOnceAMessageGotThroughInBetween() throws Exception {
+  void limitTestEachMessageTheServerCanNeverHoldIsSaidAlsoAfterOneWasTaken() throws Exception {
     String out = run(1, 30, 1, "again");
     assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
     assertThat(figure(out, "taken")).as("the small one in between:\n" + out).isEqualTo(1);
-    assertThat(figure(out, "pubacks")).as(out).isEqualTo(1);
-    assertThat(out.lines().filter(l -> l.startsWith("LOG WARN in1: ") && l.contains("30 MB on plant/large was not read")).count())
-        .as("said for each episode:\n" + out)
-        .isEqualTo(2);
+    assertThat(figure(out, "pubacks")).as("all three:\n" + out).isEqualTo(3);
+    assertThat(figure(out, "reconnects")).as(out).isZero();
+    assertSaidAsNeverTaken(out, 1, 30, 2);
   }
 
   /**
@@ -233,18 +212,12 @@ class MqttLargeMessageSmallHeapTest {
   /**
    * Over ws:// a broker sends a whole MQTT message in one WebSocket frame. A QoS 1 message of 90
    * MB, past what this server can hold: the frame is not read whole before the MQTT reader sees
-   * the message's header, so it is not read, in words, and the server keeps running (Paho read the
-   * whole frame into one array first, and that alone ended the 128 MB JVM).
+   * the message's header, so it is read past in pieces and dropped, in words, and the server keeps
+   * running (Paho read the whole frame into one array first, and that alone ended the 128 MB JVM).
    */
   @Test
-  void limitTestANinetyMegabyteMessageOverWebSocketIsNotReadAndTheNodeSaysSo() throws Exception {
-    String out = run(1, 90, 1, "ws");
-    assertThat(out).as("exit code, then what it printed").startsWith("0\n").contains("SURVIVED");
-    assertThat(figure(out, "taken")).as(out).isZero();
-    assertThat(figure(out, "pubacks")).as(out).isZero();
-    assertThat(out.lines().filter(l -> l.startsWith("ALARM in1: ") && l.contains("90 MB on plant/large was not read")).count())
-        .as("the node's alarm in words:\n" + out)
-        .isEqualTo(1);
+  void limitTestANinetyMegabyteMessageOverWebSocketIsDroppedAndTheNodeSaysSo() throws Exception {
+    assertDroppedInWords(run(1, 90, 1, "ws"), 1, 90);
   }
 
   /** A small message over ws:// still arrives whole. */
