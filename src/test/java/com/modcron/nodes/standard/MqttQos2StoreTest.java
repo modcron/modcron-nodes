@@ -1921,6 +1921,144 @@ class MqttQos2StoreTest {
     assertThat(freeForAnotherVersion()).isFalse();
   }
 
+  /** The program that holds the lock for {@link #aLockHeldByAnotherProcessIsNotWaitedFor}. */
+  static final class HoldsTheLock {
+    public static void main(String[] args) throws Exception {
+      try (var file =
+              java.nio.channels.FileChannel.open(
+                  Path.of(args[0]), java.nio.file.StandardOpenOption.WRITE);
+          var lock = file.lock()) {
+        System.out.println("held " + lock.isValid());
+        System.in.read(); // until the test ends it
+      }
+    }
+  }
+
+  /** In one process a second holder is refused at once anyway; only another one can be waited for. */
+  @Test
+  void aLockHeldByAnotherProcessIsNotWaitedFor() throws Exception {
+    Path file = serverFolder.resolve("mqtt").resolve(MqttStoreLock.FILE);
+    Files.createDirectories(file.getParent());
+    Files.createFile(file);
+    Process holder =
+        new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Xmx32m",
+                "-cp",
+                Path.of(
+                        HoldsTheLock.class
+                            .getProtectionDomain()
+                            .getCodeSource()
+                            .getLocation()
+                            .toURI())
+                    .toString(),
+                HoldsTheLock.class.getName(),
+                file.toString())
+            .redirectErrorStream(true)
+            .start();
+    var asked = new java.util.concurrent.CompletableFuture<Boolean>();
+    try (var said = holder.inputReader()) {
+      assertThat(said.readLine()).isEqualTo("held true");
+
+      Thread.ofVirtual()
+          .start(
+              () -> {
+                try {
+                  MqttStoreLock lock = MqttStoreLock.take(serverFolder);
+                  if (lock != null) {
+                    lock.letGo();
+                  }
+                  asked.complete(lock != null);
+                } catch (IOException | RuntimeException e) {
+                  asked.completeExceptionally(e);
+                }
+              });
+
+      assertThat(asked.get(30, java.util.concurrent.TimeUnit.SECONDS)).as("got it").isFalse();
+    } finally {
+      holder.destroyForcibly().waitFor(); // and a lock waited for all the same is given
+    }
+  }
+
+  @Test
+  void aRefusedLockLeavesNoFileOpen() throws Exception {
+    org.junit.jupiter.api.Assumptions.assumeTrue(
+        Files.isDirectory(Path.of("/proc/self/fd")), "only Linux lists the open files");
+    try (var other = new OtherVersion()) {
+      assertThat(other.take(serverFolder)).isTrue();
+      Path file = serverFolder.resolve("mqtt").resolve(MqttStoreLock.FILE).toRealPath();
+      assertThat(timesOpen(file)).as("the holder's own").isEqualTo(1);
+
+      for (int i = 0; i < 50; i++) {
+        assertThat(MqttStoreLock.take(serverFolder)).isNull();
+      }
+
+      assertThat(timesOpen(file)).isEqualTo(1);
+    }
+  }
+
+  private static long timesOpen(Path file) throws IOException {
+    try (Stream<Path> open = Files.list(Path.of("/proc/self/fd"))) {
+      return open.filter(
+              f -> {
+                try {
+                  return Files.readSymbolicLink(f).equals(file);
+                } catch (IOException e) {
+                  return false; // closed while it was listed
+                }
+              })
+          .count();
+    }
+  }
+
+  @Test
+  void aLockAskedForAtEveryConnectIsLetGoWithTheOneStop() throws Exception {
+    startNode(false, true);
+    int before = broker.connects();
+    broker.cut();
+    MqttNodesTest.awaitTrue("connected again", () -> broker.connects() > before);
+
+    stopNode();
+
+    MqttNodesTest.awaitTrue("free", this::isFree);
+  }
+
+  /** Its thread may start late: nobody would let go of a lock it took then. */
+  @Test
+  void aTakeOverThatComesAfterTheConnectionHasEndedChangesNothing() throws Exception {
+    leaveOnDisk(1, 10);
+    List<Path> left = files();
+    var link =
+        MqttShared.open(
+            new MqttShared.Settings(broker.url(), "elsewhere", null, null, false, false),
+            0,
+            new MqttShared.Events() {},
+            null,
+            null,
+            serverFolder);
+    try {
+      var field = MqttShared.Link.class.getDeclaredField("connection");
+      field.setAccessible(true);
+      Object connection = field.get(link);
+      var close = connection.getClass().getDeclaredMethod("close");
+      close.setAccessible(true);
+      close.invoke(connection);
+      MqttNodesTest.awaitTrue("the connection ended", link::ended);
+      assertThat(isFree()).as("the lock before").isTrue();
+
+      link.takeOver(
+          left.getFirst().getParent().getFileName().toString(),
+          "plant/#",
+          () -> {});
+
+      Thread.sleep(300);
+      assertThat(files()).isEqualTo(left);
+      assertThat(isFree()).as("the lock").isTrue();
+    } finally {
+      link.close();
+    }
+  }
+
   /** The lock as another version of the plugin takes it: through a class loader of its own. */
   static final class OtherVersion implements AutoCloseable {
     private final java.net.URLClassLoader classes =
