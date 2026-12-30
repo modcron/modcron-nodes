@@ -100,9 +100,9 @@ import tools.jackson.databind.node.ObjectNode;
         is taken, and connects again. The message is not acknowledged (a QoS 0 message never \
         is). A QoS 0 message that needs more working memory than this server can ever give is \
         dropped, with an error line in the node log and an alarm that is shown until the node is \
-        reset, disabled or changed by a deploy, or the server stops. The connection stays. Before \
-        a QoS 1 or 2 message is not read, it waits up to 10 seconds for room that the messages \
-        before it on the same connection hold until the flow takes them.
+        reset, disabled or changed by a deploy, or the server stops. The connection stays. A QoS \
+        1 or 2 message first waits up to 10 seconds for room that the messages before it on the \
+        same connection hold until the flow takes them.
 
         With a clean session the broker does not send it again. With 'Keep messages while \
         away' at QoS 1 or 2 it sends it again at every connection, and it is read once there is \
