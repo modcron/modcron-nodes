@@ -405,12 +405,13 @@ class WebSocketRefusedTest {
     var node = new WebSocketIn();
     node.waitUnitMillis = 1;
     node.start(h);
+    // before the close: it schedules the retry, which must not find a route however late we are
+    h.broken = true;
     h.wsHandler.closed(
         TestHost.connection("c1", "wss://example.test/feed"),
         WebSocketHandler.REFUSED_BY_SERVER,
         REASON);
     assertThat(h.alarm).isNotNull();
-    h.broken = true;
     // the retry runs on its own thread: wait for its line (a bound for a failure only)
     long end = System.currentTimeMillis() + 60_000;
     while (h.logLines.stream().noneMatch(l -> l.contains("Cannot connect"))
