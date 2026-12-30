@@ -1290,7 +1290,7 @@ final class MqttShared {
     }
 
     /** Those made before this one that may still change the messages of the same session. */
-    private final List<Connection> earlier;
+    private List<Connection> earlier; // the connection's own thread, once started
 
     /** Counts what {@link #restore} was given, under the arrivals' lock. */
     private long restoreChanges;
@@ -3781,8 +3781,29 @@ final class MqttShared {
           return false;
         }
       }
+      learnTaken();
       downSince = System.nanoTime(); // the broker was not asked: nothing for "Give up after"
       return !closed;
+    }
+
+    /**
+     * What the flow took of the connections before this one while the broker could not be told: it
+     * finishes sending those messages here, and they are not said as ones this node no longer has.
+     */
+    private void learnTaken() {
+      for (Connection c : earlier) {
+        if (!c.closed) {
+          continue; // another service's, still at work
+        }
+        List<Integer> ids;
+        synchronized (c.arrivals) {
+          ids = List.copyOf(c.takenNotAcked);
+        }
+        synchronized (arrivals) {
+          ids.forEach(completed::set);
+        }
+      }
+      earlier = List.of(); // or each would keep all those before it in memory
     }
 
     /**

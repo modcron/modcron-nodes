@@ -2741,6 +2741,28 @@ class MqttQos2StoreTest {
     }
   }
 
+  /** The flow had it, and the node still warned that it might not have arrived. */
+  @Test
+  void aMessageTheFlowTookOfTheConnectionBeforeIsNotSaidAsOneTheNodeNoLongerHas()
+      throws Exception {
+    var goOn = new CountDownLatch(1);
+    try {
+      var first = startAgainWhileTheFlowHoldsMessage1(goOn, "another password");
+      broker.alreadyReleased(2); // one that nobody here has
+      goOn.countDown();
+
+      MqttNodesTest.awaitTrue("both answered", () -> broker.pubcomps.size() == 2);
+      MqttNodesTest.awaitTrue("said", () -> !releasedUnknown().isEmpty());
+      Thread.sleep(500);
+      assertThat(releasedUnknown())
+          .singleElement(org.assertj.core.api.InstanceOfAssertFactories.STRING)
+          .contains("the broker finished sending 1 that this node no longer has");
+      assertThat(topics(first)).containsExactly("plant/1");
+    } finally {
+      goOn.countDown();
+    }
+  }
+
   @Test
   void aMessageThatCannotBeSetAsideNowIsSaidOnceAndTriedAgain() throws Exception {
     leaveOnDisk(1, 10);
