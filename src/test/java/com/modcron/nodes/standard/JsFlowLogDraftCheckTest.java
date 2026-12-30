@@ -42,6 +42,11 @@ class JsFlowLogDraftCheckTest {
   }
 
   @Test
+  void aListedNameIsFoundWhateverSpacesAreAroundItInTheList() {
+    assertThat(check("flowLog('signups').write({}); return message;", "  signups ")).isEmpty();
+  }
+
+  @Test
   void aNameBuiltAtRunTimeOrACallOnSomethingElseIsNotWarnedAbout() {
     assertThat(
             check(
