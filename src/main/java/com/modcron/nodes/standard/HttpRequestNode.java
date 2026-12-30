@@ -1276,10 +1276,10 @@ public class HttpRequestNode
     if (asValue) {
       // counted from the answer's text; the request has been carried out, so with no room the
       // answer is kept as text (by the error output), never refused
-      lease = reserveValue(host, Json.parseNeed(responseBody), mayWait);
+      lease = reserveValue(host, valueNeed(responseBody, mayWait), mayWait);
       if (lease == null) {
         asValue = false;
-        why[0] = AsText.NO_ROOM;
+        why[0] = mayWait ? AsText.NO_ROOM : AsText.NO_ROOM_AT_ONCE;
       }
     }
     if (asValue) {
@@ -1313,6 +1313,15 @@ public class HttpRequestNode
   }
 
   /**
+   * What is asked for an answer read as a value. A call that cannot wait for room (a streamed
+   * body's) does not count the parser's own share ({@link Json#parseTransient}): refused at once,
+   * it would turn to text an answer that fits without it. That share is bounded by the answer's cap.
+   */
+  private static long valueNeed(String text, boolean mayWait) {
+    return mayWait ? Json.parseNeed(text) : Json.treeEstimate(text);
+  }
+
+  /**
    * The value's memory, counted from the answer's text; null when there is no room. With {@code
    * mayWait}, waiting for room as other large nodes do: only where nothing is held meanwhile (a
    * message's call holds no lease: the answer's bytes are read by Java's own client, which the
@@ -1332,12 +1341,14 @@ public class HttpRequestNode
    */
   enum AsText {
     NO_ROOM,
+    /** No room for a call that cannot wait for it. */
+    NO_ROOM_AT_ONCE,
     TOO_DEEP;
 
     String words(HttpResponse<?> response, String text, long bytes, String method) {
-      return this == NO_ROOM
-          ? noRoomWords(response, text, bytes, method)
-          : tooDeepWords(response, bytes, method);
+      return this == TOO_DEEP
+          ? tooDeepWords(response, bytes, method)
+          : noRoomWords(response, valueNeed(text, this == NO_ROOM), bytes, method);
     }
   }
 
@@ -1355,8 +1366,7 @@ public class HttpRequestNode
   }
 
   /** The words for a JSON answer kept as text for want of working memory, after it was sent. */
-  static String noRoomWords(HttpResponse<?> response, String text, long bytes, String method) {
-    long needs = Json.parseNeed(text);
+  static String noRoomWords(HttpResponse<?> response, long needs, long bytes, String method) {
     return "The server answered "
         + response.statusCode()
         + " with "

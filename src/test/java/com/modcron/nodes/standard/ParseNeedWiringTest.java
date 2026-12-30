@@ -77,4 +77,23 @@ class ParseNeedWiringTest {
         new HttpRequestNode.AsText[] {null});
     assertThat(asked).containsExactly(need());
   }
+
+  /** A streamed body's call cannot wait, so it asks for the value alone: the parser's share is left out. */
+  @Test
+  void httpRequestThatCannotWaitAsksForTheValueAlone() throws Exception {
+    var config =
+        Configs.build(HttpRequestNode.Config.class, Map.of("method", "GET", "url", "http://localhost/"));
+    HttpHeaders headers =
+        HttpHeaders.of(Map.of("content-type", List.of("application/json")), (a, b) -> true);
+    HttpResponse<?> response =
+        (HttpResponse<?>)
+            java.lang.reflect.Proxy.newProxyInstance(
+                HttpResponse.class.getClassLoader(),
+                new Class<?>[] {HttpResponse.class},
+                (proxy, method, args) -> method.getName().equals("headers") ? headers : 200);
+    HttpRequestNode.result(
+        TestMessage.of("{}"), response, JSON, config, host(config), "POST", false, false,
+        new HttpRequestNode.AsText[] {null});
+    assertThat(asked).containsExactly(Json.treeEstimate(JSON));
+  }
 }
