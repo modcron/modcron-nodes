@@ -775,8 +775,13 @@ public final class MqttReadGate {
    */
   volatile java.util.function.BiConsumer<String, String> onNeverDropped;
 
-  /** Told the packet id of a QoS 1/2 message read past, before it is acknowledged; null: no one. */
-  volatile java.util.function.IntConsumer onNeverId;
+  /** Told of a QoS 1/2 message read past, before it is acknowledged; null: no one. */
+  volatile NeverId onNeverId;
+
+  @FunctionalInterface
+  interface NeverId {
+    void dropped(int packetId, int qos);
+  }
 
   /** The most of a dropped body read at once: what reading past it holds in memory. */
   static final int DROP_CHUNK_BYTES = 8 * 1024;
@@ -907,7 +912,7 @@ public final class MqttReadGate {
           if (qos > 0) {
             var forget = onNeverId;
             if (forget != null) {
-              forget.accept(id);
+              forget.dropped(id, qos);
             }
             // only once all of it was read: a connection that ends within it leaves it at the broker
             acknowledger.acknowledge(id, qos);

@@ -270,6 +270,58 @@ class MqttNeverAcknowledgedTest {
   }
 
   /**
+   * The PUBREL of a message dropped as above comes for one the node does not have: it was said as
+   * dropped, and is not said a second time as unknown.
+   */
+  @Test
+  void aQos2MessageDroppedAsTooLargeIsNotSaidAsUnknownAtItsPubrel(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path serverFolder) throws Exception {
+    MqttShared.unitMillis = 20; // unknown ones are counted for 5 of these
+    broker =
+        new MqttConnectNotReadTest.AtOnceBroker(8, MqttConnectNotReadTest.AtOnceBroker.Order.SCRIPTED);
+    broker.script =
+        n ->
+            List.of(
+                publish("plant/big", 2, 7, new byte[400_000]), publish("plant/s", 2, 8, json(16)));
+    host =
+        hostWith(2, new NeverPast(100L << 20), new MqttNotReadLossTest.CountedShare(300_000, 300_000), true);
+    host.serverPluginData = serverFolder; // else no message is kept on disk, and none is looked for
+    node = new MqttIn();
+    node.start(host);
+    assertThat(waitFor(() -> broker.pubcomps.contains("1:7"), 10_000)).as(seen()).isTrue();
+    assertThat(waitFor(() -> broker.pubcomps.contains("1:8"), 10_000)).as(seen()).isTrue();
+    Thread.sleep(500);
+    assertThat(host.logLines).as(seen()).noneMatch(l -> l.contains("The broker finished sending"));
+  }
+
+  /**
+   * At QoS 1 a message dropped as above gets no PUBREL: one that comes for its packet id is for
+   * another message, which nobody here has, and that is said.
+   */
+  @Test
+  void aPubrelForThePacketIdOfAQos1MessageDroppedAsTooLargeIsSaidAsUnknown(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path serverFolder) throws Exception {
+    MqttShared.unitMillis = 20;
+    broker =
+        new MqttConnectNotReadTest.AtOnceBroker(8, MqttConnectNotReadTest.AtOnceBroker.Order.SCRIPTED);
+    byte[] pubrel = {0x62, 2, 0, 7};
+    broker.script = n -> List.of(publish("plant/big", 1, 7, new byte[400_000]), pubrel);
+    host =
+        hostWith(1, new NeverPast(100L << 20), new MqttNotReadLossTest.CountedShare(300_000, 300_000), true);
+    host.serverPluginData = serverFolder;
+    node = new MqttIn();
+    node.start(host);
+    assertThat(
+            waitFor(
+                () ->
+                    host.logLines.stream()
+                        .anyMatch(l -> l.contains("The broker finished sending a QoS 2 message")),
+                10_000))
+        .as(seen())
+        .isTrue();
+  }
+
+  /**
    * A broker that sends such a message before it answers the connect (MQTT does not allow it): no
    * acknowledgement can be sent yet, so none is claimed and the connection is closed, in words, as
    * for a message with no room. One queued then would leave a connection that sends nothing.

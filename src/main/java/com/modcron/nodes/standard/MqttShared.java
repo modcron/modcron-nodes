@@ -1634,11 +1634,14 @@ final class MqttShared {
               }
             };
         gate.onNeverId =
-            id -> {
+            (id, qos) -> {
               // what is remembered of an earlier message with that id would be taken for the next
               synchronized (arrivals) {
                 takenNotAcked.remove(id);
                 ackedAgain.remove(id);
+                if (qos == 2) {
+                  completed.set(id); // its PUBREL comes, and the drop was said
+                }
               }
             };
         MqttAsyncClient made = client;
