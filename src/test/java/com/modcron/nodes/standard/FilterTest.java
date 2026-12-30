@@ -138,4 +138,12 @@ class FilterTest {
     assertThat(passes(host, "{\"v\":10}")).isTrue();
     assertThat(passes(host, "{\"v\":11}")).isFalse(); // measured from 10 now
   }
+
+  @Test
+  void moreThanDoesNotKeepTheValueItRefused() throws Exception {
+    var host = new TestHost<>(config("more-than", 2.0, "absolute", null));
+    assertThat(passes(host, "{\"v\":1}")).isTrue();
+    assertThatThrownBy(() -> passes(host, "{\"v\":1e999}")).isInstanceOf(NodeError.class);
+    assertThat(passes(host, "{\"v\":1.2}")).isFalse(); // still measured from 1
+  }
 }

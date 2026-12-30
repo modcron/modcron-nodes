@@ -993,7 +993,7 @@ public class Csv implements ProcessNode<Csv.Config> {
       }
       double dv = Double.parseDouble(text);
       // before the decimal: a zero's exponent may be more than a decimal can carry
-      if (dv == 0) return j.numberNode(dv);
+      if (dv == 0) return j.numberNode(0.0); // never minus zero
       BigDecimal d = new BigDecimal(text);
       // a plain double when it says the same, so 3.5 stays 3.5 and is no BigDecimal in JSON
       if (new BigDecimal(Double.toString(dv)).compareTo(d) == 0)

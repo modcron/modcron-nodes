@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.node.JsonNodeFactory;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -73,6 +75,18 @@ class NumberTextTest {
           .last()
           .asString()
           .contains("1 number, 1e400 (and 99 more since the last line)");
+      for (int i = 0; i < 3; i++) {
+        h.send(csv);
+        h.next("out");
+      }
+      h.advance(java.time.Duration.ofSeconds(61));
+      h.send(csv);
+      h.next("out");
+      assertThat(h.log().stream().filter(l -> l.contains("Kept as text")))
+          .hasSize(3)
+          .last()
+          .asString()
+          .contains("(and 3 more since the last line)");
     }
   }
 
@@ -89,6 +103,90 @@ class NumberTextTest {
       h.send("{\"text\":\"1e400\",\"index\":0}");
       assertThat(h.next("out").payload().get("row").toString()).isEqualTo("[\"1e400\"]");
       assertThat(h.log().stream().filter(l -> l.contains("Kept as text"))).hasSize(1);
+    }
+  }
+
+  @Test
+  void csvReadsMinusZeroAndATooSmallNegativeNumberAsPlainZero() {
+    try (var h =
+        NodeHarness.of(Csv.class)
+            .config(Map.of("types", "numbers-and-booleans", "emit", "all-rows"))
+            .start()) {
+      h.send(
+          h.message("{}")
+              .withAttachment(
+                  "data.csv", "text/csv", "a,b\n-0.0,-1e-400\n".getBytes(StandardCharsets.UTF_8)));
+      assertThat(h.next("out").payload().get(0).toString()).isEqualTo("{\"a\":0.0,\"b\":0.0}");
+    }
+  }
+
+  @Test
+  void csvCountsATooLargeNumberInAFieldBeyondTheHeader() {
+    try (var h =
+        NodeHarness.of(Csv.class)
+            .config(Map.of("types", "numbers-and-booleans", "emit", "all-rows"))
+            .start()) {
+      h.send(
+          h.message("{}")
+              .withAttachment(
+                  "data.csv", "text/csv", "a\n1,1e400\n".getBytes(StandardCharsets.UTF_8)));
+      h.next("out");
+      assertThat(h.log().stream().filter(l -> l.contains("Kept as text")))
+          .singleElement()
+          .asString()
+          .contains("1 number, 1e400");
+    }
+  }
+
+  @Test
+  void theLogLimitDoesNotHoldWhenTheClockGoesBack() {
+    var host = new TestHost<>(FilterTest.config("changes", null, null, null));
+    var kept = new NumberText.KeptLog();
+    var now = java.time.Instant.parse("2026-01-01T12:00:00Z");
+    kept.note(host.log(), now, 1, "1e400");
+    kept.note(host.log(), now.minusSeconds(3600), 1, "1e400");
+    assertThat(host.logLines).hasSize(2);
+  }
+
+  /** A zero's exponent says nothing of its size, and 1e308 is still a double. */
+  @ParameterizedTest
+  @ValueSource(strings = {"0e99999999", "1e308"})
+  void filterAndListStillTakeTheDecimalsADoubleHolds(String decimal) {
+    try (var h =
+        NodeHarness.of(Filter.class)
+            .config(Map.of("mode", "more-than", "valuePath", "payload.v", "amount", 0.5))
+            .start()) {
+      h.send(payload(h, value("1")));
+      h.next("out");
+      h.send(payload(h, value(decimal)));
+      assertThat(h.next("out").payload().has("v")).isTrue();
+    }
+    try (var h =
+        NodeHarness.of(ListNode.class)
+            .config(
+                Map.of(
+                    "operation", "summarize",
+                    "summaries", List.of(Map.of("field", "v", "operation", "sum", "name", "s"))))
+            .start()) {
+      h.send(h.message("{}").withPayload(F.arrayNode().add(value(decimal))));
+      assertThat(h.next("out").payload().get("s").decimalValue())
+          .isEqualByComparingTo(new BigDecimal(decimal));
+    }
+  }
+
+  /** An infinity is not refused: the sum says infinity, as it did before. */
+  @Test
+  void listStillSumsAnInfinity() {
+    try (var h =
+        NodeHarness.of(ListNode.class)
+            .config(
+                Map.of(
+                    "operation", "summarize",
+                    "summaries", List.of(Map.of("field", "v", "operation", "sum", "name", "s"))))
+            .start()) {
+      var item = F.objectNode().put("v", Double.POSITIVE_INFINITY);
+      h.send(h.message("{}").withPayload(F.arrayNode().add(item)));
+      assertThat(h.next("out").payload().get("s").asDouble()).isEqualTo(Double.POSITIVE_INFINITY);
     }
   }
 
@@ -117,14 +215,15 @@ class NumberTextTest {
     }
   }
 
-  @Test
-  void listRefusesToSumANumberItCannotAdd() {
+  @ParameterizedTest
+  @ValueSource(strings = {"sum", "average"})
+  void listRefusesANumberItCannotAdd(String operation) {
     try (var h =
         NodeHarness.of(ListNode.class)
             .config(
                 Map.of(
                     "operation", "summarize",
-                    "summaries", List.of(Map.of("field", "v", "operation", "sum", "name", "s"))))
+                    "summaries", List.of(Map.of("field", "v", "operation", operation, "name", "s"))))
             .start()) {
       h.send(h.message("{}").withPayload(F.arrayNode().add(value("1")).add(value("1e99999999"))));
       assertThat(h.nextError().error().what())
