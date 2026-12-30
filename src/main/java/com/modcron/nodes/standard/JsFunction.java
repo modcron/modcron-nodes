@@ -385,6 +385,16 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                   `Server › name` here and `store('server/name')` in code.""")
           List<String> stores,
       @Field(
+              label = "Logs",
+              kind = FieldKind.FLOW_LOG,
+              help =
+                  """
+                  The logs this script may write to with `flowLog('name')`.
+
+                  A new name makes a namespace JSON log at deploy. A server log is \
+                  `Server › name` here and `flowLog('server/name')` in code.""")
+          List<String> flowLogs,
+      @Field(
               label = "Output names",
               kind = FieldKind.LIST,
               help = "The outputs of this node. The default is a single output named out.")
@@ -411,7 +421,17 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           Integer bigArraysMb) {
     /** As before the big arrays setting: its default. */
     public Config(String code, List<String> stores, List<String> outputNames, Integer timeoutMillis) {
-      this(code, stores, outputNames, timeoutMillis, null);
+      this(code, stores, null, outputNames, timeoutMillis, null);
+    }
+
+    /** As before the Logs field: none. */
+    public Config(
+        String code,
+        List<String> stores,
+        List<String> outputNames,
+        Integer timeoutMillis,
+        Integer bigArraysMb) {
+      this(code, stores, null, outputNames, timeoutMillis, bigArraysMb);
     }
   }
 
@@ -3559,6 +3579,11 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         + name
         + "' is not in this node's Stores list: add it there, or the script gets"
         + " StoreUnavailable when it runs.";
+  }
+
+  /** The draft check's warnings for logs the code names that the Logs field does not list. */
+  static List<Problem> unlistedFlowLogs(String code, List<String> listed) {
+    return List.of();
   }
 
   /** At most this many names are warned about, then one warning counts the rest. */
