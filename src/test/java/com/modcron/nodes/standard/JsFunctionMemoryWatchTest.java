@@ -364,7 +364,8 @@ class JsFunctionMemoryWatchTest {
       JsFunction.memoryCollect = () -> figure(at.get(), true, count.incrementAndGet());
       JsFunction.memoryBound = 0;
       JsFunction.memoryGrowth = 1.0; // nothing is stopped
-      JsFunction.memoryCheckNanos = 3_600_000_000_000L;
+      // any ask before this one, whenever it was, does not hold back the first
+      JsFunction.memoryCheckNanos = 0;
       JsFunction.memoryCheckGrowth = 0.05;
       long asked = JsFunction.memoryChecks();
       figure(0.30, false, count.incrementAndGet());
@@ -373,6 +374,8 @@ class JsFunctionMemoryWatchTest {
       long end = System.nanoTime() + SOON.toNanos();
       while (JsFunction.memoryChecks() < asked + 1 && System.nanoTime() < end) Thread.onSpinWait();
       assertThat(JsFunction.memoryChecks()).as("the first ask").isEqualTo(asked + 1);
+      // the figure is now of the whole heap, so no more asks until a young one is given
+      JsFunction.memoryCheckNanos = 3_600_000_000_000L;
       at.set(0.33);
       figure(0.33, false, count.incrementAndGet()); // +3%: within the hour, no ask
       Thread.sleep(300);
