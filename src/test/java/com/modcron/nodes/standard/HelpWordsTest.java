@@ -83,4 +83,22 @@ class HelpWordsTest {
     assertThat(texts(JsFunction.class))
         .anyMatch(s -> s.contains("Instead of one large text, send large data on in smaller"));
   }
+
+  @Test
+  void webSocketInHelpNamesItsBusySettingByItsLabel() throws Exception {
+    String label = null;
+    for (Class<?> c : WebSocketIn.class.getDeclaredClasses())
+      if (c.isRecord() && c.getSimpleName().equals("Config"))
+        for (RecordComponent r : c.getRecordComponents())
+          if (r.getName().equals("whenBusy")) label = r.getAnnotation(Field.class).label();
+    assertThat(label).isEqualTo("When the flow has no room");
+    String help = String.join("\n", texts(WebSocketIn.class));
+    assertThat(help).contains("## " + label).contains("the setting '" + label + "' decides");
+  }
+
+  @Test
+  void fileWatchHelpSaysTheFlowHasNoRoom() throws Exception {
+    assertThat(texts(FileWatch.class))
+        .anyMatch(s -> s.contains("When the flow has no room, the server"));
+  }
 }

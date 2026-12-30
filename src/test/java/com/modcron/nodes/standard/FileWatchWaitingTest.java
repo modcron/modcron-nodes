@@ -191,7 +191,7 @@ class FileWatchWaitingTest {
         .singleElement()
         .asString()
         .contains("in/f-" + FileWatch.MOST_WAITING + ".txt")
-        .contains("10,000 changes already wait");
+        .contains("10,000 changes already wait for the flow, which has no room.");
     h.advance(Duration.ofSeconds(11));
     h.look();
     assertThat(h.alarm)
