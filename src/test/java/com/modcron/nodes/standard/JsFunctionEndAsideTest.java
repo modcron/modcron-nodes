@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -213,13 +214,6 @@ class JsFunctionEndAsideTest {
     int limit = JsTestLimits.RUNAWAY_MILLIS;
     flow("A", PUT, limit, "B", LOOP, limit);
     aStandsEnded(limit);
-    assertThat(
-            Thread.getAllStackTraces().keySet().stream()
-                .filter(t -> t.getName().equals(JsFunction.CLOSER) && t.isAlive()))
-        .as("A's close waits on a platform thread of its own")
-        .singleElement()
-        .matches(t -> !t.isVirtual());
-
     send("B", "{}");
     assertThat(within(SOON, () -> Collect.GOT.containsKey("B")))
         .as("B's endless loop ended while A still stands in its write")
@@ -227,6 +221,12 @@ class JsFunctionEndAsideTest {
     assertThat(Collect.GOT.get("B"))
         .isEqualTo("The script ran longer than the time limit of " + limit + " ms");
     assertThat(Collect.GOT).doesNotContainKey("A");
+    assertThat(
+            Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> t.getName().equals(JsFunction.CLOSER) && t.isAlive()))
+        .as("A's close waits on a platform thread of its own")
+        .singleElement()
+        .matches(t -> !t.isVirtual());
 
     disk.go.countDown();
     assertThat(within(SOON, () -> Collect.GOT.containsKey("A"))).as("A ends once its write returns").isTrue();
@@ -279,6 +279,7 @@ class JsFunctionEndAsideTest {
     assertThat(nodeLog("B")).noneMatch(l -> l.startsWith(start));
     assertThat(Collect.GOT.get("B")).doesNotContain(" It ended ");
 
+    long endedBefore = System.nanoTime();
     aStandsEnded(limit);
     assertThat(within(SOON, () -> nodeLog("A").stream().anyMatch(l -> l.startsWith(start))))
         .as("the node log says A still waits")
@@ -296,14 +297,62 @@ class JsFunctionEndAsideTest {
                 + " and ends as soon as that wait returns. The time limits of other scripts go on"
                 + " meanwhile.");
 
+    // the close stands a while longer: the words then count from the end, not from anything else
+    long standing = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+    while (System.nanoTime() < standing) Thread.sleep(50);
     disk.go.countDown();
     assertThat(within(SOON, () -> Collect.GOT.containsKey("A"))).isTrue();
-    assertThat(Collect.GOT.get("A"))
-        .startsWith("The script ran longer than the time limit of " + limit + " ms. It ended ")
-        .endsWith(
-            " after that: it was waiting for the server (for example for a store) when it was"
-                + " stopped.");
+    long sinceEnded = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - endedBefore) + 1;
+    String words = Collect.GOT.get("A");
+    String head = "The script ran longer than the time limit of " + limit + " ms. It ended ";
+    String tail =
+        " seconds after that: it was waiting for the server (for example for a store) when it was"
+            + " stopped.";
+    assertThat(words).startsWith(head).endsWith(tail);
+    long late = Long.parseLong(words.substring(head.length(), words.length() - tail.length()));
+    assertThat(late).as(words).isBetween(4L, sinceEnded);
     assertThat(nodeLog("A").stream().filter(l -> l.startsWith(start))).as("said once").hasSize(1);
+  }
+
+  /**
+   * When no thread can be started for a close, the watchdog closes the script itself, as before,
+   * and the server log says that the time limits of other scripts may wait meanwhile.
+   */
+  @Test
+  void whenNoThreadCanStartTheWatchdogStillEndsTheScriptAndTheServerLogSaysSo() throws Exception {
+    List<String> serverLog = new java.util.concurrent.CopyOnWriteArrayList<>();
+    var logger = java.util.logging.Logger.getLogger(JsFunction.class.getName());
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord r) {
+            serverLog.add(r.getMessage());
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    JsFunction.closerStarting =
+        () -> {
+          throw new IllegalStateException("no thread for a test");
+        };
+    try {
+      int limit = JsTestLimits.RUNAWAY_MILLIS;
+      flow("B", LOOP, limit);
+      send("B", "{}");
+      assertThat(within(SOON, () -> Collect.GOT.containsKey("B"))).as("B ended all the same").isTrue();
+      assertThat(Collect.GOT.get("B"))
+          .isEqualTo("The script ran longer than the time limit of " + limit + " ms");
+      assertThat(serverLog)
+          .anyMatch(l -> l.startsWith("JS Function could not start a thread to end a script"));
+    } finally {
+      JsFunction.closerStarting = null;
+      logger.removeHandler(handler);
+    }
   }
 
   /** The node's figure is the server's for a late write to disk, so the two speak together. */
