@@ -101,7 +101,9 @@ public final class JsEndAsideSmallHeapMain {
             .workers(workers)
             // each script on a thread of its own: the stand-in wait above holds the script's thread,
             // and on shared threads that take turns a script standing there keeps its turn, so the
-            // others would wait in line and never reach it; this row is about the closes' threads
+            // others would wait in line and never reach it; this row is about the closes' threads.
+            // The engine gives out at most 64 threads of their own by default (its own-threads
+            // setting), the workers asked for here: a script beyond that would take a turn again
             .engineSettings(
                 new com.modcron.engine.configuration.EngineSettings(
                     null, null, null, null, null, null, null, null, null,
