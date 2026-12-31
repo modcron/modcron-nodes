@@ -1660,6 +1660,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
             // ran on, which may be the message's whole payload: a match on '' lets it go.
             __forget.exec('');
             __st = null;
+            __fl = null;
             __hopNow = null;
             __varsNow = undefined;
           }
