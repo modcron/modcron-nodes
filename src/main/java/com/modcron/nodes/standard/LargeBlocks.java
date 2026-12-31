@@ -94,11 +94,10 @@ public final class LargeBlocks {
   record Held(long block) {}
 
   /**
-   * An ask's wait ends this long before the script's time limit. The time limit is ended on the
-   * script engine's one watchdog thread, which every running script's time limit and the memory
-   * watch share; ending a script that is inside a wait of the server's (a call out of the script)
-   * blocks that thread until the wait returns, so every other script's time limit would be late.
-   * Ending the wait first leaves the time limit a script that is running its own code again.
+   * An ask's wait ends this long before the script's time limit. A script ended inside a wait of
+   * the server's (a call out of the script) leaves only when the wait returns, and its end waits
+   * for that (on a thread of its own, so other scripts' time limits are not late). Ending the wait
+   * first leaves the time limit a script that is running its own code again, so it ends on time.
    */
   static final long WAIT_MARGIN_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
 

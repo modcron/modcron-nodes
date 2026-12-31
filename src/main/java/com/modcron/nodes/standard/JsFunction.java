@@ -165,7 +165,10 @@ import tools.jackson.databind.node.ObjectNode;
         - Time: a script is stopped after the time limit. The limit counts the script's own run \
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \
-        message goes to the error output in words that say so.
+        message goes to the error output in words that say so. A script stopped while it waits \
+        for the server (for example for a store on a disk that is slow) ends when that wait \
+        returns; after 5 seconds the node log says so, and other scripts are still stopped on \
+        time.
         - Log: per message a script writes at most 1,000 lines or 256 KB to the log, its own log\
          included; one line then says how many more were left out.
         - Message size: the message handed to the script, the message it returns and each \
@@ -1803,6 +1806,50 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   }
 
   /**
+   * How long the close of an ended script may wait before the node says so. It is the server's own
+   * figure for a write to disk that is late (its alarm "Saving to disk has taken 5 seconds"), so
+   * when a disk holds both, the node's line and the server's alarm come together; {@code
+   * JsFunctionEndAsideTest} pins the two together.
+   */
+  static final long STILL_WAITING_NANOS = TimeUnit.SECONDS.toNanos(5);
+
+  /** {@link #STILL_WAITING_NANOS}, which a test shortens. */
+  static volatile long stillWaitingNanos = STILL_WAITING_NANOS;
+
+  /** The closes running on threads of their own now ({@link Realm#closeAside}; for tests). */
+  static final java.util.concurrent.atomic.AtomicInteger closesAside =
+      new java.util.concurrent.atomic.AtomicInteger();
+
+  /** The name of the threads {@link Realm#closeAside} closes on. */
+  static final String CLOSER = "modcron-js-end";
+
+  private static final System.Logger SERVER_LOG = System.getLogger(JsFunction.class.getName());
+
+  /**
+   * The node log's line when an ended script is still in a wait of the server. Written by the
+   * watchdog's thread, outside the message, so the line carries no message id of its own: the
+   * words name it.
+   */
+  static String stillWaitingWords(String messageId, String ended, long seconds) {
+    return "The script for message "
+        + messageId
+        + " "
+        + ended
+        + " "
+        + Sizes.seconds(seconds)
+        + " ago while it was waiting for the server (for example for a store), and ends as soon as"
+        + " that wait returns. The time limits of other scripts go on meanwhile.";
+  }
+
+  /** After the words of a script the node said ended late ({@link #stillWaitingWords}). */
+  static String lateWords(long seconds) {
+    return "It ended "
+        + Sizes.seconds(seconds)
+        + " after that: it was waiting for the server (for example for a store) when it was"
+        + " stopped.";
+  }
+
+  /**
    * Run when a new realm has become this worker's and its idle release is scheduled, before the
    * message that asked for it runs: a test makes it slow.
    */
@@ -2018,13 +2065,90 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       return function;
     }
 
-    /** Ends the call now, unless it has ended; true if this ended it. For the watchdog. */
+    /**
+     * Ends the call now, unless it has ended; true if this ended it. For the watchdog: the call is
+     * marked ended here, on its thread, and only the close goes aside ({@link #closeAside}).
+     */
     boolean end(Object token) {
       if (call.compareAndSet(token, ENDED)) {
-        close();
+        closeAside();
         return true;
       }
       return false;
+    }
+
+    /**
+     * Said, with the mark of who ended the call ({@link #ENDED} or {@link #OUT_OF_ROOM}), when its
+     * close is still waiting {@link #stillWaitingNanos} after it began; null between calls.
+     */
+    volatile java.util.function.Consumer<Object> stillWaiting;
+
+    /** When {@link #closeAside} began (System.nanoTime). */
+    volatile long endedAt;
+
+    /** Whether {@link #stillWaiting} was said for this realm's ended call. */
+    volatile boolean saidStillWaiting;
+
+    private volatile boolean closeReturned;
+
+    /**
+     * Closes the realm on a platform thread of its own and returns at once. A close waits until the
+     * script's thread has left the script, and a script inside a wait of the server (a store's
+     * write or its lock, a turn on a shared thread) leaves only when that wait returns. Every
+     * time limit and the memory watch's looks share the one watchdog thread, so a close there
+     * would hold them all for as long. Platform, not virtual: scripts in a loop hold the shared
+     * threads, and a close on a virtual thread would wait for one of them.
+     *
+     * <p>No pool and no cap. Only an ended call's realm is closed here, once (the call is marked
+     * first, and a realm whose call was ended is not used again), so the closes waiting at once are
+     * at most the realms whose script was ended and is still in a wait of the server: one per
+     * worker of a JS Function node. A close that does not wait ends its thread within milliseconds.
+     */
+    void closeAside() {
+      endedAt = System.nanoTime();
+      ScheduledFuture<?> look = null;
+      try {
+        look =
+            scripting
+                .watchdog()
+                .schedule(this::lookStillWaiting, stillWaitingNanos, TimeUnit.NANOSECONDS);
+      } catch (java.util.concurrent.RejectedExecutionException e) {
+        // the engine is being closed: nobody is left to tell
+      }
+      ScheduledFuture<?> said = look;
+      Runnable close =
+          () -> {
+            try {
+              close();
+            } finally {
+              closeReturned = true;
+              if (said != null) {
+                said.cancel(false);
+              }
+              closesAside.decrementAndGet();
+            }
+          };
+      closesAside.incrementAndGet();
+      try {
+        Thread.ofPlatform().daemon().name(CLOSER).start(close);
+      } catch (RuntimeException | OutOfMemoryError e) {
+        SERVER_LOG.log(
+            System.Logger.Level.WARNING,
+            "JS Function could not start a thread to end a script, so it ends it on the thread"
+                + " of the time limits: until that script has left the server's wait it is in,"
+                + " the time limits of other scripts wait too.",
+            e);
+        close.run();
+      }
+    }
+
+    private void lookStillWaiting() {
+      java.util.function.Consumer<Object> say = stillWaiting;
+      if (closeReturned || say == null) {
+        return;
+      }
+      saidStillWaiting = true;
+      say.accept(call.get());
     }
 
     /** Whether the memory watch ended the call. */
@@ -2530,10 +2654,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
      * script, which takes a while on a full heap, and the others must be ended meanwhile. Until the
      * node has let go of each ({@link #released}), the watch ends only scripts that began after it
      * (what the ended ones hold may count in the growth of the others), for at most {@link
-     * #memoryPendingNanos} from the first of them not yet let go of. The close runs on a
-     * platform thread of its own: scripts run on virtual threads, and a script in a loop never
-     * gives its carrier back, so on a server with few cores a close on a virtual thread would wait
-     * behind the very scripts it is to end while they fill the heap.
+     * #memoryPendingNanos} from the first of them not yet let go of. The close goes aside ({@link
+     * Realm#closeAside}) on a platform thread: scripts run on virtual threads, and a script in a
+     * loop never gives its carrier back, so on a server with few cores a close on a virtual thread
+     * would wait behind the very scripts it is to end while they fill the heap.
      */
     private void end(Running r) {
       if (!r.realm().call.compareAndSet(r.token(), Realm.OUT_OF_ROOM)) {
@@ -2545,12 +2669,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       if (closing.incrementAndGet() == 1) {
         pendingSince = lastEnd;
       }
-      Runnable close = r.realm()::close;
-      try {
-        Thread.ofPlatform().daemon().name("modcron-js-memory-end").start(close);
-      } catch (RuntimeException | OutOfMemoryError e) {
-        close.run();
-      }
+      r.realm().closeAside();
     }
 
     /**
@@ -2801,6 +2920,40 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     }
   }
 
+  /**
+   * Says that a script ended by the time limit or the memory watch is still in a wait of the server
+   * ({@link Realm#stillWaiting}): once in the node log, and once in the server log with where the
+   * script's thread waits. On the watchdog's thread.
+   */
+  private static void stillWaiting(
+      NodeHost<Config> host, String messageId, long limit, Object by, Thread caller) {
+    String ended =
+        by == Realm.OUT_OF_ROOM
+            ? "was stopped because the server ran short of memory"
+            : "passed its time limit of " + limit + " ms";
+    String words =
+        stillWaitingWords(messageId, ended, TimeUnit.NANOSECONDS.toSeconds(stillWaitingNanos));
+    try {
+      host.log().warn(words);
+    } catch (RuntimeException e) {
+      // the node was stopped meanwhile: the server log below still says it
+    }
+    StringBuilder where = new StringBuilder(words).append(" The script's thread waits at:");
+    for (StackTraceElement f : caller.getStackTrace()) {
+      where.append("\n\tat ").append(f);
+    }
+    SERVER_LOG.log(System.Logger.Level.WARNING, where.toString());
+  }
+
+  /** The words of an ended call, with {@link #lateWords} when the node said its end was late. */
+  private static String late(Realm r, String words) {
+    if (!r.saidStillWaiting) {
+      return words;
+    }
+    long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - r.endedAt);
+    return (words.endsWith(".") ? words : words + ".") + " " + lateWords(seconds);
+  }
+
   private Outputs run(
       Message in,
       NodeHost<Config> host,
@@ -2881,6 +3034,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       }
       // The time limit: the script's own run, from here.
       long runFrom = System.nanoTime();
+      Thread caller = Thread.currentThread();
+      r.saidStillWaiting = false;
+      r.stillWaiting = by -> stillWaiting(host, in.id(), limit, by, caller);
       cut = scripting.watchdog().schedule(() -> r.end(token), limit, TimeUnit.MILLISECONDS);
       unwatch = scripting.memory().watch(r, token);
       started = true;
@@ -2915,13 +3071,15 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       throw new NodeError(e.getMessage(), e);
     } catch (PolyglotException e) {
       if (r.outOfRoom()) {
-        throw new NodeError(memoryWords(room)); // no cause: it would keep what the script held
+        // no cause: it would keep what the script held
+        throw new NodeError(late(r, memoryWords(room)));
       }
       if (r.call.get() == Realm.ENDED) {
         if (!started) {
           throw new NodeError(startWords(startBound), blocksKept(e));
         }
-        throw new NodeError("The script ran longer than the time limit of " + limit + " ms");
+        throw new NodeError(
+            late(r, "The script ran longer than the time limit of " + limit + " ms"));
       }
       if (e.isCancelled() || e.isInterrupted()) {
         throw new NodeError(closedWords());
@@ -2951,16 +3109,19 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       // The realm was closed while the script was between steps: by the watchdog (the time
       // limit), or by something else, which must not be called the time limit.
       if (r.outOfRoom()) {
-        throw new NodeError(memoryWords(room)); // no cause: it would keep what the script held
+        // no cause: it would keep what the script held
+        throw new NodeError(late(r, memoryWords(room)));
       }
       if (r.call.get() == Realm.ENDED) {
         if (!started) {
           throw new NodeError(startWords(startBound), e);
         }
-        throw new NodeError("The script ran longer than the time limit of " + limit + " ms", e);
+        throw new NodeError(
+            late(r, "The script ran longer than the time limit of " + limit + " ms"), e);
       }
       throw new NodeError(closedWords(), e);
     } finally {
+      r.stillWaiting = null; // back: nothing more to say
       // the script's big blocks: no longer reachable from here (blocksKept), so their lease goes
       LargeBlocks.handlerReturned();
       cut.cancel(false);
