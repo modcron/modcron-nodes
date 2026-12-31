@@ -184,9 +184,8 @@ import tools.jackson.databind.node.ObjectNode;
         only: setting up its environment first (on the first message after a start, a deploy \
         or a minute idle) is not counted, and is given up to 30 seconds, past which the \
         message goes to the error output in words that say so. A script stopped while it waits \
-        for the server (for example for a store on a disk that is slow) ends when that wait \
-        returns; after 5 seconds the node log says so, and other scripts are still stopped on \
-        time.
+        for the server (for example for a store on a slow disk) ends when that wait returns; \
+        after 5 seconds the node log says so, and the time limits of other scripts go on.
         - Log: per message a script writes at most 1,000 lines or 256 KB to the log, its own log\
          included; one line then says how many more were left out.
         - Message size: the message handed to the script, the message it returns and each \
