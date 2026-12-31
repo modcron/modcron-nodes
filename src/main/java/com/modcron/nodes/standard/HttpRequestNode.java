@@ -146,6 +146,11 @@ import tools.jackson.databind.node.ObjectNode;
         client: do not use GET for something that mustn't happen twice (a trigger link, a device \
         toggle).
 
+        A server that ends its connections without saying so (an older device that answers \
+        HTTP/1.0, say) is noticed at its first failed call, and from then on every call to it \
+        gets a new connection instead of reusing one. That failed call is not sent again: the \
+        same failure comes from a server that carried the call out and then closed.
+
         ## Good to know
 
         - Calls go through the server's outbound proxy, if it has one, signing in to it when the \
@@ -648,12 +653,81 @@ public class HttpRequestNode
   static final class Pool {
     final PoolKey key;
     final HttpClient client;
+
+    /** What builds a client of one call; null in a client of one call. */
+    private final HttpClient.Builder builder;
+
+    /**
+     * The servers (origins) that ended a kept connection under a call: each call to one of them gets
+     * a client of its own. Kept while the client is; at most {@link #MAX_CLOSING_SERVERS}.
+     */
+    private final java.util.Set<String> closing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     int users; // guarded by POOLS
 
-    Pool(PoolKey key, HttpClient client) {
+    Pool(PoolKey key, HttpClient client, HttpClient.Builder builder) {
       this.key = key;
       this.client = client;
+      this.builder = builder;
     }
+
+    /** Whether this is a client of one call, shut down when the call lets go. */
+    boolean ofOneCall() {
+      return builder == null;
+    }
+
+    void closes(URI uri) {
+      if (builder != null && closing.size() < MAX_CLOSING_SERVERS) closing.add(origin(uri));
+    }
+
+    boolean isClosing(URI uri) {
+      return !closing.isEmpty() && closing.contains(origin(uri));
+    }
+  }
+
+  /**
+   * The most servers a shared client remembers as ending their connections; past it, calls to a
+   * further one keep reusing connections (and may fail as before, in words).
+   */
+  static final int MAX_CLOSING_SERVERS = 1000;
+
+  /** Scheme, host and port: whom a connection goes to. */
+  static String origin(URI uri) {
+    String scheme = uri.getScheme().toLowerCase(java.util.Locale.ROOT);
+    int port = uri.getPort() >= 0 ? uri.getPort() : scheme.equals("https") ? 443 : 80;
+    return scheme + "://" + uri.getHost().toLowerCase(java.util.Locale.ROOT) + ":" + port;
+  }
+
+  /**
+   * The client for a call to {@code uri}: the shared one, or, for a server known to end its
+   * connections, a client of this call alone, built as the shared one was (same proxy, trust and
+   * sign-in). Java's client keeps a connection whose answer did not say "Connection: close", even
+   * from an HTTP/1.0 server that ends it, and may then write the next request into it; a client of
+   * one call has no connection to reuse. Give it back with {@link #release}, which shuts it down.
+   */
+  static Pool forCall(NodeHost<Config> host, URI uri) throws NodeError {
+    Pool shared = acquire(host);
+    if (!shared.isClosing(uri)) return shared;
+    try {
+      HttpClient one;
+      synchronized (shared.builder) {
+        one = VirtualHttp.build(shared.builder);
+      }
+      Pool p = new Pool(shared.key, one, null);
+      p.users = 1;
+      return p;
+    } finally {
+      release(shared);
+    }
+  }
+
+  /**
+   * Notes that a call's connection ended before any answer, on the shared client: the next calls
+   * to that server get a client of their own. The call itself is never sent again: the same failure
+   * comes from a server that read it, carried it out and then closed.
+   */
+  static void endedBeforeAnswer(Pool pool, URI uri) {
+    pool.closes(uri);
   }
 
   /** What a shared client was built for: the trust, and the outbound proxy it was given. */
@@ -715,13 +789,8 @@ public class HttpRequestNode
     synchronized (POOLS) {
       Pool p = POOLS.get(key);
       if (p == null) {
-        p =
-            new Pool(
-                key,
-                VirtualHttp.build(
-                    builder
-                        .followRedirects(HttpClient.Redirect.NORMAL)
-                        .connectTimeout(Duration.ofSeconds(10))));
+        builder.followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(10));
+        p = new Pool(key, VirtualHttp.build(builder), builder);
         POOLS.put(key, p);
       }
       p.users++;
@@ -729,13 +798,13 @@ public class HttpRequestNode
     }
   }
 
-  /** Gives a hold back; the last one shuts the client down. */
+  /** Gives a hold back; the last one shuts the client down (a client of one call, at once). */
   static void release(Pool p) {
     synchronized (POOLS) {
       if (--p.users > 0) {
         return;
       }
-      POOLS.remove(p.key, p);
+      if (!p.ofOneCall()) POOLS.remove(p.key, p);
     }
     p.client.shutdownNow();
   }
@@ -888,17 +957,18 @@ public class HttpRequestNode
             ? HttpRequest.BodyPublishers.noBody()
             : HttpRequest.BodyPublishers.ofString(body));
 
-    HttpResponse<java.io.InputStream> response;
+    HttpResponse<java.io.InputStream> response = null;
     String responseBody;
     long answerBytes;
-    Pool pool = acquire(host);
+    HttpRequest request = builder.build();
+    Pool pool = forCall(host, request.uri());
     boolean handedOver = false;
     Thread bounded = null;
     try {
       response =
           streaming
-              ? start(pool, builder.build(), seconds)
-              : pool.client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+              ? start(pool, request, seconds)
+              : pool.client.send(request, HttpResponse.BodyHandlers.ofInputStream());
       boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
       if (streaming && (ok || Boolean.TRUE.equals(config.anyStatusIsNormal()))) {
         Outputs o =
@@ -928,6 +998,7 @@ public class HttpRequestNode
           e);
     } catch (IOException e) {
       boolean notArrived = e instanceof java.net.ConnectException || handshakeFailed(e);
+      if (response == null && !notArrived) endedBeforeAnswer(pool, request.uri());
       throw new NodeError(
           "The call failed: "
               + shown.words(Why.of(e))

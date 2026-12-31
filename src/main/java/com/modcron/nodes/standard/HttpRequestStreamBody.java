@@ -83,12 +83,20 @@ final class HttpRequestStreamBody {
     p.builder().method(p.method(), publisher); // no time limit on sending: the stream's idle time
     int seconds = config.timeoutSeconds() == null ? 30 : Math.max(1, config.timeoutSeconds());
 
-    HttpRequestNode.Pool pool = HttpRequestNode.acquire(host);
+    HttpRequest request = p.builder().build();
+    HttpRequestNode.Pool pool = HttpRequestNode.forCall(host, request.uri());
     boolean handedOver = false;
     try {
       CompletableFuture<HttpResponse<InputStream>> call =
-          pool.client.sendAsync(p.builder().build(), AnswerBody.HANDLER);
-      HttpResponse<InputStream> response = await(call, bodyEnded, seconds, sent, p);
+          pool.client.sendAsync(request, AnswerBody.HANDLER);
+      HttpResponse<InputStream> response =
+          await(
+              call,
+              bodyEnded,
+              seconds,
+              sent,
+              p,
+              () -> HttpRequestNode.endedBeforeAnswer(pool, request.uri()));
       boolean ok = response.statusCode() >= 200 && response.statusCode() < 300;
       boolean normal = ok || Boolean.TRUE.equals(config.anyStatusIsNormal());
       if ("stream".equals(config.answerAs()) && normal) {
@@ -159,7 +167,8 @@ final class HttpRequestStreamBody {
       CountDownLatch bodyEnded,
       int seconds,
       AtomicLong sent,
-      HttpRequestNode.Prepared p)
+      HttpRequestNode.Prepared p,
+      Runnable endedBeforeAnswer)
       throws Exception {
     try {
       while (!call.isDone() && !bodyEnded.await(200, TimeUnit.MILLISECONDS)) {
@@ -188,6 +197,9 @@ final class HttpRequestStreamBody {
       boolean notArrived =
           find(cause, java.net.ConnectException.class) != null
               || find(cause, javax.net.ssl.SSLHandshakeException.class) != null;
+      if (!notArrived && find(cause, java.io.IOException.class) != null) {
+        endedBeforeAnswer.run(); // never sent again: see HttpRequestNode.endedBeforeAnswer
+      }
       if (!notArrived
           && bodyEnded.getCount() > 0
           && find(cause, java.io.IOException.class) != null) {
