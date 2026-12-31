@@ -1907,7 +1907,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   /** {@link #STILL_WAITING_NANOS}, which a test shortens. */
   static volatile long stillWaitingNanos = STILL_WAITING_NANOS;
 
-  /** The closes running on threads of their own now ({@link Realm#closeAside}; for tests). */
+  /** The closes running on threads of their own now ({@link #closeOnOwnThread}; for tests). */
   static final java.util.concurrent.atomic.AtomicInteger closesAside =
       new java.util.concurrent.atomic.AtomicInteger();
 
@@ -1918,6 +1918,28 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static final String CLOSER = "modcron-js-end";
 
   private static final System.Logger SERVER_LOG = System.getLogger(JsFunction.class.getName());
+
+  /**
+   * Runs {@code close} (which counts itself down from {@link #closesAside} when it returns) on a
+   * platform thread of its own, so the watchdog's thread never waits in a close. If no thread can
+   * be started, it runs here, and the server log says that the time limits wait meanwhile.
+   */
+  static void closeOnOwnThread(Runnable close) {
+    closesAside.incrementAndGet();
+    try {
+      Runnable starting = closerStarting;
+      if (starting != null) starting.run();
+      Thread.ofPlatform().daemon().name(CLOSER).start(close);
+    } catch (RuntimeException | OutOfMemoryError e) {
+      SERVER_LOG.log(
+          System.Logger.Level.WARNING,
+          "JS Function could not start a thread to end a script, so it ends it on the thread"
+              + " of the time limits: until that script has left the server's wait it is in,"
+              + " the time limits of other scripts wait too.",
+          e);
+      close.run();
+    }
+  }
 
   /**
    * The node log's line when an ended script is still in a wait of the server. Written by the
@@ -2320,20 +2342,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               closesAside.decrementAndGet();
             }
           };
-      closesAside.incrementAndGet();
-      try {
-        Runnable starting = closerStarting;
-        if (starting != null) starting.run();
-        Thread.ofPlatform().daemon().name(CLOSER).start(close);
-      } catch (RuntimeException | OutOfMemoryError e) {
-        SERVER_LOG.log(
-            System.Logger.Level.WARNING,
-            "JS Function could not start a thread to end a script, so it ends it on the thread"
-                + " of the time limits: until that script has left the server's wait it is in,"
-                + " the time limits of other scripts wait too.",
-            e);
-        close.run();
-      }
+      closeOnOwnThread(close);
     }
 
     private void lookStillWaiting() {
@@ -4047,7 +4056,18 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
               .schedule(
                   () -> {
                     outOfTime.set(true);
-                    js.close(true);
+                    // aside: the parser stops for no cancel, so the close waits until the parse is
+                    // done, and the time limits of running scripts must not wait for it
+                    closeOnOwnThread(
+                        () -> {
+                          try {
+                            js.close(true);
+                          } catch (RuntimeException e) {
+                            // already closed by the check itself
+                          } finally {
+                            closesAside.decrementAndGet();
+                          }
+                        });
                   },
                   checkLimitMillis,
                   TimeUnit.MILLISECONDS);
