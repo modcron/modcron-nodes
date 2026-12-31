@@ -2278,7 +2278,16 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
     private final ScheduledThreadPoolExecutor watchdog;
     private final Set<Running> running = java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private ScheduledFuture<?> look; // guarded by this
+    /**
+     * Guards {@link #look} alone. Not {@code this}: a look holds {@code this} while it asks for a
+     * collection of the whole heap, and a script starting then would wait for all of it in {@link
+     * #watch} without giving back its share of the server's work. Never taken while holding {@code
+     * this}, nor the other way round. {@link #look} is not volatile instead: {@link #idle} could
+     * cancel the look while a starting script still saw it, and that script would run unwatched.
+     */
+    private final Object scheduling = new Object();
+
+    private ScheduledFuture<?> look; // guarded by scheduling
     private int idleLooks; // the watchdog's thread only
     private final java.util.concurrent.atomic.AtomicInteger closing =
         new java.util.concurrent.atomic.AtomicInteger();
@@ -2349,13 +2358,17 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     }
 
     /** Whether its looks are scheduled now (for tests). */
-    synchronized boolean looking() {
-      return look != null;
+    boolean looking() {
+      synchronized (scheduling) {
+        return look != null;
+      }
     }
 
     /** Whether {@code task} is its look (for tests). */
-    synchronized boolean isLook(Object task) {
-      return task == look;
+    boolean isLook(Object task) {
+      synchronized (scheduling) {
+        return task == look;
+      }
     }
 
     /**
@@ -2374,7 +2387,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     Runnable watch(Realm realm, Object token) {
       Running r = new Running(realm, token, System.nanoTime(), HeapAfterCollection.used());
       running.add(r);
-      synchronized (this) {
+      synchronized (scheduling) {
         if (look == null) {
           try {
             look =
@@ -2396,7 +2409,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       if (++idleLooks < MEMORY_IDLE_LOOKS) {
         return;
       }
-      synchronized (this) {
+      synchronized (scheduling) {
         if (running.isEmpty() && look != null) {
           look.cancel(false);
           look = null;

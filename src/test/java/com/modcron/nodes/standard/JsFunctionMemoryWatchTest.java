@@ -461,6 +461,176 @@ class JsFunctionMemoryWatchTest {
     }
   }
 
+  /**
+   * Guards a fault: the watch asked for a collection of the whole heap while holding the lock a
+   * script takes to be watched as it starts, so every script starting during that collection waited
+   * for all of it, keeping its turn to compute and holding up other flows' work.
+   */
+  @Test
+  void aScriptStartingWhileTheWatchCollectsIsWatchedWithoutWaitingForTheCollection()
+      throws Exception {
+    Runnable restore = keep();
+    var watchdog = new java.util.concurrent.ScheduledThreadPoolExecutor(1);
+    var watch = new JsFunction.MemoryWatch(watchdog);
+    var collecting = new java.util.concurrent.CountDownLatch(1);
+    var collected = new java.util.concurrent.CountDownLatch(1);
+    Thread second = null;
+    try {
+      // a held collection: it ends only when the test says so
+      JsFunction.memoryCollect =
+          () -> {
+            collecting.countDown();
+            try {
+              collected.await();
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+            figure(0.30, true, 3);
+          };
+      JsFunction.memoryBound = 0;
+      JsFunction.memoryGrowth = 1.0; // nothing is ended
+      JsFunction.memoryCheckNanos = 0;
+      figure(0.30, false, 2); // a young figure past the bound: the watch asks for the whole heap
+      Runnable firstDone = watch.watch(null, new Object());
+      assertThat(collecting.await(SOON.toSeconds(), java.util.concurrent.TimeUnit.SECONDS))
+          .as("the watch asked for a collection")
+          .isTrue();
+      var secondDone = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+      second = new Thread(() -> secondDone.set(watch.watch(null, new Object())));
+      second.start();
+      long end = System.nanoTime() + SOON.toNanos();
+      while (second.isAlive()
+          && second.getState() != Thread.State.BLOCKED
+          && System.nanoTime() < end) {
+        Thread.onSpinWait();
+      }
+      assertThat(second.getState())
+          .as("the second script while the collection is under way")
+          .isNotEqualTo(Thread.State.BLOCKED);
+      second.join(SOON.toMillis());
+      assertThat(secondDone.get()).as("the second script is watched").isNotNull();
+      assertThat(watch.runningCount()).isEqualTo(2);
+      secondDone.get().run(); // and ends, still during the collection
+      assertThat(watch.runningCount()).isEqualTo(1);
+      collected.countDown();
+      end = System.nanoTime() + SOON.toNanos();
+      while (watch.checks.get() < 1 && System.nanoTime() < end) Thread.onSpinWait();
+      assertThat(watch.checks.get()).as("the collection counted").isEqualTo(1);
+      assertThat(watch.ended.get()).isZero();
+      firstDone.run();
+      assertThat(watch.runningCount()).isZero();
+    } finally {
+      collected.countDown();
+      if (second != null) {
+        second.join(SOON.toMillis());
+      }
+      watchdog.shutdownNow();
+      watch.close();
+      restore.run();
+    }
+  }
+
+  /**
+   * Guards a trap of the lock the look's scheduling has: a script that starts while the watch is
+   * stopping its looks (no script ran for a while) must not take the look being stopped for its own,
+   * or it would run unwatched. The stop is held up halfway, and a script starts then.
+   */
+  @Test
+  void aScriptStartingWhileTheLooksStopIsWatched() throws Exception {
+    var cancelling = new java.util.concurrent.CountDownLatch(1);
+    var cancelled = new java.util.concurrent.CountDownLatch(1);
+    var looks = new java.util.concurrent.CopyOnWriteArrayList<Runnable>();
+    // a look's task whose cancel waits for the test when it is the first look's
+    class Held extends java.util.concurrent.FutureTask<Void>
+        implements java.util.concurrent.ScheduledFuture<Void> {
+      private final boolean first;
+
+      Held(boolean first) {
+        super(() -> {}, null);
+        this.first = first;
+      }
+
+      @Override
+      public boolean cancel(boolean mayInterrupt) {
+        if (first) {
+          cancelling.countDown();
+          try {
+            cancelled.await();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        }
+        return super.cancel(mayInterrupt);
+      }
+
+      @Override
+      public long getDelay(java.util.concurrent.TimeUnit u) {
+        return 0;
+      }
+
+      @Override
+      public int compareTo(java.util.concurrent.Delayed o) {
+        return 0;
+      }
+    }
+    // runs nothing by itself: the test runs the looks
+    var watchdog =
+        new java.util.concurrent.ScheduledThreadPoolExecutor(1) {
+          @Override
+          public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(
+              Runnable command, long initialDelay, long delay, java.util.concurrent.TimeUnit unit) {
+            looks.add(command);
+            return new Held(looks.size() == 1);
+          }
+        };
+    var watch = new JsFunction.MemoryWatch(watchdog);
+    Thread stopping = null;
+    Thread starting = null;
+    try {
+      watch.watch(null, new Object()).run(); // one script ran and ended: a look is scheduled
+      assertThat(looks).hasSize(1);
+      Runnable look = looks.get(0);
+      stopping =
+          new Thread(
+              () -> {
+                for (int i = 0; i < JsFunction.MEMORY_IDLE_LOOKS; i++) {
+                  look.run(); // the last of these stops the looks
+                }
+              });
+      stopping.start();
+      assertThat(cancelling.await(SOON.toSeconds(), java.util.concurrent.TimeUnit.SECONDS))
+          .as("the looks are being stopped")
+          .isTrue();
+      var startedDone = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+      starting = new Thread(() -> startedDone.set(watch.watch(null, new Object())));
+      starting.start();
+      long end = System.nanoTime() + SOON.toNanos();
+      while (starting.isAlive()
+          && starting.getState() != Thread.State.BLOCKED
+          && System.nanoTime() < end) {
+        Thread.onSpinWait();
+      }
+      cancelled.countDown();
+      stopping.join(SOON.toMillis());
+      starting.join(SOON.toMillis());
+      assertThat(startedDone.get()).isNotNull();
+      assertThat(watch.runningCount()).as("the script started").isEqualTo(1);
+      assertThat(watch.looking()).as("a look scheduled for the script that started").isTrue();
+      assertThat(looks).as("a new look").hasSize(2);
+      startedDone.get().run();
+    } finally {
+      cancelled.countDown();
+      if (stopping != null) {
+        stopping.join(SOON.toMillis());
+      }
+      if (starting != null) {
+        starting.join(SOON.toMillis());
+      }
+      watchdog.shutdownNow();
+      watch.close();
+    }
+  }
+
   @Test
   void theWordsGiveTheRoomInMegabytes() {
     assertThat(JsFunction.memoryWords(94L << 20))
