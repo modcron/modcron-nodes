@@ -329,6 +329,23 @@ class JsFunctionTimeHeldUpTest {
     assertThat(JsFunction.timeLimitLooks.get() - looks).as("looks").isLessThanOrEqualTo(most);
   }
 
+  /**
+   * On a server without the call the one timer comes at the limit itself, not later: an endless
+   * loop with the default limit ends in the node's words well before twice it. The bound is wide
+   * (a busy host is not a fault); it only says the timer is not set past the limit.
+   */
+  @Test
+  void onAServerWithoutTheCallALoopIsEndedAtItsLimitNotLater() throws Exception {
+    org.junit.jupiter.api.Assumptions.assumeFalse(
+        TimeHeldUp.present(), "this run's Node API has the call: the case is for one without it");
+    int limit = 1000;
+    flow("B", LOOP, limit);
+    warm("B");
+    long sent = send("B");
+    assertThat(result("B")).isEqualTo(limitWords(limit));
+    assertThat(millisSince("B", sent)).as("ended at its limit, not after a later timer").isLessThan(1800);
+  }
+
   @Test
   void onAServerWithoutTheCallTheTimeLimitIsOneTimerAsBefore() throws Exception {
     org.junit.jupiter.api.Assumptions.assumeFalse(
