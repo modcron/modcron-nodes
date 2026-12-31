@@ -23,9 +23,11 @@ import javax.management.ObjectName;
  * <ul>
  *   <li>{@code before: <threads> threads, <committed> KB} of the JVM's thread memory;
  *   <li>{@code stood: <threads> threads, <committed> KB, closes aside then: <n>} once every script
- *       stands, before the first is ended (the scripts' own threads included);
+ *       stands (the scripts' own threads included); n is the closes already begun then, on a host
+ *       slow to start the scripts, which the figures below leave out;
  *   <li>{@code standing: <n>, closes aside: <n>, closer threads: <n>} once all stand ended;
- *   <li>{@code during: <threads> threads, <committed> KB, <KB> KB a closer} (from {@code stood});
+ *   <li>{@code during: <threads> threads, <committed> KB, <KB> KB a closer, over <64 − n> closes}
+ *       (from {@code stood});
  *   <li>{@code ended in words: <n> of <workers>} once the calls are let go;
  *   <li>{@code after: <threads> threads, <committed> KB, closes aside <n>, closer threads <n>}.
  * </ul>
@@ -34,10 +36,11 @@ public final class JsEndAsideSmallHeapMain {
   private JsEndAsideSmallHeapMain() {}
 
   /**
-   * Long enough for every script to reach the stand-in before the first is ended, so the threads
-   * the scripts stand on are counted apart from the closes'.
+   * Long enough for every script to reach the stand-in before the first is ended on a host that is
+   * slow to start 64 threads, so the threads the scripts stand on are normally counted apart from
+   * the closes'. Closes that begin before all stand are counted and left out of the figures.
    */
-  static final int LIMIT_MILLIS = JsTestLimits.RUNAWAY_WITH_WORK_MILLIS;
+  static final int LIMIT_MILLIS = 5_000;
 
   record Threads(int count, long committedKb) {}
 
@@ -123,9 +126,11 @@ public final class JsEndAsideSmallHeapMain {
       System.out.println(
           "standing: " + standing.get() + ", closes aside: " + JsFunction.closesAside.get() + ", closer threads: " + closerThreads());
       Threads during = threads();
+      int measured = workers - asideThen; // the closes that began after the look at "stood"
       System.out.println(
           "during: " + during.count() + " threads, " + during.committedKb() + " KB, "
-              + (during.committedKb() - stood.committedKb()) / workers + " KB a closer");
+              + (measured > 0 ? (during.committedKb() - stood.committedKb()) / measured : 0)
+              + " KB a closer, over " + measured + " closes");
       go.countDown();
       int words = 0;
       for (int i = 0; i < workers; i++) {
