@@ -98,15 +98,16 @@ public final class JsEndAsideSmallHeapMain {
                     "code", "store('s').put('k', 1); return message;",
                     "stores", List.of("s"),
                     "timeoutMillis", LIMIT_MILLIS))
-            .workers(workers)
             // each script on a thread of its own: the stand-in wait above holds the script's thread,
             // and on shared threads that take turns a script standing there keeps its turn, so the
             // others would wait in line and never reach it; this row is about the closes' threads.
             // The engine gives out at most 64 threads of their own by default (its own-threads
-            // setting), the workers asked for here: a script beyond that would take a turn again
+            // setting), the workers asked for here: a script beyond that would take a turn again.
+            // Workers and own thread in one setting: the harness's workers() rebuilds the settings
+            // without the own thread, and engineSettings() replaces a workers() given before it.
             .engineSettings(
                 new com.modcron.engine.configuration.EngineSettings(
-                    null, null, null, null, null, null, null, null, null,
+                    null, null, null, null, null, workers, null, null, null,
                     com.modcron.engine.configuration.EngineSettings.OWN_THREAD_ALWAYS))
             .serverMemory()
             .start()) {
