@@ -263,6 +263,43 @@ class JsFunctionEndAsideTest {
     assertThat(Collect.GOT.get("G")).isEqualTo(JsFunction.memoryWords(0));
   }
 
+  /**
+   * The memory watch's end goes aside too: a script it ends while that script stands in a wait of
+   * the server does not hold up the time limit of another.
+   */
+  @Test
+  void aLoopIsEndedAtItsLimitWhileAScriptTheMemoryWatchEndedStillWaitsForTheServer()
+      throws Exception {
+    int limit = JsTestLimits.RUNAWAY_MILLIS;
+    flow("A", PUT, 60_000, "B", LOOP, limit);
+    disk.arm();
+    send("A", "{}");
+    assertThat(disk.stands.await(SOON.toSeconds(), TimeUnit.SECONDS))
+        .as("A stands in its store's write")
+        .isTrue();
+    long ended = JsFunction.memoryEnded();
+    Runnable restore = JsFunctionMemoryWatchTest.heapPastTheBound();
+    try {
+      assertThat(within(SOON, () -> JsFunction.memoryEnded() > ended && disk.interrupts.get() > 0))
+          .as("the memory watch ended A (limit 60 s) in its write, and its close began")
+          .isTrue();
+    } finally {
+      restore.run();
+    }
+
+    send("B", "{}");
+    assertThat(within(SOON, () -> Collect.GOT.containsKey("B")))
+        .as("B's endless loop ended while A, ended by the memory watch, still stands in its write")
+        .isTrue();
+    assertThat(Collect.GOT.get("B"))
+        .isEqualTo("The script ran longer than the time limit of " + limit + " ms");
+    assertThat(Collect.GOT).doesNotContainKey("A");
+
+    disk.go.countDown();
+    assertThat(within(SOON, () -> Collect.GOT.containsKey("A"))).as("A ends once its write returns").isTrue();
+    assertThat(Collect.GOT.get("A")).startsWith("The script was stopped because the server");
+  }
+
   @Test
   void theNodeSaysOnceThatAnEndedScriptStillWaitsAndItsErrorThenSaysHowLateItEnded()
       throws Exception {
