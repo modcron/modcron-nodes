@@ -26,7 +26,7 @@
     <modcron.node-api.version>0.27.0</modcron.node-api.version>
     <!-- The first Node API with NodeHost.timeHeldUp(), which JS Function looks up by name; only a
          test opens its jar (TimeHeldUpNameTest), the plugin is not built against it. -->
-    <modcron.node-api.time-held-up.version>0.28.0-SNAPSHOT</modcron.node-api.time-held-up.version>
+    <modcron.node-api.time-held-up.version>0.28.0</modcron.node-api.time-held-up.version>
     <graalvm.version>25.0.5.1</graalvm.version>
     <jackson.version>3.3.1</jackson.version>
     <dnsjava.version>3.7.1</dnsjava.version>
