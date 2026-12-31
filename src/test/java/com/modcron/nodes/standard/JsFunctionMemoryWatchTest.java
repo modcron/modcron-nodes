@@ -530,6 +530,86 @@ class JsFunctionMemoryWatchTest {
     }
   }
 
+  /** A watchdog that runs no look by itself: it keeps each look's task for the test to run. */
+  static final class LooksByHand extends java.util.concurrent.ScheduledThreadPoolExecutor {
+    private final List<Runnable> looks;
+    private final java.util.function.IntFunction<Runnable> beforeCancel;
+
+    /** {@code beforeCancel}: run when the n-th look (from 1) is cancelled, before it is. */
+    LooksByHand(List<Runnable> looks, java.util.function.IntFunction<Runnable> beforeCancel) {
+      super(1);
+      this.looks = looks;
+      this.beforeCancel = beforeCancel;
+    }
+
+    @Override
+    public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(
+        Runnable command, long initialDelay, long delay, java.util.concurrent.TimeUnit unit) {
+      looks.add(command);
+      return new Look(beforeCancel.apply(looks.size()));
+    }
+  }
+
+  /** A look's task as {@link LooksByHand} gives it: never run, only cancelled. */
+  static final class Look extends java.util.concurrent.FutureTask<Void>
+      implements java.util.concurrent.ScheduledFuture<Void> {
+    private final Runnable beforeCancel;
+
+    Look(Runnable beforeCancel) {
+      super(() -> {}, null);
+      this.beforeCancel = beforeCancel;
+    }
+
+    @Override
+    public boolean cancel(boolean mayInterrupt) {
+      beforeCancel.run();
+      return super.cancel(mayInterrupt);
+    }
+
+    @Override
+    public long getDelay(java.util.concurrent.TimeUnit u) {
+      return 0;
+    }
+
+    @Override
+    public int compareTo(java.util.concurrent.Delayed o) {
+      return 0;
+    }
+  }
+
+  /**
+   * Guards the other half of the same trap: the looks' stop had found no script running, but a
+   * script started before the stop took the scheduling lock. The stop must see it and keep the look,
+   * or the script would run unwatched. The stop is run by hand at that point (as {@code look()} calls
+   * it once it has found no script running).
+   */
+  @Test
+  void aScriptThatStartedBeforeTheLooksStopKeepsTheLook() throws Exception {
+    var looks = new java.util.concurrent.CopyOnWriteArrayList<Runnable>();
+    var watchdog = new LooksByHand(looks, n -> () -> {});
+    var watch = new JsFunction.MemoryWatch(watchdog);
+    try {
+      watch.watch(null, new Object()).run(); // one script ran and ended: a look is scheduled
+      assertThat(watch.looking()).isTrue();
+      var idle = JsFunction.MemoryWatch.class.getDeclaredMethod("idle");
+      idle.setAccessible(true);
+      for (int i = 1; i < JsFunction.MEMORY_IDLE_LOOKS; i++) {
+        idle.invoke(watch); // looks that found no script running
+      }
+      assertThat(watch.looking()).as("not yet stopped").isTrue();
+      Runnable done = watch.watch(null, new Object()); // a script starts
+      idle.invoke(watch); // the stop, from a look that found none running just before
+      assertThat(watch.looking()).as("the look kept for the script that started").isTrue();
+      assertThat(looks).as("still the first look").hasSize(1);
+      done.run();
+      idle.invoke(watch); // with no script now, the looks stop
+      assertThat(watch.looking()).as("stopped once no script runs").isFalse();
+    } finally {
+      watchdog.shutdownNow();
+      watch.close();
+    }
+  }
+
   /**
    * Guards a trap of the lock the look's scheduling has: a script that starts while the watch is
    * stopping its looks (no script ran for a while) must not take the look being stopped for its own,
@@ -540,49 +620,21 @@ class JsFunctionMemoryWatchTest {
     var cancelling = new java.util.concurrent.CountDownLatch(1);
     var cancelled = new java.util.concurrent.CountDownLatch(1);
     var looks = new java.util.concurrent.CopyOnWriteArrayList<Runnable>();
-    // a look's task whose cancel waits for the test when it is the first look's
-    class Held extends java.util.concurrent.FutureTask<Void>
-        implements java.util.concurrent.ScheduledFuture<Void> {
-      private final boolean first;
-
-      Held(boolean first) {
-        super(() -> {}, null);
-        this.first = first;
-      }
-
-      @Override
-      public boolean cancel(boolean mayInterrupt) {
-        if (first) {
-          cancelling.countDown();
-          try {
-            cancelled.await();
-          } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-          }
-        }
-        return super.cancel(mayInterrupt);
-      }
-
-      @Override
-      public long getDelay(java.util.concurrent.TimeUnit u) {
-        return 0;
-      }
-
-      @Override
-      public int compareTo(java.util.concurrent.Delayed o) {
-        return 0;
-      }
-    }
-    // runs nothing by itself: the test runs the looks
+    // runs nothing by itself: the test runs the looks, and the first look's cancel is held up
     var watchdog =
-        new java.util.concurrent.ScheduledThreadPoolExecutor(1) {
-          @Override
-          public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(
-              Runnable command, long initialDelay, long delay, java.util.concurrent.TimeUnit unit) {
-            looks.add(command);
-            return new Held(looks.size() == 1);
-          }
-        };
+        new LooksByHand(
+            looks,
+            n ->
+                n == 1
+                    ? () -> {
+                      cancelling.countDown();
+                      try {
+                        cancelled.await();
+                      } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                      }
+                    }
+                    : () -> {});
     var watch = new JsFunction.MemoryWatch(watchdog);
     Thread stopping = null;
     Thread starting = null;
