@@ -146,10 +146,11 @@ import tools.jackson.databind.node.ObjectNode;
         client: do not use GET for something that mustn't happen twice (a trigger link, a device \
         toggle).
 
-        A server that ends its connections without saying so (an older device that answers \
-        HTTP/1.0, say) is noticed at its first failed call, and from then on every call to it \
-        gets a new connection instead of reusing one. That failed call is not sent again: the \
-        same failure comes from a server that carried the call out and then closed.
+        When a server ends its connections without saying so (an older device that answers \
+        HTTP/1.0, say), the node notices it at the first call that fails, and from then on every \
+        call to it gets a new connection instead of reusing one. That failed call is not sent \
+        again: the same failure comes from a server that carried the call out and then closed. \
+        Before you send such a call again, check at the server whether it was carried out.
 
         ## Good to know
 

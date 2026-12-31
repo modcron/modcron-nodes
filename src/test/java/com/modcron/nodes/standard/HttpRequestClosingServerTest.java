@@ -238,6 +238,40 @@ class HttpRequestClosingServerTest {
   }
 
   @Test
+  void oneNodesFailureGivesAnotherNodeCallingTheSameServerNewConnectionsToo() throws Exception {
+    // nodes with the same trust and proxy share one client: what one learns, the other uses
+    try (var server = new StandIn("HTTP/1.0", n -> true, n -> false, 20)) {
+      var first = new HttpRequestNode();
+      var second = new HttpRequestNode();
+      var firstHost = post(server.url());
+      var secondHost = post(server.url());
+      first.start(firstHost);
+      second.start(secondHost);
+      try {
+        boolean marked = false;
+        for (int i = 0; i < 20 && !marked; i++) {
+          try {
+            first.onMessage(TestMessage.of("{\"n\":\"first" + i + "\"}"), firstHost);
+          } catch (NodeError expected) {
+            marked = true; // a kept connection the server was ending
+          }
+        }
+        assertThat(marked).as("the first node's call failed on a kept connection").isTrue();
+        int connections = server.connections.get();
+        for (int i = 0; i < 50; i++) {
+          second.onMessage(TestMessage.of("{\"n\":\"second" + i + "\"}"), secondHost);
+        }
+        assertThat(server.connections.get() - connections)
+            .as("connections for the second node's 50 calls, none of which failed")
+            .isEqualTo(50);
+      } finally {
+        second.stop(secondHost);
+        first.stop(firstHost);
+      }
+    }
+  }
+
+  @Test
   void aServerThatKeepsItsConnectionsStillHasThemReused() throws Exception {
     try (var server = new StandIn("HTTP/1.1", n -> false, n -> false)) {
       var node = new HttpRequestNode();
@@ -310,8 +344,8 @@ class HttpRequestClosingServerTest {
     String help = HttpRequestNode.class.getAnnotation(NodeType.class).description();
     assertThat(help.replace("\n", " "))
         .contains(
-            "A server that ends its connections without saying so (an older device that answers"
-                + " HTTP/1.0, say) is noticed at its first failed call, and from then on every call"
-                + " to it gets a new connection instead of reusing one.");
+            "When a server ends its connections without saying so (an older device that answers"
+                + " HTTP/1.0, say), the node notices it at the first call that fails, and from then"
+                + " on every call to it gets a new connection instead of reusing one.");
   }
 }
