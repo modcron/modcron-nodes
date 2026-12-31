@@ -62,9 +62,9 @@ class JsCheckTimeoutTest {
                               new JsFunction.Config(
                                   endlessParse(), null, null, JsTestLimits.GENEROUS_MILLIS),
                               null)));
-      // the check's limit has come and its close waits for the parse
+      // the check's limit has come and its close waits for the parse, wherever it runs
       long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-      while (JsFunction.closesAside.get() == 0 && check.isAlive() && System.nanoTime() < end) {
+      while (!closingTheCheck() && check.isAlive() && System.nanoTime() < end) {
         Thread.sleep(5);
       }
       assertThat(check.isAlive()).as("the parse still runs when its limit has come").isTrue();
@@ -87,6 +87,21 @@ class JsCheckTimeoutTest {
     } finally {
       JsFunction.checkLimitMillis = was;
     }
+  }
+
+  /** A thread is in the close of a context: a close of its own, or the watchdog's thread. */
+  static boolean closingTheCheck() {
+    for (var e : Thread.getAllStackTraces().entrySet()) {
+      String name = e.getKey().getName();
+      if (!name.equals(JsFunction.CLOSER) && !name.equals("modcron-js-watchdog")) continue;
+      for (StackTraceElement f : e.getValue()) {
+        if (f.getClassName().equals("org.graalvm.polyglot.Context")
+            && f.getMethodName().equals("close")) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   @Test
