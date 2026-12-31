@@ -417,7 +417,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                   The logs this script may write to with `flowLog('name')`.
 
                   A new name makes a namespace JSON log at deploy. A log of the server is \
-                  `Server › name` here and `flowLog('server/name')` in code.""")
+                  `server/name`, here and in code: `flowLog('server/name')`.""")
           List<String> flowLogs,
       @Field(
               label = "Output names",
