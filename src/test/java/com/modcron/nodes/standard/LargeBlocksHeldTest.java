@@ -283,6 +283,27 @@ class LargeBlocksHeldTest {
     }
   }
 
+  /**
+   * The time the server held the script up in line moves the end of the wait as it moves the time
+   * limit: else a script held up for longer than its limit would get no wait for room at all.
+   */
+  @Test
+  void theTimeHeldUpInLineMovesTheEndOfTheWaitForRoom() {
+    long now = System.nanoTime();
+    try {
+      LargeBlocks.DEADLINE.set(now + LargeBlocks.WAIT_MARGIN_NANOS - 1);
+      LargeBlocks.HELD_UP.set(() -> Duration.ofSeconds(10));
+      assertThat(LargeBlocks.waitFor(now)).isEqualTo(Duration.ofSeconds(10).minusNanos(1));
+      LargeBlocks.HELD_UP.set(() -> Duration.ZERO);
+      assertThat(LargeBlocks.waitFor(now)).as("held up for no time").isZero();
+      LargeBlocks.HELD_UP.remove();
+      assertThat(LargeBlocks.waitFor(now)).as("on a server without the call").isZero();
+    } finally {
+      LargeBlocks.DEADLINE.remove();
+      LargeBlocks.HELD_UP.remove();
+    }
+  }
+
   @Test
   void anotherScriptsBlocksStillStopIt() throws Overloaded {
     AloneRule server = new AloneRule(64L << 20);

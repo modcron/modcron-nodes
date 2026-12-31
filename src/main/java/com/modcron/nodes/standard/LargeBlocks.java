@@ -101,8 +101,17 @@ public final class LargeBlocks {
    */
   static final long WAIT_MARGIN_NANOS = TimeUnit.MILLISECONDS.toNanos(50);
 
-  /** When the running script's time limit ends (System.nanoTime); unset outside a script's run. */
+  /**
+   * When the running script's time limit ends (System.nanoTime) if the server never holds it up in
+   * line; unset outside a script's run.
+   */
   static final ThreadLocal<Long> DEADLINE = new ThreadLocal<>();
+
+  /**
+   * The time the server holds the running script up in line ({@link TimeHeldUp}), which moves
+   * {@link #DEADLINE} as it moves the time limit; unset outside a script's run or without the call.
+   */
+  static final ThreadLocal<java.util.function.Supplier<Duration>> HELD_UP = new ThreadLocal<>();
 
   /** The wait's cancel by the server (a stop, reset or deploy) during this thread's ask, else null. */
   static final ThreadLocal<WaitCancelled> CANCELLED = new ThreadLocal<>();
@@ -110,7 +119,8 @@ public final class LargeBlocks {
   /**
    * How long an ask made now may wait: as long as a node's ask for the working memory of a message
    * ({@link WorkWait#asked}), and never past {@link #WAIT_MARGIN_NANOS} before the script's time
-   * limit; zero: it does not wait.
+   * limit; zero: it does not wait. {@code now} is read before the time held up, as the time limit
+   * reads them.
    */
   static Duration waitFor(long now) {
     Duration most = WorkWait.asked;
@@ -118,7 +128,7 @@ public final class LargeBlocks {
     if (deadline == null) {
       return most;
     }
-    long left = deadline - WAIT_MARGIN_NANOS - now;
+    long left = deadline + JsFunction.heldUpNanos(HELD_UP.get()) - WAIT_MARGIN_NANOS - now;
     if (left <= 0) {
       return Duration.ZERO;
     }

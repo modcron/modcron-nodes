@@ -1955,6 +1955,104 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static final java.util.concurrent.atomic.AtomicLong realmsMade =
       new java.util.concurrent.atomic.AtomicLong();
 
+  /** How many looks the time limits of scripts that may be held up in line made (for tests). */
+  static final java.util.concurrent.atomic.AtomicLong timeLimitLooks =
+      new java.util.concurrent.atomic.AtomicLong();
+
+  /**
+   * One script's time limit while it runs, on the watchdog's thread. The time the server holds the
+   * script up in line, waiting for its turn to compute ({@link TimeHeldUp}), is left out: the limit
+   * is the script's own time. Without that call (an older server) it is one timer at the limit.
+   *
+   * <p>A look ends the call once nothing is left, whether the script stands in line or not: what
+   * it used up was its own doing, and a server that has the line lets an ended script leave it.
+   * While something is left it looks again after that long, but no sooner than {@link
+   * LargeBlocks#WAIT_MARGIN_NANOS} once the script has been held up: a script in line with almost
+   * nothing left would otherwise be looked at again and again on the one thread every time limit
+   * shares, and a script ends at most that much late.
+   */
+  private static final class TimeLimit implements Runnable {
+    private final Realm r;
+    private final Object token;
+    private final ScheduledThreadPoolExecutor watchdog;
+    private final long runFrom;
+    private final long limitNanos;
+    private final java.util.function.Supplier<java.time.Duration> heldUp;
+    private volatile ScheduledFuture<?> look;
+    private volatile boolean over;
+
+    TimeLimit(
+        Realm r,
+        Object token,
+        ScheduledThreadPoolExecutor watchdog,
+        long runFrom,
+        long limitMillis,
+        java.util.function.Supplier<java.time.Duration> heldUp) {
+      this.r = r;
+      this.token = token;
+      this.watchdog = watchdog;
+      this.runFrom = runFrom;
+      this.limitNanos = TimeUnit.MILLISECONDS.toNanos(limitMillis);
+      this.heldUp = heldUp;
+    }
+
+    void start() {
+      if (heldUp == null) {
+        look = watchdog.schedule(() -> r.end(token), limitNanos, TimeUnit.NANOSECONDS);
+      } else {
+        look = watchdog.schedule(this, limitNanos, TimeUnit.NANOSECONDS);
+      }
+    }
+
+    @Override
+    public void run() {
+      if (over || r.call.get() != token) {
+        return; // the call has returned or was ended: nothing left to time
+      }
+      timeLimitLooks.incrementAndGet();
+      // The clock first: read the other way round, a script in line could seem to have used up
+      // its limit in the time between the two readings.
+      long now = System.nanoTime();
+      long held = heldUpNanos(heldUp);
+      long left = limitNanos + held - (now - runFrom);
+      if (left <= 0) {
+        r.end(token);
+        return;
+      }
+      long next = held > 0 ? Math.max(left, LargeBlocks.WAIT_MARGIN_NANOS) : left;
+      try {
+        look = watchdog.schedule(this, next, TimeUnit.NANOSECONDS);
+      } catch (java.util.concurrent.RejectedExecutionException e) {
+        return; // the engine is being closed, and the script with it
+      }
+      if (over) {
+        look.cancel(false); // returned meanwhile: the cancel may have met the look before
+      }
+    }
+
+    /** The call has returned: no more looks. */
+    void cancel() {
+      over = true;
+      look.cancel(false);
+    }
+  }
+
+  /**
+   * What {@code heldUp} tells now, in nanoseconds; zero when there is none or it fails, so the
+   * limit is then what it was without the call.
+   */
+  static long heldUpNanos(java.util.function.Supplier<java.time.Duration> heldUp) {
+    if (heldUp == null) {
+      return 0;
+    }
+    try {
+      java.time.Duration d = heldUp.get();
+      return d == null || d.isNegative() ? 0 : d.toNanos();
+    } catch (RuntimeException e) {
+      return 0;
+    }
+  }
+
   /**
    * One worker's JavaScript realm: a polyglot context (not a Modcron context) with its globals and
    * built-ins, the prelude run once, and the node's code compiled once. It is kept from message to
@@ -3103,7 +3201,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     }
     // Compiling the node's code is not the script's time either: it has the realm's bound.
     long startBound = realmStartMillis;
-    ScheduledFuture<?> cut =
+    ScheduledFuture<?> startCut =
         scripting
             .watchdog()
             .schedule(
@@ -3114,6 +3212,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
                 },
                 startBound,
                 TimeUnit.MILLISECONDS);
+    TimeLimit cut = null;
     boolean started = false;
     boolean keep = false;
     Runnable unwatch = () -> {};
@@ -3126,22 +3225,26 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       if (slowCompile != null) {
         slowCompile.run();
       }
-      cut.cancel(false);
+      startCut.cancel(false);
       if (r.call.get() == Realm.ENDED) {
         throw new NodeError(startWords(startBound));
       }
-      // The time limit: the script's own run, from here.
+      // The time limit: the script's own run, from here, leaving out the time the server holds
+      // it up in line (asked for after the clock is read, as every look reads them)
       long runFrom = System.nanoTime();
+      java.util.function.Supplier<java.time.Duration> heldUp = TimeHeldUp.of(host);
       Thread caller = Thread.currentThread();
       r.saidStillWaiting = false;
       r.stillWaiting = by -> stillWaiting(host, in.id(), limit, by, caller);
-      cut = scripting.watchdog().schedule(() -> r.end(token), limit, TimeUnit.MILLISECONDS);
+      cut = new TimeLimit(r, token, scripting.watchdog(), runFrom, limit, heldUp);
+      cut.start();
       unwatch = scripting.memory().watch(r, token);
       started = true;
       // a large block the script makes is asked of the node's working memory first (LargeBlocks),
       // waiting for room no longer than the time limit leaves
       LargeBlocks.MEMORY.set(host.memory());
       LargeBlocks.DEADLINE.set(runFrom + TimeUnit.MILLISECONDS.toNanos(limit));
+      LargeBlocks.HELD_UP.set(heldUp);
       long bigArrays = bigArraysBytes(host.config());
       if (bigArrays > 0) LargeBlocks.LIMIT.set(bigArrays);
       try {
@@ -3160,6 +3263,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
         LargeBlocks.MEMORY.remove();
         LargeBlocks.LIMIT.remove();
         LargeBlocks.DEADLINE.remove();
+        LargeBlocks.HELD_UP.remove();
         // the big blocks' lease is given back in the last finally below, once the script's
         // failure is let go of (blocksKept)
       }
@@ -3222,7 +3326,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
       r.stillWaiting = null; // back: nothing more to say
       // the script's big blocks: no longer reachable from here (blocksKept), so their lease goes
       LargeBlocks.handlerReturned();
-      cut.cancel(false);
+      startCut.cancel(false);
+      if (cut != null) {
+        cut.cancel();
+      }
       unwatch.run();
       // Ended by the watchdog unless this call is still the realm's own.
       r.used = System.nanoTime();
