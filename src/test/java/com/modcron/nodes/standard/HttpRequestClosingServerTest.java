@@ -340,6 +340,69 @@ class HttpRequestClosingServerTest {
   }
 
   @Test
+  void onlyAConnectionEndedBeforeAnyAnswerMarksTheServer() {
+    var ended = new IOException("HTTP/1.1 header parser received no bytes");
+    assertThat(HttpRequestNode.endedBeforeAnswer(ended)).as("ended before any answer").isTrue();
+    assertThat(HttpRequestNode.endedBeforeAnswer(new java.util.concurrent.ExecutionException(ended)))
+        .as("the same, as a stream-body call reports it")
+        .isTrue();
+    // none of these says how the server ends its connections
+    for (Throwable t :
+        new Throwable[] {
+          new java.net.http.HttpConnectTimeoutException("HTTP connect timed out"),
+          new java.net.http.HttpTimeoutException("request timed out"),
+          new java.net.ConnectException("Connection refused"),
+          new javax.net.ssl.SSLHandshakeException("PKIX path building failed"),
+          new IllegalStateException("not an I/O failure")
+        }) {
+      assertThat(HttpRequestNode.endedBeforeAnswer(t)).as(t.toString()).isFalse();
+      assertThat(HttpRequestNode.endedBeforeAnswer(new java.util.concurrent.ExecutionException(t)))
+          .as(t + ", as a stream-body call reports it")
+          .isFalse();
+    }
+  }
+
+  @Test
+  void aStreamBodyCallThatRunsOutOfTimeDoesNotMarkTheServer() throws Exception {
+    // a server that takes the connection and the request and never answers
+    try (var silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+        var rig = new StreamInRig(null, null)) {
+      List<Socket> held = java.util.Collections.synchronizedList(new ArrayList<>());
+      Thread.ofVirtual()
+          .start(
+              () -> {
+                try {
+                  while (true) {
+                    Socket s = silent.accept();
+                    held.add(s);
+                    Thread.ofVirtual().start(() -> {
+                      try {
+                        s.getInputStream().transferTo(OutputStream.nullOutputStream());
+                      } catch (IOException e) {
+                        // closed
+                      }
+                    });
+                  }
+                } catch (IOException closed) {
+                  // the test is over
+                }
+              });
+      String url = "http://127.0.0.1:" + silent.getLocalPort() + "/x";
+      rig.proxiedUpload("/x", Map.of(), false, Map.of("url", url, "timeoutSeconds", 1)).deploy();
+      rig.post(1024);
+      assertThat(HttpRequestStreamBodyFlowTest.await("error").error().what()).contains("No answer within");
+      java.net.URI uri = java.net.URI.create(url);
+      synchronized (HttpRequestNode.POOLS) {
+        assertThat(HttpRequestNode.POOLS).as("the node's shared client, held while it runs").isNotEmpty();
+        assertThat(HttpRequestNode.POOLS.values())
+            .as("shared clients that take the silent server for one that ends its connections")
+            .noneMatch(p -> p.isClosing(uri));
+      }
+      for (Socket s : held) s.close();
+    }
+  }
+
+  @Test
   void theHelpSaysConnectionsToAServerThatClosesThemAreNotReused() {
     String help = HttpRequestNode.class.getAnnotation(NodeType.class).description();
     assertThat(help.replace("\n", " "))

@@ -197,7 +197,7 @@ final class HttpRequestStreamBody {
       boolean notArrived =
           find(cause, java.net.ConnectException.class) != null
               || find(cause, javax.net.ssl.SSLHandshakeException.class) != null;
-      if (!notArrived && find(cause, java.io.IOException.class) != null) {
+      if (HttpRequestNode.endedBeforeAnswer(cause)) {
         endedBeforeAnswer.run(); // never sent again: see HttpRequestNode.endedBeforeAnswer
       }
       if (!notArrived

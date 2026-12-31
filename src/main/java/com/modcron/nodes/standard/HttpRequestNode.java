@@ -731,6 +731,24 @@ public class HttpRequestNode
     pool.closes(uri);
   }
 
+  /**
+   * Whether a call's failure is a connection that ended before any answer: an I/O failure that is
+   * not a refused connection, a failed TLS handshake or a time limit (the client's connect time
+   * limit or a request's own), each of which says nothing about how the server ends connections.
+   */
+  static boolean endedBeforeAnswer(Throwable failure) {
+    boolean io = false;
+    for (Throwable t = failure; t != null; t = t.getCause()) {
+      if (t instanceof java.net.ConnectException
+          || t instanceof javax.net.ssl.SSLHandshakeException
+          || t instanceof java.net.http.HttpTimeoutException) {
+        return false;
+      }
+      if (t instanceof IOException) io = true;
+    }
+    return io;
+  }
+
   /** What a shared client was built for: the trust, and the outbound proxy it was given. */
   record PoolKey(TlsTrust trust, String proxy) {}
 
@@ -999,7 +1017,7 @@ public class HttpRequestNode
           e);
     } catch (IOException e) {
       boolean notArrived = e instanceof java.net.ConnectException || handshakeFailed(e);
-      if (response == null && !notArrived) endedBeforeAnswer(pool, request.uri());
+      if (response == null && endedBeforeAnswer(e)) endedBeforeAnswer(pool, request.uri());
       throw new NodeError(
           "The call failed: "
               + shown.words(Why.of(e))
