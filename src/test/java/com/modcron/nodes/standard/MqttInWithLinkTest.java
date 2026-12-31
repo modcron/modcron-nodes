@@ -4,6 +4,8 @@ package com.modcron.nodes.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** The alarm that says a drop and the connection: at most 200 characters, cut in the drop's words. */
 class MqttInWithLinkTest {
@@ -112,5 +114,15 @@ class MqttInWithLinkTest {
   void twoDropsInOneAlarmNameTheNodeLogOnce() {
     assertThat(MqttIn.withLink("See the node log for what to change: 1 message on t/# dropped", LINK))
         .isEqualTo("See the node log for what to change: 1 message on t/# dropped; " + LINK);
+  }
+
+  /** It is this server that keeps the node from connecting, but not for want of room. */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {MqttShared.STORE_HELD, MqttShared.STORE_NOT_SET_ASIDE + "No space left on device"})
+  void whileItWaitsForTheMessagesOnDiskTheShortFormSaysNotConnected(String why) {
+    var waits = new MqttShared.Retry(0, 1000, why, 0, null, true);
+
+    assertThat(MqttIn.linkPart(waits)).isEqualTo("not connected to the broker");
   }
 }

@@ -2236,6 +2236,28 @@ class MqttQos2StoreTest {
     MqttNodesTest.awaitTrue("said once it is over", () -> host.alarm == null);
   }
 
+  /** Or every later start of the node would set its messages aside again, and may send them twice. */
+  @Test
+  void afterAWaitForAnOlderVersionTheNextStartSetsNothingAside() throws Exception {
+    try (var other = new OtherVersion()) {
+      assertThat(other.take(serverFolder)).isTrue();
+      startWithMark("one", true);
+      MqttNodesTest.awaitTrue("said", () -> alarmStarts("Restart the server: "));
+    }
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    broker.publish(1, "plant/1", new byte[10]);
+    MqttNodesTest.awaitTrue("received", () -> broker.released() == 1);
+    stopNode();
+    assertThat(files()).containsExactly(session().resolve("1.publish"));
+
+    startWithMark("one", true);
+
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    Thread.sleep(300);
+    assertThat(files()).containsExactly(session().resolve("1.publish"));
+    assertThat(said(HANDED_OVER)).isFalse();
+  }
+
   @Test
   void waitingForAnOlderVersionIsNotGivenUpOn() throws Exception {
     var failed = new java.util.concurrent.atomic.AtomicInteger();
@@ -2426,6 +2448,120 @@ class MqttQos2StoreTest {
 
     MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
     assertThat(said("A QoS 2 message " + HANDED_OVER)).isTrue();
+  }
+
+  @Test
+  void theServerLogSaysThatTheMarkCannotBeWritten() throws Exception {
+    Files.createDirectories(markFile().resolve("in the way"));
+    var serverLog = java.util.logging.Logger.getLogger(MqttStoreLock.class.getName());
+    List<String> warnings = new CopyOnWriteArrayList<>();
+    var handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord r) {
+            if (r.getLevel().intValue() >= java.util.logging.Level.WARNING.intValue()) {
+              warnings.add(r.getMessage());
+            }
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    serverLog.addHandler(handler);
+    try {
+      startWithMark("one", false);
+      MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    } finally {
+      serverLog.removeHandler(handler);
+    }
+
+    assertThat(warnings)
+        .singleElement(org.assertj.core.api.InstanceOfAssertFactories.STRING)
+        .startsWith("Check the disk and the rights on ")
+        .contains("mark cannot be written");
+  }
+
+  @Test
+  void aPubrelThatComesAgainForAMessageSetAsideIsCountedOnce() throws Exception {
+    leaveOnDisk(1, 10);
+    broker.silentAtConnect = true;
+    startWithMark("two", true);
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+
+    broker.sendPubrel(1);
+    broker.sendPubrel(1); // our PUBCOMP was lost
+
+    MqttNodesTest.awaitTrue("both answered", () -> broker.pubcomps.size() == 2);
+    MqttNodesTest.awaitTrue("said", () -> said("the broker finished sending"));
+    assertThat(said("the broker finished sending 1 QoS 2 message that has the number of a message"))
+        .as("%s", host.logLines)
+        .isTrue();
+  }
+
+  /**
+   * Or every node would wait for good: such a file has no packet id to set it aside with. The one of
+   * this session is deleted before; that of a service no longer there stays.
+   */
+  @Test
+  void whatAWriteCutShortLeftInAnotherSessionKeepsNoMessageFromBeingSetAside() throws Exception {
+    leaveOnDisk(1, 10);
+    Path another = new MqttQos2Store(serverFolder, broker.url(), "another").folder();
+    Files.write(Files.createDirectories(another).resolve("7.part"), new byte[100]);
+
+    startWithMark("two", false);
+
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
+    assertThat(said("A QoS 2 message " + HANDED_OVER)).isTrue();
+  }
+
+  /** Each connection counts anew: what was said of the one before is not said again. */
+  @Test
+  void aPubrelForAMessageSetAsideIsSaidForItsConnectionOnly() throws Exception {
+    leaveOnDisk(1, 10);
+    broker.silentAtConnect = true;
+    startWithMark("two", true);
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    broker.sendPubrel(1);
+    MqttNodesTest.awaitTrue("said", () -> said("the broker finished sending 1 QoS 2 message"));
+
+    broker.cut();
+    MqttNodesTest.awaitTrue("connected again", () -> said("Connected again to"));
+    broker.sendPubrel(7); // one that nobody here has
+
+    MqttNodesTest.awaitTrue("the other said", () -> !releasedUnknown().isEmpty());
+    assertThat(host.logLines).filteredOn(l -> l.contains("of a message set aside")).hasSize(1);
+  }
+
+  /** The numbers of a new session are not those of the messages set aside. */
+  @Test
+  void afterANewSessionAPubrelIsNotTakenForOneOfAMessageSetAside() throws Exception {
+    leaveOnDisk(1, 10);
+    broker.forgetSession();
+    startWithMark("two", true);
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+
+    broker.sendPubrel(1);
+
+    MqttNodesTest.awaitTrue("said", () -> !releasedUnknown().isEmpty());
+    assertThat(said("of a message set aside")).isFalse();
+  }
+
+  /** After an update the older version is often still stopping. */
+  @Test
+  void aShortWaitForAnOlderVersionIsNotSaid() throws Exception {
+    MqttShared.unitMillis = 400;
+    try (var other = new OtherVersion()) {
+      assertThat(other.take(serverFolder)).isTrue();
+      startWithMark("one", false);
+      Thread.sleep(600);
+    }
+
+    MqttNodesTest.awaitTrue("connected", () -> said("Connected to"));
+    assertThat(host.alarms).isEmpty();
+    assertThat(said("an older version of MQTT In")).isFalse();
   }
 
   /** The lock as another version of the plugin has it: only the file tells the two of each other. */
