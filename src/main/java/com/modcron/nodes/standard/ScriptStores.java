@@ -68,8 +68,16 @@ final class ScriptStores {
     };
   }
 
+  /**
+   * Run on the script's thread as each store call begins: a test makes it a wait of the server
+   * that no interrupt ends, as a store's write on a disk that hangs is.
+   */
+  static volatile Runnable calling;
+
   /** {@code (name, call, argumentsJson, fn)} from the prelude. */
   Object call(Value... args) {
+    Runnable test = calling;
+    if (test != null) test.run();
     String name = args[0].asString();
     String op = args[1].asString();
     try {
