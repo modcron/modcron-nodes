@@ -1820,6 +1820,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
   static final java.util.concurrent.atomic.AtomicInteger closesAside =
       new java.util.concurrent.atomic.AtomicInteger();
 
+  /** Run before a close's thread is started ({@link Realm#closeAside}): a test makes it fail. */
+  static volatile Runnable closerStarting;
+
   /** The name of the threads {@link Realm#closeAside} closes on. */
   static final String CLOSER = "modcron-js-end";
 
@@ -2130,6 +2133,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
           };
       closesAside.incrementAndGet();
       try {
+        Runnable starting = closerStarting;
+        if (starting != null) starting.run();
         Thread.ofPlatform().daemon().name(CLOSER).start(close);
       } catch (RuntimeException | OutOfMemoryError e) {
         SERVER_LOG.log(
