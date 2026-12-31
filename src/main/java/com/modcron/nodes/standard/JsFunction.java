@@ -180,9 +180,11 @@ import tools.jackson.databind.node.ObjectNode;
         message as usual. What a node is given depends on the server's memory, and is less while other scripts \
         run at the same time: a typed array or an array too large for it is refused in words, \
         and a server with more memory allows it.
-        - Time: a script is stopped after the time limit. The limit counts the script's own run \
-        only: setting up its environment first (on the first message after a start, a deploy \
-        or a minute idle) is not counted, and is given up to 30 seconds, past which the \
+        - Time: a script is stopped after the time limit. The limit counts the time from the \
+        start of the script's run, its waits for stores and logs included, but not the time the \
+        server makes it wait for its turn to compute while other scripts use the shared threads. \
+        Setting up its environment first (on the first message after a start, a deploy or a \
+        minute idle) is not counted either, and is given up to 30 seconds, past which the \
         message goes to the error output in words that say so. A script stopped while it waits \
         for the server (for example for a store on a slow disk) ends when that wait returns; \
         after 5 seconds the node log says so, and the time limits of other scripts go on.
