@@ -402,6 +402,168 @@ class HttpRequestClosingServerTest {
     }
   }
 
+  /** Whether any shared client takes the server at {@code url} for one that ends its connections. */
+  private static boolean marked(String url) {
+    java.net.URI uri = java.net.URI.create(url);
+    synchronized (HttpRequestNode.POOLS) {
+      return HttpRequestNode.POOLS.values().stream().anyMatch(p -> p.isClosing(uri));
+    }
+  }
+
+  /** A port on this machine where nothing listens: a connection to it is refused. */
+  private static int refusingPort() throws IOException {
+    try (var s = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      return s.getLocalPort();
+    }
+  }
+
+  @Test
+  void aStreamBodyCallWhoseConnectionEndsBeforeAnyAnswerMarksTheServer() throws Exception {
+    // a server that reads the whole request, body too, and ends the connection with no answer
+    try (var server = new StandIn("HTTP/1.1", n -> false, n -> true);
+        var rig = new StreamInRig(null, null)) {
+      String url = server.url() + "/x";
+      rig.proxiedUpload("/x", Map.of(), false, Map.of("url", url)).deploy();
+      assertThat(marked(url)).as("before the call").isFalse();
+      rig.post(1024);
+      assertThat(HttpRequestStreamBodyFlowTest.await("error").error().what())
+          .contains("may or may not have been carried out");
+      assertThat(server.times("/x")).as("times the server got the call").isEqualTo(1);
+      assertThat(marked(url)).as("after a stream-body call ended before any answer").isTrue();
+    }
+  }
+
+  @Test
+  void aStreamBodyCallThatIsRefusedDoesNotMarkTheServer() throws Exception {
+    try (var rig = new StreamInRig(null, null)) {
+      String url = "http://127.0.0.1:" + refusingPort() + "/x";
+      rig.proxiedUpload("/x", Map.of(), false, Map.of("url", url)).deploy();
+      rig.post(1024);
+      assertThat(HttpRequestStreamBodyFlowTest.await("error").error().what()).contains("The call failed");
+      synchronized (HttpRequestNode.POOLS) {
+        assertThat(HttpRequestNode.POOLS).as("the node's shared client, held while it runs").isNotEmpty();
+      }
+      assertThat(marked(url)).as("after a refused stream-body call").isFalse();
+    }
+  }
+
+  @Test
+  void aCallThatIsRefusedDoesNotMarkTheServer() throws Exception {
+    String url = "http://127.0.0.1:" + refusingPort();
+    var node = new HttpRequestNode();
+    var host = post(url);
+    node.start(host);
+    try {
+      assertThatThrownBy(() -> node.onMessage(TestMessage.of("{\"n\":\"r\"}"), host))
+          .isInstanceOf(NodeError.class)
+          .hasMessageStartingWith("The call failed");
+      assertThat(marked(url + "/r")).as("after a refused call").isFalse();
+    } finally {
+      node.stop(host);
+    }
+  }
+
+  @Test
+  void aCallWhoseAnswerBreaksOffDoesNotMarkTheServer() throws Exception {
+    // the answer's head arrives, then 10 of the 100 bytes it announced, then the connection ends
+    try (var server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+      Thread.ofVirtual()
+          .start(
+              () -> {
+                try {
+                  while (true) {
+                    try (Socket s = server.accept()) {
+                      StandIn.readRequest(new BufferedInputStream(s.getInputStream()));
+                      s.getOutputStream()
+                          .write(
+                              "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789"
+                                  .getBytes(StandardCharsets.US_ASCII));
+                      s.getOutputStream().flush();
+                    }
+                  }
+                } catch (IOException closed) {
+                  // the test is over
+                }
+              });
+      String url = "http://127.0.0.1:" + server.getLocalPort();
+      var node = new HttpRequestNode();
+      var host = post(url);
+      node.start(host);
+      try {
+        assertThatThrownBy(() -> node.onMessage(TestMessage.of("{\"n\":\"cut\"}"), host))
+            .isInstanceOf(NodeError.class);
+        assertThat(marked(url + "/cut")).as("after an answer that broke off").isFalse();
+      } finally {
+        node.stop(host);
+      }
+    }
+  }
+
+  @Test
+  void whenEveryNodeHasStoppedTheMarksAreGone() throws Exception {
+    try (var server = new StandIn("HTTP/1.0", n -> true, n -> false, 20)) {
+      String url = server.url() + "/x";
+      var node = new HttpRequestNode();
+      var host = post(server.url());
+      node.start(host);
+      boolean failed = false;
+      try {
+        for (int i = 0; i < 20 && !failed; i++) {
+          try {
+            node.onMessage(TestMessage.of("{\"n\":\"m" + i + "\"}"), host);
+          } catch (NodeError expected) {
+            failed = true;
+          }
+        }
+        assertThat(failed).as("a call failed on a kept connection").isTrue();
+        assertThat(marked(url)).as("while the node runs").isTrue();
+        for (int i = 0; i < 5; i++) {
+          node.onMessage(TestMessage.of("{\"n\":\"after" + i + "\"}"), host); // each its own client
+        }
+      } finally {
+        node.stop(host);
+      }
+      assertThat(marked(url)).as("after every HTTP Request node has stopped").isFalse();
+    }
+  }
+
+  @Test
+  void aServerIsItsSchemeHostAndPort() {
+    assertThat(HttpRequestNode.origin(java.net.URI.create("http://Device.Local/a")))
+        .isEqualTo(HttpRequestNode.origin(java.net.URI.create("http://device.local:80/b?c=1")))
+        .isEqualTo("http://device.local:80");
+    assertThat(HttpRequestNode.origin(java.net.URI.create("https://device.local/a")))
+        .isEqualTo(HttpRequestNode.origin(java.net.URI.create("HTTPS://device.local:443/b")))
+        .isEqualTo("https://device.local:443");
+    assertThat(HttpRequestNode.origin(java.net.URI.create("http://device.local:8080/a")))
+        .isEqualTo("http://device.local:8080");
+  }
+
+  @Test
+  void aSharedClientRemembersAtMostTheLimitOfServersAndAClientOfOneCallNone() {
+    var shared =
+        new HttpRequestNode.Pool(
+            new HttpRequestNode.PoolKey(com.modcron.node.TlsTrust.VERIFIED, "none"),
+            null,
+            java.net.http.HttpClient.newBuilder());
+    int limit = HttpRequestNode.MAX_CLOSING_SERVERS;
+    for (int i = 0; i <= limit; i++) {
+      shared.closes(java.net.URI.create("http://h" + i + ".local/"));
+    }
+    assertThat(shared.isClosing(java.net.URI.create("http://h0.local/x"))).as("the first").isTrue();
+    assertThat(shared.isClosing(java.net.URI.create("http://h" + (limit - 1) + ".local/x")))
+        .as("the last within the limit")
+        .isTrue();
+    assertThat(shared.isClosing(java.net.URI.create("http://h" + limit + ".local/x")))
+        .as("one past the limit")
+        .isFalse();
+    var one =
+        new HttpRequestNode.Pool(
+            new HttpRequestNode.PoolKey(com.modcron.node.TlsTrust.VERIFIED, "none"), null, null);
+    one.closes(java.net.URI.create("http://h0.local/"));
+    assertThat(one.isClosing(java.net.URI.create("http://h0.local/"))).as("a client of one call").isFalse();
+  }
+
   @Test
   void theHelpSaysConnectionsToAServerThatClosesThemAreNotReused() {
     String help = HttpRequestNode.class.getAnnotation(NodeType.class).description();
