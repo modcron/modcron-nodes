@@ -52,22 +52,41 @@ class JsCheckTimeoutTest {
       loop.send(loop.message("{}")); // a realm, warm
       assertThat(loop.next("out", Duration.ofSeconds(30))).isNotNull();
 
+      // The limit may come before the parser has begun (on a busy host most often): the close is
+      // then quick and nothing waits. The case under test is the other one, a close that waits for
+      // a parse at work: up to five checks, the first that reaches it is the one judged.
       AtomicReference<List<Problem>> checked = new AtomicReference<>();
-      Thread check =
-          Thread.ofPlatform()
-              .start(
-                  () ->
-                      checked.set(
-                          node.validate(
-                              new JsFunction.Config(
-                                  endlessParse(), null, null, JsTestLimits.GENEROUS_MILLIS),
-                              null)));
-      // the check's limit has come and its close waits for the parse, wherever it runs
-      long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
-      while (!closingTheCheck() && check.isAlive() && System.nanoTime() < end) {
-        Thread.sleep(5);
+      Thread check = null;
+      List<String> tried = new java.util.ArrayList<>();
+      for (int tries = 1; tries <= 5 && check == null; tries++) {
+        Thread t =
+            Thread.ofPlatform()
+                .start(
+                    () ->
+                        checked.set(
+                            node.validate(
+                                new JsFunction.Config(
+                                    endlessParse(), null, null, JsTestLimits.GENEROUS_MILLIS),
+                                null)));
+        long end = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+        while (t.isAlive() && !(closingTheCheck() && parsing(t)) && System.nanoTime() < end) {
+          Thread.sleep(5);
+        }
+        if (t.isAlive() && closingTheCheck() && parsing(t)) {
+          check = t;
+          tried.add("try " + tries + ": the limit came while the parser was at work (judged)");
+        } else {
+          t.join(Duration.ofSeconds(120));
+          tried.add("try " + tries + ": the limit came before the parser was at work");
+        }
       }
-      assertThat(check.isAlive()).as("the parse still runs when its limit has come").isTrue();
+      System.out.println("JsCheckTimeoutTest: " + tried);
+      assertThat(check)
+          .as(
+              "the parser never was at work when the limit came in 5 tries (a fact of this host,"
+                  + " not of the code under test): "
+                  + tried)
+          .isNotNull();
 
       loop.send(loop.message("{}").withPayload(Json.MAPPER.createObjectNode().put("loop", true)));
       Message err = loop.next("error", Duration.ofSeconds(30));
@@ -87,6 +106,14 @@ class JsCheckTimeoutTest {
     } finally {
       JsFunction.checkLimitMillis = was;
     }
+  }
+
+  /** The check's thread is in the JavaScript parser. */
+  static boolean parsing(Thread t) {
+    for (StackTraceElement f : t.getStackTrace()) {
+      if (f.getClassName().contains(".js.parser.")) return true;
+    }
+    return false;
   }
 
   /** A thread is in the close of a context: a close of its own, or the watchdog's thread. */
