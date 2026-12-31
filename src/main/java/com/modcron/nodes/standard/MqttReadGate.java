@@ -924,7 +924,7 @@ public final class MqttReadGate {
                 "A message of "
                     + Sizes.words(length)
                     + (topic == null ? "" : " on " + topic)
-                    + " can never be taken and was dropped: "
+                    + " can never fit and was dropped: "
                     + r.why()
                     + (qos == 0
                         ? " At QoS 0 the broker does not send it again."

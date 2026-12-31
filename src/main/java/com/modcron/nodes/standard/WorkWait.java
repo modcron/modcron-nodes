@@ -56,7 +56,7 @@ final class WorkWait {
 
   /**
    * A refusal with {@code words} that is "never" when {@code e} is, so a door that is told of it
-   * still answers that the message can never be taken.
+   * still answers that the message can never fit.
    */
   private static Overloaded copy(Overloaded e, String words) {
     if (WITH_FLAG != null) {

@@ -1087,10 +1087,10 @@ class MqttQos2StoreTest {
         .singleElement()
         .asString()
         .contains(
-            " on plant/2 can never be taken and was dropped: ",
+            " on plant/2 can never fit and was dropped: ",
             "at most " + Sizes.words(150_000),
             "modcron.connections.memory");
-    assertThat(host.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped");
+    assertThat(host.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never fit and was dropped");
     assertThat(folders()).isEmpty();
   }
 
@@ -1565,7 +1565,7 @@ class MqttQos2StoreTest {
     startNode(false, true);
 
     MqttNodesTest.awaitTrue("completed", () -> broker.pubcomps.contains("3:1"));
-    assertThat(host.logLines.stream().filter(l -> l.contains("can never be taken"))).hasSize(1);
+    assertThat(host.logLines.stream().filter(l -> l.contains("can never fit"))).hasSize(1);
   }
 
   @Test

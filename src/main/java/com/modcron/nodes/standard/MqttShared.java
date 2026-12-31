@@ -728,7 +728,7 @@ final class MqttShared {
     default void notRead(String words) {}
 
     /**
-     * A message on a topic this link subscribes to could never be taken here and was dropped, {@code
+     * A message on a topic this link subscribes to could never fit here and was dropped, {@code
      * words} for the node log: at QoS 0 one that needs more working memory than this server can ever
      * give, at QoS 1 and 2 one larger than the connections memory could ever give (read past, or
      * at QoS 2 on disk; acknowledged). The connection stays.
@@ -3587,7 +3587,7 @@ final class MqttShared {
     /**
      * Acknowledges and deletes a message on disk that needs more room than there could ever be: left
      * there, it would take a place in the broker's window for good. Said as any message that can
-     * never be taken.
+     * never fit.
      */
     private void dropNever(MqttQos2Restore.Entry e, long on, long most) {
       String words =
@@ -3595,7 +3595,7 @@ final class MqttShared {
               + Sizes.words(e.payloadLength())
               + " on "
               + e.topic()
-              + " can never be taken and was dropped: it was kept on disk and needs "
+              + " can never fit and was dropped: it was kept on disk and needs "
               + Sizes.words(e.bytes())
               + " of this server's connections memory, which can give one connection at most "
               + Sizes.words(most)

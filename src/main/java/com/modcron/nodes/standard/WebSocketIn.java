@@ -906,7 +906,7 @@ public class WebSocketIn implements TriggerNode<WebSocketIn.Config> {
     }
     if (client != null) {
       if (Refusal.never(e, 0)) {
-        client.close(TOO_BIG, Refusal.CLOSE_REASON); // can never be taken: not "try later"
+        client.close(TOO_BIG, Refusal.CLOSE_REASON); // can never fit: not "try later"
       } else if (host.config().replies()) {
         client.send(FlowBusy.text());
       } else {

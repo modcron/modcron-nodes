@@ -181,7 +181,7 @@ class MqttNeverAcknowledgedTest {
         + host.logLines;
   }
 
-  static final String NEVER_ALARM = "See the node log for what to change: 1 message on plant/# can never be taken and was dropped";
+  static final String NEVER_ALARM = "See the node log for what to change: 1 message on plant/# can never fit and was dropped";
 
   /**
    * QoS 1 with a kept session: a JSON message too large ever to be made into a value, then a small
@@ -206,7 +206,7 @@ class MqttNeverAcknowledgedTest {
     assertThat(host.alarm).as("the never alarm stands: " + seen()).startsWith(NEVER_ALARM);
     assertThat(host.logLines)
         .as("one node error line: " + seen())
-        .anyMatch(l -> l.startsWith("error: ") && l.contains("plant/big") && l.contains("can never be taken and was dropped"));
+        .anyMatch(l -> l.startsWith("error: ") && l.contains("plant/big") && l.contains("can never fit and was dropped"));
   }
 
   /** As above at QoS 2: completed through PUBREC, PUBREL and PUBCOMP, on one connection. */
@@ -264,7 +264,7 @@ class MqttNeverAcknowledgedTest {
             l ->
                 assertThat(l)
                     .contains("plant/big")
-                    .contains("can never be taken and was dropped")
+                    .contains("can never fit and was dropped")
                     .contains("modcron.connections.memory")
                     .contains("It was acknowledged, so the broker does not send it again."));
   }

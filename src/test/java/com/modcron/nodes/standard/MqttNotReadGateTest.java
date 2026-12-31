@@ -398,7 +398,7 @@ class MqttNotReadGateTest {
     assertThat(said.get(0))
         .startsWith("plant/a|A message of ")
         .contains(
-            " on plant/a can never be taken and was dropped: it needs more working memory than"
+            " on plant/a can never fit and was dropped: it needs more working memory than"
                 + " this server can ever give (")
         .contains("'q' asked for 200000 bytes: more than this server " + Refusal.EVER + ".")
         .endsWith(" At QoS 0 the broker does not send it again.")

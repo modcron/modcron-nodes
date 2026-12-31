@@ -15,7 +15,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * MQTT In at QoS 1 and 2 when the engine says a message can never be taken (it is more than all
+ * MQTT In at QoS 1 and 2 when the engine says a message can never fit (it is more than all
  * the inboxes may hold): offered again it would be refused for ever and the messages that follow it
  * would wait for ever, so it is acknowledged once and dropped, with a node error line (topic and
  * size) and an alarm that counts the drops and stands. A message that follows it is taken. A real
@@ -73,7 +73,7 @@ class MqttNeverTakenTest {
     List<String> errors = host.logLines.stream().filter(l -> l.startsWith("error: ")).toList();
     assertThat(errors).singleElement().asString().contains("plant/a").contains("3 KB").doesNotContain("xxxx");
     assertThat(host.alarm)
-        .startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped since ")
+        .startsWith("See the node log for what to change: 1 message on plant/# can never fit and was dropped since ")
         .endsWith(" UTC")
         .doesNotContain("the flow has no room");
   }
@@ -100,7 +100,7 @@ class MqttNeverTakenTest {
     var node = new MqttIn();
     assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.DROPPED);
     String alarm = h.alarm;
-    assertThat(alarm).startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped since ");
+    assertThat(alarm).startsWith("See the node log for what to change: 1 message on plant/# can never fit and was dropped since ");
     h.emitRefusal = null;
     assertThat(node.receive(h, null, message(1))).isEqualTo(MqttShared.Delivery.TAKEN);
     assertThat(h.alarm).as("a message taken after it does not end it").isEqualTo(alarm);
@@ -114,11 +114,11 @@ class MqttNeverTakenTest {
     for (int i = 0; i < 5; i++) {
       assertThat(node.receive(h, null, message(2))).isEqualTo(MqttShared.Delivery.DROPPED);
     }
-    assertThat(h.alarm).startsWith("See the node log for what to change: 5 messages on plant/# can never be taken and were dropped since ");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 5 messages on plant/# can never fit and were dropped since ");
     assertThat(h.logLines.stream().filter(l -> l.startsWith("error: "))).as("one per message").hasSize(5);
     h.advance(java.time.Duration.ofSeconds(11));
     node.receive(h, null, message(2));
-    assertThat(h.alarm).startsWith("See the node log for what to change: 6 messages on plant/# can never be taken and were dropped since ");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 6 messages on plant/# can never fit and were dropped since ");
   }
 
   /** The node error line of a message more than all the inboxes may hold: what happened, in full. */
@@ -131,7 +131,7 @@ class MqttNeverTakenTest {
         .singleElement()
         .asString()
         .contains(
-            " on plant/a can never be taken and was dropped: it is more than all the inboxes may"
+            " on plant/a can never fit and was dropped: it is more than all the inboxes may"
                 + " hold in memory, so it was acknowledged and not sent again.");
   }
 
@@ -149,7 +149,7 @@ class MqttNeverTakenTest {
     var h = flow(0);
     var node = new MqttIn();
     assertThat(node.receive(h, null, message(0))).isEqualTo(MqttShared.Delivery.DROPPED);
-    assertThat(h.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped since ");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never fit and was dropped since ");
     assertThat(h.logLines.stream().filter(l -> l.startsWith("error: "))).isEmpty();
     h.emitRefusal = null;
     assertThat(node.receive(h, null, message(0))).isEqualTo(MqttShared.Delivery.TAKEN);
@@ -161,7 +161,7 @@ class MqttNeverTakenTest {
   void theAlarmStandsAlthoughABusyDropWasSaidAfterIt() {
     var h = flow(1);
     var node = new MqttIn();
-    node.receive(h, null, message(1)); // can never be taken
+    node.receive(h, null, message(1)); // can never fit
     h.emitRefusal = new com.modcron.node.Overloaded("the inbox of gate is closed for now");
     node.receive(h, null, message(0)); // a QoS 0 message dropped as busy
     h.emitRefusal = null;

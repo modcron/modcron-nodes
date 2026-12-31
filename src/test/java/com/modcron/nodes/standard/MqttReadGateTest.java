@@ -395,7 +395,7 @@ class MqttReadGateTest {
     assertThat(said)
         .singleElement()
         .asString()
-        .startsWith("A message of " + Sizes.words(2 + 7 + 100_000) + " on plant/a can never be taken");
+        .startsWith("A message of " + Sizes.words(2 + 7 + 100_000) + " on plant/a can never fit");
   }
 
   /**
@@ -479,7 +479,7 @@ class MqttReadGateTest {
     assertThat(said)
         .singleElement()
         .asString()
-        .startsWith("A message of " + Sizes.words(2 + 100_000) + " can never be taken");
+        .startsWith("A message of " + Sizes.words(2 + 100_000) + " can never fit");
   }
 
   /**

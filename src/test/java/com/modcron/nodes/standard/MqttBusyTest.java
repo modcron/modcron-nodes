@@ -124,7 +124,7 @@ class MqttBusyTest {
     assertThat(h.alarm).isEqualTo(MqttIn.waitingAlarm(1));
   }
 
-  /** The same after a message that can never be taken. */
+  /** The same after a message that can never fit. */
   @Test
   void theWaitingAlarmIsSaidAgainAfterAMessageThatCanNeverBeTaken() throws Exception {
     var h = host(1);
@@ -133,7 +133,7 @@ class MqttBusyTest {
     h.emitRefusal = new RefusalNeverTest.TooLargeForAnyInbox();
     in.receive(
         h, null, new MqttShared.Incoming("plant/a", "{\"t\":1}".getBytes(), 1, false, false));
-    assertThat(h.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never be taken");
+    assertThat(h.alarm).startsWith("See the node log for what to change: 1 message on plant/# can never fit");
     waiting(in, h);
     assertThat(h.alarm).isEqualTo(MqttIn.waitingAlarm(1));
   }

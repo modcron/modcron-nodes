@@ -149,7 +149,7 @@ class MqttValueNeverTest {
     MqttNodesTest.awaitTrue("the next one taken", () -> !host.emitted.isEmpty());
     String log = String.join("\n", host.logLines);
     assertThat(log)
-        .contains("on plant/a can never be taken and was dropped: its JSON")
+        .contains("on plant/a can never fit and was dropped: its JSON")
         .contains(Refusal.EVER)
         .contains("It was acknowledged, so the broker does not send it again.")
         .contains(
@@ -158,7 +158,7 @@ class MqttValueNeverTest {
     assertThat(bodies(host)).as("never the large one").containsExactly("after");
     assertThat(host.alarm)
         .as("the never alarm stays after a message is taken")
-        .startsWith("See the node log for what to change: 1 message on plant/# can never be taken and was dropped");
+        .startsWith("See the node log for what to change: 1 message on plant/# can never fit and was dropped");
     assertThat(broker.connects("value-never")).as("the connection stayed").isEqualTo(1);
   }
 
@@ -168,11 +168,11 @@ class MqttValueNeverTest {
     publish("plant/a", records(200_000));
     MqttNodesTest.awaitTrue(
         "said",
-        () -> host.logLines.stream().anyMatch(l -> l.contains("on plant/a can never be taken and was dropped")));
+        () -> host.logLines.stream().anyMatch(l -> l.contains("on plant/a can never fit and was dropped")));
     Thread.sleep(1_000); // sent again it would be said again, after a connect again
     assertThat(host.emitted).isEmpty();
     long said =
-        host.logLines.stream().filter(l -> l.contains("on plant/a can never be taken and was dropped")).count();
+        host.logLines.stream().filter(l -> l.contains("on plant/a can never fit and was dropped")).count();
     assertThat(said).as("said once: acknowledged, not sent again").isEqualTo(1);
     assertThat(broker.connects("value-never-kept")).as("the connection stayed").isEqualTo(1);
   }
@@ -202,7 +202,7 @@ class MqttValueNeverTest {
       MqttNodesTest.awaitTrue("the first took it", () -> first.emitted.size() == 1);
       MqttNodesTest.awaitTrue(
           "said on the second",
-          () -> host.logLines.stream().anyMatch(l -> l.contains("on plant/a can never be taken and was dropped: its JSON")));
+          () -> host.logLines.stream().anyMatch(l -> l.contains("on plant/a can never fit and was dropped: its JSON")));
       assertThat(String.join("\n", host.logLines))
           .contains("It was acknowledged, so the broker does not send it again.");
       assertThat(host.emitted).isEmpty();

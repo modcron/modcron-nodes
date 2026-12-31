@@ -79,7 +79,7 @@ class MqttLargeMessageSmallHeapTest {
         .allSatisfy(
             l ->
                 assertThat(l)
-                    .contains("A message of " + mb + " MB on plant/large can never be taken and was dropped")
+                    .contains("A message of " + mb + " MB on plant/large can never fit and was dropped")
                     .contains("modcron.connections.memory")
                     .contains("It was acknowledged"));
     String alarm = "ALARM in" + node + ": ";
@@ -90,7 +90,7 @@ class MqttLargeMessageSmallHeapTest {
             l ->
                 assertThat(l)
                     .contains(times == 1 ? "1 message on plant/large" : times + " messages on plant/large")
-                    .contains("can never be taken"));
+                    .contains("can never fit"));
   }
 
   @Test

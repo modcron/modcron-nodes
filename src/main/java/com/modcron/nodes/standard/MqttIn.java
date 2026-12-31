@@ -272,7 +272,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private com.modcron.node.Registration overflowTimer;
   private int overflowSaid; // the count the overflow alarm last said
   private boolean refusedUnsaid; // a refused message's count waits behind another kind's alarm
-  private boolean refusedUnsaidNever; // that one can never be taken
+  private boolean refusedUnsaidNever; // that one can never fit
 
   /**
    * Whether the connection alarm (a flapping broker, or one not reached) is up. A drop is never
@@ -290,7 +290,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   /** The drop alarm that stands with {@link #busyUp} (no room, too many held, lost), or null. */
   private volatile String busyText;
 
-  /** The alarm of messages that can never be taken, which this instance never ends, or null. */
+  /** The alarm of messages that can never fit, which this instance never ends, or null. */
   private volatile String neverText;
 
   /**
@@ -482,13 +482,13 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
         + " waiting here. Give this node its own MQTT broker service with its own client id.";
   }
 
-  // Messages at QoS 1/2 that can never be taken: acknowledged and dropped. Their alarm counts them
+  // Messages at QoS 1/2 that can never fit: acknowledged and dropped. Their alarm counts them
   // and stands (a message taken after them does not end it); under busyLock.
   private int neverDropped;
   private java.time.Instant neverSince;
 
   /**
-   * A QoS 1/2 message that can never be taken (more than all the inboxes may hold) is acknowledged
+   * A QoS 1/2 message that can never fit (more than all the inboxes may hold) is acknowledged
    * and dropped: offered again it would be refused for ever, and the messages that follow it would wait
    * for ever. One node error line (topic and size, never the payload), and the alarm counts the
    * drops and stands.
@@ -496,14 +496,14 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private void droppedNever(TriggerHost<Config> host, MqttShared.Incoming in, Overloaded e) {
     droppedNever(
         host,
-        what(in, "can never be taken and was dropped")
+        what(in, "can never fit and was dropped")
             + ": it is more than all the inboxes may hold in memory, so it was acknowledged and not sent"
             + " again. "
             + (e.getMessage() == null ? "" : e.getMessage().strip()));
   }
 
   /**
-   * A message that can never be taken, for any reason, dropped (at QoS 1/2 acknowledged by its
+   * A message that can never fit, for any reason, dropped (at QoS 1/2 acknowledged by its
    * caller): its node error line ({@code line}: topic and size, never the payload), and the never
    * alarm, which counts the drops and stands.
    */
@@ -521,14 +521,14 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
     sayDrop(host); // with the connection's alarm if that one is up: never hidden behind it
   }
 
-  /** The alarm for messages that can never be taken and were dropped. */
+  /** The alarm for messages that can never fit and were dropped. */
   static String neverAlarm(int dropped, String topic, java.time.Instant since) {
     String text =
         LOOK_IN_THE_LOG
             + dropped
             + (dropped == 1 ? " message on " : " messages on ")
             + topic
-            + " can never be taken and "
+            + " can never fit and "
             + (dropped == 1 ? "was" : "were")
             + " dropped since "
             + java.time.format.DateTimeFormatter.ofPattern("HH:mm")
@@ -659,7 +659,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
   private void recovered(TriggerHost<Config> host) {
     synchronized (busyLock) {
       if (neverDropped > 0) {
-        return; // the alarm for messages that can never be taken is not ended by one taken
+        return; // the alarm for messages that can never fit is not ended by one taken
       }
       if (overflowStandsUntil != null) {
         return; // a drop alarm stands its time, taken messages or not (the timer ends it)
@@ -1741,7 +1741,7 @@ public class MqttIn implements TriggerNode<MqttIn.Config> {
       this.overloaded = cause;
       this.never = Refusal.never(cause, needs);
       this.neverLine =
-          what(in, "can never be taken and was dropped")
+          what(in, "can never fit and was dropped")
               + ": "
               + why(made, chars, needs, cause, true)
               + " It was acknowledged, so the broker does not send it again."
