@@ -49,12 +49,13 @@ class JsEndAsideSmallHeapTest {
             "standing: " + WORKERS + ", closes aside: " + WORKERS + ", closer threads: " + WORKERS)
         .contains("ended in words: " + WORKERS + " of " + WORKERS)
         .contains(", closes aside 0, closer threads 0");
-    int before = count(out, "before: ");
+    assertThat(out).as("the scripts' threads counted before any close: " + what).contains("closes aside then: 0");
+    int stood = count(out, "stood: ");
     int during = count(out, "during: ");
     int after = count(out, "after: ");
-    assertThat(during - before).as(what).isGreaterThanOrEqualTo(WORKERS);
+    assertThat(during - stood).as(what).isGreaterThanOrEqualTo(WORKERS);
     // the closers' threads are gone (others of the JVM may come and go: a few either way)
-    assertThat(after).as(what).isLessThanOrEqualTo(before + 4);
+    assertThat(after).as(what).isLessThanOrEqualTo(stood + 4);
   }
 
   private static int count(String out, String line) {
