@@ -53,7 +53,9 @@ class JsEndAsideSmallHeapTest {
     int stood = count(out, "stood: ");
     int during = count(out, "during: ");
     int after = count(out, "after: ");
-    assertThat(during - stood).as(what).isGreaterThanOrEqualTo(WORKERS);
+    // the closers are counted by name above; the JVM's own count of its threads also holds threads
+    // of the JVM that come and go (one went between two looks), so a few either way
+    assertThat(during - stood).as(what).isGreaterThanOrEqualTo(WORKERS - 4);
     // the closers' threads are gone (others of the JVM may come and go: a few either way)
     assertThat(after).as(what).isLessThanOrEqualTo(stood + 4);
   }
