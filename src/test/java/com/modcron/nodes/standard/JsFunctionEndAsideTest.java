@@ -234,6 +234,12 @@ class JsFunctionEndAsideTest {
     assertThat(within(SOON, () -> JsFunction.closesAside.get() == 0))
         .as("no close is left waiting, and no thread for one")
         .isTrue();
+    // the worker's own close of the ended realm, beside the one aside, returned: it takes the next
+    // message on a new realm
+    Collect.GOT.remove("A");
+    send("A", "{}");
+    assertThat(within(SOON, () -> Collect.GOT.containsKey("A"))).as("A's worker is back").isTrue();
+    assertThat(Collect.GOT.get("A")).isEqualTo("no error");
   }
 
   @Test
