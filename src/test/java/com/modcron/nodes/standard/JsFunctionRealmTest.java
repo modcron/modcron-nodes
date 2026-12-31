@@ -297,6 +297,28 @@ class JsFunctionRealmTest {
     assertThat(made()).isEqualTo(before);
   }
 
+  /**
+   * The realm outlives the message, so the bridge to the logs it is handed for one message is let
+   * go when the script returns: it holds the message's host, and with it what the message holds.
+   */
+  @Test
+  void aMessagesBridgeToItsLogsIsNotKeptAfterTheScriptReturns() throws Exception {
+    var made = new java.util.concurrent.atomic.AtomicReference<java.lang.ref.WeakReference<Object>>();
+    JsFunction.flowLogsMade = b -> made.set(new java.lang.ref.WeakReference<>(b));
+    try {
+      payload("return message;");
+    } finally {
+      JsFunction.flowLogsMade = null;
+    }
+    var kept = made.get();
+    assertThat(kept).isNotNull();
+    for (int i = 0; i < 50 && kept.get() != null; i++) {
+      System.gc();
+      Thread.sleep(20);
+    }
+    assertThat(kept.get()).as("the bridge of a message already handled").isNull();
+  }
+
   @Test
   void theLastRegularExpressionsInputIsNotKept() throws Exception {
     payload("/(a+)b/.exec('x'.repeat(1000000) + 'aab'); return message;");

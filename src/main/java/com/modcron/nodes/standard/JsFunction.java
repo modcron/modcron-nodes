@@ -1827,6 +1827,9 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    */
   static volatile Runnable realmBuilt;
 
+  /** Given each message's bridge to its logs as it is made: a test watches that it is let go. */
+  static volatile java.util.function.Consumer<Object> flowLogsMade;
+
   /**
    * How long building and setting up a realm, and compiling the node's code in it, may take: the
    * script's time limit does not count it, but a server too busy to do it in this time refuses the
@@ -2905,6 +2908,8 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
     ScriptStores stores = new ScriptStores(host, lease, refusal);
     ProxyExecutable st = stores::call;
     ScriptFlowLogs flowLogs = new ScriptFlowLogs(host, refusal);
+    java.util.function.Consumer<Object> made = flowLogsMade;
+    if (made != null) made.accept(flowLogs);
     ProxyExecutable fl = flowLogs::call;
     ScriptOutput output = new ScriptOutput(host.log());
     ProxyExecutable log =
