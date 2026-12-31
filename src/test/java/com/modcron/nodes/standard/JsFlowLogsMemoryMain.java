@@ -16,7 +16,7 @@ import java.util.Map;
  * written <n>} or {@code refused: <words>}.
  *
  * <p>{@code <mode> <n>}: {@code n} JS Functions at once, each on an engine of its own, each given a
- * large message ({@link #MESSAGE_MIB} MiB of text, which the script does not use), and a script that
+ * large message ({@link #MESSAGE_MIB} MB of text, which the script does not use), and a script that
  * writes to its log {@code big}:
  *
  * <ul>
