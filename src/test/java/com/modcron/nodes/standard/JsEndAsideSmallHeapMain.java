@@ -16,14 +16,16 @@ import javax.management.ObjectName;
 
 /**
  * Run in a JVM of its own, with native memory tracking on, by {@link JsEndAsideSmallHeapTest}: one
- * JS Function with {@code <workers>} workers on the shares a server of this heap has, each worker's
- * script ended by its time limit while it stands in a store call that no interrupt ends (a disk
- * that hangs). Every one of those closes then waits on a thread of its own. It prints:
+ * JS Function with {@code <workers>} workers on the shares a server of this heap has, each script
+ * on a thread of its own, each ended by its time limit while it stands in a store call that no
+ * interrupt ends (a disk that hangs). Every one of those closes then waits on a thread of its own. It prints:
  *
  * <ul>
  *   <li>{@code before: <threads> threads, <committed> KB} of the JVM's thread memory;
+ *   <li>{@code stood: <threads> threads, <committed> KB, closes aside then: <n>} once every script
+ *       stands, before the first is ended (the scripts' own threads included);
  *   <li>{@code standing: <n>, closes aside: <n>, closer threads: <n>} once all stand ended;
- *   <li>{@code during: <threads> threads, <committed> KB, <KB> KB a closer};
+ *   <li>{@code during: <threads> threads, <committed> KB, <KB> KB a closer} (from {@code stood});
  *   <li>{@code ended in words: <n> of <workers>} once the calls are let go;
  *   <li>{@code after: <threads> threads, <committed> KB, closes aside <n>, closer threads <n>}.
  * </ul>
@@ -31,7 +33,11 @@ import javax.management.ObjectName;
 public final class JsEndAsideSmallHeapMain {
   private JsEndAsideSmallHeapMain() {}
 
-  static final int LIMIT_MILLIS = JsTestLimits.RUNAWAY_MILLIS;
+  /**
+   * Long enough for every script to reach the stand-in before the first is ended, so the threads
+   * the scripts stand on are counted apart from the closes'.
+   */
+  static final int LIMIT_MILLIS = JsTestLimits.RUNAWAY_WITH_WORK_MILLIS;
 
   record Threads(int count, long committedKb) {}
 
@@ -93,18 +99,30 @@ public final class JsEndAsideSmallHeapMain {
                     "stores", List.of("s"),
                     "timeoutMillis", LIMIT_MILLIS))
             .workers(workers)
+            // each script on a thread of its own: the stand-in wait above holds the script's thread,
+            // and on shared threads that take turns a script standing there keeps its turn, so the
+            // others would wait in line and never reach it; this row is about the closes' threads
+            .engineSettings(
+                new com.modcron.engine.configuration.EngineSettings(
+                    null, null, null, null, null, null, null, null, null,
+                    com.modcron.engine.configuration.EngineSettings.OWN_THREAD_ALWAYS))
             .serverMemory()
             .start()) {
       Threads before = threads();
       System.out.println("before: " + before.count() + " threads, " + before.committedKb() + " KB");
       for (int i = 0; i < workers; i++) h.send(h.message("{}"));
-      await("every script stands, ended", () -> standing.get() == workers && JsFunction.closesAside.get() == workers);
+      await("every script stands", () -> standing.get() == workers);
+      Threads stood = threads();
+      int asideThen = JsFunction.closesAside.get();
+      System.out.println(
+          "stood: " + stood.count() + " threads, " + stood.committedKb() + " KB, closes aside then: " + asideThen);
+      await("every script stands, ended", () -> JsFunction.closesAside.get() == workers);
       System.out.println(
           "standing: " + standing.get() + ", closes aside: " + JsFunction.closesAside.get() + ", closer threads: " + closerThreads());
       Threads during = threads();
       System.out.println(
           "during: " + during.count() + " threads, " + during.committedKb() + " KB, "
-              + (during.committedKb() - before.committedKb()) / workers + " KB a closer");
+              + (during.committedKb() - stood.committedKb()) / workers + " KB a closer");
       go.countDown();
       int words = 0;
       for (int i = 0; i < workers; i++) {
