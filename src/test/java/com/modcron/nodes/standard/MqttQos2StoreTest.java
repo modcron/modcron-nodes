@@ -2272,7 +2272,7 @@ class MqttQos2StoreTest {
       Thread.sleep(500);
       assertThat(second.emitted).isEmpty();
       assertThat(files()).containsExactly(
-          new MqttQos2Store(serverFolder, broker.url(), "qos2-store").folder().resolve("1.publish"));
+          session().resolve("1.publish"));
 
       node.stop(host);
       node = null;
@@ -2282,6 +2282,161 @@ class MqttQos2StoreTest {
     } finally {
       other.stop(second);
     }
+  }
+
+  private Path session() {
+    return new MqttQos2Store(serverFolder, broker.url(), "qos2-store").folder();
+  }
+
+  /** As the connection of another service with this client id leaves them. */
+  private void copy(Path from, Path to) throws IOException {
+    Files.createDirectories(to);
+    try (Stream<Path> all = Files.list(from)) {
+      for (Path file : all.toList()) {
+        Files.copy(file, to.resolve(file.getFileName()));
+      }
+    }
+  }
+
+  @Test
+  void aCleanConnectDoesNotWaitForAKeptSessionOfAnotherClientId() throws Exception {
+    leaveOnDisk(1, 10);
+    var second = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), true);
+    var other = new MqttIn();
+    try (var elsewhere = new SessionBroker()) {
+      second.services.put(
+          "b", new MqttBroker(elsewhere.url(), "another", null, null, null, null, true));
+      other.start(second);
+      try {
+        MqttNodesTest.awaitTrue("connected", () -> connected(second, 1));
+
+        startNode(false, false);
+
+        MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
+      } finally {
+        other.stop(second);
+      }
+    }
+  }
+
+  @Test
+  void aCleanConnectDoesNotWaitForAnotherCleanOneOfTheSameClientId() throws Exception {
+    leaveOnDisk(1, 10);
+    Path putBy = serverFolder.resolve("put-by");
+    Files.move(session(), putBy);
+    var second = host(new MqttIn.Config("b", "plant/#", 2, "text", 0), false);
+    second.services.put(
+        "b", new MqttBroker(broker.url(), "qos2-store", "anna", "changed", null, null, false));
+    var other = new MqttIn();
+    other.start(second);
+    try {
+      MqttNodesTest.awaitTrue("connected", () -> connected(second, 1));
+      Files.move(putBy, session());
+
+      startNode(false, false);
+
+      MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
+    } finally {
+      other.stop(second);
+    }
+  }
+
+  @Test
+  void aCleanConnectionLooksAgainAtEachConnect() throws Exception {
+    leaveOnDisk(1, 10);
+    Path putBy = serverFolder.resolve("put-by");
+    copy(session(), putBy);
+    startNode(false, false);
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
+    MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+    copy(putBy, session());
+
+    broker.cut();
+
+    MqttNodesTest.awaitTrue("the next one too", () -> host.emitted.size() == 2);
+  }
+
+  @Test
+  void theLockIsHeldWhileTheFlowHasAMessageHandedOverAfterACleanConnect() throws Exception {
+    leaveOnDisk(1, 10);
+    var offered = new CountDownLatch(1);
+    var goOn = new CountDownLatch(1);
+    duringEmit =
+        () -> {
+          duringEmit = null;
+          offered.countDown();
+          await(goOn);
+        };
+    try {
+      startNode(false, false);
+      await(offered);
+
+      stopNode();
+      Thread.sleep(1500); // past the second that the end of a connection waits for its flow
+
+      assertThat(freeForAnotherVersion()).isFalse();
+    } finally {
+      goOn.countDown();
+    }
+    MqttNodesTest.awaitTrue("free", this::isFree);
+  }
+
+  @Test
+  void aCleanConnectDeletesWhatAWriteCutShortLeft() throws Exception {
+    leaveOnDisk(1, 10);
+    Files.write(session().resolve("7.part"), new byte[100]);
+
+    startNode(false, false);
+
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
+    MqttNodesTest.awaitTrue("the folder is gone", this::noFolder);
+  }
+
+  /** A connection with a kept session is made under that lock, and may use the files from then on. */
+  @Test
+  void nothingIsSetAsideWhileAConnectionIsBeingMade() throws Exception {
+    var goOn = new CountDownLatch(1);
+    try {
+      var first = turnOffWhileTheFlowHoldsMessage1(goOn);
+      var field = MqttShared.class.getDeclaredField("CONNECTIONS");
+      field.setAccessible(true);
+      synchronized (field.get(null)) {
+        goOn.countDown();
+        MqttNodesTest.awaitTrue("message 1 done with", () -> fileCount() == 1);
+        Thread.sleep(500);
+        assertThat(files()).containsExactly(session().resolve("2.publish"));
+      }
+      MqttNodesTest.awaitTrue("handed over", () -> !host.emitted.isEmpty());
+      assertThat(topics(first)).containsExactly("plant/1");
+    } finally {
+      goOn.countDown();
+    }
+  }
+
+  @Test
+  void aMessageThatCannotBeSetAsideNowIsSaidOnceAndTriedAgain() throws Exception {
+    leaveOnDisk(1, 10);
+    var writable = Files.getPosixFilePermissions(session());
+    Files.setPosixFilePermissions(
+        session(), java.nio.file.attribute.PosixFilePermissions.fromString("r-x------"));
+    try {
+      org.junit.jupiter.api.Assumptions.assumeFalse(
+          Files.isWritable(session()), "this user may write everywhere");
+      startNode(false, false);
+      MqttNodesTest.awaitTrue("said", () -> said("cannot be handed over now"));
+      Thread.sleep(500); // ten more tries
+      assertThat(host.logLines)
+          .filteredOn(l -> l.contains("cannot be handed over now"))
+          .singleElement(org.assertj.core.api.InstanceOfAssertFactories.STRING)
+          .startsWith(
+              "info: QoS 2 messages kept on disk from an earlier session cannot be handed over now;"
+                  + " the node tries again every second (");
+      assertThat(host.emitted).isEmpty();
+    } finally {
+      Files.setPosixFilePermissions(session(), writable);
+    }
+
+    MqttNodesTest.awaitTrue("handed over", () -> host.emitted.size() == 1);
   }
 
   @Test
