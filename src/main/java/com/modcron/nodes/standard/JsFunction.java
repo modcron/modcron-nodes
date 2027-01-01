@@ -570,17 +570,15 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * pieces and the text, the script engine's copy of it, the parsed message's texts inside the
    * script, and of a large text returned, Java's copy (texts of {@link #APART_FROM} characters or
    * more are returned apart from the JSON, so the returned JSON is never built around them).
-   * Measured as the smallest heap (Serial) a script adding one number to a message and returning it
-   * needs beyond an empty message, less the message itself: 2.5 copies for 2 MiB of text with
-   * characters outside Latin-1, 3.5 for 4 MiB, 2.9 for 8 MiB of plain ASCII. Before the pieces and
-   * the apart texts it was 4.4 and 4.1.
+   *
+   * <p>Measurements: docs/notes/js-function-memory.md.
    */
   static final int TEXT_COPIES = 4;
 
   /**
    * Bytes held for each value of the message (an object, a list, a text, a number) besides its
-   * text: the script's object for it and the value read back. Measured the same way with lists of
-   * small records ({@code {"i":1,"v":"ab"}}, 0.25 and 0.5 MiB): 275 and 370 bytes a value.
+   * text: the script's object for it and the value read back. Measured:
+   * docs/notes/js-function-memory.md.
    */
   static final int VALUE_BYTES = 384;
 
@@ -2507,11 +2505,10 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   /**
    * The part of the largest heap that, held after a collection of the whole heap while a script
-   * runs, ends the scripts that grew it ({@link MemoryWatch}). Measured on a small server (128 MB,
-   * Serial): a Split of 40,000 parts holds up to 85% beside a fair script (stopped at 85%, never at
-   * 87%), and eight scripts growing at once go from about 87% to running out within one full
-   * collection (missed at 90%, caught at 87%), so 87%. G1 gives a growing array its space in whole
-   * regions at once and needs more room left, so 85%.
+   * runs, ends the scripts that grew it ({@link MemoryWatch}). Higher, and scripts growing at once
+   * can run the heap out before they are ended; lower, and a fair script beside other work that
+   * fills the heap is ended. G1 gives a growing array its space in whole regions at once and needs
+   * more room left. Measurements: docs/notes/js-function-memory.md.
    */
   static volatile double memoryBound = HeapAfterCollection.g1() ? 0.85 : 0.87;
 
@@ -2519,10 +2516,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * When the heap is past {@link #memoryBound}, a script is ended only if the heap has grown by
    * this part of the largest heap since it began: from the least the heap held after a collection
    * while it ran. A script that did not grow the heap is never ended, however full the heap is.
-   * Measured at 128 MB on 2 cores, quiet and loaded: a fair script beside a Split of 40,000 parts
-   * had grown it by 11 to 16 MB when the heap passed the bound; scripts growing without bound by 34
-   * MB or more (one that began while the ones ended before it were still being let go of) and
-   * mostly by 90 MB or more. So a fifth: 25 MB at 128 MB, 51 MB at 256 MB.
+   * Measurements: docs/notes/js-function-memory.md.
    */
   static volatile double memoryGrowth = 0.2;
 
@@ -2542,8 +2536,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
    * The longest a script the memory watch ended may go unreleased before the scripts that were
    * running before it can be ended on their growth again. Until it is let go of, what it holds may
    * still count in their growth; but a script ended on a heap in back-to-back full collections can
-   * take seconds to leave (seen: 2.7 s, while six others each grew the heap by 106 MB of 128 MB and
-   * ran it out). A let-go takes a few milliseconds on a quiet server.
+   * take seconds to leave. Measurements: docs/notes/js-function-memory.md.
    */
   static volatile long memoryPendingNanos = 200_000_000L;
 
