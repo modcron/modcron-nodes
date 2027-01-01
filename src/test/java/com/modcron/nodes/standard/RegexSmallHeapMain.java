@@ -12,7 +12,7 @@ import java.util.Set;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Run in a JVM of its own with a small heap by {@link RegexSmallHeapTest}, on the smallest server's
+ * Run in a JVM of its own with a small heap by {@link RegexSmallHeapTest}, on a small server's
  * shares, with the node's default settings (only the operation and the pattern are given). For each
  * message it prints {@code result: <what it is>} or {@code refused: <words>} on a line of its own;
  * a mode that sends two messages prints one line for each.

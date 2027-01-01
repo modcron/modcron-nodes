@@ -97,7 +97,7 @@ public class CombineLists implements ProcessNode<CombineLists.Config> {
   static final List<String> KEEPS = List.of(ONLY_MATCHES, ALL_OF_A, EVERYTHING);
 
   /**
-   * Records of each list combined two at once on the smallest server once it has run a while:
+   * Records of each list combined two at once on a small server once it has run a while:
    * measured on a real server and by ListSmallHeapTest.
    */
   static final int SMALLEST_RECORDS = 5_000;

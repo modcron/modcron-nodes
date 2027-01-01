@@ -15,7 +15,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Run in a JVM of its own with a small heap by {@link TemplateSmallHeapTest}, on the smallest
+ * Run in a JVM of its own with a small heap by {@link TemplateSmallHeapTest}, on a small
  * server's shares, with the node's defaults (only Text and Result are given). It prints the
  * collector the JVM runs ({@code collector: <names>}), then for each message {@code result: <what
  * it is>} or {@code refused: <words>} on a line of its own; a mode that sends two messages at once

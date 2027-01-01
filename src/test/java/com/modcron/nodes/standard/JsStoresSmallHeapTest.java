@@ -10,8 +10,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * A JS Function's store reads on the smallest server: a JVM of 128 MB with the collector the server
- * image gives that heap, exiting on running out of memory, on the smallest server's shares, two
+ * A JS Function's store reads on a small server: a JVM of 128 MB with the collector the server
+ * image gives that heap, exiting on running out of memory, on a small server's shares, two
  * nodes at once, each reading a full store of the largest values over and over. Each ends in a
  * result or a refusal in words about working memory, never an exit. Inputs: {@link
  * JsStoresSmallHeapMain}.

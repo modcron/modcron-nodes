@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Run by {@link WatchdogSmallHeapTest} in a JVM of its own on the smallest server's heap: a real
+ * Run by {@link WatchdogSmallHeapTest} in a JVM of its own on a small server's heap: a real
  * engine with the memory shares a server of that heap gives itself, and {@code args[0]} flows of
  * Start → Make (a text payload of {@code args[1]} characters, or with {@code heap} the heap's size over
  * the number of flows, so that all of them held at once would fill the heap) → Watchdog (one second, after the

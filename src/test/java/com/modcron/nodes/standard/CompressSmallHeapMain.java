@@ -18,7 +18,7 @@ import java.util.zip.GZIPOutputStream;
 
 /**
  * Run in a JVM of its own with a small heap by {@link CompressSmallHeapTest}, at the node's
- * default settings and the smallest server's shares, and says what happened, one line each:
+ * default settings and a small server's shares, and says what happened, one line each:
  * {@code done} (a result) or {@code refused: <words>}. Modes: {@code decompress} (one message whose
  * gzip decompresses to just under the default Largest result), {@code decompress-two} (the same on
  * two nodes at once), {@code decompress-16} (a 16 MiB result, which such a server delivers), {@code compress} (a 20 MiB attachment that does not compress), {@code
@@ -139,7 +139,7 @@ public final class CompressSmallHeapMain {
   }
 
   /**
-   * Two nodes on one server with the smallest server's shares, each given the same message at the
+   * Two nodes on one server with a small server's shares, each given the same message at the
    * same moment.
    */
   static void two(byte[] data) throws Exception {
@@ -198,7 +198,7 @@ public final class CompressSmallHeapMain {
    * An engine behaviour seen beside this node, made to happen: a message refused in words whose
    * copy for the error output finds no room in the inboxes is dropped, said only in the node log
    * ("Unhandled error: …"). Start → Compress (decompress) with its error output → Holder, on one
-   * server with the smallest server's shares; each message carries 12 MiB that are not gzip, so
+   * server with a small server's shares; each message carries 12 MiB that are not gzip, so
    * Compress refuses each in words. The first error copy is held in Holder's handler, the next
    * waits in its inbox; a third finds the inboxes full. Prints what reached Holder and the node
    * log lines that say a message was dropped. Not part of the suite (it shows the engine's
@@ -246,7 +246,7 @@ public final class CompressSmallHeapMain {
 
   /**
    * The case of a result still held downstream, made to happen: Start → Compress (decompress, at
-   * its defaults) → Holder, on one server with the smallest server's shares. The first result is
+   * its defaults) → Holder, on one server with a small server's shares. The first result is
    * held in Holder's handler, so it stays live; then {@code more} further messages are
    * decompressed one after another while it is held (their results waiting in Holder's inbox, or
    * refused there in words). Each says how it ended; Holder then lets go. Each input decompresses

@@ -9,7 +9,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * The Sign node at its defaults on the smallest heap (-Xmx128m, the JVM exiting on running out of
+ * The Sign node at its defaults on a small heap (-Xmx128m, the JVM exiting on running out of
  * memory): a 16 MiB attachment signed and checked with Ed25519 (which holds a copy of the data),
  * once and twice at once: a result or a refusal in words about memory, never an exit.
  */

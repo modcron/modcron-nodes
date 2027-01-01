@@ -6,10 +6,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 
 /**
- * CSV parse, all rows in one message, on the smallest server (a JVM of 128 MB with the image's
- * collector, the smallest server's shares): an attachment of rows of ten four-letter fields, of
+ * CSV parse, all rows in one message, on a small server (a JVM of 128 MB with the image's
+ * collector, a small server's shares): an attachment of rows of ten four-letter fields, of
  * the size given in MB. A result or words, never an exit; 0.5 MB, the size the help states
- * for the smallest server once it has run a while, is a result even when its reservation grows.
+ * for a small server once it has run a while, is a result even when its reservation grows.
  * Run by {@link TransformSmallHeapMain}.
  */
 class CsvSmallHeapTest {

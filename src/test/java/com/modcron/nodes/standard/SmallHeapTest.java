@@ -10,7 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * The CSV, File Read, XML, YAML and HTML Extract nodes at the smallest heap a server is supported with (128 MB): two nodes of
+ * The CSV, File Read, XML, YAML and HTML Extract nodes at the heap of 128 MB: two nodes of
  * the type at once, with their default settings, each given a valid document at (and below) the
  * size limit of 16 MiB. Each is read or refused in words; the JVM never runs out of memory.
  */

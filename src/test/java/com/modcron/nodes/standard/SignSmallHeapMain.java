@@ -12,7 +12,7 @@ import java.util.Map;
 
 /**
  * Run in a JVM of its own with a small heap by {@link SignSmallHeapTest}, at the node's defaults
- * and the smallest server's shares: one line each, {@code done} or {@code refused: <words>}. Modes:
+ * and a small server's shares: one line each, {@code done} or {@code refused: <words>}. Modes:
  * {@code sign} and {@code verify} (a 16 MiB attachment, Ed25519 raw, which holds a copy of it),
  * {@code sign-two} (two nodes on one server at once).
  */

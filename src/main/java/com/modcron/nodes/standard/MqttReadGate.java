@@ -701,8 +701,8 @@ public final class MqttReadGate {
   volatile Runnable beforeNotRead;
 
   /**
-   * The advice when the message can never be read here: read by MqttReadGateTest; pinned by
-   * MqttNotReadLossTest.theWordsOthersReadArePinned.
+   * The advice when the message can never be read here. Pinned by
+   * MqttNotReadLossTest.theAdviceFollowsWhyThereWasNoRoomAndItsWordsArePinned.
    */
   static final String NOT_READ_NEVER_WORDS = "remove this client's session at the broker";
 

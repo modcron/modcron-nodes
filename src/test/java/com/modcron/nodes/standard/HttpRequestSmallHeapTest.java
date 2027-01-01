@@ -7,8 +7,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * HTTP Request reading a JSON answer on the smallest server (a JVM of 128 MB with the image's
- * collector, the smallest server's shares): a local server answers a GET with a list of small
+ * HTTP Request reading a JSON answer on a small server (a JVM of 128 MB with the image's
+ * collector, a small server's shares): a local server answers a GET with a list of small
  * records ({@code [{"i":1,"v":"ab"},…]}) of the size given in MB. The value's memory is counted
  * from the answer once it is in: with no room, or over the Largest JSON answer setting, the answer
  * is kept as text by the error output; the request has been carried out, so it is never refused.

@@ -10,14 +10,14 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * Watchdogs on the smallest server: a JVM of its own with a heap of 128 MB and the options the
+ * Watchdogs on a small server: a JVM of its own with a heap of 128 MB and the options the
  * image runs at that heap (its collector, exiting if it runs out of memory), each main checking
  * them with {@link ServerJvm#requireImageCollector()}.
  */
 class WatchdogSmallHeapTest {
   static final long HEAP = 128L << 20;
 
-  /** Runs {@code main} with these arguments in a JVM of the smallest server; returns what it printed. */
+  /** Runs {@code main} with these arguments in a JVM of a small server; returns what it printed. */
   static String run(Class<?> main, String... args) throws Exception {
     List<String> cmd = new ArrayList<>();
     cmd.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());

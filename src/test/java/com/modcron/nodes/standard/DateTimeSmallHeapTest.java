@@ -7,7 +7,7 @@ import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
-/** The node at its defaults on the smallest heap: a result, and the JVM does not exit. */
+/** The node at its defaults on a small heap: a result, and the JVM does not exit. */
 class DateTimeSmallHeapTest {
   @Test
   void theNodeAtItsDefaultsGivesItsResultAtTheSmallestHeap() throws Exception {

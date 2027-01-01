@@ -10,7 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * The File node at the smallest heap a server is supported with (128 MB, the JVM exiting on running
+ * The File node on a small heap (128 MB, the JVM exiting on running
  * out of memory): two copies at once of a file of 256 MiB, twice the heap, and a move that
  * onto a taken name; every byte arrives and the JVM does not exit.
  */

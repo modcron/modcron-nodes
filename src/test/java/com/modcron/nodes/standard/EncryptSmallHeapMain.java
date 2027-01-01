@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * Run in a JVM of its own with a small heap by {@link EncryptSmallHeapTest}, at the node's default
- * settings and the smallest server's shares, and says what happened, one line each: {@code done}
+ * settings and a small server's shares, and says what happened, one line each: {@code done}
  * (a result) or {@code refused: <words>}. Modes: {@code encrypt} and {@code decrypt} (a 16 MiB
  * attachment, to and from a key pair), {@code passphrase} (encrypt with a passphrase at the default
  * work factor), {@code passphrase-18} (at age -p's), {@code passphrase-two} (two nodes on one
@@ -118,7 +118,7 @@ public final class EncryptSmallHeapMain {
     }
   }
 
-  /** Two nodes on one server with the smallest server's shares, each encrypting with a passphrase at once. */
+  /** Two nodes on one server with a small server's shares, each encrypting with a passphrase at once. */
   static void two() throws Exception {
     TestServices services = services();
     StreamFlows f =
@@ -157,7 +157,7 @@ public final class EncryptSmallHeapMain {
   }
 
   /**
-   * Two nodes on one server with the smallest server's shares, each given an attachment of this
+   * Two nodes on one server with a small server's shares, each given an attachment of this
    * size at once, to and from a key pair: the first result may still be held downstream (in the
    * sink's inbox) while the second is made.
    */

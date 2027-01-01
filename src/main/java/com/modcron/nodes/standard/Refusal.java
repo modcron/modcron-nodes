@@ -17,8 +17,8 @@ import java.util.function.Predicate;
  * <p>A server whose Node API has {@code Overloaded.never()} (0.21 and later) says it itself: it is
  * read through a call that is looked up once and is absent on an older server. Where it is absent,
  * the engine's own words ({@link #EVER}) and the size of the heap tell it; those words are pinned to
- * the real engine by {@code RefusalPhraseTest}. This module is built on Node API 0.19, which has
- * no {@code never()}, so it is not called directly.
+ * the real engine by {@code RefusalPhraseTest}. It is looked up, not
+ * called directly, so that a server without it is still read by those words.
  */
 final class Refusal {
 

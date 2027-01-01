@@ -13,9 +13,9 @@ import java.util.Set;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Run by {@link WatchdogSmallHeapTest} in a JVM of its own on the smallest server's heap and
+ * Run by {@link WatchdogSmallHeapTest} in a JVM of its own on a small server's heap and
  * collector: two Watchdogs at once with Repeat on, keeping
- * the most they may (1 MiB), on the smallest server's shares: one fed the largest message it keeps
+ * the most they may (1 MiB), on a small server's shares: one fed the largest message it keeps
  * (a text payload and an attachment, {@link #textChars} and {@link #attachmentBytes}), the other
  * small ones. Each says it is silent {@code args[0]} times. Prints {@code large: <silences> <last text length>
  * <attachment length> <shared>}, {@code small: <silences>}, and {@code grew: <bytes>}: how much the

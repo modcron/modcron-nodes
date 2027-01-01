@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * A result as large as a node's default limit allows waits in the next node's inbox (that node is
- * busy), and a second node then does the same work: on the smallest heap (-Xmx128m, the JVM exiting
+ * busy), and a second node then does the same work: on a small heap (-Xmx128m, the JVM exiting
  * on running out of memory) the JVM must not exit, and the second ends in a result or in words
  * about memory.
  */
@@ -49,12 +49,12 @@ class HeldResultSmallHeapTest {
 
   @Test
   void zipHoldingAResultThatFitsThenAnotherUnzipAtOnceIsAResultOrWords() throws Exception {
-    // three quarters of the default total: the most the smallest server gives one node alone
+    // three quarters of the default total: the most a small server gives one node alone
     resultOrWords(run("zip").getFirst());
   }
 
   /**
-   * The whole default total is given to one node alone on the smallest server (after one asked
+   * The whole default total is given to one node alone on a small server (after one asked
    * collection when the heap reads dirty), and waits in the next node's inbox; the second then does
    * the same work and ends in a result or words about memory, and the server stays up.
    */

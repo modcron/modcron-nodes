@@ -10,7 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * The Compress node at its defaults on the smallest heap (-Xmx128m, the JVM exiting on running out
+ * The Compress node at its defaults on a small heap (-Xmx128m, the JVM exiting on running out
  * of memory): every case ends in a result or a refusal in words about memory, never an exit. The
  * streams are 64 MiB each here; the measured 2 GiB each is the same test with {@code
  * -Dcompress.small-heap.bytes=2147483648}.

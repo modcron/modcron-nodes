@@ -8,7 +8,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * Callers need a key on the smallest heap (-Xmx128m, the JVM exiting on running out of memory):
+ * Callers need a key on a small heap (-Xmx128m, the JVM exiting on running out of memory):
  * two bodies at HTTP In's size limit at once from callers it does not know get 401 and nothing
  * goes into the flow; a known caller's body after them is let in; never an exit.
  */

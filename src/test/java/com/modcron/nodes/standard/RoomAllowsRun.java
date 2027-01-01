@@ -30,7 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * A node that sends a large result "as the flow behind has room", in a real engine: a start, the
  * node under test, a slow node (or a gate that lets messages through when the test says), and
- * sinks. Used in-process by {@link RoomAllowsFlowTest} and, at the smallest server's heap, as a
+ * sinks. Used in-process by {@link RoomAllowsFlowTest} and, at a small server's heap, as a
  * main by {@link RoomAllowsSmallHeapTest}.
  *
  * <p>The engine side of such a result (shares, the wait for room, the words when a later share

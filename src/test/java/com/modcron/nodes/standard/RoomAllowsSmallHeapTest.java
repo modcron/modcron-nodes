@@ -11,7 +11,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * Split and HTML Extract ("Split on") on the smallest server: a JVM of 128 MB with the collector
+ * Split and HTML Extract ("Split on") on a small server: a JVM of 128 MB with the collector
  * the server image gives that heap, exiting on running out of memory. 10,000 parts behind a slow
  * node arrive once each and in order, and the server does not exit. Run: {@link RoomAllowsRun}.
  */

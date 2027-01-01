@@ -2507,7 +2507,7 @@ public class JsFunction implements ProcessNode<JsFunction.Config> {
 
   /**
    * The part of the largest heap that, held after a collection of the whole heap while a script
-   * runs, ends the scripts that grew it ({@link MemoryWatch}). Measured on the smallest server (128 MB,
+   * runs, ends the scripts that grew it ({@link MemoryWatch}). Measured on a small server (128 MB,
    * Serial): a Split of 40,000 parts holds up to 85% beside a fair script (stopped at 85%, never at
    * 87%), and eight scripts growing at once go from about 87% to running out within one full
    * collection (missed at 90%, caught at 87%), so 87%. G1 gives a growing array its space in whole

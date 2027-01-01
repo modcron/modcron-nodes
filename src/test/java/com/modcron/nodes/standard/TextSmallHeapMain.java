@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
 
 /**
- * Run in a JVM of its own with the smallest server's heap and collector by {@link
+ * Run in a JVM of its own with a small server's heap and collector by {@link
  * TextSmallHeapTest}: a flow as a server runs it, File Read → the node (→ a second node), with the
  * smallest server's shares, one file read once; says what happened in one line: {@code done} (a
  * result) or {@code refused: <words>}.

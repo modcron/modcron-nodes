@@ -11,7 +11,7 @@ import java.util.Map;
 
 /**
  * Run in a JVM of its own with a small heap by {@link HttpStreamInSmallHeapTest}: the proxy flow on
- * a real engine with the smallest server's shares, against our own upstream. Says what happened on
+ * a real engine with a small server's shares, against our own upstream. Says what happened on
  * one line per request: {@code answered <status> <bytes> <same|different>}, {@code refused <status>
  * <words>}, {@code failed <why>} or {@code out of memory}. Modes: {@code two-2g} (two 2 GiB answers
  * at once, compared byte for byte by SHA-256) and {@code crowd} (40 slow answers at once, more than

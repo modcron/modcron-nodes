@@ -15,8 +15,8 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Run in a JVM of its own with the smallest server's heap and collector by {@link
- * ListSmallHeapTest}, on the smallest server's shares. It prints the collector ({@code collector:
+ * Run in a JVM of its own with a small server's heap and collector by {@link
+ * ListSmallHeapTest}, on a small server's shares. It prints the collector ({@code collector:
  * <names>}), then one line for each message: {@code result: <what>} or {@code refused: <words>}.
  *
  * <p>{@code <mode> <records> [n]}: {@code n} nodes (default 2) given the same message at once. The

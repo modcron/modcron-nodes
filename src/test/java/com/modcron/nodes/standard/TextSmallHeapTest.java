@@ -12,7 +12,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Large text and attachments through the nodes that encode, decode, encrypt, sign, hash, compress,
- * read and write them, on the smallest server's heap and collector (-Xmx128m, Serial, the JVM
+ * read and write them, on a small server's heap and collector (-Xmx128m, Serial, the JVM
  * exiting on running out of memory), in a flow as a server runs it (File Read → the node): a
  * result, or a refusal in words about memory, never an exit. Text with a character beyond Latin-1
  * on every line is held at two bytes a character; the same lines in ASCII at one.
@@ -70,7 +70,7 @@ class TextSmallHeapTest {
   }
 
   /**
-   * Sizes the smallest server holds, File Read's default limit among them: no needless refusal.
+   * Sizes a small server holds, File Read's default limit among them: no needless refusal.
    * (An alone reservation is judged against the old generation, about 62 MiB at 128 MB: 16.5 MiB
    * of wide text, 4 bytes a character with the builder, is past it and refused in words.)
    */

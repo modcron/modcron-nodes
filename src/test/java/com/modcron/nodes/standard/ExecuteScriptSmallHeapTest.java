@@ -8,7 +8,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * Two Execute Script nodes at once on the smallest heap (-Xmx128m, the JVM exiting on running out
+ * Two Execute Script nodes at once on a small heap (-Xmx128m, the JVM exiting on running out
  * of memory), each with a script printing far past the output limit: a result with truncated,
  * never an exit.
  */

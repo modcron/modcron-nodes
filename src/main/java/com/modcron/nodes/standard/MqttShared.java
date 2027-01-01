@@ -195,7 +195,7 @@ final class MqttShared {
   /**
    * The QoS 1/2 messages Paho had read but not yet handed to us when the connection was lost: its
    * callback queue, which Paho clears at the next connect. Read through reflection (Paho 1.2.5
-   * keeps it private); an empty list if that is not possible.
+   * keeps it private); null if that is not possible.
    */
   static List<org.eclipse.paho.client.mqttv3.internal.wire.MqttPublish> pahoInbound(
       MqttAsyncClient client) {
@@ -219,7 +219,7 @@ final class MqttShared {
         }
       }
     } catch (ReflectiveOperationException | RuntimeException e) {
-      // another Paho: nothing to count; said once in the server log (pahoInboundReadable)
+      // another Paho: nothing to count; said once in the server log (checkPahoInbound)
       return null;
     }
     return out;

@@ -6,8 +6,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 
 /**
- * XML and YAML writing a value out as an attachment at the smallest heap a server is supported
- * with (128 MB): the written bytes are counted in working memory before they are made and become
+ * XML and YAML writing a value out as an attachment on a small heap
+ * (128 MB): the written bytes are counted in working memory before they are made and become
  * the attachment without a copy, so a large value is written or refused in words, never an exit.
  * Each runs in a JVM of its own with the heap, collector and options of the server image ({@link
  * SmallHeapMain} checks them with {@code ServerJvm.requireImageCollector()}).

@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Run in a JVM of its own by {@link JsGrowingSmallHeapTest}: JS Functions on the smallest server's
+ * Run in a JVM of its own by {@link JsGrowingSmallHeapTest}: JS Functions on a small server's
  * shares, each given a script that grows without bound inside one message, with the time limit
  * raised to 60 seconds. It prints the collector ({@code collector: <names>}), then for each message
  * {@code words: <what>} or {@code result: <what>} with the seconds it took, then for each node
@@ -133,7 +133,7 @@ public final class JsGrowingSmallHeapMain {
           + " message.payload.made = made; return message;";
 
   /**
-   * The memory a server with this JVM's heap gives a node: the smallest server's at 128 MB (and at
+   * The memory a server with this JVM's heap gives a node: a small server's at 128 MB (and at
    * 256 MB, as the large-block rows there were measured), every share as such a server has it above
    * that (at 512 MB a node's working memory is 64 MB, so a block of 30 MB is given within it).
    */

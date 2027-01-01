@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
- * Limit test on the smallest server's heap and collector (-Xmx128m, Serial, the JVM exiting on
+ * Limit test on a small server's heap and collector (-Xmx128m, Serial, the JVM exiting on
  * running out of memory): a broker sends MQTT In one message far larger than this server can hold
  * for it. The MQTT client must not hold the body in memory: it is read past, acknowledged and
  * dropped, the node says so in words (the size, the topic, what this server takes), and the server

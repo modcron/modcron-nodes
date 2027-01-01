@@ -16,13 +16,13 @@ import java.util.Map;
 import tools.jackson.databind.node.JsonNodeFactory;
 
 /**
- * Run in a JVM of its own with the smallest server's heap and collector by {@link
- * JsStoresSmallHeapTest}, on the smallest server's shares. It prints the collector ({@code
+ * Run in a JVM of its own with a small server's heap and collector by {@link
+ * JsStoresSmallHeapTest}, on a small server's shares. It prints the collector ({@code
  * collector: <names>}), {@code filled: <n> records} for each store, then one line for each node:
  * {@code result: <payload JSON>} or {@code refused: <words>}.
  *
  * <p>{@code <mode> <n>}: {@code n} JS Functions at once, each on an engine of its own with a store
- * filled until it is full at its default limit on the smallest server (no store's limit is
+ * filled until it is full at its default limit on a small server (no store's limit is
  * raised), each given a large message ({@link #MESSAGE_MIB}
  * MiB of text, which the script does not use), and a script that reads its store:
  *
@@ -40,7 +40,7 @@ public final class JsStoresSmallHeapMain {
   private JsStoresSmallHeapMain() {}
 
   /**
-   * What one store may hold on the smallest server by default: half the stores' share as the
+   * What one store may hold on a small server by default: half the stores' share as the
    * server works it out for 128 MB once a store exists; the small objects are sized from it.
    */
   static final int STORE_BYTES =
@@ -148,7 +148,7 @@ public final class JsStoresSmallHeapMain {
   }
 
   /**
-   * Fills the node's store until it is full, at its own default limit on the smallest server: up to
+   * Fills the node's store until it is full, at its own default limit on a small server: up to
    * 10,000 small objects (about {@link #STORE_BYTES} of JSON in all), or the largest values a store
    * takes.
    */

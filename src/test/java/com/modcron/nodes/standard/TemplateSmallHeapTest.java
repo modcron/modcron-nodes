@@ -9,12 +9,12 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * Two Template nodes at once, at the size limit, on the smallest server (-Xmx128m with the
- * collector a server of that heap runs, the JVM exiting on running out of memory, the smallest
+ * Two Template nodes at once, at the size limit, on a small server (-Xmx128m with the
+ * collector a server of that heap runs, the JVM exiting on running out of memory, a small
  * server's memory shares): each ends in a result or a refusal in words, never an exit.
  */
 class TemplateSmallHeapTest {
-  /** The heap and collector of the smallest server: Serial below 256 MB. */
+  /** The heap and collector of a small server: Serial below 256 MB. */
   static final List<String> SERVER_JVM =
       List.of("-Xmx128m", "-XX:+UseSerialGC", "-XX:TrimNativeHeapInterval=5000", "-XX:+ExitOnOutOfMemoryError");
 

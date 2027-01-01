@@ -10,8 +10,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * The node at its defaults on the smallest server (-Xmx128m, the JVM exiting on running out of
- * memory, the smallest server's memory shares): every case ends in a result or a refusal in words,
+ * The node at its defaults on a small server (-Xmx128m, the JVM exiting on running out of
+ * memory, a small server's memory shares): every case ends in a result or a refusal in words,
  * never an exit, and a pattern that backtracks without end is stopped at the time limit.
  */
 class RegexSmallHeapTest {

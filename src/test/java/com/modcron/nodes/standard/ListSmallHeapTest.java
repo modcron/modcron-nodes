@@ -12,15 +12,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * The list nodes on the smallest server: a JVM of 128 MB with the collector the server image gives
- * that heap, exiting on running out of memory, on the smallest server's shares. Two nodes take the
+ * The list nodes on a small server: a JVM of 128 MB with the collector the server image gives
+ * that heap, exiting on running out of memory, on a small server's shares. Two nodes take the
  * same large message at once; each ends in a result or a refusal in words about memory, never an
  * exit, within seconds. Modes and inputs: {@link ListSmallHeapMain}.
  */
 class ListSmallHeapTest {
   static final long HEAP = 128L << 20;
 
-  /** Records of each list: the size the help states fits on the smallest server. */
+  /** Records of each list: the size the help states fits on a small server. */
   static final int AT_THE_LIMIT = ListNode.SMALLEST_RECORDS;
 
   /** The lines the forked JVM printed for each message; fails when it did not end well. */
@@ -116,7 +116,7 @@ class ListSmallHeapTest {
 
   @Test
   void combineByKeyAtTheStatedLimitAloneIsAResult() throws Exception {
-    // one node alone, as the help promises for the smallest server
+    // one node alone, as the help promises for a small server
     assertThat(run("combine-key", String.valueOf(CombineLists.SMALLEST_RECORDS), "1"))
         .allSatisfy(l -> assertThat(l).startsWith("result: "));
   }

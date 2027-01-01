@@ -22,7 +22,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Run in a JVM of its own with a small heap by {@link HeldResultSmallHeapTest}, with the node at its
- * default settings on the smallest server's shares: one node's result, as large as its default
+ * default settings on a small server's shares: one node's result, as large as its default
  * limit allows, is held in the next node's inbox on purpose (that node is busy with an earlier
  * message and does not take it), and then a second node does the same work. It says on its lines
  * what happened to the second: {@code second done} (a result) or {@code second refused: <words>}.
@@ -162,7 +162,7 @@ public final class HeldResultSmallHeapMain {
   }
 
   static void run(String mode, String type, byte[] archive, Path area) throws Exception {
-    // the smallest server's shares, as the other small-heap runs
+    // a small server's shares, as the other small-heap runs
     StreamFlows f =
         new StreamFlows(
             area,

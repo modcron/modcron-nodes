@@ -10,8 +10,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * JS Function on the smallest server: a JVM of 128 MB with the collector the server image gives
- * that heap, exiting on running out of memory, on the smallest server's shares. A message carrying
+ * JS Function on a small server: a JVM of 128 MB with the collector the server image gives
+ * that heap, exiting on running out of memory, on a small server's shares. A message carrying
  * a large text ends in a result or a refusal in words about memory, never an exit; a text that fits
  * still gives a result. Inputs: {@link JsFunctionSmallHeapMain}.
  */
@@ -99,7 +99,7 @@ class JsFunctionSmallHeapTest {
     run("ascii", "8", "2");
   }
 
-  /** The plain text the help states for the smallest server once it has run a while. */
+  /** The plain text the help states for a small server once it has run a while. */
   @Test
   void sixMbOfAsciiStillGivesAResult() throws Exception {
     assertThat(run("ascii", "6")).allSatisfy(l -> assertThat(l).startsWith("result: "));
@@ -113,7 +113,7 @@ class JsFunctionSmallHeapTest {
 
   /**
    * Four (and six) workers each building and returning a 4 MiB tree of about 50,000 small objects
-   * at once, on the smallest server: each a result or words, never an exit.
+   * at once, on a small server: each a result or words, never an exit.
    */
   @Test
   void workersEachReturningALargeTreeAtOnceAreAResultOrWords() throws Exception {
@@ -126,7 +126,7 @@ class JsFunctionSmallHeapTest {
 
   /**
    * Four (and six) workers, every message reading all of {@code vars} in a namespace at its bound (1
-   * MB of variables), on the smallest server: each a result or words, never an exit
+   * MB of variables), on a small server: each a result or words, never an exit
    * (the variables are reserved with the message).
    */
   @Test
@@ -182,7 +182,7 @@ class JsFunctionSmallHeapTest {
   }
 
   /**
-   * The text outside Latin-1 the help states for the smallest server once it has run a while: 3
+   * The text outside Latin-1 the help states for a small server once it has run a while: 3
    * MB alone, 2 MB to each of two at once.
    */
   @Test

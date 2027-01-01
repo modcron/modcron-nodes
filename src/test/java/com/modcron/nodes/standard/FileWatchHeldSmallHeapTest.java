@@ -6,7 +6,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * {@link FileWatchHeldTest} on the smallest heap (-Xmx128m, the JVM exiting on running out of
+ * {@link FileWatchHeldTest} on a small heap (-Xmx128m, the JVM exiting on running out of
  * memory), the engine on the server's shares for that heap: the same words, the same bounded
  * stop, and nothing lost beyond what the help says.
  */

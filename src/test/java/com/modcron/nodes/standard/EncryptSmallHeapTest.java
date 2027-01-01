@@ -10,7 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * The Encrypt node at its defaults on the smallest heap (-Xmx128m, the JVM exiting on running out
+ * The Encrypt node at its defaults on a small heap (-Xmx128m, the JVM exiting on running out
  * of memory): every case ends in a result or a refusal in words about memory, never an exit. The
  * streams are 64 MiB each here; the measured 2 GiB each is the same test with {@code
  * -Dencrypt.small-heap.bytes=2147483648}.
@@ -96,7 +96,7 @@ class EncryptSmallHeapTest {
   }
 
   /**
-   * Two nodes at once on the largest attachment the smallest server's inboxes take (16 MiB): the
+   * Two nodes at once on the largest attachment a small server's inboxes take (16 MiB): the
    * first result is still held in the next inbox while the second is made. Each a result or words.
    */
   @Test

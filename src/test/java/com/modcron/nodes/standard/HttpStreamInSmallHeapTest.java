@@ -9,8 +9,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * HTTP Stream In on the smallest heap (-Xmx128m, the JVM exiting on running out of memory) with
- * the smallest server's shares: two 2 GiB answers at once arrive byte-identical, and a crowd above
+ * HTTP Stream In on a small heap (-Xmx128m, the JVM exiting on running out of memory) with
+ * a small server's shares: two 2 GiB answers at once arrive byte-identical, and a crowd above
  * the default limits is answered or refused in words, and two 2 GiB uploads at once reach File
  * Write byte-identical; never an exit.
  */
@@ -74,7 +74,7 @@ class HttpStreamInSmallHeapTest {
                     || l.startsWith("refused 503 ")
                         && l.contains("The server has no room for this request now; try again later.")
                         && !l.contains("modcron.connections"));
-    // the smallest server holds about 25 such answers at once
+    // a small server holds about 25 such answers at once
     assertThat(lines.stream().filter(l -> l.startsWith("answered")).count()).isGreaterThanOrEqualTo(20);
   }
 }

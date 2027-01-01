@@ -7,7 +7,7 @@ import java.io.StringReader;
 import org.junit.jupiter.api.Test;
 
 /**
- * XML and YAML parse at the smallest heap a server is supported with (128 MB), one node alone. A
+ * XML and YAML parse at the heap of 128 MB, one node alone. A
  * document is counted before it is read, so the smallest elements and maps there are (the value
  * built is largest for its text) are refused in the node's own words before anything is built,
  * while records of a few fields of the same size are read. Never an exit. Each runs in a JVM of its

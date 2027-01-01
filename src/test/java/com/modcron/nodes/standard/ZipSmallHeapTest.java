@@ -10,7 +10,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * The node at its defaults on the smallest heap (-Xmx128m, the JVM exiting on running out of
+ * The node at its defaults on a small heap (-Xmx128m, the JVM exiting on running out of
  * memory): every case ends in a result or a refusal in words about memory, never an exit.
  */
 class ZipSmallHeapTest {

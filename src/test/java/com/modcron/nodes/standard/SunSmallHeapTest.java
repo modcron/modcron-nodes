@@ -8,8 +8,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * Schedule in mode sun at its default settings, in a JVM with 128 MB (the smallest heap a server is
- * supported with). It is trivially small, but it is run.
+ * Schedule in mode sun at its default settings, in a JVM with 128 MB. It is trivially small,
+ * but it is run.
  */
 class SunSmallHeapTest {
   @Test

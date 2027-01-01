@@ -4,7 +4,7 @@ package com.modcron.nodes.standard;
 import java.nio.file.Files;
 
 /**
- * Run in a JVM of its own by {@link FileWatchHeldTest} and, with the smallest heap and the
+ * Run in a JVM of its own by {@link FileWatchHeldTest} and, with a small heap and the
  * argument {@code smallest} (the engine on the server's shares for that heap), by {@link
  * FileWatchHeldSmallHeapTest}: {@link FileWatchHeld}. Prints its lines and ends the JVM, also when
  * a stop hung (which would keep it running), so a hang is a failed test, not a stuck build.

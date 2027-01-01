@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Transform (and HTTP Request's parsed answer) on the smallest server: a JVM of 128 MB with the
- * collector the server image gives that heap, exiting on running out of memory, on the smallest
+ * Transform (and HTTP Request's parsed answer) on a small server: a JVM of 128 MB with the
+ * collector the server image gives that heap, exiting on running out of memory, on a small
  * server's shares. Each case is shaped as a file of that size read and handed on; each ends in a
  * result or a refusal in words about memory, never an exit. The forked JVM checks its own heap
  * and collector ({@code ServerJvm.requireImageCollector()}) before anything else. Modes and inputs:
@@ -84,7 +84,7 @@ class TransformSmallHeapTest {
     run("json-parse", "2", "2");
   }
 
-  /** The size the help states for the smallest server once it has run a while, two at once. */
+  /** The size the help states for a small server once it has run a while, two at once. */
   @Test
   void jsonParseOfThreeQuartersOfAMbStillGivesAResultTwiceAtOnce() throws Exception {
     allResults(run("json-parse", "0.75", "2"));

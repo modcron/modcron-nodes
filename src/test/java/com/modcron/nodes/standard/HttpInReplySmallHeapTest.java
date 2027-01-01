@@ -8,7 +8,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * HTTP In's reply connector on the smallest heap (-Xmx128m, the JVM exiting on running out of
+ * HTTP In's reply connector on a small heap (-Xmx128m, the JVM exiting on running out of
  * memory): answers of the largest body a listener for flows takes, two at once, each end in an
  * answer, never an exit.
  */

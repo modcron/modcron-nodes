@@ -119,7 +119,7 @@ import tools.jackson.databind.node.ObjectNode;
         It is safe to simulate.""")
 public class HtmlExtract implements ProcessNode<HtmlExtract.Config> {
   /**
-   * The default largest HTML, in MiB. At the smallest server (128 MB) a page of this size of table
+   * The default largest HTML, in MiB. On a small heap a page of this size of table
    * rows takes about 29 MiB of working memory, which one node alone is given: of two at once, one
    * is read and the other waits for it ({@link WorkWait}); the old default of 8 MiB asked for about 114 MiB and
    * could never be given. Bigger servers may set it higher.
