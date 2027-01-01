@@ -92,7 +92,7 @@ class JsFunctionSnippetsTest {
     }
   }
 
-  // ------------------------------------------------------------------ the list itself
+  // the list itself
 
   @Test
   void theListIsAtMostTwentyAndEveryEntryIsComplete() {
@@ -152,7 +152,7 @@ class JsFunctionSnippetsTest {
         .containsExactlyInAnyOrderElementsOf(COVERED);
   }
 
-  // ------------------------------------------------------------------ Message
+  // Message
 
   @Test
   void readThePayloadWithADefault() throws Exception {
@@ -172,7 +172,7 @@ class JsFunctionSnippetsTest {
     }
   }
 
-  // ------------------------------------------------------------------ Outputs
+  // Outputs
 
   static final List<String> TWO = List.of("out", "other");
 
@@ -212,7 +212,7 @@ class JsFunctionSnippetsTest {
     }
   }
 
-  // ------------------------------------------------------------------ Context
+  // Context
 
   @Test
   void getANodeValue() throws Exception {
@@ -307,7 +307,7 @@ class JsFunctionSnippetsTest {
     }
   }
 
-  // ------------------------------------------------------------------ History
+  // History
 
   static Hop hop(String name, String json) throws Exception {
     return new Hop(
@@ -348,7 +348,7 @@ class JsFunctionSnippetsTest {
     assertThat(again.payload().get("fetched").isNull()).isTrue();
   }
 
-  // ------------------------------------------------------------------ Log
+  // Log
 
   @Test
   void writeALogLineWithAValue() throws Exception {
@@ -357,7 +357,7 @@ class JsFunctionSnippetsTest {
     assertThat(host.last.logLines).containsExactly("info: payload: {\"a\":1}");
   }
 
-  // ------------------------------------------------------------------ Stores
+  // Stores
 
   @Test
   void getARecord() throws Exception {
@@ -407,7 +407,7 @@ class JsFunctionSnippetsTest {
     }
   }
 
-  // ------------------------------------------------------------------ Errors
+  // Errors
 
   @Test
   void failWithAReason() throws Exception {

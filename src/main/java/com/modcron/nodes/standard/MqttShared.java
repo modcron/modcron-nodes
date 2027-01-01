@@ -2430,7 +2430,7 @@ final class MqttShared {
       }
     }
 
-    // ---- MqttCallback (called on Paho's thread)
+    // MqttCallback (called on Paho's thread)
 
     /**
      * Whether this connection, or this attempt to connect, ended because the read gate did not read
@@ -3215,7 +3215,7 @@ final class MqttShared {
       }
     }
 
-    // ---- QoS 2 messages on disk (MqttQos2Store)
+    // QoS 2 messages on disk (MqttQos2Store)
 
     /**
      * The broker released a QoS 2 message (on the client's reading thread): true if it is one an

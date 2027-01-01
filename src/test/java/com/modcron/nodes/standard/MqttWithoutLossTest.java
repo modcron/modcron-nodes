@@ -556,7 +556,7 @@ class MqttWithoutLossTest {
     MqttNodesTest.awaitTrue("no alarm", () -> b.alarm == null);
   }
 
-  // ---- with 'Keep messages while away' (the real engine)
+  // with 'Keep messages while away' (the real engine)
 
   static final String ID = "keep-test";
   static final String TOPIC = "sensors/#";
@@ -747,7 +747,7 @@ class MqttWithoutLossTest {
     }
   }
 
-  // ---- the service setting
+  // the service setting
 
   @Test
   void keepingMessagesWhileAwayNeedsAFixedClientIdAndSaysWhy() {
