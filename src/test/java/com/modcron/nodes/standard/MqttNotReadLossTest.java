@@ -221,7 +221,7 @@ class MqttNotReadLossTest {
 
   /**
    * The advice of a message not read follows why there was no room, as far as it is known; the
-   * words other code reads are an interface (test-rules 9.3).
+   * words other code reads are an interface.
    */
   @Test
   void theAdviceFollowsWhyThereWasNoRoomAndItsWordsArePinned() {

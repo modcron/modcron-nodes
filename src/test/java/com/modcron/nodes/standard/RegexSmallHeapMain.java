@@ -29,7 +29,7 @@ public final class RegexSmallHeapMain {
     String mode = args[0];
     try {
       switch (mode) {
-        // the classic of the brief, at 128 MB: stopped at the time limit, and the next message runs
+        // the classic case, at 128 MB: stopped at the time limit, and the next message runs
         case "catastrophic" -> catastrophic("a".repeat(40) + "!");
         case "catastrophic-largest" -> catastrophic("a".repeat(LIMIT - 1) + "!");
         case "test-largest" -> one(cfg("test", "^a+$"), "a".repeat(LIMIT));

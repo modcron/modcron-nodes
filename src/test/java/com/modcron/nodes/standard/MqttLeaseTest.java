@@ -314,7 +314,7 @@ class MqttLeaseTest {
 
   @Test
   void aNodeStoppedWhileItsSubscribeWaitsEndsTheConnectionAndHoldsNothing() throws Exception {
-    // the flake loop (22:2x): stopped while a subscribe waited for its answer, the connection's
+    // stopped while a subscribe waited for its answer, the connection's
     // thread lost the interrupt to Paho and waited for ever, its client and place kept
     var broker = later(new SilentOnSubscribe());
     var share = new Share();
